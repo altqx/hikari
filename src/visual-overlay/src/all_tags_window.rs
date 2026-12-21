@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, CursorStyle, Div, EntityId, FocusHandle, Focusable,
-    FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels, Point,
-    Render, ScrollHandle, SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions,
-    Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Div, Entity, EntityId,
+    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent,
+    MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Size, Stateful, StyledText,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
@@ -35,11 +36,33 @@ struct AllTagsWindowSlot {
 
 impl Global for AllTagsWindowSlot {}
 
+fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
+    let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
+    let shown = tools
+        .0
+        .update(cx, |ctrl, cx| ctrl.options(cx))
+        .into_iter()
+        .find(|o| o.name == "tag")
+        .map_or(0, |o| o.index.max(0));
+    let mut state = AllTagsEditorState::open(cx);
+    state.edition_mut().select(shown);
+    Some(state)
+}
+
+pub(crate) fn new_inspector_tags(cx: &mut App) -> Option<Entity<AllTagsWindow>> {
+    let state = current_state(cx)?;
+    Some(cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, cx)))
+}
+
 /// Opens qt-final's "Edit tags" window for the All tags tool, or raises it when it is open.
 pub fn open_all_tags_editor(cx: &mut App) -> bool {
-    let Some(tools) = cx.try_global::<VisualToolsHandle>().cloned() else {
-        return false;
-    };
+    if crate::fullscreen_typesetting::is_active(cx) {
+        return crate::fullscreen_typesetting::open_tool(
+            crate::fullscreen_typesetting::FullscreenToolKind::Tags,
+            cx,
+        );
+    }
+    crate::fullscreen_typesetting::clear_tool(cx);
     if let Some(slot) = cx.try_global::<AllTagsWindowSlot>() {
         if slot.opening {
             return true;
@@ -52,14 +75,9 @@ pub fn open_all_tags_editor(cx: &mut App) -> bool {
             return true;
         }
     }
-    let shown = tools
-        .0
-        .update(cx, |ctrl, cx| ctrl.options(cx))
-        .into_iter()
-        .find(|o| o.name == "tag")
-        .map_or(0, |o| o.index.max(0));
-    let mut state = AllTagsEditorState::open(cx);
-    state.edition_mut().select(shown);
+    let Some(state) = current_state(cx) else {
+        return false;
+    };
     let title = SharedString::from(AllTagsEditorState::title(cx));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -242,8 +260,15 @@ fn active_line_text(cx: &App) -> String {
     line.map(|l| line_text(l)).unwrap_or_default()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Host {
+    Window,
+    Inspector,
+}
+
 /// qt-final `AllTagsEditionDialog`: edits the All tags tool's list of tags, ranges and steps.
 pub struct AllTagsWindow {
+    host: Host,
     focus: FocusHandle,
     state: AllTagsEditorState,
     typing: Option<Typing>,
@@ -272,6 +297,10 @@ impl Focusable for AllTagsWindow {
 
 impl AllTagsWindow {
     fn new(state: AllTagsEditorState, cx: &mut Context<Self>) -> Self {
+        Self::new_with_host(state, Host::Window, cx)
+    }
+
+    fn new_with_host(state: AllTagsEditorState, host: Host, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
         if let Some(tools) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&tools, |_, _, cx| cx.notify()));
@@ -280,6 +309,7 @@ impl AllTagsWindow {
             subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
         }
         let mut this = Self {
+            host,
             focus: cx.focus_handle(),
             state,
             typing: None,
@@ -301,6 +331,21 @@ impl AllTagsWindow {
         };
         this.open_more_for_selection();
         this
+    }
+
+    pub(crate) fn first_focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    fn is_column(&self) -> bool {
+        self.host == Host::Inspector
+    }
+
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.host {
+            Host::Window => window.remove_window(),
+            Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
+        }
     }
 
     fn observe_session(&mut self, cx: &mut Context<Self>) {
@@ -658,7 +703,7 @@ impl AllTagsWindow {
         }
         if key == "escape" {
             self.leave(cx);
-            window.remove_window();
+            self.close_editor(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -775,6 +820,8 @@ impl AllTagsWindow {
 
 fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Div {
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_row()
         .gap(px(6.0))
@@ -786,6 +833,7 @@ fn field_error(text: &str, p: &Palette, window: &Window, cx: &App) -> Div {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_color(p.danger)
                 .child(SharedString::from(text.to_owned())),
         )
@@ -928,11 +976,12 @@ impl AllTagsWindow {
         id: &'static str,
         cells: Vec<(SharedString, Option<SharedString>)>,
         current: usize,
-        enabled: bool,
+        fill_and_wrap: bool,
         on_pick: Pick,
         cx: &mut Context<Self>,
     ) -> Div {
         let p = &Palette::of(cx);
+        let enabled = !self.edition().read_only();
         let widest = cells
             .iter()
             .map(|(l, _)| l.chars().count())
@@ -940,10 +989,16 @@ impl AllTagsWindow {
             .unwrap_or(1);
         let cell_w = (widest as f32 * 7.2 + 20.0).ceil();
         let mut group = div()
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+            .when(fill_and_wrap, |d| {
+                d.w_full()
+                    .min_h(px(ThemeMetrics::CONTROL_HEIGHT))
+                    .items_stretch()
+            })
+            .when(!fill_and_wrap, |d| {
+                d.h(px(ThemeMetrics::CONTROL_HEIGHT)).flex_shrink_0()
+            })
             .flex()
             .flex_row()
-            .flex_shrink_0()
             .rounded(px(ThemeMetrics::RADIUS))
             .border_1()
             .border_color(if enabled { p.control } else { p.line })
@@ -953,18 +1008,32 @@ impl AllTagsWindow {
             let raised = p.raised;
             let mut cell = div()
                 .id((id, i))
-                .w(px(cell_w))
-                .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_color(if enabled { p.text } else { p.disabled })
+                .when(fill_and_wrap, |d| {
+                    d.flex_1()
+                        .min_w_0()
+                        .px(px(4.0))
+                        .py(px(3.0))
+                        .text_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .text_center()
+                                .line_clamp(2)
+                                .child(label.clone()),
+                        )
+                })
+                .when(!fill_and_wrap, |d| {
+                    d.w(px(cell_w)).h_full().child(label.clone())
+                })
                 .when(i > 0, |d| d.border_l_1().border_color(p.line))
                 .when(checked, |d| {
                     d.bg(p.select).font_weight(FontWeight::SEMIBOLD)
                 })
-                .a11y_button(label.clone())
-                .child(label);
+                .a11y_button(label);
             if enabled && !checked {
                 let pick = on_pick.clone();
                 cell = cell.hover(move |s| s.bg(raised)).on_click(cx.listener(
@@ -1176,9 +1245,12 @@ impl AllTagsWindow {
                     cx.notify();
                 })),
             );
-        div()
-            .w(px(250.0))
-            .h_full()
+        let box_el = if self.is_column() {
+            div().w_full().h(px(240.0))
+        } else {
+            div().w(px(250.0)).h_full()
+        };
+        box_el
             .flex_shrink_0()
             .bg(p.field)
             .border_1()
@@ -1199,6 +1271,7 @@ impl AllTagsWindow {
     }
 
     fn render_detail(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let column_mode = self.is_column();
         let current = self.edition().current().clone();
         let enabled = !self.edition().read_only();
         let count = usize::from(current.num_of_values).clamp(1, 4);
@@ -1206,7 +1279,12 @@ impl AllTagsWindow {
         let error =
             |f: &[Field]| -> Option<String> { f.iter().find_map(|f| self.errors.get(f).cloned()) };
 
-        let mut col = div().w_full().px(px(20.0)).flex().flex_col().gap(px(8.0));
+        let mut col = div()
+            .w_full()
+            .when(!column_mode, |d| d.px(px(20.0)))
+            .flex()
+            .flex_col()
+            .gap(px(8.0));
         if !enabled {
             col = col.child(div().text_color(p.muted).child(translate(
                 cx,
@@ -1215,17 +1293,40 @@ impl AllTagsWindow {
         }
 
         let mut grid = div().flex().flex_col().gap(px(8.0));
+        let name_field = if column_mode {
+            div().flex_1().min_w_0().child(self.text_field(
+                "tags-name",
+                Field::Name,
+                None,
+                false,
+                enabled,
+                cx,
+            ))
+        } else {
+            div().child(self.text_field("tags-name", Field::Name, Some(220.0), false, enabled, cx))
+        };
         grid = grid.child(form_row(
             Some(translate(cx, "visual-tools-name")),
-            self.text_field("tags-name", Field::Name, Some(220.0), false, enabled, cx),
+            name_field,
             p,
         ));
         if let Some(e) = error(&[Field::Name]) {
             grid = grid.child(form_row(None, field_error(&e, p, window, cx), p));
         }
+        let tag_field = if column_mode {
+            div()
+                .flex_1()
+                .min_w_0()
+                .max_w(px(160.0))
+                .child(self.text_field("tags-code", Field::Tag, None, true, enabled, cx))
+        } else {
+            div().child(self.text_field("tags-code", Field::Tag, Some(160.0), true, enabled, cx))
+        };
         grid = grid.child(form_row(
             Some(translate(cx, "visual-tools-tag")),
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1236,13 +1337,19 @@ impl AllTagsWindow {
                         .font_family("monospace")
                         .child("\\"),
                 )
-                .child(self.text_field("tags-code", Field::Tag, Some(160.0), true, enabled, cx)),
+                .child(tag_field),
             p,
         ));
         if let Some(e) = error(&[Field::Tag]) {
             grid = grid.child(form_row(None, field_error(&e, p, window, cx), p));
         }
-        let mut values = div().flex().flex_row().flex_wrap().gap(px(8.0));
+        let mut values = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(8.0));
         for (i, name) in value_names.iter().enumerate().take(count) {
             values = values.child(
                 div()
@@ -1319,8 +1426,11 @@ impl AllTagsWindow {
             adv = adv.child(form_row(
                 Some(translate(cx, "visual-tools-range")),
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(self.text_field("tags-min", Field::Min, Some(80.0), true, enabled, cx))
@@ -1338,14 +1448,17 @@ impl AllTagsWindow {
             adv = adv.child(form_row(
                 Some(translate(cx, "visual-tools-step")),
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
                     .child(self.text_field("tags-step", Field::Step, Some(80.0), true, enabled, cx))
                     .child(
                         div()
-                            .ml(px(10.0))
+                            .when(!column_mode, |d| d.ml(px(10.0)))
                             .text_color(p.muted)
                             .child(translate(cx, "visual-tools-decimal-places")),
                     )
@@ -1380,7 +1493,7 @@ impl AllTagsWindow {
                     "tags-count",
                     count_cells,
                     count - 1,
-                    enabled,
+                    false,
                     Rc::new(
                         |i: usize, this: &mut AllTagsWindow, cx: &mut Context<AllTagsWindow>| {
                             this.mutate(cx, |e| e.set_count(i as i32 + 1));
@@ -1398,24 +1511,31 @@ impl AllTagsWindow {
                 3 => current.tag_mode - 4,
                 _ => -1,
             };
-            let mut starts = div().flex().flex_col().gap(px(8.0)).child(
-                self.segmented(
-                    "tags-change",
-                    CHANGE_IDS
-                        .iter()
-                        .map(|id| (translate(cx, id), None))
-                        .collect(),
-                    change,
-                    enabled,
-                    Rc::new(
-                        |i: usize, this: &mut AllTagsWindow, cx: &mut Context<AllTagsWindow>| {
-                            let option = [1, 0, 2, 4][i.min(3)];
-                            this.mutate(cx, |e| e.set_change_option(option));
-                        },
+            let mut starts = div()
+                .when(column_mode, |d| d.flex_1().min_w_0())
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    self.segmented(
+                        "tags-change",
+                        CHANGE_IDS
+                            .iter()
+                            .map(|id| (translate(cx, id), None))
+                            .collect(),
+                        change,
+                        column_mode,
+                        Rc::new(
+                            |i: usize,
+                             this: &mut AllTagsWindow,
+                             cx: &mut Context<AllTagsWindow>| {
+                                let option = [1, 0, 2, 4][i.min(3)];
+                                this.mutate(cx, |e| e.set_change_option(option));
+                            },
+                        ),
+                        cx,
                     ),
-                    cx,
-                ),
-            );
+                );
             if !variants.is_empty() {
                 let text = variants
                     .get(variant.max(0) as usize)
@@ -1429,6 +1549,7 @@ impl AllTagsWindow {
                     self.variant_menu.is_some(),
                     p,
                 )
+                .when(column_mode, |d| d.w_full())
                 .relative()
                 .child(bounds_probe(self.variant_cell.clone(), None));
                 if enabled {
@@ -1530,6 +1651,7 @@ impl AllTagsWindow {
         strip = strip.child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .justify_end()
                 .overflow_hidden()
@@ -1586,7 +1708,7 @@ impl AllTagsWindow {
         p: &Palette,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> AnyElement {
         let t = |id: &'static str| translate(cx, id);
         let (text, detail, accept, reject) = match ask {
             Ask::Replace { name, taken } => (
@@ -1618,6 +1740,85 @@ impl AllTagsWindow {
         };
         let danger = p.danger;
         let raised = p.raised;
+        let card = div()
+            .w(px(440.0))
+            .p(px(20.0))
+            .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .bg(p.panel)
+            .border_1()
+            .border_color(p.line)
+            .shadow_md()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.0))
+                    .children(icon("notice-warning", 20.0, p.roles.text(), window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SharedString::from(text)),
+                    ),
+            )
+            .child(div().text_color(p.muted).child(SharedString::from(detail)))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("tags-ask-accept")
+                            .h(px(28.0))
+                            .min_w(px(80.0))
+                            .px(px(14.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(ThemeMetrics::RADIUS))
+                            .border_1()
+                            .border_color(danger)
+                            .bg(raised)
+                            .text_color(danger)
+                            .a11y_button(accept.clone())
+                            .child(accept)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.answer(true, window, cx)),
+                            ),
+                    )
+                    .child(
+                        push_button("tags-ask-reject", reject, true, true, p).on_click(
+                            cx.listener(|this, _, window, cx| this.answer(false, window, cx)),
+                        ),
+                    ),
+            );
+        if self.is_column() {
+            let viewport = window.viewport_size();
+            return gpui::deferred(
+                gpui::anchored()
+                    .position_mode(gpui::AnchoredPositionMode::Window)
+                    .position(gpui::point(px(0.0), px(0.0)))
+                    .child(
+                        div()
+                            .id("tags-ask")
+                            .occlude()
+                            .w(viewport.width)
+                            .h(viewport.height)
+                            .bg(gpui::rgba(0x0000_0059))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(card),
+                    ),
+            )
+            .with_priority(3)
+            .into_any_element();
+        }
         div()
             .id("tags-ask")
             .absolute()
@@ -1627,67 +1828,8 @@ impl AllTagsWindow {
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .w(px(440.0))
-                    .p(px(20.0))
-                    .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                    .bg(p.panel)
-                    .border_1()
-                    .border_color(p.line)
-                    .shadow_md()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(10.0))
-                            .children(icon("notice-warning", 20.0, p.roles.text(), window, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(SharedString::from(text)),
-                            ),
-                    )
-                    .child(div().text_color(p.muted).child(SharedString::from(detail)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("tags-ask-accept")
-                                    .h(px(28.0))
-                                    .min_w(px(80.0))
-                                    .px(px(14.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(ThemeMetrics::RADIUS))
-                                    .border_1()
-                                    .border_color(danger)
-                                    .bg(raised)
-                                    .text_color(danger)
-                                    .a11y_button(accept.clone())
-                                    .child(accept)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.answer(true, window, cx)
-                                    })),
-                            )
-                            .child(
-                                push_button("tags-ask-reject", reject, true, true, p).on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.answer(false, window, cx)
-                                    }),
-                                ),
-                            ),
-                    ),
-            )
+            .child(card)
+            .into_any_element()
     }
 }
 
@@ -1695,23 +1837,9 @@ impl Render for AllTagsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_session(cx);
         let p = Palette::of(cx);
+        let column_mode = self.is_column();
         let list = self.render_list(&p, window, cx);
         let detail = self.render_detail(&p, window, cx);
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_row()
-            .child(list)
-            .child(
-                div()
-                    .id("tags-detail")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(detail),
-            );
 
         let edition = self.edition();
         let step_text = |step: i32| -> String {
@@ -1762,22 +1890,63 @@ impl Render for AllTagsWindow {
                 )))
                 .on_click(cx.listener(|this, _, _, cx| this.redo(cx)));
         }
-        let close = push_button(
-            "tags-close",
-            translate(cx, "visual-tools-close"),
-            true,
-            true,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.leave(cx);
-            window.remove_window();
-        }));
+
+        let content = if column_mode {
+            let foot = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(undo)
+                .child(redo);
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .child(list)
+                .child(detail)
+                .child(foot)
+        } else {
+            let body = div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .child(list)
+                .child(
+                    div()
+                        .id("tags-detail")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .child(detail),
+                );
+            let close = push_button(
+                "tags-close",
+                translate(cx, "visual-tools-close"),
+                true,
+                true,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.leave(cx);
+                this.close_editor(window, cx);
+            }));
+            dialog_frame(
+                &p,
+                body,
+                vec![undo.into_any_element(), redo.into_any_element()],
+                vec![close.into_any_element()],
+            )
+        };
 
         let mut root = div()
             .id("tags-edition")
             .relative()
-            .size_full()
+            .when(column_mode, |d| d.w_full())
+            .when(!column_mode, |d| d.size_full())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
@@ -1789,12 +1958,7 @@ impl Render for AllTagsWindow {
                     }
                 }),
             )
-            .child(dialog_frame(
-                &p,
-                body,
-                vec![undo.into_any_element(), redo.into_any_element()],
-                vec![close.into_any_element()],
-            ));
+            .child(content);
 
         if let Some(at) = self.more_menu {
             let mut restore =

@@ -2,9 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, FocusHandle, FontWeight,
-    HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point, Render, SharedString, StyledText,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Div, Entity,
+    FocusHandle, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point,
+    Render, SharedString, StyledText, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_editor_core::editor_time_texts;
@@ -20,10 +20,13 @@ use hikari_video::fullscreen::fullscreen_timecode;
 use hikari_visual_tools::{Family, family_info};
 use serde_json::{Value, json};
 
+use crate::all_tags_window::AllTagsWindow;
 use crate::bar::VisualSubBar;
 use crate::controller::{VisualToolsHandle, toggle_family};
+use crate::dialogs::AllTagsEditorState;
 use crate::host::editable_session_entity;
 use crate::rail::{bound_keys, family_icon_role, family_name, observe_visual_sources};
+use crate::shapes_window::ShapesWindow;
 use crate::views::{family_short_ftl, translate};
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
@@ -50,6 +53,9 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         let state =
             VideoFullscreenControl::request(VideoFullscreenRequest::ToggleTypesetting, window, cx)
                 .unwrap_or_default();
+        if !state.typesetting {
+            clear_tool(cx);
+        }
         Ok(json!({ "typesetting": state.typesetting }))
     });
     reg.set_checked(COMMAND, |cx| {
@@ -64,11 +70,263 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FullscreenToolKind {
+    Shapes,
+    Tags,
+}
+
+#[derive(Default)]
+struct FullscreenToolState {
+    pending: Option<FullscreenToolKind>,
+    hosts: Vec<WeakEntity<InspectorHost>>,
+}
+
+impl Global for FullscreenToolState {}
+
+pub(crate) fn is_active(cx: &App) -> bool {
+    VideoFullscreenControl::state(cx).is_some_and(|s| s.typesetting)
+}
+
+pub(crate) fn inspector_width(window: &Window) -> f32 {
+    if f32::from(window.viewport_size().width) < 1400.0 {
+        288.0
+    } else {
+        320.0
+    }
+}
+
+fn ensure_tool_state(cx: &mut App) {
+    if !cx.has_global::<FullscreenToolState>() {
+        cx.set_global(FullscreenToolState::default());
+    }
+}
+
+pub(crate) fn open_tool(kind: FullscreenToolKind, cx: &mut App) -> bool {
+    ensure_tool_state(cx);
+    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
+        state.pending = Some(kind);
+        state.hosts.retain(|h| h.upgrade().is_some());
+        state.hosts.clone()
+    });
+    let mut notified = false;
+    for weak in hosts {
+        if weak.update(cx, |_, cx| cx.notify()).is_ok() {
+            notified = true;
+        }
+    }
+    notified
+}
+
+pub(crate) fn close_tool(window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<FullscreenToolState>() {
+        return;
+    }
+    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
+        state.pending = None;
+        state.hosts.retain(|h| h.upgrade().is_some());
+        state.hosts.clone()
+    });
+    for weak in hosts {
+        let _ = weak.update(cx, |host, cx| host.close(window, cx));
+    }
+}
+
+pub(crate) fn clear_tool(cx: &mut App) {
+    if !cx.has_global::<FullscreenToolState>() {
+        return;
+    }
+    let hosts = cx.update_global::<FullscreenToolState, _>(|state, _| {
+        state.pending = None;
+        state.hosts.retain(|h| h.upgrade().is_some());
+        state.hosts.clone()
+    });
+    for weak in hosts {
+        let _ = weak.update(cx, |host, cx| {
+            if host.active.take().is_some() {
+                cx.notify();
+            }
+        });
+    }
+}
+
+enum ActiveTool {
+    Shapes(Entity<ShapesWindow>),
+    Tags(Entity<AllTagsWindow>),
+}
+
+struct InspectorHost {
+    bar: Entity<VisualSubBar>,
+    active: Option<ActiveTool>,
+    dialog_focus: FocusHandle,
+    subs: Option<Vec<Subscription>>,
+}
+
+impl InspectorHost {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            bar: cx.new(|_| VisualSubBar::inspector()),
+            active: None,
+            dialog_focus: cx.focus_handle(),
+            subs: None,
+        }
+    }
+
+    fn take_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_global::<FullscreenToolState>() {
+            return;
+        }
+        let pending = cx.update_global::<FullscreenToolState, _>(|state, _| state.pending.take());
+        let Some(kind) = pending else {
+            return;
+        };
+        match kind {
+            FullscreenToolKind::Shapes => {
+                if let Some(ActiveTool::Shapes(view)) = &self.active {
+                    let focus = view.read(cx).first_focus();
+                    window.focus(&focus, cx);
+                    return;
+                }
+                if let Some(view) = crate::shapes_window::new_inspector_shapes(window, cx) {
+                    let focus = view.read(cx).first_focus();
+                    self.active = Some(ActiveTool::Shapes(view));
+                    window.focus(&focus, cx);
+                }
+            }
+            FullscreenToolKind::Tags => {
+                if let Some(ActiveTool::Tags(view)) = &self.active {
+                    let focus = view.read(cx).first_focus();
+                    window.focus(&focus, cx);
+                    return;
+                }
+                if let Some(view) = crate::all_tags_window::new_inspector_tags(cx) {
+                    let focus = view.read(cx).first_focus();
+                    self.active = Some(ActiveTool::Tags(view));
+                    window.focus(&focus, cx);
+                }
+            }
+        }
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active.is_none() {
+            return;
+        }
+        let had_focus = self.dialog_focus.contains_focused(window, cx);
+        self.active = None;
+        if had_focus {
+            let bar = self.bar.clone();
+            window.defer(cx, move |window, cx| {
+                let focus = bar.update(cx, |bar, cx| bar.ensure_focus(window, cx));
+                window.focus(&focus, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key.as_str() == "escape" && self.active.is_some() {
+            self.close(window, cx);
+            cx.stop_propagation();
+        }
+    }
+}
+
+impl Render for InspectorHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.subs.is_none() {
+            self.subs = Some(observe_visual_sources(cx));
+        }
+        self.take_pending(window, cx);
+        let Some(active) = &self.active else {
+            return self.bar.clone().into_any_element();
+        };
+        let p = Palette::of(cx);
+        let (title, pane) = match active {
+            ActiveTool::Shapes(view) => (
+                translate(cx, "visual-tools-edit-shapes-ecc46347"),
+                view.clone().into_any_element(),
+            ),
+            ActiveTool::Tags(view) => (
+                SharedString::from(AllTagsEditorState::title(cx)),
+                view.clone().into_any_element(),
+            ),
+        };
+        let close_text = translate(cx, "visual-tools-close");
+        let header = div()
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(12.0))
+            .px(px(12.0))
+            .pb(px(4.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            )
+            .child(
+                tool_button(
+                    "fullscreen-tool-dialog-close",
+                    "window-close",
+                    24.0,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .a11y_button(close_text.clone())
+                .tooltip(tip_builder(close_text))
+                .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+            );
+        div()
+            .id("fullscreen-tool-dialog")
+            .role(gpui::accesskit::Role::Pane)
+            .aria_label(title)
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .w(px(inspector_width(window)))
+            .flex_shrink_0()
+            .h_full()
+            .bg(p.panel)
+            .text_color(p.text)
+            .text_size(px(13.0))
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .id("fullscreen-tool-dialog-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(div().w_full().px(px(12.0)).pb(px(24.0)).child(pane)),
+            )
+            .into_any_element()
+    }
+}
+
 pub(crate) fn build(cx: &mut App) -> FullscreenTypesettingChrome {
+    let inspector = cx.new(InspectorHost::new);
+    ensure_tool_state(cx);
+    let weak = inspector.downgrade();
+    cx.update_global::<FullscreenToolState, _>(|state, _| {
+        state.hosts.retain(|h| h.upgrade().is_some());
+        state.hosts.push(weak);
+    });
     FullscreenTypesettingChrome {
         top: cx.new(|_| TopBar::default()).into(),
         rail: cx.new(|_| NamedRail::default()).into(),
-        inspector: cx.new(|_| VisualSubBar::inspector()).into(),
+        inspector: inspector.into(),
         line_box: cx.new(|_| LineBox::default()).into(),
         status: cx.new(|_| StatusRow::default()).into(),
     }
@@ -376,6 +634,7 @@ impl Render for TopBar {
             false,
             Rc::new(|index: usize, window: &mut Window, cx: &mut App| {
                 if index == 0 {
+                    clear_tool(cx);
                     VideoFullscreenControl::request(
                         VideoFullscreenRequest::Simple,
                         Some(window),
@@ -402,6 +661,7 @@ impl Render for TopBar {
         .a11y_button(leave)
         .tooltip(tip_builder(leave_tip))
         .on_click(|_, window, cx| {
+            clear_tool(cx);
             VideoFullscreenControl::request(VideoFullscreenRequest::Leave, Some(window), cx);
         });
         div()

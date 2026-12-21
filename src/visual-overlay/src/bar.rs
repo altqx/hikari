@@ -252,7 +252,11 @@ impl VisualSubBar {
         }
     }
 
-    fn ensure_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> FocusHandle {
+    pub(crate) fn ensure_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
         if let Some(f) = &self.focus {
             return f.clone();
         }
