@@ -527,6 +527,11 @@ pub(crate) fn dialog_chrome(
         .child(LabelLines(controls::control_scope(column)))
 }
 
+/// A hosted dialog's body: Qt's 13 px dialog text at the font's own line height.
+pub(crate) fn body_text(content: Div) -> impl IntoElement {
+    LabelLines(content.text_size(px(BODY_TEXT_PX)))
+}
+
 /// Qt lays text out at the font's height; GPUI's default line height is 1.618 em.
 #[derive(IntoElement)]
 struct LabelLines(Div);

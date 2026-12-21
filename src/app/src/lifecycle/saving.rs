@@ -20,8 +20,8 @@ use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    accept, check_box, close, danger_button, default_button, footer, icon, open_hosted, palette,
-    plain_button, tr, tr_args,
+    accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
+    palette, plain_button, tr, tr_args,
 };
 use super::file_menu::{
     Unsaved, active_document, document_title, is_untitled, save_failed, unsaved_documents,
@@ -190,12 +190,12 @@ impl Render for DiskQuestion {
         } else {
             tr_args(cx, "documents-were-changed-by-another-program", &names)
         };
-        warning_body(
+        body_text(warning_body(
             text,
             tr(cx, "documents-saving-writes-over-those-changes"),
             window,
             cx,
-        )
+        ))
     }
 }
 
@@ -277,12 +277,12 @@ fn choose(question: &Entity<ReadOnlyQuestion>, save_as: bool, cx: &mut App) {
 
 impl Render for ReadOnlyQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        warning_body(
+        body_text(warning_body(
             tr_args(cx, "documents-is-read-only", &[("arg1", self.name.clone())]),
             tr(cx, "documents-save-it-under-another-name"),
             window,
             cx,
-        )
+        ))
     }
 }
 
@@ -756,17 +756,19 @@ impl Render for ScriptInfoQuestion {
             );
             to = to.child(cell().child(div().truncate().child(credit_value(&row.to))));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .w(px(460.0))
-            .child(div().child(tr_args(
-                cx,
-                "script-properties-saving-changes-these-script-properties",
-                &[("arg1", self.title.clone())],
-            )))
-            .child(div().flex().gap(px(12.0)).child(keys).child(from).child(to))
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .w(px(460.0))
+                .child(div().child(tr_args(
+                    cx,
+                    "script-properties-saving-changes-these-script-properties",
+                    &[("arg1", self.title.clone())],
+                )))
+                .child(div().flex().gap(px(12.0)).child(keys).child(from).child(to)),
+        )
     }
 }
 

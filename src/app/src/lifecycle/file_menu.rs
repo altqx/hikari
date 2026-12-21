@@ -16,8 +16,8 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, danger_button, default_button, field_box, footer, icon, open_hosted, palette,
-    plain_button, tr, tr_args, tr_count,
+    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
+    palette, plain_button, tr, tr_args, tr_count,
 };
 use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
@@ -448,24 +448,26 @@ impl Render for CloseQuestion {
         ) {
             row = row.child(div().flex_none().child(glyph));
         }
-        row.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .mt(px(4.0))
-                .flex_1()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(w.one),
-                )
-                .child(
-                    div()
-                        .text_color(p.muted)
-                        .child(tr(cx, "documents-changes-you-don-t-save")),
-                ),
+        body_text(
+            row.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .mt(px(4.0))
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(w.one),
+                    )
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(tr(cx, "documents-changes-you-don-t-save")),
+                    ),
+            ),
         )
     }
 }
@@ -652,48 +654,50 @@ impl Render for CloseReview {
         let saving = self.choices.iter().filter(|c| c.save).count();
         let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
         let list_height = (n.min(5) as f32) * ROW_HEIGHT + 2.0;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .w_full()
-            .min_w(px(560.0))
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(w.many),
-            )
-            .child(
-                div()
-                    .mt(px(-6.0))
-                    .text_color(p.muted)
-                    .child(tr(cx, "documents-changes-you-don-t-save")),
-            )
-            .child(
-                field_box(cx)
-                    .id("close-review-rows")
-                    .flex_grow(1.0)
-                    .flex_shrink(1.0)
-                    .flex_basis(px(list_height))
-                    .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0))
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-            .child(
-                div()
-                    .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
-                    .text_color(p.muted)
-                    .child(tr_args(
-                        cx,
-                        "documents-saves-discards",
-                        &[
-                            ("arg1", saving.to_string()),
-                            ("arg2", (n - saving).to_string()),
-                        ],
-                    )),
-            )
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .w_full()
+                .min_w(px(560.0))
+                .child(
+                    div()
+                        .mt(px(6.0))
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(w.many),
+                )
+                .child(
+                    div()
+                        .mt(px(-6.0))
+                        .text_color(p.muted)
+                        .child(tr(cx, "documents-changes-you-don-t-save")),
+                )
+                .child(
+                    field_box(cx)
+                        .id("close-review-rows")
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(list_height))
+                        .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
+                .child(
+                    div()
+                        .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                        .text_color(p.muted)
+                        .child(tr_args(
+                            cx,
+                            "documents-saves-discards",
+                            &[
+                                ("arg1", saving.to_string()),
+                                ("arg2", (n - saving).to_string()),
+                            ],
+                        )),
+                ),
+        )
     }
 }
 

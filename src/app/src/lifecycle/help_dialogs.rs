@@ -9,8 +9,8 @@ use gpui::{
 use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, default_button, field_box, icon, link_button, open_hosted, palette,
-    section_label, tr, tr_args,
+    BODY_TEXT_PX, accept, body_text, default_button, field_box, icon, link_button, open_hosted,
+    palette, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -126,13 +126,15 @@ impl Render for AboutDialog {
                 cx,
                 move |_, _, cx| report(cx),
             ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(header)
-            .child(licence)
-            .child(links)
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(header)
+                .child(licence)
+                .child(links),
+        )
     }
 }
 
@@ -359,34 +361,44 @@ impl Render for CreditsDialog {
         for (i, entry) in SOURCES.iter().enumerate() {
             sources = sources.child(credit_row(COMPONENTS.len() + 2 + i, *entry, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .w(px(492.0))
-            .child(section_label(tr(cx, "main-window-development"), cx).mt(px(6.0)))
-            .child(person(
-                "altqx",
-                tr(cx, "main-window-design-and-development"),
-                cx,
-            ))
-            .child(person(
-                "Jibrill",
-                tr(cx, "main-window-thai-support-for-automation-scripts"),
-                cx,
-            ))
-            .child(section_label(tr(cx, "main-window-translation"), cx).mt(px(12.0)))
-            .child(person(
-                "altqx",
-                tr(cx, "main-window-korean-polish-tamil-and-thai"),
-                cx,
-            ))
-            .child(section_label(tr(cx, "main-window-built-with"), cx).mt(px(12.0)))
-            .child(field_box(cx).h(px(250.0)).p(px(1.0)).child(components))
-            .child(
-                section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
-            )
-            .child(field_box(cx).p(px(1.0)).child(sources))
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .w(px(492.0))
+                .child(section_label(tr(cx, "main-window-development"), cx).mt(px(6.0)))
+                .child(person(
+                    "altqx",
+                    tr(cx, "main-window-design-and-development"),
+                    cx,
+                ))
+                .child(person(
+                    "Jibrill",
+                    tr(cx, "main-window-thai-support-for-automation-scripts"),
+                    cx,
+                ))
+                .child(section_label(tr(cx, "main-window-translation"), cx).mt(px(12.0)))
+                .child(person(
+                    "altqx",
+                    tr(cx, "main-window-korean-polish-tamil-and-thai"),
+                    cx,
+                ))
+                .child(section_label(tr(cx, "main-window-built-with"), cx).mt(px(12.0)))
+                .child(
+                    field_box(cx)
+                        .h(px(250.0))
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .p(px(1.0))
+                        .child(components),
+                )
+                .child(
+                    section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx)
+                        .mt(px(12.0)),
+                )
+                .child(field_box(cx).p(px(1.0)).child(sources)),
+        )
     }
 }
 

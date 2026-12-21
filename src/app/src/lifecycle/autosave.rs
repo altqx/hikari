@@ -35,8 +35,8 @@ use hikari_workspace::list_legacy_autosaves;
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, accept, close, default_button, field_box, footer, hosted_view, open_hosted,
-    palette, tr, tr_args, tr_count,
+    BODY_TEXT_PX, accept, body_text, close, default_button, field_box, footer, hosted_view,
+    open_hosted, palette, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 
@@ -1101,19 +1101,21 @@ impl AutosavesWindow {
 impl Render for AutosavesWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .flex_1()
-            .min_h_0()
-            .child(self.controls(cx))
-            .child(self.table(cx))
-            .child(
-                div()
-                    .text_color(p.muted)
-                    .child(tr(cx, "session-each-opens-as-a-new-4d25337b")),
-            )
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .flex_1()
+                .min_h_0()
+                .child(self.controls(cx))
+                .child(self.table(cx))
+                .child(
+                    div()
+                        .text_color(p.muted)
+                        .child(tr(cx, "session-each-opens-as-a-new-4d25337b")),
+                ),
+        )
     }
 }
 
