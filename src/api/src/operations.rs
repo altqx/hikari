@@ -1779,7 +1779,10 @@ fn op_files_write(
             );
         };
 
-    if caller.reviewed && host.review.is_some() {
+    if caller.reviewed {
+        if host.review.is_none() {
+            return fail(errors::READ_ONLY, "AI writes require a review host.");
+        }
         if open_in_a_tab(host, &target_path) {
             return fail_with(
                 errors::REFUSED,
@@ -3313,9 +3316,10 @@ fn op_translation_project_write(
     }
     let path = path_inside(Path::new(&folder), file).map_err(|msg| err(errors::REFUSED, msg))?;
     let content = params["data"].as_str().unwrap_or("");
-    if caller.reviewed
-        && let Some(review) = host.review.as_deref_mut()
-    {
+    if caller.reviewed {
+        let Some(review) = host.review.as_deref_mut() else {
+            return fail(errors::READ_ONLY, "AI writes require a review host.");
+        };
         return review
             .stage_file_write(file, file, &path.to_string_lossy(), content.as_bytes())
             .map_err(|msg| err(errors::REFUSED, msg));

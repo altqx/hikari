@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
-use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use gpui::{App, AsyncApp, BorrowAppContext, Entity, Global, Subscription};
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
@@ -17,10 +17,24 @@ use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SessionGenerations, SubtitleDocument,
 };
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity,
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, WorkspaceChanged, WorkspaceEntity,
     WorkspaceHandle,
 };
 use serde_json::{Value, json};
+
+fn untitled_title(cx: &App) -> String {
+    match cx.try_global::<I18nHandle>() {
+        Some(handle) => handle
+            .0
+            .read(cx)
+            .runtime()
+            .get("documents-untitled")
+            .into_owned(),
+        None => hikari_i18n::I18n::bundled()
+            .get("documents-untitled")
+            .into_owned(),
+    }
+}
 
 const MAX_STAGED_BEFORE_BYTES: usize = 16 * 1024 * 1024 + 1;
 
@@ -185,6 +199,7 @@ pub(crate) fn with_api_host<R>(
             Option<DocumentId>,
             Vec<(WorkspaceDocument, Entity<DocumentSessionEntity>)>,
         ) = {
+            let untitled = untitled_title(cx);
             let ws = workspace.read(cx);
             let editing_target = ws.active_document();
             let specs = ws
@@ -196,8 +211,8 @@ pub(crate) fn with_api_host<R>(
                     let title = dest
                         .and_then(|p| p.file_name())
                         .and_then(|s| s.to_str())
-                        .unwrap_or("Untitled")
-                        .to_owned();
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| untitled.clone());
                     let path = dest.map(|p| p.to_string_lossy().into_owned());
                     Some((
                         WorkspaceDocument {
@@ -462,6 +477,7 @@ mod tests {
     use hikari_ai_ui::review::AiReviewHub;
     use hikari_api::Caller;
     use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
     use hikari_settings::MemoryStorage;
     use hikari_shell::{WorkspaceEntity, WorkspaceHandle};
     use serde_json::json;
@@ -483,7 +499,7 @@ mod tests {
     fn reviewed_document_apply_updates_session_history_and_review(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let doc_id = workspace.update(cx, |ws, cx| {
-            ws.create_unsaved(load_ass(SAMPLE_ASS).document, cx)
+            ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
         });
         let session_entity = cx.read(|cx| {
             workspace
