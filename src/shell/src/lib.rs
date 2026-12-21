@@ -5,6 +5,7 @@ pub use hikari_seams;
 pub mod adapters;
 pub mod app_log;
 pub mod colour_picker_content;
+mod colour_picker_parts;
 pub mod colour_popover;
 pub mod commands;
 pub mod controls;

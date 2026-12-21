@@ -590,6 +590,9 @@ impl ColourPopover {
         !text.is_empty() && (self.expanded || !self.portal_note.is_empty())
     }
 
+    /// Opens on `initial`. If the picker may still be open for something else, first call
+    /// [`Self::accept_for_reopen`] and apply the colour it returns to that; an `Accept` sent from
+    /// here would arrive after [`Self::slot`] has changed.
     pub fn open_with(
         &mut self,
         initial: TagColour,
