@@ -227,7 +227,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             aria_label: aria_label.into(),
             placeholder: placeholder.into(),
             content: SharedString::default(),

@@ -1345,7 +1345,7 @@ impl ProjectWindowsCoordinator {
     }
 
     pub fn new_style_catalog_button_text(&self) -> String {
-        if self.save_tier("styleCatalogs") == "mine" {
+        if self.save_tier("styleCatalogs") == Tier::Mine {
             self.i18n.get("main-window-save-to-yours").into_owned()
         } else {
             self.i18n.get("main-window-save-to-project").into_owned()
@@ -1353,16 +1353,17 @@ impl ProjectWindowsCoordinator {
     }
 
     pub fn set_save_tier_choice(&mut self, bucket: &str, tier: Tier) {
-        self.set_save_tier(bucket, tier_text(tier));
+        self.set_save_tier(bucket, tier);
     }
 
     pub fn create_style_catalog(&mut self, window: ShellWindowId, name: &str) -> bool {
-        let tier =
-            if self.project_root(window).is_some() && self.save_tier("styleCatalogs") != "mine" {
-                Tier::Project
-            } else {
-                Tier::Mine
-            };
+        let tier = if self.project_root(window).is_some()
+            && self.save_tier("styleCatalogs") != Tier::Mine
+        {
+            Tier::Project
+        } else {
+            Tier::Mine
+        };
         let Some(path) = self.style_catalog_path(window, name, tier) else {
             return false;
         };
@@ -1854,7 +1855,7 @@ impl ProjectWindowsCoordinator {
         tier: Option<Tier>,
     ) -> bool {
         let chosen = tier.unwrap_or_else(|| {
-            if self.project_root(window).is_some() && self.save_tier("shiftPresets") != "mine" {
+            if self.project_root(window).is_some() && self.save_tier("shiftPresets") != Tier::Mine {
                 Tier::Project
             } else {
                 Tier::Mine
@@ -1929,7 +1930,7 @@ impl ProjectWindowsCoordinator {
             Tier::Project => self.i18n.get("main-window-project").into_owned(),
             Tier::Mine => self.i18n.get("time-shift-yours").into_owned(),
         };
-        let save_button_text = if self.save_tier("shiftPresets") == "mine" {
+        let save_button_text = if self.save_tier("shiftPresets") == Tier::Mine {
             self.i18n.get("main-window-save-to-yours").into_owned()
         } else {
             self.i18n.get("main-window-save-to-project").into_owned()

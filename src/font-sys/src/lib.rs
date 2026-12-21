@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use hikari_fonts::{
     CachedTextMeasurePort, FaceListProgress, FontCollection, FontError, FontReport, FontRequest,
@@ -277,6 +277,9 @@ impl FontServicePort for LibassFontService {
         {
             fontconfig::refresh();
         }
+        if let Ok(mut cache) = RESOLVED_FAMILIES.lock() {
+            cache.clear();
+        }
         reload_subtitle_fonts();
     }
 
@@ -338,6 +341,38 @@ impl FontResolver for LibassFontService {
             path: (!best.path.is_empty()).then(|| PathBuf::from(best.path)),
             face_index: best.index.max(0) as u32,
         })
+    }
+}
+
+static RESOLVED_FAMILIES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
+
+/// The family the platform font provider draws for `family`, as Qt resolves it: Fontconfig's
+/// best match on Linux, the name unchanged where the provider matches families by name.
+/// Results are cached until the font provider refreshes.
+pub fn platform_ui_family(family: &str) -> String {
+    if let Some(hit) = RESOLVED_FAMILIES
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(family).cloned())
+    {
+        return hit;
+    }
+    let resolved = resolve_platform_family(family);
+    if let Ok(mut cache) = RESOLVED_FAMILIES.lock() {
+        cache.insert(family.to_owned(), resolved.clone());
+    }
+    resolved
+}
+
+fn resolve_platform_family(family: &str) -> String {
+    #[cfg(all(feature = "vcpkg", not(windows)))]
+    if let Some(matched) = fontconfig::match_family(family) {
+        return matched;
+    }
+    match family {
+        "monospace" if cfg!(windows) => "Courier New".to_owned(),
+        "monospace" if cfg!(target_os = "macos") => "Menlo".to_owned(),
+        _ => family.to_owned(),
     }
 }
 

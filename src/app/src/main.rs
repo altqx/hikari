@@ -87,7 +87,7 @@ use hikari_spelling_ui::{
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
-use hikari_theme::HikariAssets;
+use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
 use hikari_updates::{UpdateEnvironment, UpdateInstaller};
 use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
@@ -770,6 +770,7 @@ fn install_standard_globals(
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
     }
+    cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
@@ -1224,6 +1225,7 @@ impl Render for ShellWindow {
             .flex()
             .flex_col()
             .size_full()
+            .ui_font(cx)
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(self.menu_bar.clone())

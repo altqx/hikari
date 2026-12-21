@@ -35,7 +35,7 @@ use hikari_shell::{
     active_theme,
 };
 use hikari_subtitle::{Line, LineId};
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -190,7 +190,7 @@ impl GridView {
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             has_document: false,
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             current_column: 0,
             current_column_kind: GridColumn::Text,
             resizing: None,
@@ -1779,9 +1779,9 @@ impl Element for SubtitleGridElement {
             )
         };
         let ui_font: Font = if font_family.trim().is_empty() {
-            font(".SystemUIFont")
+            font(UiFont::current(cx).family)
         } else {
-            font(font_family)
+            font(UiFont::resolve_family(font_family.into(), cx))
         };
         let header_font = Font {
             weight: FontWeight::MEDIUM,
@@ -2425,6 +2425,8 @@ impl GridPanelView {
             }
         });
         let focus_handle = cx.focus_handle();
+        let grid_focus = grid.focus_handle(cx);
+        hikari_dock::set_panel_initial_focus(&focus_handle, &grid_focus, cx);
         let mut subs = Vec::new();
         subs.push(cx.subscribe(i18n, |this, i18n, _: &LocaleChanged, cx| {
             let (title, i18n_gen) = {
