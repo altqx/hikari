@@ -1,0 +1,615 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement,
+    KeyboardButton, KeyboardClickEvent, RenderOnce, SharedString, Window, div, prelude::*, px,
+};
+use hikari_a11y::ControlA11yExt;
+use hikari_theme::{Colour, IconBridge, IconColours};
+
+use super::focus::{
+    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+};
+use super::style::{
+    CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker, focus_ring,
+    over, rgba, transparent, with_opacity,
+};
+use super::tooltip::with_tooltip;
+
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Which of qt-final's push buttons to draw.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// `style/Button.qml`.
+    #[default]
+    Normal,
+    /// `style/Button.qml` with `highlighted`.
+    Highlighted,
+    /// `style/Button.qml` with `flat`.
+    Flat,
+    /// `PrimaryButton.qml`.
+    Primary,
+    /// `PrimaryButton.qml` with `quiet`.
+    QuietPrimary,
+    /// `DangerButton.qml`.
+    Danger,
+}
+
+/// Which side of a [`ButtonKind::Primary`] button is joined to a neighbour (a split button).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JoinedEdges {
+    pub left: bool,
+    pub right: bool,
+}
+
+/// A push button drawn as qt-final drew it: 24 px tall, 80 px wide at least, 12 × 3 px padding.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<SharedString>,
+    kind: ButtonKind,
+    disabled: bool,
+    checked: bool,
+    joined: JoinedEdges,
+    min_width: f32,
+    elide: bool,
+    tooltip: Option<SharedString>,
+    focus: Option<FocusHandle>,
+    tab_index: Option<isize>,
+    focusable: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            kind: ButtonKind::Normal,
+            disabled: false,
+            checked: false,
+            joined: JoinedEdges::default(),
+            min_width: 80.0,
+            elide: false,
+            tooltip: None,
+            focus: None,
+            tab_index: None,
+            focusable: true,
+            on_click: None,
+        }
+    }
+
+    pub fn kind(mut self, kind: ButtonKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn primary(self) -> Self {
+        self.kind(ButtonKind::Primary)
+    }
+
+    pub fn danger(self) -> Self {
+        self.kind(ButtonKind::Danger)
+    }
+
+    pub fn flat(self) -> Self {
+        self.kind(ButtonKind::Flat)
+    }
+
+    pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
+        self.icon = Some(role.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn joined(mut self, joined: JoinedEdges) -> Self {
+        self.joined = joined;
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
+        self
+    }
+
+    /// Lets a row narrower than the button shrink it, eliding the label at the end, as qt-final's
+    /// IconLabel does when its layout gives the button less than its implicit width.
+    pub fn elide(mut self) -> Self {
+        self.elide = true;
+        self
+    }
+
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tip.into());
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.tab_index = Some(index);
+        self
+    }
+
+    /// Qt's `focusPolicy: Qt.NoFocus`: clickable, never focused.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+struct ButtonLook {
+    base: Option<Colour>,
+    hover: Option<Colour>,
+    down: Option<Colour>,
+    border: Option<Colour>,
+    ink: Colour,
+    bold: bool,
+    square_focus: bool,
+}
+
+fn look(kind: ButtonKind, checked: bool, disabled: bool, c: &ControlColours) -> ButtonLook {
+    let darker_by = |light: f32, dark: f32| darker(c.accent, if c.dark { dark } else { light });
+    match kind {
+        ButtonKind::Normal | ButtonKind::Flat | ButtonKind::Highlighted => {
+            let flat = kind == ButtonKind::Flat;
+            let highlighted = kind == ButtonKind::Highlighted;
+            let base = if disabled || flat {
+                None
+            } else if highlighted {
+                Some(c.accent)
+            } else {
+                Some(c.raised)
+            };
+            let (hover, down) = if highlighted {
+                (with_opacity(c.text, 0.12), with_opacity(c.text, 0.2))
+            } else {
+                (c.hover, c.pressed)
+            };
+            let border = if flat && !highlighted {
+                None
+            } else if disabled {
+                Some(c.disabled)
+            } else if highlighted {
+                Some(c.accent)
+            } else {
+                Some(c.control)
+            };
+            let resting = if checked && !disabled {
+                Some(over(c.pressed, base))
+            } else {
+                base
+            };
+            ButtonLook {
+                base: resting,
+                hover: (!disabled).then(|| over(if checked { down } else { hover }, base)),
+                down: (!disabled).then(|| over(down, base)),
+                border,
+                ink: if disabled {
+                    c.disabled
+                } else if highlighted {
+                    c.on_accent
+                } else {
+                    c.text
+                },
+                bold: highlighted,
+                square_focus: false,
+            }
+        }
+        ButtonKind::Primary if !disabled => ButtonLook {
+            base: Some(c.accent),
+            hover: Some(darker_by(1.15, 1.1)),
+            down: Some(darker_by(1.35, 1.25)),
+            border: None,
+            ink: c.on_accent,
+            bold: true,
+            square_focus: true,
+        },
+        ButtonKind::Primary | ButtonKind::QuietPrimary => ButtonLook {
+            base: None,
+            hover: (!disabled).then_some(c.hover),
+            down: (!disabled).then_some(c.pressed),
+            border: Some(c.line),
+            ink: if disabled { c.disabled } else { c.text },
+            bold: true,
+            square_focus: true,
+        },
+        ButtonKind::Danger => ButtonLook {
+            base: (!disabled).then_some(c.raised),
+            hover: (!disabled).then(|| with_opacity(c.danger, 0.12)),
+            down: (!disabled).then(|| with_opacity(c.danger, 0.24)),
+            border: Some(if disabled { c.line } else { c.danger }),
+            ink: if disabled { c.disabled } else { c.danger },
+            bold: false,
+            square_focus: true,
+        },
+    }
+}
+
+/// A theme icon `size` px square in `colour`, greyed when `disabled`; `None` without an icon bridge.
+pub fn icon_element(
+    role: &str,
+    size: f32,
+    colour: Colour,
+    disabled: bool,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    let bridge = IconBridge::try_global(cx)?;
+    let theme = crate::theme_bridge::active_theme(cx);
+    let icons = IconColours::from_theme(&theme);
+    let (ink, accent) = if disabled {
+        (icons.disabled, icons.disabled)
+    } else {
+        (colour, icons.accent)
+    };
+    bridge
+        .icon_element(role, px(size), ink, accent, false, window)
+        .map(IntoElement::into_any_element)
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colours = ControlColours::active(cx);
+        let ButtonLook {
+            base,
+            hover,
+            down,
+            border,
+            ink,
+            bold,
+            square_focus,
+        } = look(self.kind, self.checked, self.disabled, &colours);
+        let radius = px(RADIUS);
+        let left_radius = if self.joined.left { px(0.0) } else { radius };
+        let right_radius = if self.joined.right { px(0.0) } else { radius };
+        let group: SharedString = format!("hikari-button-{:?}", self.id).into();
+        let id_for_focus = self.id.clone();
+        let space = space_held(&self.id, window, cx);
+        let base = if *space.read(cx) { down.or(base) } else { base };
+
+        let mut face = div()
+            .id("face")
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(LABEL_SPACING))
+            .size_full()
+            .px(px(12.0))
+            .py(px(3.0))
+            .rounded_tl(left_radius)
+            .rounded_bl(left_radius)
+            .rounded_tr(right_radius)
+            .rounded_br(right_radius)
+            .bg(base.map_or_else(transparent, rgba))
+            .text_color(rgba(ink))
+            .whitespace_nowrap()
+            .overflow_hidden();
+        if bold {
+            face = face.font_weight(FontWeight::SEMIBOLD);
+        }
+        if let Some(border) = border {
+            face = face.border_1().border_color(rgba(border));
+        }
+        if let Some(hover) = hover {
+            face = face.group_hover(group.clone(), move |s| s.bg(rgba(hover)));
+        }
+        if let Some(down) = down {
+            face = face.group_active(group.clone(), move |s| s.bg(rgba(down)));
+        }
+        if self.joined.left && self.kind == ButtonKind::Primary && !self.disabled {
+            let divider = if colours.high_contrast {
+                colours.on_accent
+            } else {
+                with_opacity(colours.on_accent, 0.4)
+            };
+            face = face.relative().child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(5.0))
+                    .bottom(px(5.0))
+                    .w(px(1.0))
+                    .bg(rgba(divider)),
+            );
+        }
+        if let Some(role) = &self.icon
+            && let Some(icon) = icon_element(role, ICON, colours.text, self.disabled, window, cx)
+        {
+            face = face.child(icon);
+        }
+        face = if self.elide {
+            face.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
+        } else {
+            face.child(self.label.clone())
+        };
+
+        let ring = focus_ring(&colours);
+        let mut button = div()
+            .id(self.id)
+            .group(group)
+            .a11y_button(self.label.clone())
+            .h(px(button_height(window, cx)))
+            .min_w(px(if self.elide { 0.0 } else { self.min_width }))
+            .when(!self.elide, |button| button.flex_shrink_0())
+            .child(face);
+        if !square_focus {
+            button = button.rounded(radius);
+        }
+        if self.disabled {
+            return with_tooltip(button, self.tooltip);
+        }
+        if self.focusable {
+            let mut focus = control_focus(&id_for_focus, self.focus, true, window, cx);
+            if let Some(index) = self.tab_index {
+                focus = focus.tab_index(index);
+            }
+            if visual_focus(&focus, window, cx) {
+                button = button.shadow(ring);
+            }
+            note_push_button(&focus, window, cx);
+            button = button.track_focus(&focus);
+        }
+        if let Some(handler) = self.on_click {
+            let on_space = Rc::clone(&handler);
+            button = space_activates(
+                button,
+                space,
+                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(event, window, cx);
+                }
+            });
+        }
+        with_tooltip(button, self.tooltip)
+    }
+}
+
+fn keyboard_click() -> ClickEvent {
+    ClickEvent::Keyboard(KeyboardClickEvent {
+        button: KeyboardButton::Space,
+        bounds: Bounds::default(),
+    })
+}
+
+/// qt-final's `IconToolButton`: a 24 px square tool button showing one icon.
+#[derive(IntoElement)]
+pub struct ToolButton {
+    id: ElementId,
+    icon: SharedString,
+    label: SharedString,
+    icon_size: f32,
+    checked: bool,
+    disabled: bool,
+    focus: Option<FocusHandle>,
+    focusable: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl ToolButton {
+    pub fn new(
+        id: impl Into<ElementId>,
+        icon: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            icon: icon.into(),
+            label: label.into(),
+            icon_size: ICON,
+            checked: false,
+            disabled: false,
+            focus: None,
+            focusable: true,
+            on_click: None,
+        }
+    }
+
+    /// Qt's `focusPolicy: Qt.NoFocus`: clickable, never focused.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
+        self
+    }
+
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ToolButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let base = (self.checked && !self.disabled).then_some(c.select);
+        let side = (self.icon_size + 8.0).max(CONTROL_HEIGHT);
+        let focus_id = self.id.clone();
+        let space = space_held(&self.id, window, cx);
+        let base = if *space.read(cx) && !self.disabled {
+            Some(over(c.pressed, base))
+        } else {
+            base
+        };
+        let ring = focus_ring(&c);
+        let mut button = div()
+            .id(self.id)
+            .a11y_button(self.label.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .size(px(side))
+            .rounded(px(RADIUS))
+            .bg(base.map_or_else(transparent, rgba));
+        if c.high_contrast && !self.disabled && self.checked {
+            button = button.border_1().border_color(rgba(c.accent));
+        }
+        if !self.disabled {
+            let hover = over(c.hover, base);
+            let down = over(c.pressed, base);
+            let line = c.line;
+            let hc = c.high_contrast && !self.checked;
+            button = button
+                .hover(move |s| {
+                    let s = s.bg(rgba(hover));
+                    if hc {
+                        s.border_1().border_color(rgba(line))
+                    } else {
+                        s
+                    }
+                })
+                .active(move |s| s.bg(rgba(down)));
+        }
+        if let Some(icon) = icon_element(
+            &self.icon,
+            self.icon_size,
+            c.text,
+            self.disabled,
+            window,
+            cx,
+        ) {
+            button = button.child(icon);
+        }
+        if !self.disabled && self.focusable {
+            let focus = control_focus(&focus_id, self.focus, true, window, cx);
+            if visual_focus(&focus, window, cx) {
+                button = button.shadow(ring);
+            }
+            note_push_button(&focus, window, cx);
+            button = button.track_focus(&focus);
+        }
+        if !self.disabled
+            && let Some(handler) = self.on_click
+        {
+            let on_space = Rc::clone(&handler);
+            button = space_activates(
+                button,
+                space,
+                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(event, window, cx);
+                }
+            });
+        }
+        with_tooltip(button, Some(self.label))
+    }
+}
+
+/// qt-final's `LinkButton`: accent text, underlined on hover, with an optional 14 px icon.
+#[derive(IntoElement)]
+pub struct LinkButton {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<SharedString>,
+    on_click: Option<ClickHandler>,
+}
+
+impl LinkButton {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            on_click: None,
+        }
+    }
+
+    pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
+        self.icon = Some(role.into());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for LinkButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let ring = focus_ring(&c);
+        let mut link = div()
+            .id(self.id)
+            .role(gpui::accesskit::Role::Link)
+            .aria_label(self.label.clone())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .p(px(2.0))
+            .text_color(rgba(c.accent))
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .focus_visible(move |s| s.shadow(ring));
+        if let Some(role) = &self.icon
+            && let Some(icon) = icon_element(role, 14.0, c.accent, false, window, cx)
+        {
+            link = link.child(icon);
+        }
+        link = link.child(self.label);
+        if let Some(handler) = self.on_click {
+            link = link.on_click(move |event, window, cx| handler(event, window, cx));
+        }
+        link
+    }
+}
