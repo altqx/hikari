@@ -228,7 +228,7 @@ fn qt_item(item: &Value, frames: &Map<String, Value>) -> Option<QtNode> {
     Some(QtNode::Tabs { panels, active })
 }
 
-const QT_PANEL_NAMES: [(&str, &str); 14] = [
+pub(crate) const QT_PANEL_NAMES: [(&str, &str); 14] = [
     ("Video", ids::VIDEO),
     ("Audio", ids::AUDIO),
     ("Editor", ids::EDITOR),

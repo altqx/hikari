@@ -148,10 +148,11 @@ pub use overlays::{
     named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
-    PanelDescriptor, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry,
-    PanelView, panel_menu_rows, register_catalog_panels, register_panel, register_panel_menu,
-    request_panel, show_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
+    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
+    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
+    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
+    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
