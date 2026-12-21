@@ -1622,7 +1622,11 @@ impl VideoPanelView {
             }
             "GLOBAL_VIDEO_ZOOM_IN" => self.zoom_by_step(1.0, cx),
             "GLOBAL_VIDEO_ZOOM_OUT" => self.zoom_by_step(-1.0, cx),
-            visual if is_visual_tool_command(visual) => {
+            registered
+                if cx
+                    .try_global::<hikari_shell::CommandRegistry>()
+                    .is_some_and(|reg| reg.has_handler(registered)) =>
+            {
                 let Some(window) = window else {
                     return false;
                 };
@@ -2751,12 +2755,6 @@ pub const fn scroll_action_label_ftl(action: ScrollAction) -> Cow<'static, str> 
         ScrollAction::ResizeBox => "options-resizes-the-video-box",
         ScrollAction::ResizeBoxReversed => "options-resizes-the-video-box-reversed",
     })
-}
-
-fn is_visual_tool_command(action: &str) -> bool {
-    action.starts_with("VIDEO_TOOL_")
-        || action.starts_with("VIDEO_VECTOR_CLIP_")
-        || action == "VIDEO_COPY_COORDS"
 }
 
 #[cfg(test)]
