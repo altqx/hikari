@@ -1788,17 +1788,15 @@ impl InlineAiMenuView {
         cx.notify();
     }
 
-    fn menu_row(
-        &self,
-        id: SharedString,
-        icon_role: &str,
-        label: SharedString,
-        detail: SharedString,
-        enabled: bool,
-        arrow: bool,
-        window: &Window,
-        cx: &App,
-    ) -> gpui::Stateful<gpui::Div> {
+    fn menu_row(&self, row: MenuRow, window: &Window, cx: &App) -> gpui::Stateful<gpui::Div> {
+        let MenuRow {
+            id,
+            icon: icon_role,
+            label,
+            detail,
+            enabled,
+            arrow,
+        } = row;
         let roles = active_theme(cx).roles;
         let group: SharedString = format!("{id}-row").into();
         let mut row = div()
@@ -1871,12 +1869,14 @@ impl InlineAiMenuView {
                 _ => ("run-busy", tr_cx(cx, "inline-ai-finding-synonyms")),
             };
             panel = panel.child(self.menu_row(
-                "inlineAiSynonymsState".into(),
-                icon_role,
-                text,
-                SharedString::default(),
-                false,
-                false,
+                MenuRow {
+                    id: "inlineAiSynonymsState".into(),
+                    icon: icon_role,
+                    label: text,
+                    detail: SharedString::default(),
+                    enabled: false,
+                    arrow: false,
+                },
                 window,
                 cx,
             ));
@@ -1885,12 +1885,14 @@ impl InlineAiMenuView {
             let w = word.clone();
             panel = panel.child(
                 self.menu_row(
-                    SharedString::from(format!("inlineAiSynonym{i}")),
-                    "dictionary",
-                    SharedString::from(word.clone()),
-                    SharedString::default(),
-                    true,
-                    false,
+                    MenuRow {
+                        id: SharedString::from(format!("inlineAiSynonym{i}")),
+                        icon: "dictionary",
+                        label: SharedString::from(word.clone()),
+                        detail: SharedString::default(),
+                        enabled: true,
+                        arrow: false,
+                    },
                     window,
                     cx,
                 )
@@ -1958,12 +1960,14 @@ impl Render for InlineAiMenuView {
                 InlineAiMenuItem::Synonyms { id, label, enabled } => {
                     let mut holder = div().relative().child(
                         self.menu_row(
-                            SharedString::from(id),
-                            "dictionary",
-                            SharedString::from(label),
-                            SharedString::default(),
-                            enabled,
-                            true,
+                            MenuRow {
+                                id: SharedString::from(id),
+                                icon: "dictionary",
+                                label: SharedString::from(label),
+                                detail: SharedString::default(),
+                                enabled: enabled,
+                                arrow: true,
+                            },
                             window,
                             cx,
                         )
@@ -1999,12 +2003,14 @@ impl Render for InlineAiMenuView {
                     action,
                 } => {
                     let mut row = self.menu_row(
-                        SharedString::from(id),
-                        icon_role,
-                        SharedString::from(label),
-                        SharedString::from(detail),
-                        enabled,
-                        false,
+                        MenuRow {
+                            id: SharedString::from(id),
+                            icon: icon_role,
+                            label: SharedString::from(label),
+                            detail: SharedString::from(detail),
+                            enabled: enabled,
+                            arrow: false,
+                        },
                         window,
                         cx,
                     );
@@ -2048,6 +2054,18 @@ impl Render for InlineAiMenuView {
     }
 }
 
+struct MenuRow<'a> {
+    id: SharedString,
+    icon: &'a str,
+    label: SharedString,
+    detail: SharedString,
+    enabled: bool,
+    arrow: bool,
+}
+
+/// Finds where the inline AI menu opens in a window, or `None` to open it at the mouse.
+pub type MenuAnchor = Arc<dyn Fn(&Window, &App) -> Option<Point<Pixels>>>;
+
 /// Window-level host for the inline AI menu and box, and the entry point the AI commands, the
 /// Grid and the line editor call. Render it once in each main window.
 pub struct InlineAiLayer {
@@ -2056,7 +2074,7 @@ pub struct InlineAiLayer {
     inline_box: Entity<InlineAiBoxView>,
     menu_editor: bool,
     menu_field: Option<InlineTextField>,
-    anchor: Option<Arc<dyn Fn(&Window, &App) -> Option<Point<Pixels>>>>,
+    anchor: Option<MenuAnchor>,
     _subs: Vec<Subscription>,
 }
 
@@ -2137,7 +2155,7 @@ impl InlineAiLayer {
 
     /// Where `GLOBAL_AI_ACTIONS` opens the menu (the Grid's active row, or the line editor's AI
     /// button); without one it opens at the mouse.
-    pub fn set_anchor(&mut self, anchor: Arc<dyn Fn(&Window, &App) -> Option<Point<Pixels>>>) {
+    pub fn set_anchor(&mut self, anchor: MenuAnchor) {
         self.anchor = Some(anchor);
     }
 
