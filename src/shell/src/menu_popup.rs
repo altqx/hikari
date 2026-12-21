@@ -847,7 +847,10 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
             })
         }
         MenuItem::Submenu {
-            label_ftl, icon, ..
+            label_ftl,
+            icon,
+            detail,
+            ..
         } => {
             let (label, mnemonic) = label(i18n, label_ftl);
             Some(RowContent {
@@ -855,7 +858,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 label,
                 mnemonic,
                 keys: None,
-                detail: None,
+                detail: detail.clone(),
                 icon: icon
                     .clone()
                     .or_else(|| menu_icon_role(label_ftl).map(SharedString::from)),
