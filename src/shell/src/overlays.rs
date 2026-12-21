@@ -567,6 +567,7 @@ pub struct DialogWindowSpec {
     pub closable: bool,
     pub flush: bool,
     pub footer_rule: bool,
+    pub footer_margin: Option<f32>,
     pub smallest_width: Option<Pixels>,
     pub smallest_height: Option<Pixels>,
     /// How far below its natural size a resizable dialog without `smallest_*` may shrink, as Qt's
@@ -594,6 +595,7 @@ impl DialogWindowSpec {
             closable: true,
             flush: false,
             footer_rule: false,
+            footer_margin: None,
             smallest_width: None,
             smallest_height: None,
             shrink: Size::default(),
@@ -646,6 +648,7 @@ struct DialogFacts {
     closable: bool,
     flush: bool,
     footer_rule: bool,
+    footer_margin: Option<f32>,
     smallest_width: Option<Pixels>,
     smallest_height: Option<Pixels>,
     shrink: Size<Pixels>,
@@ -683,6 +686,7 @@ impl OpenDialog {
                 closable: spec.dismissible_with_escape,
                 flush: false,
                 footer_rule: false,
+                footer_margin: None,
                 smallest_width: None,
                 smallest_height: None,
                 shrink: Size::default(),
@@ -694,6 +698,7 @@ impl OpenDialog {
                 closable: spec.closable,
                 flush: spec.flush,
                 footer_rule: spec.footer_rule,
+                footer_margin: spec.footer_margin,
                 smallest_width: spec.smallest_width,
                 smallest_height: spec.smallest_height,
                 shrink: spec.shrink,
@@ -1031,7 +1036,8 @@ impl DialogHost {
         )
         .windowed(frame)
         .flush(facts.flush)
-        .footer_rule(facts.footer_rule);
+        .footer_rule(facts.footer_rule)
+        .footer_margin(facts.footer_margin);
         if facts.closable {
             let closer = entity.clone();
             let close_label: SharedString =
@@ -1486,6 +1492,7 @@ pub(crate) fn message_window_options(
         closable: true,
         flush: false,
         footer_rule: false,
+        footer_margin: None,
         smallest_width: None,
         smallest_height: None,
         shrink: Size::default(),

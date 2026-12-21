@@ -150,6 +150,7 @@ pub struct DialogCard {
     buttons: Vec<AnyElement>,
     on_close: Option<(SharedString, super::button::ClickHandler)>,
     footer_rule: bool,
+    footer_margin: Option<f32>,
     custom_frame: bool,
     windowed: bool,
     flush: bool,
@@ -168,6 +169,7 @@ impl DialogCard {
             buttons: Vec::new(),
             on_close: None,
             footer_rule: false,
+            footer_margin: None,
             custom_frame: true,
             windowed: false,
             flush: false,
@@ -212,6 +214,12 @@ impl DialogCard {
 
     pub fn footer_rule(mut self, rule: bool) -> Self {
         self.footer_rule = rule;
+        self
+    }
+
+    /// qt-final's `footerMargin`: the footer's top and bottom margin, 20 with a rule and 24 without.
+    pub fn footer_margin(mut self, margin: Option<f32>) -> Self {
+        self.footer_margin = margin;
         self
     }
 
@@ -306,7 +314,9 @@ impl RenderOnce for DialogCard {
             if self.footer_rule {
                 card = card.child(div().mt(px(20.0)).h(px(1.0)).bg(rgba(c.line)));
             }
-            let margin = if self.footer_rule { 20.0 } else { 24.0 };
+            let margin = self
+                .footer_margin
+                .unwrap_or(if self.footer_rule { 20.0 } else { 24.0 });
             card = card.child(
                 div()
                     .flex()
