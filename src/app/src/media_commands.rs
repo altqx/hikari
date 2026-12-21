@@ -332,14 +332,16 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
         start,
         cx,
         |path, cx| {
-            let frames = live_video(cx)
-                .and_then(|live| live.timeline_snapshot())
-                .map(|(_, _, _, keyframes)| keyframes)
+            let frames: Vec<i64> = cx
+                .try_global::<MediaSessionHandle>()
+                .map(|media| {
+                    let keyframes = media.0.read(cx).timeline().keyframes();
+                    keyframes.iter().copied().map(i64::from).collect()
+                })
                 .unwrap_or_default();
             let problem = if frames.is_empty() {
                 Some(translate("video-there-are-no-keyframes-to", cx))
             } else {
-                let frames: Vec<i64> = frames.into_iter().map(i64::from).collect();
                 match atomic_write(&path, hikari_keyframes::format(&frames).as_bytes(), None) {
                     Ok(_) => {
                         remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
@@ -794,20 +796,56 @@ fn apply_keyframes(keyframes: Vec<i32>, cx: &mut App) {
     }
 }
 
+fn load_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
+    let parsed = hikari_keyframes::parse_file(path).map_err(|err| err.to_string());
+    remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
+    apply_keyframes(parsed?, cx);
+    cx.set_global(KeyframesFile(Some(path.to_path_buf())));
+    Ok(())
+}
+
+/// Why [`replace_keyframes`] kept the old keyframes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum ReplaceKeyframesError {
+    NoVideo,
+    NotWritten,
+    NotOpened(String),
+}
+
+/// Replaces the open video's keyframes. With `file`, writes them there first and opens that file.
+#[allow(dead_code)]
+pub fn replace_keyframes(
+    frames: &[i32],
+    file: Option<&Path>,
+    cx: &mut App,
+) -> Result<(), ReplaceKeyframesError> {
+    if live_video(cx)
+        .and_then(|live| live.timeline_snapshot())
+        .is_none()
+    {
+        return Err(ReplaceKeyframesError::NoVideo);
+    }
+    let Some(path) = file else {
+        forget_keyframes_file(cx);
+        apply_keyframes(frames.to_vec(), cx);
+        return Ok(());
+    };
+    let rows: Vec<i64> = frames.iter().copied().map(i64::from).collect();
+    atomic_write(path, hikari_keyframes::format(&rows).as_bytes(), None)
+        .map_err(|_| ReplaceKeyframesError::NotWritten)?;
+    load_keyframes_file(path, cx).map_err(ReplaceKeyframesError::NotOpened)
+}
+
 fn open_keyframes_command(
     args: &Value,
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let load = |path: PathBuf, cx: &mut App| {
-        match hikari_keyframes::parse_file(&path) {
-            Ok(keyframes) => {
-                apply_keyframes(keyframes, cx);
-                cx.set_global(KeyframesFile(Some(path.clone())));
-            }
-            Err(err) => eprintln!("keyframes open skipped: {}: {err}", path.display()),
+        if let Err(err) = load_keyframes_file(&path, cx) {
+            eprintln!("keyframes open skipped: {}: {err}", path.display());
         }
-        remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
     };
     if let Some(file) = args
         .get("file")
