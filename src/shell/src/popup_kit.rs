@@ -7,6 +7,7 @@ use gpui::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
+use hikari_theme::UiFontStyled as _;
 
 use hikari_a11y::ControlA11yExt;
 
@@ -342,13 +343,9 @@ impl Focusable for PromptBox {
 }
 
 impl Render for PromptBox {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // gpui draws a prompt beside the window's root view, so it inherits no text style.
-        div()
-            .size_full()
-            // MUST KILL: becomes .ui_font(cx) with W15's UiFontStyled
-            .text_size(px(BODY_TEXT))
-            .child(self.message.clone())
+        div().size_full().ui_font(cx).child(self.message.clone())
     }
 }
 

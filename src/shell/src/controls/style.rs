@@ -1,10 +1,10 @@
 use gpui::{App, Bounds, BoxShadow, Hsla, PathBuilder, Pixels, Point, Rgba, Window, point, px};
-use hikari_theme::{Colour, ResolvedTheme};
+use hikari_theme::{Colour, ResolvedTheme, UiFont};
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
-/// Qt's program font: 10 pt at 96 dpi.
-pub const BODY_TEXT: f32 = 40.0 / 3.0;
+/// Qt's program font at the default 10 pt, rounded to a whole pixel like Qt.
+pub const BODY_TEXT: f32 = 13.0;
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
@@ -12,12 +12,8 @@ pub const INDICATOR: f32 = 14.0;
 pub const LABEL_SPACING: f32 = 6.0;
 
 /// Height of one line of control text, Qt's `QFontMetrics::height()`.
-// MUST KILL: becomes `hikari_theme::UiFont::label_height(cx)` when W15's theme branch lands.
-pub fn label_height(window: &Window, _cx: &App) -> f32 {
-    let text = window.text_system();
-    let font = text.resolve_font(&window.text_style().font());
-    let size = px(BODY_TEXT);
-    f32::from(text.ascent(font, size) + text.descent(font, size).abs()).ceil()
+pub fn label_height(_window: &Window, cx: &App) -> f32 {
+    f32::from(UiFont::label_height(cx))
 }
 
 /// qt-final `Button`: max(24, label height + 3 + 3).
