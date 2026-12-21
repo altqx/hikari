@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, FocusHandle, FontWeight,
-    Global, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
-    prelude::*, px,
+    Global, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
-    palette, plain_button, tr, tr_args, tr_count,
+    palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
@@ -523,6 +523,7 @@ impl DialogContent for CloseQuestion {
 /// Qt's `closeReview` window for several unsaved documents.
 struct CloseReview {
     default: FocusHandle,
+    scroll: ScrollHandle,
     kind: CloseKind,
     choices: Vec<Choice>,
 }
@@ -583,7 +584,9 @@ impl CloseReview {
         let folder_label = div()
             .flex_1()
             .min_w_0()
-            .truncate()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
             .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
             .text_color(p.muted)
             .when(pending, |s| s.italic())
@@ -651,6 +654,7 @@ impl Render for CloseReview {
             .map(|c| c.doc.title.clone())
             .unwrap_or_default();
         let w = words(self.kind, n, &first, cx);
+        let question = if w.many.is_empty() { w.one } else { w.many };
         let saving = self.choices.iter().filter(|c| c.save).count();
         let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
         let list_height = (n.min(5) as f32) * ROW_HEIGHT + 2.0;
@@ -659,14 +663,16 @@ impl Render for CloseReview {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .w_full()
-                .min_w(px(560.0))
+                .flex_1()
+                .min_h_0()
+                .w(px(560.0))
+                .min_w_full()
                 .child(
                     div()
                         .mt(px(6.0))
                         .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(w.many),
+                        .child(question),
                 )
                 .child(
                     div()
@@ -674,16 +680,17 @@ impl Render for CloseReview {
                         .text_color(p.muted)
                         .child(tr(cx, "documents-changes-you-don-t-save")),
                 )
-                .child(
+                .child(scroll_list(
                     field_box(cx)
-                        .id("close-review-rows")
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .flex_basis(px(list_height))
-                        .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0))
-                        .overflow_y_scroll()
-                        .children(rows),
-                )
+                        .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0)),
+                    "close-review-rows",
+                    &self.scroll,
+                    0.0,
+                    rows,
+                ))
                 .child(
                     div()
                         .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
@@ -780,6 +787,7 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
         open_hosted(REVIEW, cx, move |_, cx| {
             let view = cx.new(|cx| CloseReview {
                 default: cx.focus_handle().tab_stop(true),
+                scroll: ScrollHandle::new(),
                 kind,
                 choices: docs.into_iter().map(Choice::save).collect(),
             });

@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, FocusHandle, FontWeight, Image,
-    ImageFormat, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, img,
-    prelude::*, px,
+    ImageFormat, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle,
+    SharedString, Styled, Window, div, img, prelude::*, px,
 };
+use hikari_shell::controls::{ControlColours, rgba};
 use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
     BODY_TEXT_PX, accept, body_text, default_button, field_box, icon, link_button, open_hosted,
-    palette, section_label, tr, tr_args,
+    palette, scroll_list, section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -266,6 +267,9 @@ fn renderer_credits() -> &'static [(&'static str, &'static str, &'static str)] {
 
 pub(crate) struct CreditsDialog {
     default: FocusHandle,
+    list: FocusHandle,
+    scroll: ScrollHandle,
+    current: usize,
 }
 
 impl CreditsDialog {
@@ -274,6 +278,9 @@ impl CreditsDialog {
         open_hosted("credits", cx, move |_, cx| {
             let view = cx.new(|cx| Self {
                 default: cx.focus_handle().tab_stop(true),
+                list: cx.focus_handle().tab_stop(true),
+                scroll: ScrollHandle::new(),
+                current: 0,
             });
             let default = view.read(cx).default.clone();
             let mut spec = DialogWindowSpec::new("credits", title);
@@ -345,19 +352,37 @@ fn person(name: &'static str, role: SharedString, cx: &App) -> impl IntoElement 
 }
 
 impl Render for CreditsDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut components = div()
-            .id("creditsComponents")
-            .size_full()
-            .overflow_y_scroll()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let components: Vec<_> = COMPONENTS
+            .iter()
+            .chain(renderer_credits())
+            .enumerate()
+            .map(|(i, entry)| credit_row(i, *entry, cx).into_any_element())
+            .collect();
+        let last = components.len().saturating_sub(1);
+        let mut list_box = field_box(cx).h(px(250.0)).flex_shrink_0();
+        if self.list.is_focused(window) {
+            list_box = list_box.border_color(rgba(ControlColours::active(cx).focus));
+        }
+        let list_box = list_box
+            .track_focus(&self.list)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                this.current = match event.keystroke.key.as_str() {
+                    "down" => (this.current + 1).min(last),
+                    "up" => this.current.saturating_sub(1),
+                    _ => return,
+                };
+                this.scroll.scroll_to_item(this.current);
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        let mut sources = div()
+            .id("creditsSources")
+            .mx(px(-1.0))
             .py(px(6.0))
             .flex()
             .flex_col();
-        let renderers = renderer_credits();
-        for (i, entry) in COMPONENTS.iter().chain(renderers).enumerate() {
-            components = components.child(credit_row(i, *entry, cx));
-        }
-        let mut sources = div().id("creditsSources").py(px(6.0)).flex().flex_col();
         for (i, entry) in SOURCES.iter().enumerate() {
             sources = sources.child(credit_row(COMPONENTS.len() + 2 + i, *entry, cx));
         }
@@ -385,19 +410,18 @@ impl Render for CreditsDialog {
                     cx,
                 ))
                 .child(section_label(tr(cx, "main-window-built-with"), cx).mt(px(12.0)))
-                .child(
-                    field_box(cx)
-                        .h(px(250.0))
-                        .flex_shrink_0()
-                        .overflow_hidden()
-                        .p(px(1.0))
-                        .child(components),
-                )
+                .child(scroll_list(
+                    list_box,
+                    "creditsComponents",
+                    &self.scroll,
+                    6.0,
+                    components,
+                ))
                 .child(
                     section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx)
                         .mt(px(12.0)),
                 )
-                .child(field_box(cx).p(px(1.0)).child(sources)),
+                .child(field_box(cx).child(sources)),
         )
     }
 }

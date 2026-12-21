@@ -10,8 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
-    Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Styled, Subscription, Window, canvas, div, prelude::*, px,
+    Focusable as _, FontWeight, Global, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, Styled, Subscription, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::load_subtitle;
@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use super::dialog_window::{
     BODY_TEXT_PX, accept, body_text, close, default_button, field_box, footer, hosted_view,
-    open_hosted, palette, tr, tr_args, tr_count,
+    open_hosted, palette, scroll_list, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 
@@ -589,6 +589,7 @@ const BEFORE: usize = 4;
 
 struct AutosavesWindow {
     default: FocusHandle,
+    scroll: ScrollHandle,
     search: Entity<InputState>,
     entries: Vec<Row>,
     version: HashMap<String, usize>,
@@ -693,6 +694,7 @@ impl AutosavesWindow {
                 ];
                 let mut this = Self {
                     default: cx.focus_handle().tab_stop(true),
+                    scroll: ScrollHandle::new(),
                     search,
                     entries,
                     version: HashMap::new(),
@@ -975,27 +977,32 @@ impl AutosavesWindow {
             .child(div().flex_1().child(tr(cx, "session-document")))
             .child(div().w(px(110.0)).child(tr(cx, "session-saved")))
             .child(div().w(px(236.0)).child(tr(cx, "session-version")));
-        let mut list = div()
-            .id("autosaves-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-        if shown.is_empty() {
-            let empty = if self.entries.is_empty() {
+        let empty = shown.is_empty().then(|| {
+            let text = if self.entries.is_empty() {
                 "session-there-are-no-autosaves"
             } else {
                 "session-no-matching-autosaves"
             };
-            list = list
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
                 .items_center()
                 .justify_center()
-                .child(div().text_color(p.muted).child(tr(cx, empty)));
-        }
+                .text_color(p.muted)
+                .child(tr(cx, text))
+        });
+        let mut rows = Vec::with_capacity(shown.len());
         for (index, row) in shown.iter().enumerate() {
-            list = list.child(self.row(index, row, cx));
+            rows.push(self.row(index, row, cx));
         }
+        let list = scroll_list(
+            div().flex_1().min_h_0(),
+            "autosaves-list",
+            &self.scroll,
+            0.0,
+            rows,
+        );
         let (preferred, minimum) = if self.entries.is_empty() {
             (76.0, 76.0)
         } else {
@@ -1006,10 +1013,12 @@ impl AutosavesWindow {
             .flex_shrink(1.0)
             .flex_basis(px(preferred))
             .min_h(px(minimum))
+            .relative()
             .flex()
             .flex_col()
             .child(header)
             .child(list)
+            .children(empty)
             .into_any_element()
     }
 

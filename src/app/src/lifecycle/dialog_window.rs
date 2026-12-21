@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity,
     FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Render, SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind,
-    WindowOptions, div, prelude::*, px, size,
+    Render, ScrollHandle, SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds,
+    WindowKind, WindowOptions, div, prelude::*, px, size,
 };
-use hikari_shell::controls::{self, Button, CheckBox, FooterRole, LinkButton, footer_order};
+use hikari_shell::controls::{
+    self, Button, CheckBox, FooterRole, LinkButton, ScrollBar, footer_order,
+};
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
     open_dialog_window,
@@ -545,6 +547,35 @@ impl RenderOnce for LabelLines {
 
 pub(crate) fn close_window(window: &mut Window) {
     window.remove_window();
+}
+
+pub(crate) fn scroll_list(
+    container: Div,
+    id: &'static str,
+    scroll: &ScrollHandle,
+    end_margin: f32,
+    rows: Vec<AnyElement>,
+) -> Div {
+    container
+        .relative()
+        .child(
+            div()
+                .id(id)
+                .absolute()
+                .inset_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .py(px(end_margin))
+                .children(rows),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .child(ScrollBar::vertical(format!("{id}-scroll-bar"), scroll)),
+        )
 }
 
 pub(crate) fn field_box(cx: &App) -> Div {
