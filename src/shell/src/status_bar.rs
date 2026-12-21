@@ -19,6 +19,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
+use crate::seams_adapters::StatusBarHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -479,6 +480,32 @@ pub struct PluginStatusItem {
 
 /// Command the status bar's right-click menu runs with `{"key": …}` to hide or show a plugin item.
 pub const STATUS_BAR_TOGGLE_ITEM: &str = "STATUS_BAR_TOGGLE_ITEM";
+
+/// Shows `text` in the main window's status message field until another message replaces it;
+/// empty text clears it. Returns `false` before the status bar exists.
+pub fn set_status_text(text: impl Into<SharedString>, cx: &mut App) -> bool {
+    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        return false;
+    };
+    let text = text.into();
+    bar.update(cx, |bar, cx| bar.set_status_text(text, cx));
+    true
+}
+
+/// Shows `text` in the main window's status message field for `duration`, unless a later
+/// message replaces it first. Returns `false` before the status bar exists.
+pub fn show_status_message(
+    text: impl Into<SharedString>,
+    duration: Duration,
+    cx: &mut App,
+) -> bool {
+    let Some(bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+        return false;
+    };
+    let text = text.into();
+    bar.update(cx, |bar, cx| bar.show_status_message(text, duration, cx));
+    true
+}
 
 /// Bottom status bar host with left/right segments and a cancellable progress slot.
 pub struct StatusBarHost {
