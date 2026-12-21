@@ -93,17 +93,6 @@ fn refresh(feed: &Rc<RefCell<Feed>>, cx: &mut App) {
     });
 }
 
-fn sync_selection(cx: &mut App) {
-    let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let selected = cx
-        .try_global::<SharedSessionHandle>()
-        .and_then(|shared| shared.0.read(cx).active_session())
-        .map_or(0, |session| session.read(cx).selection().selected.len());
-    status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, 0, cx));
-}
-
 fn register_toggle_item(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -166,9 +155,6 @@ pub(crate) fn install(cx: &mut App) {
             if diff.document || diff.load {
                 refresh(&feed, cx);
             }
-            if diff.selection || diff.document || diff.load {
-                sync_selection(cx);
-            }
         })
         .detach();
     }
@@ -178,7 +164,6 @@ pub(crate) fn install(cx: &mut App) {
             &workspace,
             move |_, _: &hikari_shell::ActiveDocumentChanged, cx| {
                 refresh(&feed, cx);
-                sync_selection(cx);
             },
         )
         .detach();
@@ -193,6 +178,5 @@ pub(crate) fn install(cx: &mut App) {
     }
     follow_video_panel(&feed, cx);
     refresh(&feed, cx);
-    sync_selection(cx);
     register_toggle_item(cx);
 }
