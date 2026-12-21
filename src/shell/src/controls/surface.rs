@@ -5,6 +5,7 @@ use gpui::{
 
 use super::button::icon_element;
 use super::style::{ControlColours, POPUP_RADIUS, RADIUS, popover_shadow, rgba};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::window_frame::FrameMode;
 
 /// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
@@ -196,6 +197,7 @@ pub struct DialogCard {
     on_close: Option<(SharedString, super::button::ClickHandler)>,
     footer_rule: bool,
     footer_margin: Option<f32>,
+    dir: LayoutDirection,
     custom_frame: bool,
     windowed: bool,
     flush: bool,
@@ -215,6 +217,7 @@ impl DialogCard {
             on_close: None,
             footer_rule: false,
             footer_margin: None,
+            dir: LayoutDirection::Ltr,
             custom_frame: true,
             windowed: false,
             flush: false,
@@ -263,6 +266,12 @@ impl DialogCard {
     }
 
     /// qt-final's `footerMargin`: the footer's top and bottom margin, 20 with a rule and 24 without.
+    /// Mirrors the title bar and the footer, as qt-final's LayoutMirroring on every window.
+    pub fn direction(mut self, dir: LayoutDirection) -> Self {
+        self.dir = dir;
+        self
+    }
+
     pub fn footer_margin(mut self, margin: Option<f32>) -> Self {
         self.footer_margin = margin;
         self
@@ -278,20 +287,37 @@ impl DialogCard {
     }
 }
 
+fn pad_start(row: Div, dir: LayoutDirection) -> Div {
+    match dir {
+        LayoutDirection::Ltr => row.pl(px(12.0)),
+        LayoutDirection::Rtl => row.pr(px(12.0)),
+    }
+}
+
+fn footer_group(dir: LayoutDirection, buttons: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_row_for(dir)
+        .gap(px(8.0))
+        .children(buttons)
+}
+
 impl RenderOnce for DialogCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let dir = self.dir;
         let mut bar = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .h(px(Self::TITLE_BAR_HEIGHT))
-            .pl(px(12.0))
+            .map(|bar| pad_start(bar, dir))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pr(px(12.0))
+                    .map(|title| pad_start(title, dir.flipped()))
+                    .text_align_for(dir)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -365,14 +391,14 @@ impl RenderOnce for DialogCard {
             card = card.child(
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
                     .px(px(24.0))
                     .py(px(margin))
-                    .child(div().flex().flex_row().gap(px(8.0)).children(self.leading))
+                    .child(footer_group(dir, self.leading))
                     .child(div().flex_1())
-                    .child(div().flex().flex_row().gap(px(8.0)).children(self.buttons)),
+                    .child(footer_group(dir, self.buttons)),
             );
         } else {
             card = card.child(div().h(px(24.0)));

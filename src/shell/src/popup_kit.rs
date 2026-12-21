@@ -16,6 +16,7 @@ use crate::controls::{
     BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
     FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
@@ -460,6 +461,7 @@ impl MessageBoxView {
                 runtime.get("main-window-close").into_owned(),
             )
         };
+        let dir = self.i18n.read(cx).direction();
         let choices = self.effective_choices(cx);
         let default_id = self.default_choice_id(cx);
         let entity = cx.entity();
@@ -473,6 +475,7 @@ impl MessageBoxView {
             .flex_1()
             .min_w_0()
             .mt(px(4.0))
+            .text_align_for(dir)
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -504,6 +507,7 @@ impl MessageBoxView {
         let closer = entity.clone();
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
             .windowed(granted_frame(window, cx))
+            .direction(dir)
             .on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| this.press_escape(cx));
             })
@@ -512,7 +516,7 @@ impl MessageBoxView {
                     .mt(px(8.0))
                     .w(px(420.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(16.0))
                     .child(icon_slot)
                     .child(column),
@@ -554,11 +558,14 @@ impl MessageBoxView {
             }
             disclosure = disclosure.child(details_label);
             let mut section = div()
-                .ml(px(48.0))
+                .map(|section| match dir {
+                    LayoutDirection::Ltr => section.ml(px(48.0)),
+                    LayoutDirection::Rtl => section.mr(px(48.0)),
+                })
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().flex().child(disclosure));
+                .child(div().flex().flex_row_for(dir).child(disclosure));
             if expanded {
                 let copied = details.clone();
                 section = section.child(
