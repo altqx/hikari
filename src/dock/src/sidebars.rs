@@ -676,6 +676,14 @@ impl SideBarFrameState {
             .h(px(SIDEBAR_STRIP_HEIGHT))
             .bg(palette.panel)
             .child(icons);
+        let focused = slot
+            .active
+            .as_deref()
+            .and_then(|name| catalog.get(name))
+            .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx));
+        if focused {
+            strip = strip.child(panel_focus_mark(palette.accent, self.rtl, window));
+        }
         if let Some(active_name) = slot.active.clone() {
             let expanded = open_menu == Some(active_name.as_str());
             let menu = on_menu.clone();

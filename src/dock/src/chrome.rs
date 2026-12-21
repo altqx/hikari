@@ -1,12 +1,13 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
-    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, div, px,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -259,7 +260,7 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
             |panel, cx| self.a11y.panel_title(panel, cx),
             cx,
         );
-        render_group_header(
+        let bar = render_group_header(
             group,
             tabs,
             &self.a11y.header,
@@ -267,7 +268,26 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
             self.a11y.open_menu_panel.borrow().clone(),
             window,
             cx,
-        )
+        );
+        let focused = group.active_panel().is_some_and(|panel| {
+            self.a11y
+                .catalog
+                .get(panel.panel_name(cx))
+                .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        });
+        if !focused {
+            return bar;
+        }
+        div()
+            .relative()
+            .w_full()
+            .child(bar)
+            .child(panel_focus_mark(
+                DockPalette::from_app(cx).accent,
+                self.a11y.header.rtl.get(),
+                window,
+            ))
+            .into_any_element()
     }
 
     fn render_active_panel(
@@ -297,6 +317,35 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+/// qt-final's `PanelFocusMark`: an accent triangle in the header's trailing top corner.
+pub(crate) fn panel_focus_mark(accent: Hsla, rtl: bool, window: &Window) -> impl IntoElement {
+    let scale = window.scale_factor().max(1.0);
+    let leg = px((8.0 * scale).round().max(1.0) / scale);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (corner, inward) = if rtl {
+                (bounds.origin, leg)
+            } else {
+                (bounds.top_right(), -leg)
+            };
+            let mut path = PathBuilder::fill();
+            path.move_to(corner);
+            path.line_to(point(corner.x + inward, corner.y));
+            path.line_to(point(corner.x, corner.y + leg));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, accent);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .when(rtl, |mark| mark.left_0())
+    .when(!rtl, |mark| mark.right_0())
+    .size(leg)
 }
 
 /// Builds a [`DockArea`] with `gpui-component`'s [`DockSkin`] wrapped in HikariSub's

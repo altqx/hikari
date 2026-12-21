@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
-    Point, Render, SharedString, Size, Styled as _, Task, Window, WindowId, canvas, div, px,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, Task,
+    WeakFocusHandle, Window, WindowId, canvas, div, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
 use gpui_component::{Placement, h_flex};
@@ -82,6 +83,7 @@ pub struct DockWorkspace {
     main_window: AnyWindowHandle,
     active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
+    last_focus: HashMap<String, WeakFocusHandle>,
     panel_builder: Option<PanelBuilder>,
     panel_metas: HashMap<String, DockPanelMeta>,
     sidebar_resize: Option<(SideBarEdge, f32)>,
@@ -116,7 +118,6 @@ impl DockWorkspace {
             window,
             cx,
         );
-        a11y.rtl.set(config.rtl);
         let initial = build_initial(&dock_area, window, cx);
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
@@ -190,6 +191,7 @@ impl DockWorkspace {
             main_window,
             active_drag: None,
             floating_panel_active: None,
+            last_focus: HashMap::new(),
             panel_builder: None,
             panel_metas: HashMap::new(),
             sidebar_resize: None,
@@ -1282,6 +1284,33 @@ impl DockWorkspace {
         Some(target)
     }
 
+    fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some() {
+            return;
+        }
+        let shown = self.f6_panel_cycle(cx);
+        let target = shown
+            .iter()
+            .find(|name| name.as_str() == GRID_PANEL_NAME)
+            .or_else(|| shown.first())
+            .cloned();
+        if let Some(target) = target {
+            self.focus_panel(&target, window, cx);
+        }
+    }
+
+    fn escape_to_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.focused_panel(window, cx) else {
+            return false;
+        };
+        if ESCAPE_KEEPS_FOCUS_PANELS.contains(&panel.as_str())
+            || !self.is_panel_shown(GRID_PANEL_NAME, cx)
+        {
+            return false;
+        }
+        self.focus_panel(GRID_PANEL_NAME, window, cx)
+    }
+
     /// The narrowest the middle dock layout can get: its tab groups' minimum widths summed across
     /// horizontal splits, as qt-final's `Docking.layoutMinimumSize` bounds the side bars.
     pub fn middle_least_width(&self, cx: &App) -> f32 {
@@ -2187,6 +2216,123 @@ mod tests {
                 TabMeasurement::new("plain", "Plain", 80.0).natural_width(plain_tab.selected)
             );
         });
+    }
+
+    struct FieldPanel {
+        name: &'static str,
+        focus: FocusHandle,
+        field: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for FieldPanel {}
+
+    impl Focusable for FieldPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for FieldPanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for FieldPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for FieldPanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .child(div().size_full().track_focus(&self.field))
+        }
+    }
+
+    #[gpui::test]
+    fn f6_cycles_panels_in_qt_order_and_returns_to_the_last_focused_control(
+        cx: &mut TestAppContext,
+    ) {
+        let mut fields = HashMap::new();
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["Editor", "grid", "video"] {
+                let panel = cx.new(|cx| FieldPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    field: cx.focus_handle(),
+                });
+                fields.insert(name, panel.read(cx).field.clone());
+                if name == "grid" {
+                    let (focus, field) =
+                        (panel.read(cx).focus.clone(), panel.read(cx).field.clone());
+                    crate::set_panel_initial_focus(&focus, &field, cx);
+                }
+                catalog.insert(DockPanelEntry::new(
+                    DockPanelMeta::core_panel(name, name),
+                    panel,
+                ));
+            }
+            let cat_for_init = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        let mut split = crate::DockLayout::v_split();
+                        for name in ["Editor", "grid", "video"] {
+                            split = split.child(
+                                crate::DockLayout::tabs()
+                                    .panel_view(cat_for_init.get(name).unwrap().panel_view(), cx),
+                                None,
+                            );
+                        }
+                        a.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+
+        let focused_panel = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| ws.read(cx).focused_panel(window, cx))
+        };
+        let field_focused = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            let field = fields[name].clone();
+            vcx.update(|window, _| field.is_focused(window))
+        };
+        assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+        assert!(field_focused(vcx, "grid"));
+
+        let mut order = Vec::new();
+        for _ in 0..3 {
+            vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(false, window, cx)));
+            vcx.run_until_parked();
+            order.push(focused_panel(vcx).unwrap_or_default());
+        }
+        assert_eq!(order, ["video", "Editor", "grid"]);
+
+        let editor_field = fields["Editor"].clone();
+        vcx.update(|window, cx| window.focus(&editor_field, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(false, window, cx)));
+        vcx.run_until_parked();
+        assert!(field_focused(vcx, "grid"));
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(true, window, cx)));
+        vcx.run_until_parked();
+        assert!(field_focused(vcx, "Editor"));
     }
 
     #[test]
