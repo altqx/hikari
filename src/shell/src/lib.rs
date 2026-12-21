@@ -146,8 +146,9 @@ pub use popup_kit::{
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use projects::{
     OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
-    ProjectsEntity, ProjectsHandle, document_project, document_settings_window, load_project_tier,
-    project_overrides, project_values, put_project_setting, set_project_trusted, window_project,
+    ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
+    document_settings_window, load_project_tier, project_overrides, project_values,
+    put_project_setting, set_project_trusted, window_project,
 };
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
