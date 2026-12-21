@@ -613,8 +613,14 @@ impl FakeReview {
 }
 
 impl AiReviewHost for FakeReview {
-    fn stage_file_write(&mut self, _path: &str, _bytes: &[u8]) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn stage_file_write(
+        &mut self,
+        handle: &str,
+        _name: &str,
+        _path: &str,
+        bytes: &[u8],
+    ) -> Result<Value, String> {
+        Ok(json!({ "file": handle, "size": bytes.len(), "staged": true }))
     }
 
     fn stage_document_edit(

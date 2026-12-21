@@ -1186,6 +1186,24 @@ impl DocumentSessionEntity {
         out
     }
 
+    /// Takes the underlying [`DocumentSession`] and its generations without emitting change events.
+    pub fn take_session(&mut self) -> (DocumentSession, SessionGenerations) {
+        let before = self.session.generations();
+        let session = std::mem::replace(&mut self.session, DocumentSession::new_empty_ass());
+        (session, before)
+    }
+
+    /// Restores a taken [`DocumentSession`] and emits [`DocumentSessionChanged`] if anything changed.
+    pub fn return_session(
+        &mut self,
+        session: DocumentSession,
+        before: SessionGenerations,
+        cx: &mut Context<Self>,
+    ) {
+        self.session = session;
+        self.finish_mutation(before, cx);
+    }
+
     fn mutate<F>(&mut self, cx: &mut Context<Self>, f: F) -> bool
     where
         F: FnOnce(&mut DocumentSession) -> bool,

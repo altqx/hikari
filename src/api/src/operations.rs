@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hikari_ass::ass_time_text;
 use hikari_base64::{decode as b64_decode, encode as b64_encode};
@@ -18,7 +18,9 @@ use crate::effects_ops::{
     op_effects_apply, op_effects_edit, op_effects_graph, op_effects_graphs, op_effects_preview,
     op_effects_save,
 };
-use crate::folder::{AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside};
+use crate::folder::{
+    AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside, weakly_canonical,
+};
 use crate::folder_skills::MAX_SKILL_MD_BYTES;
 use crate::host::{
     ApiHost, DialogAnswer, DialogControlInfo, DocumentHost, LuaScript, LuaStart, MacroRequest,
@@ -1657,6 +1659,22 @@ fn op_files_read(api: &mut Api, host: &ApiHost<'_>, caller: &Caller, params: &Va
     }
 }
 
+fn canonical_or_raw(path: &str) -> PathBuf {
+    let p = Path::new(path);
+    weakly_canonical(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn open_in_a_tab(host: &ApiHost<'_>, path: &str) -> bool {
+    let Some(docs) = host.documents.as_deref() else {
+        return false;
+    };
+    let target = canonical_or_raw(path);
+    docs.documents()
+        .into_iter()
+        .filter_map(|doc| doc.path)
+        .any(|open| canonical_or_raw(&open) == target)
+}
+
 fn op_files_write(
     api: &mut Api,
     host: &mut ApiHost<'_>,
@@ -1684,7 +1702,7 @@ fn op_files_write(
         );
     }
 
-    let (handle, target_path, via_folder) =
+    let (handle, file_name, target_path, via_folder) =
         if let Some(handle) = params.get("file").and_then(Value::as_str) {
             let Some(file) = api
                 .caller_grants(&caller.id)
@@ -1703,7 +1721,12 @@ fn op_files_write(
                     json!({ "file": handle }),
                 );
             }
-            (handle.to_owned(), file.path.clone(), false)
+            (
+                handle.to_owned(),
+                file.name.clone(),
+                file.path.clone(),
+                false,
+            )
         } else if let (Some(folder_handle), Some(rel)) = (
             params.get("folder").and_then(Value::as_str),
             params.get("path").and_then(Value::as_str),
@@ -1747,7 +1770,7 @@ fn op_files_write(
             }
             let resolved = real.to_string_lossy().into_owned();
             let handle = api.grant_file(&caller.id, &resolved, folder.writable);
-            (handle, resolved, true)
+            (handle, rel.to_owned(), resolved, true)
         } else {
             return fail_with(
                 errors::INVALID_PARAMS,
@@ -1756,12 +1779,17 @@ fn op_files_write(
             );
         };
 
-    if caller.reviewed {
-        let Some(review) = host.review.as_deref_mut() else {
-            return fail(errors::READ_ONLY, "AI writes require a review host.");
-        };
+    if caller.reviewed && host.review.is_some() {
+        if open_in_a_tab(host, &target_path) {
+            return fail_with(
+                errors::REFUSED,
+                format!("\"{file_name}\" is open in a tab; change it with document.apply."),
+                json!({ "reason": "open_document" }),
+            );
+        }
+        let review = host.review.as_deref_mut().expect("checked above");
         return review
-            .stage_file_write(&target_path, &bytes)
+            .stage_file_write(&handle, &file_name, &target_path, &bytes)
             .map_err(|msg| err(errors::REFUSED, msg));
     }
 
@@ -3285,12 +3313,11 @@ fn op_translation_project_write(
     }
     let path = path_inside(Path::new(&folder), file).map_err(|msg| err(errors::REFUSED, msg))?;
     let content = params["data"].as_str().unwrap_or("");
-    if caller.reviewed {
-        let Some(review) = host.review.as_deref_mut() else {
-            return fail(errors::READ_ONLY, "AI writes require a review host.");
-        };
+    if caller.reviewed
+        && let Some(review) = host.review.as_deref_mut()
+    {
         return review
-            .stage_file_write(&path.to_string_lossy(), content.as_bytes())
+            .stage_file_write(file, file, &path.to_string_lossy(), content.as_bytes())
             .map_err(|msg| err(errors::REFUSED, msg));
     }
     std::fs::write(&path, content).map_err(|e| err(errors::REFUSED, e.to_string()))?;

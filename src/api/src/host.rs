@@ -76,7 +76,13 @@ pub trait FileHost {
 
 /// Stages AI file writes for user review instead of touching disk immediately.
 pub trait AiReviewHost {
-    fn stage_file_write(&mut self, path: &str, bytes: &[u8]) -> Result<Value, String>;
+    fn stage_file_write(
+        &mut self,
+        handle: &str,
+        name: &str,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<Value, String>;
     fn stage_document_edit(
         &mut self,
         document: DocumentId,

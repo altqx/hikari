@@ -3,16 +3,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hikari_ai::ApiCaller;
 use hikari_ai::config_store::JsonConfigStore;
 use hikari_ai::features::{AiFeaturePorts, ConfigStoreFactory, SidecarHostFactory};
 use hikari_ai::providers::ConfigStore;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::updater::{SidecarInstall, ai_auto_update_off_by_policy};
+use hikari_ai::{AiApiHost, ApiCaller};
 
 const POLICY_FILE: &str = "/etc/hikarisub/policy.json";
 
-pub(crate) fn sidecar_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePorts) {
+pub(crate) fn sidecar_ports(
+    user_folder: Option<&Path>,
+    hikari: Option<Arc<dyn AiApiHost>>,
+    ports: &mut AiFeaturePorts,
+) {
     if let Some(folder) = user_folder {
         let ai_dir = folder.join("ai");
         let providers = ai_dir.join("providers.json");
@@ -47,7 +51,7 @@ pub(crate) fn sidecar_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePor
             };
             let mut caller = ApiCaller::new("ai", "AI", true);
             caller.skills = true;
-            AiSidecarHost::new(options, None, caller)
+            AiSidecarHost::new(options, hikari.clone(), caller)
         }) as SidecarHostFactory);
     }
 
