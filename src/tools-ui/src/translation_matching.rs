@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,6 +11,7 @@ use gpui::{
     ParentElement as _, Point, Render, SharedString, Size, Styled as _, Subscription,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, px,
 };
+use hikari_document::LineId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, FileDialogOutcome,
@@ -35,6 +37,16 @@ fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         .0
         .read(cx)
         .active_session_entity()
+}
+
+/// The lines the grid shows (filter passed, folded runs included); `None` means every line.
+/// Paste and move skip the others, as qt-final's `shownLines` does.
+pub struct ShownLines(pub fn(&App) -> Option<HashSet<LineId>>);
+
+impl Global for ShownLines {}
+
+fn shown_lines(cx: &App) -> Option<HashSet<LineId>> {
+    cx.try_global::<ShownLines>().and_then(|s| (s.0)(cx))
 }
 
 fn plain_text_target(cx: &App) -> bool {
@@ -86,9 +98,11 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
         .extension()
         .map(|e| e.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
     session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| {
-            paste_translation(s, text.as_bytes(), extension.as_bytes(), None).is_ok()
+            let visible = visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool);
+            paste_translation(s, text.as_bytes(), extension.as_bytes(), visible).is_ok()
         })
     })
 }
@@ -97,8 +111,12 @@ pub fn shift_translation(mv: TranslationMove, cx: &mut App) -> bool {
     let Some(session) = active_session(cx) else {
         return false;
     };
+    let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
     session.update(cx, |doc, cx| {
-        doc.update_session(cx, |s| move_translation(s, mv, None).is_ok())
+        doc.update_session(cx, |s| {
+            let visible = visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool);
+            move_translation(s, mv, visible).is_ok()
+        })
     })
 }
 

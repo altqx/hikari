@@ -110,8 +110,8 @@ pub use timing_assistant::{
     register_timing_helper_commands,
 };
 pub use translation_matching::{
-    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
-    can_shift_translation, paste_translation_file, shift_translation,
+    PASTE_TRANSLATION_COMMAND_ID, ShownLines, TRANSLATION_MATCHING_COMMAND_ID,
+    TranslationMatchingView, can_shift_translation, paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
