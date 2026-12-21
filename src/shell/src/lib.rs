@@ -27,6 +27,7 @@ pub mod panel;
 pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
+pub mod popup_window;
 pub mod preferences;
 pub mod seams_adapters;
 pub mod settings_page;
@@ -153,6 +154,10 @@ pub use popup_kit::{
     NoticeSeverity, PopoverEvent, PopoverHost, PopoverMode, StackedToast, ToastLogRecord,
     ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu,
     is_leap_year,
+};
+pub use popup_window::{
+    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
+    resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use seams_adapters::{

@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, SharedString,
-    Size, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, div, prelude::*, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent,
+    SharedString, Size, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 pub use hikari_automation::DialogReply;
@@ -2506,6 +2506,7 @@ pub struct ScriptDialogView {
     controller: ScriptDialogController<MemoryStorage>,
     i18n: Option<Entity<I18nEntity>>,
     focus_handle: FocusHandle,
+    host_window: Option<AnyWindowHandle>,
     active_dropdown: Option<PopupDropdownHandle>,
     active_colour_popover: Option<ColourPopoverHandle>,
     _i18n_sub: Option<Subscription>,
@@ -2543,6 +2544,7 @@ impl ScriptDialogView {
             controller,
             i18n,
             focus_handle: cx.focus_handle(),
+            host_window: None,
             active_dropdown: None,
             active_colour_popover: None,
             _i18n_sub: i18n_sub,
@@ -2603,12 +2605,16 @@ impl ScriptDialogView {
         let ctrl = self.controller.control(control_index)?;
         let dd = ctrl.dropdown.as_ref()?;
         let cell = self.controller.layout().cell_in_viewport(control_index)?;
+        let anchor = Bounds {
+            origin: Point::new(px(DIALOG_PADDING + cell.0), px(DIALOG_PADDING + cell.1)),
+            size: Size::new(px(cell.2), px(cell.3)),
+        };
         let anchor_screen = Bounds {
             origin: Point::new(
-                window_origin_screen.x + px(DIALOG_PADDING + cell.0),
-                window_origin_screen.y + px(DIALOG_PADDING + cell.1),
+                window_origin_screen.x + anchor.origin.x,
+                window_origin_screen.y + anchor.origin.y,
             ),
-            size: Size::new(px(cell.2), px(cell.3)),
+            size: anchor.size,
         };
         let mut spec = PopupDropdownSpec::new(
             dd.items().to_vec(),
@@ -2621,6 +2627,7 @@ impl ScriptDialogView {
                 ctrl.spec.name.clone()
             }),
         );
+        spec.host = self.host_window.map(|host| (host, anchor));
         spec.initial_filter = initial_filter;
         spec.i18n = self.i18n.clone();
 
@@ -2771,6 +2778,7 @@ impl ScriptDialogView {
 
 impl Render for ScriptDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.host_window = Some(window.window_handle());
         let dir = self
             .i18n
             .as_ref()
