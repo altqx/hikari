@@ -573,6 +573,9 @@ pub struct DialogWindowSpec {
     /// `Layout.minimumHeight` below `Layout.preferredHeight`.
     pub shrink: Size<Pixels>,
     pub initial_focus: Option<FocusHandle>,
+    /// Focuses `initial_focus` without Tab's reason, as qt-final dialogs that call a bare
+    /// `forceActiveFocus()` after `open()` do, so it draws no focus ring.
+    pub plain_initial_focus: bool,
     pub default_button: Option<FocusHandle>,
     /// Enter when no push button has focus, as qt-final's `enter()` clicking `defaultButton`.
     pub on_enter: Option<DialogAction>,
@@ -595,6 +598,7 @@ impl DialogWindowSpec {
             smallest_height: None,
             shrink: Size::default(),
             initial_focus: None,
+            plain_initial_focus: false,
             default_button: None,
             on_enter: None,
             on_accept: None,
@@ -1099,18 +1103,25 @@ impl DialogHost {
         let dialog = &mut self.stack[index];
         let focus = dialog.focus.clone();
         if std::mem::take(&mut dialog.focus_pending) {
-            let first = match &dialog.body {
-                DialogBody::Spec { spec, button_focus } => spec
-                    .buttons
-                    .iter()
-                    .position(|b| b.role == DialogButtonRole::Primary)
-                    .map(|i| button_focus[i].clone()),
-                DialogBody::View { spec, .. } => spec
-                    .initial_focus
-                    .clone()
-                    .or_else(|| spec.default_button.clone()),
+            let (first, plain) = match &dialog.body {
+                DialogBody::Spec { spec, button_focus } => (
+                    spec.buttons
+                        .iter()
+                        .position(|b| b.role == DialogButtonRole::Primary)
+                        .map(|i| button_focus[i].clone()),
+                    false,
+                ),
+                DialogBody::View { spec, .. } => (
+                    spec.initial_focus
+                        .clone()
+                        .or_else(|| spec.default_button.clone()),
+                    spec.plain_initial_focus && spec.initial_focus.is_some(),
+                ),
             };
             match first {
+                Some(first) if plain => {
+                    window.defer(cx, move |window, cx| window.focus(&first, cx))
+                }
                 Some(first) => window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx)),
                 None => window.focus(&focus, cx),
             }
@@ -1203,7 +1214,7 @@ pub(crate) fn measure_then_open(
                 size: style.font_size,
                 line_height: style.line_height,
             };
-            let opener = window.bounds();
+            let opener = crate::bounds_on_screen(window, cx);
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
@@ -1389,8 +1400,9 @@ pub(crate) fn close_dialog_window(
     let dialog_id = dialog_id.to_owned();
     cx.defer(move |cx| {
         let shown = dialog
-            .update(cx, |_, window, _| {
-                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.bounds())
+            .update(cx, |_, window, cx| {
+                (!window.is_maximized() && !window.is_fullscreen())
+                    .then(|| crate::bounds_on_screen(window, cx))
             })
             .ok()
             .flatten();
