@@ -107,6 +107,7 @@ pub struct SpellCheckerPanel {
     language_open: bool,
     language_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     pending_replacement: Option<String>,
+    focus_replacement: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -139,6 +140,7 @@ impl SpellCheckerPanel {
             language_open: false,
             language_anchor: Rc::default(),
             pending_replacement: None,
+            focus_replacement: false,
             _subs: subs,
         }
     }
@@ -259,6 +261,7 @@ impl SpellCheckerPanel {
     /// Starts (or restarts) the spelling walk from the active line.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
+        self.focus_replacement = true;
         self.run(WalkOp::Start, cx);
     }
 
@@ -400,7 +403,6 @@ impl SpellCheckerPanel {
                     .child(label),
             );
         }
-        let grammar_on = self.grammar.read(cx).grammar_on();
         let language = self.spelling.read(cx).dictionary_language().to_owned();
         let shown = self.dictionary_label(&language, cx);
         let symbols = self.spelling.read(cx).available_languages();
@@ -441,7 +443,7 @@ impl SpellCheckerPanel {
             .gap(px(8.0))
             .h(px(30.0))
             .text_size(px(BODY_TEXT_PX))
-            .when(grammar_on, |el| el.child(seg))
+            .child(seg)
             .when(self.mode == CheckPanelMode::Spelling, |el| el.child(combo))
             .child(
                 div()
@@ -578,6 +580,9 @@ impl SpellCheckerPanel {
         };
         if let Some(text) = self.pending_replacement.take() {
             replacement.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        if std::mem::take(&mut self.focus_replacement) {
+            replacement.update(cx, |state, cx| state.focus(window, cx));
         }
         let i18n = self.i18n.read(cx).runtime();
         let mut line_args = FluentArgs::new();
@@ -803,7 +808,7 @@ impl Render for SpellCheckerPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgba(c.panel))
+            .bg(rgba(c.field))
             .text_color(rgba(c.text))
             .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(BODY_TEXT_PX))
@@ -872,16 +877,9 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
         let spelling = self.spelling.clone();
         let grammar = self.grammar.clone();
         let view = cx.new(|cx| SpellCheckerPanel::new(i18n_entity, spelling, grammar, cx));
-        let start = cx
-            .try_global::<OpenSpellchecker>()
-            .is_some_and(|open| open.start_pending);
         cx.set_global(OpenSpellchecker {
             panel: Some(view.downgrade()),
-            start_pending: false,
         });
-        if start {
-            view.update(cx, |panel, cx| panel.start(cx));
-        }
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         DockPanelEntry::new(meta, view)
     }
@@ -890,20 +888,20 @@ impl PanelRegistration for SpellCheckerPanelRegistration {
 #[derive(Default)]
 struct OpenSpellchecker {
     panel: Option<WeakEntity<SpellCheckerPanel>>,
-    start_pending: bool,
 }
 
 impl Global for OpenSpellchecker {}
 
-/// Shows the Spellchecker panel and starts checking from the active line (`GLOBAL_OPEN_SPELLCHECKER`).
+/// Shows the Spellchecker panel (`GLOBAL_OPEN_SPELLCHECKER`); a check already under way restarts
+/// from the active line.
 pub fn open_spellchecker(cx: &mut App) {
     hikari_shell::show_panel(SPELLCHECKER_PANEL_NAME, cx);
-    let panel = cx
+    let checking = cx
         .try_global::<OpenSpellchecker>()
-        .and_then(|open| open.panel.as_ref()?.upgrade());
-    match panel {
-        Some(panel) => panel.update(cx, |panel, cx| panel.start(cx)),
-        None => cx.default_global::<OpenSpellchecker>().start_pending = true,
+        .and_then(|open| open.panel.as_ref()?.upgrade())
+        .filter(|panel| panel.read(cx).is_checking());
+    if let Some(panel) = checking {
+        panel.update(cx, |panel, cx| panel.start(cx));
     }
 }
 
