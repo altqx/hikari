@@ -164,7 +164,7 @@ pub struct FloatingWindowRecord {
 
 enum FloatingAreaInit {
     Layout(DockLayout),
-    State(DockAreaState),
+    State(Box<DockAreaState>),
 }
 
 fn panel_names_in_node(area: &DockArea, node: &PaneNode, cx: &App, out: &mut Vec<String>) {
@@ -856,7 +856,7 @@ impl FloatingHost {
                     area.update(cx, |area, cx| area.set_center(layout, window, cx));
                 }
                 FloatingAreaInit::State(dock_state) => {
-                    if let Err(err) = area.update(cx, |area, cx| area.load(dock_state, window, cx))
+                    if let Err(err) = area.update(cx, |area, cx| area.load(*dock_state, window, cx))
                     {
                         *load_error_inner.borrow_mut() = Some(err.to_string());
                     }
@@ -1523,7 +1523,7 @@ impl FloatingHost {
                 let task = cx.update(|cx| {
                     Self::open_floating_area(
                         host.clone(),
-                        FloatingAreaInit::State(item.dock),
+                        FloatingAreaInit::State(Box::new(item.dock)),
                         panels,
                         bounds,
                         cx,
