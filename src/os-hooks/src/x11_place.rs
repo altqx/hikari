@@ -42,29 +42,65 @@ pub fn place_x11_window(
     .map_err(|e| e.to_string())
 }
 
-/// Where the client area of the top-level X11 `window` is on the root window, in physical pixels.
 #[cfg(target_os = "linux")]
-pub fn x11_client_origin(window: u32) -> Result<(i32, i32), String> {
+fn display() -> Result<&'static (x11rb::rust_connection::RustConnection, u32), String> {
     use std::sync::OnceLock;
     use x11rb::connection::Connection as _;
-    use x11rb::protocol::xproto::ConnectionExt as _;
-    use x11rb::rust_connection::RustConnection;
 
-    static DISPLAY: OnceLock<Option<(RustConnection, u32)>> = OnceLock::new();
-    let (conn, root) = DISPLAY
+    static DISPLAY: OnceLock<Option<(x11rb::rust_connection::RustConnection, u32)>> =
+        OnceLock::new();
+    DISPLAY
         .get_or_init(|| {
             let (conn, screen) = x11rb::connect(None).ok()?;
             let root = conn.setup().roots.get(screen)?.root;
             Some((conn, root))
         })
         .as_ref()
-        .ok_or("no X11 display")?;
+        .ok_or_else(|| "no X11 display".to_owned())
+}
+
+/// Where the client area of the top-level X11 `window` is on the root window, in physical pixels.
+#[cfg(target_os = "linux")]
+pub fn x11_client_origin(window: u32) -> Result<(i32, i32), String> {
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    let (conn, root) = display()?;
     let reply = conn
         .translate_coordinates(window, *root, 0, 0)
         .map_err(|e| e.to_string())?
         .reply()
         .map_err(|e| e.to_string())?;
     Ok((reply.dst_x.into(), reply.dst_y.into()))
+}
+
+/// An X11 rectangle as `(x, y, width, height)` in physical pixels.
+pub type X11Rect = (i32, i32, i32, i32);
+
+/// The RandR monitors of the default X11 screen, primary first, with the root window's width.
+#[cfg(target_os = "linux")]
+pub fn x11_monitors() -> Result<(Vec<X11Rect>, i32), String> {
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    let (conn, root) = display()?;
+    let root_width = conn
+        .get_geometry(*root)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .width;
+    let mut monitors = conn
+        .randr_get_monitors(*root, true)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .monitors;
+    monitors.sort_by_key(|m| !m.primary);
+    let rects = monitors
+        .iter()
+        .map(|m| (m.x.into(), m.y.into(), m.width.into(), m.height.into()))
+        .collect();
+    Ok((rects, root_width.into()))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -80,5 +116,10 @@ pub fn place_x11_window(
 
 #[cfg(not(target_os = "linux"))]
 pub fn x11_client_origin(_window: u32) -> Result<(i32, i32), String> {
+    Err("no X11 display".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn x11_monitors() -> Result<(Vec<X11Rect>, i32), String> {
     Err("no X11 display".into())
 }

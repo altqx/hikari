@@ -39,7 +39,7 @@ libc.workspace = true
 ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "screenshot"] }
 futures-lite.workspace = true
 oo7.workspace = true
-x11rb = { version = "=0.13.2", default-features = false }
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
