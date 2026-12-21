@@ -305,6 +305,7 @@ pub struct ComboBox {
     id: ElementId,
     items: Vec<SharedString>,
     current: Option<usize>,
+    display_text: Option<SharedString>,
     label: SharedString,
     disabled: bool,
     focus: Option<FocusHandle>,
@@ -319,11 +320,18 @@ impl ComboBox {
             id: id.into(),
             items,
             current,
+            display_text: None,
             label: SharedString::default(),
             disabled: false,
             focus: None,
             on_select: None,
         }
+    }
+
+    /// Text on the face in place of the current item's, as qt-final's `displayText`.
+    pub fn display_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.display_text = Some(text.into());
+        self
     }
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
@@ -379,8 +387,8 @@ impl RenderOnce for ComboBox {
         let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
         let open = enabled && popup.read(cx).open;
         let current_text = self
-            .current
-            .and_then(|i| self.items.get(i).cloned())
+            .display_text
+            .or_else(|| self.current.and_then(|i| self.items.get(i).cloned()))
             .unwrap_or_default();
         let ink = if enabled { c.text } else { c.disabled };
         let chevron = rgba(if enabled { c.muted } else { c.disabled });
