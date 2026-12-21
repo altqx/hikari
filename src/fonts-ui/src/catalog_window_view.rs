@@ -55,6 +55,7 @@ pub struct FontCatalogWindowView {
     search: Entity<InputState>,
     name: Entity<InputState>,
     focus: FocusHandle,
+    close_focus: FocusHandle,
     fonts: Vec<String>,
     show: ShowFonts,
     selected: BTreeSet<String>,
@@ -131,6 +132,7 @@ impl FontCatalogWindowView {
             search,
             name,
             focus: cx.focus_handle(),
+            close_focus: cx.focus_handle().tab_stop(true),
             fonts,
             show: ShowFonts::All,
             selected: BTreeSet::new(),
@@ -1073,7 +1075,7 @@ impl Focusable for FontCatalogWindowView {
         if self.popover.is_some() {
             self.name.focus_handle(cx)
         } else {
-            self.focus.clone()
+            self.close_focus.clone()
         }
     }
 }
@@ -1161,6 +1163,7 @@ impl DialogContent for FontCatalogWindowView {
         vec![
             Button::new("font-catalog-close", tr(cx, "fonts-close"))
                 .primary()
+                .track_focus(&self.close_focus)
                 .on_click(|_, _, cx| close_catalogs(cx))
                 .into_any_element(),
         ]

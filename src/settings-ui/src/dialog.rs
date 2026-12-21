@@ -105,7 +105,11 @@ impl Render for SettingsDialogView {
     }
 }
 
-impl AppDialog for SettingsDialogView {}
+impl AppDialog for SettingsDialogView {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
+}
 
 impl DialogContent for SettingsDialogView {
     fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
