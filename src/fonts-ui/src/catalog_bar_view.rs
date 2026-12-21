@@ -22,7 +22,6 @@ use crate::collector_view::tr;
 use crate::widgets::{below, check_glyph, menu_row, menu_separator, popup_frame};
 
 const BAR_SPACING: f32 = 5.0;
-const ADD_MENU_OFFSET: f32 = -176.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BarPopup {
@@ -461,7 +460,7 @@ impl Render for FontCatalogBarView {
                     .child(face)
                     .children(choice_popup),
             )
-            .child(below(add.into_any_element(), add_menu, ADD_MENU_OFFSET))
+            .child(below(add.into_any_element(), add_menu))
             .child(manage)
             .child(filter)
     }

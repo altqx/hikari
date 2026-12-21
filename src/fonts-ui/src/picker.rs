@@ -1285,18 +1285,10 @@ impl Render for FontPickerView {
             .items_center()
             .gap(px(6.0))
             .child(search)
-            .child(below(
-                catalogue_chip.into_any_element(),
-                catalogue_menu,
-                0.0,
-            ))
-            .child(below(
-                characters_chip.into_any_element(),
-                characters_menu,
-                0.0,
-            ))
+            .child(below(catalogue_chip.into_any_element(), catalogue_menu))
+            .child(below(characters_chip.into_any_element(), characters_menu))
             .child(div().flex_1())
-            .child(below(add_button.into_any_element(), add_menu, -176.0));
+            .child(below(add_button.into_any_element(), add_menu));
 
         let style_ids = [
             "font-picker-bold",

@@ -127,22 +127,12 @@ pub(crate) fn radio_mark(checked: bool, cx: &App) -> Div {
         })
 }
 
-pub(crate) fn below(anchor: AnyElement, popup: Option<AnyElement>, offset_x: f32) -> Div {
+pub(crate) fn below(anchor: AnyElement, popup: Option<AnyElement>) -> Div {
     div()
         .relative()
         .child(anchor)
         .when_some(popup, |el, popup| {
-            el.child(
-                deferred(
-                    anchored().snap_to_window_with_margin(px(8.0)).child(
-                        div()
-                            .pt(px(CONTROL_HEIGHT + 2.0))
-                            .ml(px(offset_x))
-                            .child(popup),
-                    ),
-                )
-                .with_priority(1),
-            )
+            el.child(deferred(anchored().snap_to_window().child(popup)).with_priority(1))
         })
 }
 

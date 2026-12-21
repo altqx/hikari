@@ -582,7 +582,6 @@ impl FontCatalogWindowView {
                 }))
                 .into_any_element(),
                 new_popover,
-                0.0,
             ))
             .child(below(
                 tool(
@@ -597,7 +596,6 @@ impl FontCatalogWindowView {
                 }))
                 .into_any_element(),
                 rename_popover,
-                0.0,
             ))
             .child(
                 tool(

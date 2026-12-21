@@ -793,7 +793,6 @@ impl Render for FontCollectorView {
                                     }))
                                     .into_any_element(),
                                 start_menu,
-                                0.0,
                             )),
                     )
                     .child(Button::new("font-collector-close", close_label).on_click(
