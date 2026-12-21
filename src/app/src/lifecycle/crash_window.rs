@@ -15,7 +15,7 @@ use hikari_crash_report::{CrashRecord, CrashReports, CrashReportsConfig, Telemet
 use hikari_editor::{AssTextInput, AssTextInputEvent};
 use hikari_os_hooks::RecoveryCallback;
 use hikari_settings::WindowId;
-use hikari_shell::{SettingsHandle, ToastAction, ToastHandle, ToastLevel};
+use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
 
 use super::dialog_window::{
     BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, open_dialog, palette,
@@ -216,36 +216,33 @@ pub(crate) fn telemetry_active_changed(active: bool, cx: &mut App) {
     }
 }
 
-fn notice_with_action(
+fn notice(
     level: ToastLevel,
     title: SharedString,
     text: SharedString,
-    action: Option<(&'static str, ToastAction)>,
+    actions: Vec<ToastButton>,
     cx: &mut App,
 ) {
-    let message = if text.is_empty() {
-        title
-    } else {
-        SharedString::from(format!("{title}\n{text}"))
-    };
     let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    toasts.update(cx, |host, cx| match action {
-        Some((label, run)) => {
-            host.push_with_action(
-                level,
-                message,
-                Some(Duration::from_secs(10)),
-                Some(label.into()),
-                Some(run),
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(level, title, text, actions, cx);
+    });
+}
+
+// MUST KILL: Settings opens through GLOBAL_SETTINGS with a setting link because there is no open-at-page call.
+fn open_crash_report_settings(cx: &mut App) {
+    if let Some(main) = super::dialog_window::main_window(cx) {
+        let _ = main.update(cx, |_, window, cx| {
+            let _ = CommandRegistry::dispatch_global(
+                "GLOBAL_SETTINGS",
+                &serde_json::json!({ "link": "hikarisub://settings/privacy.alwaysSendCrashReports" }),
+                Some(window),
                 cx,
             );
-        }
-        None => {
-            host.push(level, message, Some(Duration::from_secs(10)), cx);
-        }
-    });
+        });
+    }
 }
 
 fn report_finished(ok: bool, cx: &mut App) {
@@ -269,41 +266,52 @@ fn report_finished(ok: bool, cx: &mut App) {
                 tr(cx, "reports-hikarisub-closed-unexpectedly-a-crash")
             };
             let kind = done.kind.clone();
-            notice_with_action(
+            notice(
                 ToastLevel::Info,
                 title,
                 tr(cx, "reports-always-send-crash-reports-is-ed07951a"),
-                Some((
-                    "reports-show-report",
-                    Arc::new(move |cx: &mut App| CrashReportWindow::open_kind(SENT, &kind, cx))
-                        as ToastAction,
-                )),
+                vec![
+                    ToastButton::new(
+                        "reports-show-report",
+                        Some(Arc::new(move |cx: &mut App| {
+                            CrashReportWindow::open_kind(SENT, &kind, cx);
+                        })),
+                    ),
+                    ToastButton::new(
+                        "reports-settings",
+                        Some(Arc::new(open_crash_report_settings)),
+                    ),
+                ],
                 cx,
             );
         } else {
-            let action: Option<(&'static str, ToastAction)> = source_of(&source).map(|source| {
-                (
-                    "reports-show-report",
-                    Arc::new(move |cx: &mut App| CrashReportWindow::open(source, cx))
-                        as ToastAction,
-                )
-            });
-            notice_with_action(
+            let actions = source_of(&source)
+                .map(|source| {
+                    ToastButton::new(
+                        "reports-show-report",
+                        Some(Arc::new(move |cx: &mut App| {
+                            CrashReportWindow::open(source, cx);
+                        })),
+                    )
+                })
+                .into_iter()
+                .collect();
+            notice(
                 ToastLevel::Warning,
                 tr(cx, "reports-send-report"),
                 failed,
-                action,
+                actions,
                 cx,
             );
         }
         return;
     }
     if ok {
-        notice_with_action(
+        notice(
             ToastLevel::Info,
             tr(cx, "reports-crash-report-sent-thank-you"),
             SharedString::default(),
-            None,
+            Vec::new(),
             cx,
         );
         return;
@@ -312,22 +320,32 @@ fn report_finished(ok: bool, cx: &mut App) {
         .try_global::<CrashUi>()
         .map(|c| c.last_note.borrow().clone())
         .unwrap_or_default();
-    let action: Option<(&'static str, ToastAction)> = source_of(&source).map(|source| {
-        (
-            "reports-try-again",
-            Arc::new(move |cx: &mut App| {
-                let note = note.clone();
-                with_reports(cx, |reports, telemetry| {
-                    reports.send(telemetry, source, &note)
-                });
-            }) as ToastAction,
-        )
-    });
-    notice_with_action(
+    let actions = source_of(&source)
+        .map(|source| {
+            let retry_note = note.clone();
+            vec![
+                ToastButton::new(
+                    "reports-try-again",
+                    Some(Arc::new(move |cx: &mut App| {
+                        with_reports(cx, |reports, telemetry| {
+                            reports.send(telemetry, source, &retry_note)
+                        });
+                    })),
+                ),
+                ToastButton::new(
+                    "reports-open-github-issue",
+                    Some(Arc::new(move |cx: &mut App| {
+                        open_issue(source, &note, cx);
+                    })),
+                ),
+            ]
+        })
+        .unwrap_or_default();
+    notice(
         ToastLevel::Warning,
         tr(cx, "reports-send-report"),
         failed,
-        action,
+        actions,
         cx,
     );
 }
@@ -355,14 +373,6 @@ pub(crate) fn freeze_sink(cx: &App) -> RecoveryCallback {
     })
 }
 
-fn notice(level: ToastLevel, text: SharedString, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(10)), cx);
-        });
-    }
-}
-
 fn freeze_recovered(record: CrashRecord, cx: &mut App) {
     let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
         return;
@@ -379,22 +389,18 @@ fn freeze_recovered(record: CrashRecord, cx: &mut App) {
         i64::from(seconds),
         &[],
     );
-    let text = tr(cx, "reports-it-works-again-send-a");
-    let message = SharedString::from(format!("{title}\n{text}"));
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push_with_action(
-                ToastLevel::Warning,
-                message,
-                None,
-                Some("reports-report-ff602d80".into()),
-                Some(std::sync::Arc::new(|cx: &mut App| {
-                    CrashReportWindow::open(FREEZE, cx)
-                })),
-                cx,
-            );
-        });
-    }
+    notice(
+        ToastLevel::Warning,
+        title,
+        tr(cx, "reports-it-works-again-send-a"),
+        vec![ToastButton::new(
+            "reports-report-ff602d80",
+            Some(Arc::new(|cx: &mut App| {
+                CrashReportWindow::open(FREEZE, cx);
+            })),
+        )],
+        cx,
+    );
 }
 
 /// Offers the report a crash or freeze left, once the main window shows; Qt's `crashReports.started`.
@@ -938,23 +944,36 @@ fn send_report(source: &'static str, note: &str, window: &mut Window, cx: &mut A
     }
 }
 
-fn open_on_github(source: &'static str, note: &str, window: &mut Window, cx: &mut App) {
+fn open_issue(source: &'static str, note: &str, cx: &mut App) -> bool {
     match with_reports(cx, |reports, _| reports.open_on_github(source, note)).flatten() {
         Some(r) if r.opened => {
             if !r.complete {
                 notice(
-                    ToastLevel::Warning,
-                    tr(cx, "reports-the-report-is-too-long-d0943502"),
+                    ToastLevel::Info,
+                    tr(cx, "reports-open-github-issue"),
+                    tr(cx, "reports-the-report-is-too-long-238713f8"),
+                    Vec::new(),
                     cx,
                 );
             }
-            window.remove_window();
+            true
         }
-        _ => notice(
-            ToastLevel::Warning,
-            tr(cx, "reports-the-browser-did-not-open"),
-            cx,
-        ),
+        _ => {
+            notice(
+                ToastLevel::Warning,
+                tr(cx, "reports-open-github-issue"),
+                tr(cx, "reports-the-browser-did-not-open"),
+                Vec::new(),
+                cx,
+            );
+            false
+        }
+    }
+}
+
+fn open_on_github(source: &'static str, note: &str, window: &mut Window, cx: &mut App) {
+    if open_issue(source, note, cx) {
+        window.remove_window();
     }
 }
 
