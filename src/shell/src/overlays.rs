@@ -13,7 +13,7 @@ use gpui::{
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
@@ -1194,7 +1194,7 @@ impl DialogHost {
             natural_cell.set(Some(Bounds::new(Point::default(), measured.natural)));
             let placed = place_dialog(&facts, &measured, cx);
             let options = dialog_window_options(&placed, &facts, frame, title.clone());
-            open_dialog_window_for(host, serial, options, title, measured.text, cx);
+            open_dialog_window_for(host, serial, options, title, cx);
         })
     }
 }
@@ -1208,18 +1208,13 @@ pub(crate) fn measure_then_open(
 ) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
-            let style = window.text_style();
-            let text = OpenerText {
-                family: style.font_family,
-                size: style.font_size,
-                line_height: style.line_height,
-            };
             let opener = crate::bounds_on_screen(window, cx);
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
             let room = area.size.width - px(2.0 * DIALOG_MARGIN_PX as f32);
-            let [mut wide, fitted] = cards;
+            let [wide, fitted] = cards;
+            let mut wide = div().ui_font(cx).child(wide).into_any_element();
             let unwrapped = wide.layout_as_root(
                 size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
                 window,
@@ -1230,7 +1225,7 @@ pub(crate) fn measure_then_open(
             } else {
                 room.floor()
             };
-            let mut fitted = div().w(width).child(fitted).into_any_element();
+            let mut fitted = div().w(width).ui_font(cx).child(fitted).into_any_element();
             let natural = fitted.layout_as_root(
                 size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
                 window,
@@ -1240,7 +1235,6 @@ pub(crate) fn measure_then_open(
                 natural,
                 opener,
                 area,
-                text,
             };
             cx.defer(move |cx| open(measured, cx));
         },
@@ -1254,15 +1248,6 @@ pub(crate) struct Measured {
     pub natural: Size<Pixels>,
     pub opener: Bounds<Pixels>,
     pub area: Bounds<Pixels>,
-    pub text: OpenerText,
-}
-
-/// The text style a dialog inherits from where its opener rendered it.
-#[derive(Clone)]
-pub(crate) struct OpenerText {
-    family: SharedString,
-    size: gpui::AbsoluteLength,
-    line_height: gpui::DefiniteLength,
 }
 
 struct Placed {
@@ -1431,7 +1416,6 @@ pub(crate) fn close_dialog_window(
 pub(crate) fn dialog_window_root(
     content: Option<AnyElement>,
     follow_height: bool,
-    text: &OpenerText,
     cx: &gpui::App,
 ) -> gpui::Div {
     let c = ControlColours::active(cx);
@@ -1449,9 +1433,7 @@ pub(crate) fn dialog_window_root(
     div()
         .size_full()
         .bg(rgba(c.panel))
-        .font_family(text.family.clone())
-        .text_size(text.size)
-        .line_height(text.line_height)
+        .ui_font(cx)
         .text_color(rgba(c.text))
         .children(content.map(|content| {
             div()
@@ -1516,7 +1498,6 @@ fn open_dialog_window_for(
     serial: u64,
     options: WindowOptions,
     title: SharedString,
-    text: OpenerText,
     cx: &mut gpui::App,
 ) {
     if host.read(cx).position(serial).is_none() {
@@ -1540,7 +1521,6 @@ fn open_dialog_window_for(
             host: view_host,
             serial,
             title,
-            text,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1563,7 +1543,6 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
-    text: OpenerText,
 }
 
 impl Render for DialogWindow {
@@ -1581,7 +1560,7 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, &self.text, cx)
+        dialog_window_root(content, follow_height, cx)
     }
 }
 
