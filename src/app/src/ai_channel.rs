@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use hikari_ai::updater::{
     CHANNEL_MANIFEST, CHANNEL_TAG, ChannelTransport, ChannelVerifier, FetchOutcome,
 };

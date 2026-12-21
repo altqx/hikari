@@ -348,6 +348,7 @@ pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 struct FeaturesInner {
     live: Option<Live>,
+    check_requested: bool,
     project_keys: Option<ProjectKeys>,
     plugin_mcp_servers: Vec<McpServerEntry>,
     plugin_mcp_start: Option<PluginStartFn>,
@@ -403,6 +404,7 @@ impl AiFeatures {
                 ports,
                 inner: Mutex::new(FeaturesInner {
                     live: None,
+                    check_requested: false,
                     project_keys: None,
                     plugin_mcp_servers: Vec::new(),
                     plugin_mcp_start: None,
@@ -500,10 +502,10 @@ impl AiFeatures {
                 }
             }
             setting_ids::AI_AUTO_UPDATE => {
-                self.emit_components_changed();
                 if self.auto_update() {
-                    let _ = self.stage();
+                    self.state.inner.lock().expect("features").check_requested = true;
                 }
+                self.emit_components_changed();
             }
             _ => {}
         }
@@ -648,11 +650,11 @@ impl AiFeatures {
                     last_checked: None,
                     poll_needed: false,
                 });
+                if has_current {
+                    inner.check_requested = true;
+                }
             }
             self.apply_web_search();
-            if has_current {
-                let _ = self.stage();
-            }
         } else {
             let old_host = {
                 let mut inner = self.state.inner.lock().expect("features");
@@ -1066,6 +1068,12 @@ impl AiFeatures {
             .live
             .as_ref()
             .is_some_and(|l| l.check_timer_active)
+    }
+
+    /// Takes a pending update check request for the app's update driver to run off the main thread.
+    pub fn take_check_request(&self) -> bool {
+        let mut inner = self.state.inner.lock().expect("features");
+        std::mem::replace(&mut inner.check_requested, false)
     }
 
     pub fn stage(&self) -> Result<Option<String>, SidecarDownloadError> {
