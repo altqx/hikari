@@ -1,3 +1,7 @@
+use crate::{
+    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
+    colour_to_rgba,
+};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton,
     Render, SharedString, Subscription, Window, div, prelude::*, px,
@@ -13,10 +17,6 @@ use hikari_editor_core::{
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{
-    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
-    colour_to_rgba,
-};
 
 /// App-wide factory installed by `hikari-app` (L4) to inject `NativeScreenSampler` without L3->L1 deps.
 pub struct ScreenSamplerFactoryGlobal(pub Box<dyn Fn() -> Box<dyn ScreenSamplerBackend>>);

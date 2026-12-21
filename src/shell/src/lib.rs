@@ -4,6 +4,7 @@ pub use hikari_seams;
 
 pub mod adapters;
 pub mod app_log;
+pub mod colour_popover;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
