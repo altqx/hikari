@@ -1,8 +1,10 @@
 use std::path::Path;
+use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels, Size, Task,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
+    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
+    WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens};
@@ -17,6 +19,9 @@ use raw_window_handle::RawWindowHandle;
 use serde_json::Value;
 
 use crate::ShellWindow;
+
+#[expect(dead_code, reason = "W5's full-screen video window calls it")]
+pub(crate) mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 // MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
@@ -121,18 +126,19 @@ fn app_id(cx: &App) -> &'static str {
     }
 }
 
-fn screens(cx: &App) -> Vec<ScreenRect> {
+/// The displays primary first, as Qt's `QGuiApplication::screens()` lists them.
+fn monitors(cx: &App) -> Vec<Rc<dyn PlatformDisplay>> {
     let primary = cx.primary_display().map(|display| display.id());
-    let mut screens = Vec::new();
-    for display in cx.displays() {
-        let rect = screen_rect(display.visible_bounds());
-        if Some(display.id()) == primary {
-            screens.insert(0, rect);
-        } else {
-            screens.push(rect);
-        }
-    }
-    screens
+    let mut displays = cx.displays();
+    displays.sort_by_key(|display| Some(display.id()) != primary);
+    displays
+}
+
+fn screens(cx: &App) -> Vec<ScreenRect> {
+    monitors(cx)
+        .iter()
+        .map(|display| screen_rect(display.visible_bounds()))
+        .collect()
 }
 
 fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
