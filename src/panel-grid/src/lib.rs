@@ -16,7 +16,7 @@ pub use a11y::{GridTableSource, format_grid_panel_description};
 pub use cache::{DEFAULT_SHAPE_CACHE_CAPACITY, ShapeCache, ShapeKey};
 pub use clipboard::{
     PASTE_COLUMN_BITS, PASTE_COLUMN_COUNT, PasteColumnsState, copy_selected_lines,
-    cut_selected_lines, paste_columns, paste_lines, sync_selection_status,
+    cut_selected_lines, paste_columns, paste_lines,
 };
 pub use colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, colour_to_rgb, colour_to_rgba,

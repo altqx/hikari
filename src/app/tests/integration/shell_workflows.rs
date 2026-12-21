@@ -504,7 +504,7 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
     vcx.update(|_, cx| {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
         let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(paste_lines(&session, &copied, Some(&status_bar), cx));
+        assert!(paste_lines(&session, &copied, cx));
     });
     vcx.run_until_parked();
 
@@ -519,7 +519,7 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
     vcx.update(|_, cx| {
         let ws = cx.global::<WorkspaceHandle>().0.clone();
         let session = ws.read(cx).session_entity(doc_id).expect("session");
-        assert!(cut_selected_lines(&session, Some(&status_bar), cx).is_some());
+        assert!(cut_selected_lines(&session, cx).is_some());
     });
     vcx.run_until_parked();
     assert_eq!(collect_line_texts(vcx, doc_id), "a;b;c;");
@@ -542,7 +542,6 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
             &session,
             "Dialogue: 9,0:00:09.00,0:00:10.00,Other,,0,0,0,,pasted text",
             mask,
-            Some(&status_bar),
             cx,
         ));
     });
@@ -565,7 +564,6 @@ fn clipboard_workflow_copy_paste_cut_paste_columns_and_plain_text(cx: &mut TestA
         assert!(paste_lines(
             &session,
             "plain one\nplain two\nplain three",
-            Some(&status_bar),
             cx,
         ));
     });

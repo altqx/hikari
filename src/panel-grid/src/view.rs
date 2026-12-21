@@ -35,8 +35,8 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, WorkspaceHandle,
-    active_theme,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
+    WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
     show_context_menu,
 };
@@ -2998,6 +2998,10 @@ impl GridPanelView {
             }
         }));
 
+        subs.push(cx.subscribe(&grid, |this, _, _: &GridFilterChanged, cx| {
+            this.publish_selection_counts(cx);
+        }));
+
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
             if let Some(session) = this.active_session.clone() {
                 let sel = this.grid.read(cx).model.selection().clone();
@@ -3133,6 +3137,7 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             self.sync_playing_frame(&media, cx);
         }
+        self.publish_selection_counts(cx);
         cx.notify();
     }
 
@@ -3194,6 +3199,20 @@ impl GridPanelView {
         if refresh {
             cx.notify();
         }
+        if ev.diff.selection || ev.diff.document {
+            self.publish_selection_counts(cx);
+        }
+    }
+
+    fn publish_selection_counts(&self, cx: &mut Context<Self>) {
+        let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let (selected, hidden) = {
+            let grid = self.grid.read(cx);
+            (grid.selected_count(), grid.hidden_selected_count())
+        };
+        status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, hidden, cx));
     }
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).

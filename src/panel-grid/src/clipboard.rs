@@ -3,7 +3,7 @@ use hikari_grid_core::{
     PasteConversion, column, copy_rows, delete_lines, paste_columns as core_paste_columns,
     paste_rows,
 };
-use hikari_shell::{DocumentSessionEntity, StatusBarHost};
+use hikari_shell::DocumentSessionEntity;
 
 pub const PASTE_COLUMN_COUNT: usize = 10;
 
@@ -70,18 +70,6 @@ impl PasteColumnsState {
     }
 }
 
-/// Syncs `StatusBarHost` selection count segment from `session`.
-pub fn sync_selection_status(
-    session: &Entity<DocumentSessionEntity>,
-    status_bar: &Entity<StatusBarHost>,
-    cx: &mut App,
-) {
-    let selected = session.read(cx).selection().selected.len();
-    status_bar.update(cx, |bar, cx| {
-        bar.set_selection_counts(selected, 0, cx);
-    });
-}
-
 /// Serializes the selected subtitle lines to clipboard text.
 pub fn copy_selected_lines(session: &Entity<DocumentSessionEntity>, cx: &App) -> String {
     let bytes = copy_rows(session.read(cx).session());
@@ -89,40 +77,24 @@ pub fn copy_selected_lines(session: &Entity<DocumentSessionEntity>, cx: &App) ->
 }
 
 /// Pastes ASS lines or untimed plain-text lines before the first selected line and selects them.
-pub fn paste_lines(
-    session: &Entity<DocumentSessionEntity>,
-    text: &str,
-    status_bar: Option<&Entity<StatusBarHost>>,
-    cx: &mut App,
-) -> bool {
-    let ok = session.update(cx, |entity, cx| {
+pub fn paste_lines(session: &Entity<DocumentSessionEntity>, text: &str, cx: &mut App) -> bool {
+    session.update(cx, |entity, cx| {
         entity
             .update_session(cx, |s| {
                 paste_rows(s, text.as_bytes(), None, &PasteConversion::default(), b"")
             })
             .is_ok()
-    });
-    if ok && let Some(bar) = status_bar {
-        sync_selection_status(session, bar, cx);
-    }
-    ok
+    })
 }
 
 /// Copies the selected subtitle lines and deletes them from the active session.
-pub fn cut_selected_lines(
-    session: &Entity<DocumentSessionEntity>,
-    status_bar: Option<&Entity<StatusBarHost>>,
-    cx: &mut App,
-) -> Option<String> {
+pub fn cut_selected_lines(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> Option<String> {
     let copied = copy_selected_lines(session, cx);
     let ok = session.update(cx, |entity, cx| {
         entity.update_session(cx, delete_lines).is_ok()
     });
     if !ok {
         return None;
-    }
-    if let Some(bar) = status_bar {
-        sync_selection_status(session, bar, cx);
     }
     Some(copied)
 }
@@ -132,10 +104,9 @@ pub fn paste_columns(
     session: &Entity<DocumentSessionEntity>,
     text: &str,
     columns: u32,
-    status_bar: Option<&Entity<StatusBarHost>>,
     cx: &mut App,
 ) -> bool {
-    let ok = session.update(cx, |entity, cx| {
+    session.update(cx, |entity, cx| {
         entity
             .update_session(cx, |s| {
                 core_paste_columns(
@@ -148,9 +119,5 @@ pub fn paste_columns(
                 )
             })
             .is_ok()
-    });
-    if ok && let Some(bar) = status_bar {
-        sync_selection_status(session, bar, cx);
-    }
-    ok
+    })
 }
