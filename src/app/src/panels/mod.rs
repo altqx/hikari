@@ -34,7 +34,6 @@ use hikari_mkv_panel::{ChaptersPanelRegistration, MuxQueuePanelRegistration};
 use hikari_node_panel::NodePanelRegistration;
 use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
 use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
-use hikari_panel_tabs::{ReferenceComparisonController, ReferencePanelView};
 use hikari_panel_workspace::HistoryPanelView;
 use hikari_settings::{MemoryStorage, Settings, Tier};
 use hikari_shell::{
@@ -156,14 +155,7 @@ fn register_hosted_panels(cx: &mut App) {
                 ids::REFERENCE,
                 "reference-reference-3926c12a",
                 Some("reference"),
-                |i18n, _, cx| {
-                    let locale = i18n.read(cx).runtime().language().to_owned();
-                    let mut runtime = I18n::bundled();
-                    runtime.set_language(&locale);
-                    let controller = ReferenceComparisonController::new(runtime);
-                    let view = cx.new(|cx| ReferencePanelView::new(controller, cx));
-                    (view.clone().into(), view.read(cx).focus_handle(cx))
-                },
+                |i18n, window, cx| crate::reference_wiring::build_reference_panel(i18n, window, cx),
             )
             .middle_only(DockPlacement::Bottom),
         );

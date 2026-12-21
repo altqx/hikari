@@ -490,13 +490,12 @@ pub(crate) fn install(cx: &mut App) {
                 WorkspaceChanged::Saved(_) | WorkspaceChanged::TabLabelsChanged => {}
             },
         ));
-        state._workspace_subs.push(cx.subscribe(
-            &ws,
-            |_, event: &ActiveDocumentChanged, cx| {
+        state
+            ._workspace_subs
+            .push(cx.subscribe(&ws, |_, event: &ActiveDocumentChanged, cx| {
                 bind_editing_session(event.session.clone(), cx);
                 follow_and_show(false, cx);
-            },
-        ));
+            }));
         cx.set_global(state);
         bind_editing_session(initial_editing, cx);
     } else {
