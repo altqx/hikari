@@ -269,17 +269,7 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
             UserFolder::locate(&UserFolderEnv::current(false, None)).root(),
         ))),
     };
-    let main = window.window_handle();
-    open_getting_started(
-        setup,
-        window.bounds(),
-        move |outcome, cx| {
-            let _ = main.update(cx, |_, window, cx| {
-                after_getting_started(outcome, window, cx)
-            });
-        },
-        cx,
-    );
+    open_getting_started(setup, after_getting_started, window, cx);
 }
 
 fn setup_dictionaries(cx: &App) -> Vec<(String, String)> {
