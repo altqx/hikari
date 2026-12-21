@@ -307,19 +307,19 @@ impl SwatchGrid {
                     .into_iter()
                     .enumerate()
                     .map(|(index, (colour, name))| {
-                        let at_current = index == current;
+                        let active = focused && index == current;
                         let cell = div()
                             .id((self.id, index))
                             .role(accesskit::Role::Button)
                             .aria_label(name.clone())
-                            .when(at_current, |cell| cell.aria_active_descendant())
+                            .when(active, |cell| cell.aria_active_descendant())
                             .flex_none()
                             .size(px(SWATCH))
                             .rounded(px(2.0))
                             .bg(opaque(colour))
                             .border_1()
                             .border_color(rgba(c.line))
-                            .when(focused && at_current, |cell| cell.shadow(focus_ring(&c)))
+                            .when(active, |cell| cell.shadow(focus_ring(&c)))
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })
