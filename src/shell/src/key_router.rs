@@ -91,7 +91,7 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         }
         return true;
     }
-    if dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_open()) {
+    if dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open()) {
         return false;
     }
     let Some(bar) = menu_bar_for(id, cx) else {
