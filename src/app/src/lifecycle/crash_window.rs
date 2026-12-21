@@ -373,6 +373,23 @@ pub(crate) fn freeze_sink(cx: &App) -> RecoveryCallback {
     })
 }
 
+/// Records an AI component rollback in usage data and reports it; whether a report was sent.
+pub(crate) fn ai_component_rolled_back(version: &str, reason: &str, cx: &mut App) -> bool {
+    telemetry::with_analytics(cx, |analytics| {
+        let versions = analytics.ai_versions();
+        analytics.ai_component_rolled_back(version, reason, &versions);
+    });
+    let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
+        return false;
+    };
+    let mut sink = telemetry::report_sink(cx);
+    let sent = reports
+        .borrow()
+        .ai_component_failed(&mut sink, version, reason);
+    telemetry::finish_report_sink(sink, cx, |_, _| {});
+    sent
+}
+
 fn freeze_recovered(record: CrashRecord, cx: &mut App) {
     let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
         return;
