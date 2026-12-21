@@ -42,6 +42,31 @@ pub fn place_x11_window(
     .map_err(|e| e.to_string())
 }
 
+/// Where the client area of the top-level X11 `window` is on the root window, in physical pixels.
+#[cfg(target_os = "linux")]
+pub fn x11_client_origin(window: u32) -> Result<(i32, i32), String> {
+    use std::sync::OnceLock;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::rust_connection::RustConnection;
+
+    static DISPLAY: OnceLock<Option<(RustConnection, u32)>> = OnceLock::new();
+    let (conn, root) = DISPLAY
+        .get_or_init(|| {
+            let (conn, screen) = x11rb::connect(None).ok()?;
+            let root = conn.setup().roots.get(screen)?.root;
+            Some((conn, root))
+        })
+        .as_ref()
+        .ok_or("no X11 display")?;
+    let reply = conn
+        .translate_coordinates(window, *root, 0, 0)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    Ok((reply.dst_x.into(), reply.dst_y.into()))
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn place_x11_window(
     _window: u32,
@@ -51,4 +76,9 @@ pub fn place_x11_window(
     _height: i32,
 ) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn x11_client_origin(_window: u32) -> Result<(i32, i32), String> {
+    Err("no X11 display".into())
 }
