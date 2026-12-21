@@ -10,9 +10,9 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, FocusHandle, FontWeight, Global, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
-use gpui::{Entity, EntityInputHandler as _, Focusable as _, Subscription};
+use gpui::{Entity, Focusable as _, Subscription};
+use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
 use hikari_crash_report::{CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink};
-use hikari_editor::{AssTextInput, AssTextInputEvent};
 use hikari_os_hooks::RecoveryCallback;
 use hikari_settings::WindowId;
 use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
@@ -507,7 +507,7 @@ pub(crate) struct CrashReportWindow {
     source: &'static str,
     kind: String,
     expanded: bool,
-    note: Entity<AssTextInput>,
+    note: Entity<TextareaState>,
     _note_events: Subscription,
 }
 
@@ -549,39 +549,23 @@ impl CrashReportWindow {
         } else {
             tr(cx, "reports-what-were-you-doing-when-0eeebbe4")
         };
-        let note_label = tr(cx, "reports-note");
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            let note = cx.new(|cx| {
-                let mut input = AssTextInput::new(note_label, "", cx);
-                input.set_placeholder(placeholder, cx);
-                input
-            });
+            let note = super::report_issue::text_area_state(placeholder, window, cx);
             let note_events = cx.subscribe_in(
                 &note,
                 window,
-                |_: &mut Self, input, event: &AssTextInputEvent, window, cx| match event {
-                    AssTextInputEvent::Changed { .. } => {
-                        let limit = Reports::note_limit();
-                        let text = input.read(cx).content().to_owned();
-                        if text.chars().count() > limit {
-                            let kept: String = text.chars().take(limit).collect();
-                            input
-                                .update(cx, |input, cx| input.sync_from_state(&kept, &[], &[], cx));
-                        }
-                        cx.notify();
+                |_: &mut Self, input, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
                     }
-                    AssTextInputEvent::Commit { .. }
-                    | AssTextInputEvent::InsertLineBreak { .. } => {
-                        input.update(cx, |input, cx| {
-                            input.replace_text_in_range(None, "\n", window, cx)
-                        });
+                    let limit = Reports::note_limit();
+                    let text = input.read(cx).value();
+                    if text.chars().count() > limit {
+                        let kept: String = text.chars().take(limit).collect();
+                        input.update(cx, |input, cx| input.set_value(kept, window, cx));
                     }
-                    AssTextInputEvent::Escape => {
-                        dismiss_unanswered(source, cx);
-                        window.remove_window();
-                    }
-                    _ => {}
+                    cx.notify();
                 },
             );
             if source == SENT {
@@ -606,9 +590,8 @@ impl CrashReportWindow {
     }
 }
 
-const QT_NOTE_HEIGHT: f32 = 56.0;
-const NOTE_HEIGHT: f32 = super::report_issue::INPUT_FLOOR;
-const CRASH_SIZE: (f32, f32) = (620.0, 280.0 + NOTE_HEIGHT - QT_NOTE_HEIGHT);
+const CRASH_SIZE: (f32, f32) = (620.0, 280.0);
+const NOTE_HEIGHT: f32 = 56.0;
 const CONTENTS_HEIGHT: f32 = 220.0;
 const CONTENTS_EXTRA: f32 = 8.0 + CONTENTS_HEIGHT + 8.0 + 18.0;
 const REPORT_SECTION: f32 = 6.0 + 18.0 + 4.0 + 1.0 + 12.0 + NOTE_HEIGHT + 12.0;
@@ -655,7 +638,7 @@ impl Render for CrashReportWindow {
         let crashed = self.kind == "crash";
         let source = self.source;
         let sent = source == SENT;
-        let note_text = self.note.read(cx).content().to_owned();
+        let note_text = self.note.read(cx).value().to_string();
         let (when, seconds, report_text, sending) = {
             let r = reports.borrow();
             (
@@ -832,9 +815,19 @@ impl Render for CrashReportWindow {
             );
             body.push(
                 div()
-                    .h(px(NOTE_HEIGHT))
                     .w_full()
-                    .child(self.note.clone())
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        window.focus_prev(cx);
+                        cx.stop_propagation();
+                    })
+                    .child(super::report_issue::text_area(
+                        "reports-note",
+                        &self.note,
+                        NOTE_HEIGHT,
+                        tr(cx, "reports-note"),
+                        window,
+                        cx,
+                    ))
                     .into_any_element(),
             );
             if can_send {
