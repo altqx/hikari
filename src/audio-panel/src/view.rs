@@ -1887,7 +1887,8 @@ impl Render for AudioPanelView {
                     },
                 )
                 .size_full(),
-            );
+            )
+            .children(self.render_tap_lane(window, cx));
         if let Some(empty_title) = no_audio_text {
             body = body.child(
                 div()
@@ -1914,6 +1915,7 @@ impl Render for AudioPanelView {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::tap_key_up))
+            .children(self.render_tap_bar(window, cx))
             .child(body);
         if has_audio {
             let ink = buttons::Ink::from_app(cx);
