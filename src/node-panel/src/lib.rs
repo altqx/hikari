@@ -33,9 +33,9 @@ pub use controller::{
     ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
     CanvasWireItem, CatalogueEntry, ClockFn, CompareController, Confirmation, ConnectChoice,
     FormChoiceItem, FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel,
-    LastApplySummary, LibraryTier, LuaFactory, NodeEffectsController, PluginContentGraph,
-    PluginGraphEntry, PluginGraphGroup, ProblemItem, SnippetItem, SourceLineRow, SourcesFilter,
-    UrlOpener, WiredInputRow,
+    LastApplySummary, LibraryTier, LuaFactory, NameProblem, NodeEffectsController,
+    PluginContentGraph, PluginGraphEntry, PluginGraphGroup, ProblemItem, SnippetItem,
+    SourceLineRow, SourcesFilter, UrlOpener, WireProblem, WiredInputRow, port_type_title_id,
 };
 pub use field_values::{
     TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,

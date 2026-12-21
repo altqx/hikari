@@ -24,7 +24,7 @@ use crate::geometry::{
 };
 use crate::graph_menus::{self, MenuContext, PortInfo};
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{dispatch_global_key, tr, tr_args, tr_count, with_key};
+use crate::text::{dispatch_global_key, tr, tr_args, tr_count, wire_problem_text, with_key};
 use crate::widgets::{
     BorderPx as _, Menu, MenuKey, Pal, TextInput, TextKey, alpha, button, darker, hsla, icon,
     label, menu_popup, text_field, tool_button,
@@ -1140,6 +1140,7 @@ impl NodeGraphView {
                         .read(cx)
                         .controller()
                         .wire_problem(&p.from_node, &p.from_port, &node, &port)
+                        .map(|problem| wire_problem_text(cx, problem))
                         .unwrap_or_default()
                 };
                 Some(WireTarget {
@@ -1171,7 +1172,7 @@ impl NodeGraphView {
                     &port,
                 );
                 if let Some(problem) = problem {
-                    self.show_refusal(problem, cx);
+                    self.show_refusal(wire_problem_text(cx, problem), cx);
                     return;
                 }
                 let refusal = self.edit(cx, |c, s| {
@@ -1180,7 +1181,13 @@ impl NodeGraphView {
                     }
                     c.connect_ports(&p.from_node, &p.from_port, &node, &port, s)
                 });
-                self.show_refusal(refusal.flatten().unwrap_or_default(), cx);
+                self.show_refusal(
+                    refusal
+                        .flatten()
+                        .map(|problem| wire_problem_text(cx, problem))
+                        .unwrap_or_default(),
+                    cx,
+                );
             }
             Some(_) => {}
             None => {
@@ -1662,7 +1669,7 @@ impl NodeGraphView {
             node: node.to_owned(),
             name: port.name.clone(),
             port_type: port.port_type.clone(),
-            type_title: port.type_title.clone(),
+            type_title_id: port.type_title_id,
             input,
             wired: port.wired,
             changed: input && port.changed,

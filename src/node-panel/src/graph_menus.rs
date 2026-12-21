@@ -10,7 +10,7 @@ use crate::controller::{CanvasWireItem, NodeEffectsController};
 use crate::geometry::Pt;
 use crate::graph_view::NodeGraphView;
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{shortcut_text, tr, tr_args, tr_count};
+use crate::text::{shortcut_text, tr, tr_args, tr_count, wire_problem_text};
 use crate::widgets::{MenuEntry, MenuItem, Pal, TextInput, TextKey, popup_frame, text_field};
 
 /// What a canvas menu acts on.
@@ -28,7 +28,7 @@ pub struct PortInfo {
     pub node: String,
     pub name: String,
     pub port_type: String,
-    pub type_title: String,
+    pub type_title_id: &'static str,
     pub input: bool,
     pub wired: bool,
     pub changed: bool,
@@ -228,7 +228,7 @@ pub fn entries(ctx: &MenuContext, view: &NodeGraphView, cx: &App) -> Vec<MenuEnt
                 MenuEntry::Heading(tr_args(
                     cx,
                     "node-effects-text-185ea33c",
-                    &[&port_name(cx, &p.node, &p.name), &p.type_title],
+                    &[&port_name(cx, &p.node, &p.name), &tr(cx, p.type_title_id)],
                 )),
                 item(
                     "connect",
@@ -443,7 +443,12 @@ fn choose_connect(view: &mut NodeGraphView, index: Option<usize>, cx: &mut Conte
             }
         })
         .flatten();
-    view.show_refusal(problem.unwrap_or_default(), cx);
+    view.show_refusal(
+        problem
+            .map(|problem| wire_problem_text(cx, problem))
+            .unwrap_or_default(),
+        cx,
+    );
 }
 
 pub fn connect_key(view: &mut NodeGraphView, ks: &Keystroke, cx: &mut Context<NodeGraphView>) {
@@ -603,9 +608,9 @@ pub fn render_connect(
 /// The From a preset menu (`NodePresetMenu.qml`).
 pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
     let mut out = vec![MenuEntry::Heading(tr(cx, "node-effects-for-karaoke-lines"))];
-    for (i, title, _) in NodeEffectsController::presets() {
+    for (i, title_id, _) in NodeEffectsController::presets() {
         out.push(
-            MenuItem::new(format!("preset:{i}"), title)
+            MenuItem::new(format!("preset:{i}"), tr(cx, title_id))
                 .icon("node-editor")
                 .entry(),
         );
@@ -615,9 +620,9 @@ pub fn preset_entries(cx: &App) -> Vec<MenuEntry> {
         cx,
         "node-effects-for-selected-lines",
     )));
-    for (i, title, _) in NodeEffectsController::typesetting_presets() {
+    for (i, title_id, _) in NodeEffectsController::typesetting_presets() {
         out.push(
-            MenuItem::new(format!("typeset:{i}"), title)
+            MenuItem::new(format!("typeset:{i}"), tr(cx, title_id))
                 .icon(TYPESETTING_ICONS.get(i).copied().unwrap_or("node-editor"))
                 .entry(),
         );
@@ -695,6 +700,28 @@ pub fn library_entries(c: &NodeEffectsController, inserting: bool, cx: &App) -> 
 
 /// Runs a row of the preset or library menu: a new graph from a preset, the library or a plugin.
 pub fn pick_graph_source(effects: &Entity<NodeEffects>, id: &str, cx: &mut App) {
+    let preset = id
+        .strip_prefix("preset:")
+        .and_then(|i| i.parse::<usize>().ok())
+        .map(|i| {
+            let title = NodeEffectsController::presets()
+                .into_iter()
+                .find(|(idx, _, _)| *idx == i)
+                .map(|(_, title_id, _)| tr(cx, title_id))
+                .unwrap_or_default();
+            (i, title)
+        });
+    let typeset = id
+        .strip_prefix("typeset:")
+        .and_then(|i| i.parse::<usize>().ok())
+        .map(|i| {
+            let title = NodeEffectsController::typesetting_presets()
+                .into_iter()
+                .find(|(idx, _, _)| *idx == i)
+                .map(|(_, title_id, _)| tr(cx, title_id))
+                .unwrap_or_default();
+            (i, title)
+        });
     let id = id.to_owned();
     effects.update(cx, |e, cx| {
         if id == "manage" {
@@ -702,10 +729,10 @@ pub fn pick_graph_source(effects: &Entity<NodeEffects>, id: &str, cx: &mut App) 
             return;
         }
         e.edit(cx, |c, s| {
-            if let Some(i) = id.strip_prefix("preset:").and_then(|i| i.parse().ok()) {
-                c.add_preset(i, s);
-            } else if let Some(i) = id.strip_prefix("typeset:").and_then(|i| i.parse().ok()) {
-                c.add_typesetting_graph(i, s);
+            if let Some((i, title)) = &preset {
+                c.add_preset(*i, title, s);
+            } else if let Some((i, title)) = &typeset {
+                c.add_typesetting_graph(*i, title, s);
             } else if let Some(rest) = id.strip_prefix("library:") {
                 if let Some((tier, name)) = rest.split_once(':') {
                     c.add_from_library(tier, name, s);

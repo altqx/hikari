@@ -309,7 +309,9 @@ impl NodeModeBarView {
         if self.rename.text == c.name() {
             String::new()
         } else {
-            c.graph_name_problem(&self.rename.text).unwrap_or_default()
+            c.graph_name_problem(&self.rename.text)
+                .map(|p| tr(cx, p.message_id()))
+                .unwrap_or_default()
         }
     }
 
@@ -834,7 +836,7 @@ impl Render for NodeModeBarView {
         let can_apply = c.can_apply();
         let problems = c.problems();
         let newer = c.newer_format();
-        let export_notice = c.export_notice().to_owned();
+        let export_notice = c.export_notice();
         let last = c.last_apply().cloned();
         let current = c.current();
         let available = e.has_document();
@@ -1281,8 +1283,13 @@ impl Render for NodeModeBarView {
                 cx,
             ));
             shown_notice = true;
-        } else if !export_notice.is_empty() {
-            col = col.child(notice(export_notice, true, self, cx));
+        } else if let Some(lines) = export_notice {
+            col = col.child(notice(
+                tr_count(cx, "node-effects-exported-template-line-s-text", lines, &[]),
+                true,
+                self,
+                cx,
+            ));
             shown_notice = true;
         }
         if shown_notice {

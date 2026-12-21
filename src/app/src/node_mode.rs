@@ -27,7 +27,7 @@ pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     let (send, mut urls) = mpsc::unbounded::<String>();
     cx.spawn(async move |cx| {
         while let Some(url) = urls.next().await {
-            let _ = cx.update(|cx| cx.open_url(&url));
+            cx.update(|cx| cx.open_url(&url));
         }
     })
     .detach();

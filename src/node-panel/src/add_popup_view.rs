@@ -78,20 +78,10 @@ pub struct AddPopup {
 }
 
 pub(crate) fn type_title(cx: &App, t: &str) -> String {
-    let id = match t {
-        "Number" => "node-effects-number",
-        "Text" => "node-effects-text-a933a209",
-        "Colour" => "node-effects-colour",
-        "Alpha" => "node-effects-alpha-47ae0306",
-        "Time" => "node-effects-time-64d916b3",
-        "Point" => "node-effects-point",
-        "Tags" => "node-effects-tags",
-        "Drawing" => "node-effects-drawing",
-        "Bool" => "node-effects-yes-or-no",
-        "Units" => "node-effects-units",
-        _ => return t.to_owned(),
-    };
-    tr(cx, id)
+    match hikari_node_effects::port_type_named(t) {
+        Some(pt) => tr(cx, crate::controller::port_type_title_id(pt)),
+        None => t.to_owned(),
+    }
 }
 
 fn tier_title(cx: &App, tier: &str, plugin: &str) -> String {

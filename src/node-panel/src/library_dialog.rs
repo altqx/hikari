@@ -1,17 +1,19 @@
 use gpui::{
-    App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Size, TextRun,
-    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px,
 };
 
-use hikari_shell::{IntMargins, IntRect, IntSize, centred_dialog_rect};
-use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
+use std::rc::Rc;
+
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nEntity, I18nHandle, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, MessageHost, Modality, NoticeSeverity, open_dialog_window,
+};
+use hikari_theme::ui_font::{TypeRole, UiFontStyled as _};
 
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args};
-use crate::widgets::{
-    CONTROL_HEIGHT, Pal, TextInput, TextKey, button, icon, popup_frame, text_field, tool_button,
-};
+use crate::widgets::{Pal, TextInput, TextKey, button, text_field, tool_button};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
@@ -26,108 +28,52 @@ pub struct NodeLibraryDialog {
     current: Option<usize>,
     renaming: Option<TextInput>,
     refusal: String,
-    asking_delete: bool,
+    messages: Entity<MessageHost>,
+    dialog: Option<DialogWindowHandle>,
 }
 
-const DIALOG_HEIGHT: f32 = 336.0;
-const PROBLEM_ROW_WIDTH: f32 = 360.0;
-
-/// Opens the Manage library dialog in its own window, placed over `opener` as qt-final places dialogs.
-pub fn open_library_dialog(opener: &Window, cx: &mut App) {
+/// Opens the Manage library dialog over `window`, which must render a [`hikari_shell::DialogHost`].
+pub fn open_library_dialog(window: &mut Window, cx: &mut App) {
     let effects = NodeEffects::global(cx);
-    let title = SharedString::from(tr(cx, "node-effects-manage-library-af352ef4"));
-    let whole = |b: Bounds<Pixels>| {
-        IntRect::new(
-            f32::from(b.origin.x).round() as i32,
-            f32::from(b.origin.y).round() as i32,
-            f32::from(b.size.width).round() as i32,
-            f32::from(b.size.height).round() as i32,
-        )
-    };
-    let over = opener.bounds();
-    let screen = opener.display(cx).map_or(over, |d| d.bounds());
-    let at = centred_dialog_rect(
-        whole(over),
-        IntSize::new(408, DIALOG_HEIGHT as i32),
-        whole(screen),
-        IntMargins::default(),
+    let view = cx.new(|cx| NodeLibraryDialog::new(effects, cx));
+    let mut spec = DialogWindowSpec::new(
+        "nodeLibrary",
+        tr(cx, "node-effects-manage-library-af352ef4"),
     );
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::new(px(at.x as f32), px(at.y as f32)),
-            size: Size::new(px(at.width as f32), px(at.height as f32)),
-        })),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: WindowKind::Floating,
-        is_movable: true,
-        is_resizable: false,
-        ..Default::default()
-    };
-    hikari_theme::ui_font::open_hikari_window(cx, options, move |window, cx| {
-        let view = cx.new(|cx| NodeLibraryDialog::new(effects, cx));
-        let focus = view.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        view
-    })
-    .detach();
+    spec.modality = Modality::Window;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    let closing = view.downgrade();
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        closing.update(cx, |this, cx| this.close(cx)).ok();
+    }));
+    let dialog = open_dialog_window(window, cx, view.clone(), spec);
+    view.update(cx, |this, _| this.dialog = dialog);
 }
 
 impl NodeLibraryDialog {
     fn new(effects: Entity<NodeEffects>, cx: &mut Context<Self>) -> Self {
         cx.observe(&effects, |_, _, cx| cx.notify()).detach();
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|handle| handle.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
         let mut this = Self {
             effects,
             focus: cx.focus_handle(),
             current: None,
             renaming: None,
             refusal: String::new(),
-            asking_delete: false,
+            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
+            dialog: None,
         };
         this.current = (!this.rows(cx).is_empty()).then_some(0);
         this
     }
 
-    fn problem_row_height(&self, problem: &str, window: &Window, cx: &App) -> f32 {
-        let ui = UiFont::current(cx);
-        let shape = |text: &str, wrap: Option<Pixels>| {
-            let run = TextRun {
-                len: text.len(),
-                font: gpui::font(ui.family.clone()),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            window
-                .text_system()
-                .shape_text(
-                    SharedString::from(text.to_owned()),
-                    ui.size,
-                    &[run],
-                    wrap,
-                    None,
-                )
-                .map(|lines| {
-                    let rows: usize = lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum();
-                    let width = lines.iter().map(|l| l.width()).fold(px(0.0), Pixels::max);
-                    (rows, width)
-                })
-                .unwrap_or((1, px(0.0)))
-        };
-        let mut room = PROBLEM_ROW_WIDTH;
-        let mut tallest = 0.0_f32;
-        if !self.refusal.is_empty() && self.renaming.is_none() {
-            let (_, text) = shape(&tr(cx, "node-effects-rename-6e69cb43"), None);
-            room -= f32::from(text) + 24.0 + 8.0;
-            tallest = CONTROL_HEIGHT;
+    fn close(&self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.dialog.clone() {
+            cx.defer(move |cx| dialog.reject(cx));
         }
-        let (rows, _) = shape(problem, Some(px(room)));
-        tallest.max(rows as f32 * f32::from(ui.line_height))
     }
 
     fn rows(&self, cx: &App) -> Vec<Row> {
@@ -161,7 +107,6 @@ impl NodeLibraryDialog {
         if i != self.current {
             self.renaming = None;
             self.refusal.clear();
-            self.asking_delete = false;
         }
         self.current = i;
     }
@@ -173,6 +118,7 @@ impl NodeLibraryDialog {
                 .read(cx)
                 .controller()
                 .library_name_problem(&row.tier, &row.name, input.trimmed())
+                .map(|p| tr(cx, p.message_id()))
                 .unwrap_or_default(),
             _ => self.refusal.clone(),
         }
@@ -214,12 +160,52 @@ impl NodeLibraryDialog {
         });
     }
 
-    fn delete(&mut self, cx: &mut Context<Self>) {
-        self.asking_delete = false;
+    fn ask_delete(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.current_row(cx) else {
             return;
         };
-        let at = self.current.unwrap_or(0);
+        let spec = MessageBoxSpec {
+            title: tr(cx, "node-effects-delete-from-the-library-83750e71"),
+            text: tr_args(
+                cx,
+                "node-effects-delete-from-the-library-691a8b98",
+                &[&row.name],
+            ),
+            detail: Some(tr(cx, "node-effects-files-that-use-it-keep")),
+            severity: NoticeSeverity::Warning,
+            choices: vec![
+                MessageChoice::new(
+                    "delete",
+                    tr(cx, "node-effects-delete"),
+                    MessageChoiceRole::Destructive,
+                    false,
+                ),
+                MessageChoice::new(
+                    "cancel",
+                    tr(cx, "node-effects-cancel"),
+                    MessageChoiceRole::Reject,
+                    true,
+                ),
+            ],
+            ..Default::default()
+        };
+        let this = cx.entity().downgrade();
+        self.messages.update(cx, |messages, cx| {
+            messages.ask(
+                spec,
+                Some(Box::new(move |outcome, _, cx| {
+                    if outcome.choice_id == "delete" {
+                        this.update(cx, |this, cx| this.delete(&row, cx)).ok();
+                    }
+                })),
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    fn delete(&mut self, row: &Row, cx: &mut Context<Self>) {
+        let at = self.rows(cx).iter().position(|r| r == row).unwrap_or(0);
         self.effects
             .read(cx)
             .controller()
@@ -266,7 +252,7 @@ impl NodeLibraryDialog {
         cx.notify();
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if let Some(input) = self.renaming.as_mut() {
             match input.handle_key_with_clipboard(ks, cx) {
@@ -275,14 +261,6 @@ impl NodeLibraryDialog {
                 _ => {}
             }
             cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if self.asking_delete {
-            match ks.key.as_str() {
-                "escape" | "enter" => self.asking_delete = false,
-                _ => return,
-            }
             cx.notify();
             return;
         }
@@ -297,12 +275,26 @@ impl NodeLibraryDialog {
             "down" if n > 0 => {
                 self.set_current(Some(self.current.map_or(0, |i| (i + 1).min(n - 1))))
             }
-            "delete" => self.asking_delete = self.current.is_some(),
+            "delete" => self.ask_delete(cx),
             "f2" => self.start_rename(cx),
-            "escape" | "enter" => window.remove_window(),
             _ => return,
         }
+        cx.stop_propagation();
         cx.notify();
+    }
+}
+
+impl DialogContent for NodeLibraryDialog {
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            hikari_shell::controls::Button::new(
+                "node-library-close",
+                tr(cx, "node-effects-close-6ea9454a"),
+            )
+            .primary()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
+            .into_any_element(),
+        ]
     }
 }
 
@@ -314,17 +306,8 @@ impl Focusable for NodeLibraryDialog {
 
 impl Render for NodeLibraryDialog {
     #[allow(clippy::too_many_lines)]
-    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = self.problem(cx);
-        let want = px(if problem.is_empty() {
-            DIALOG_HEIGHT
-        } else {
-            DIALOG_HEIGHT + 12.0 + self.problem_row_height(&problem, window, cx)
-        });
-        let now = window.viewport_size();
-        if (now.height - want).abs() >= px(1.0) {
-            window.resize(Size::new(now.width, want));
-        }
         let pal = Pal::of(cx);
         let rows = self.rows(cx);
         let headed = self.effects.read(cx).controller().has_project_library();
@@ -449,26 +432,24 @@ impl Render for NodeLibraryDialog {
                                 "delete",
                                 None,
                                 true,
-                                self.asking_delete,
+                                false,
                                 &pal,
                                 window,
                                 cx,
                             )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, _, cx| {
-                                    this.asking_delete = true;
-                                    cx.notify();
-                                },
-                            )),
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.ask_delete(cx)),
+                            ),
                         );
                 }
             }
             list = list.child(row);
         }
         let mut body = div()
-            .flex_shrink_0()
-            .pt(px(24.0))
-            .px(px(24.0))
+            .id("node-library-dialog")
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -491,6 +472,7 @@ impl Render for NodeLibraryDialog {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_color(pal.danger)
                         .child(SharedString::from(problem)),
                 );
@@ -509,116 +491,10 @@ impl Render for NodeLibraryDialog {
             }
             body = body.child(r);
         }
-        if self.asking_delete
-            && let Some(row) = self.current_row(cx)
-        {
-            body = body.child(
-                popup_frame(&pal)
-                    .bg(pal.panel)
-                    .w(px(360.0))
-                    .p(px(12.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(icon(
-                                "notice-warning",
-                                16.0,
-                                pal.warning,
-                                pal.warning,
-                                window,
-                                cx,
-                            ))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(
-                                SharedString::from(tr(
-                                    cx,
-                                    "node-effects-delete-from-the-library-83750e71",
-                                )),
-                            )),
-                    )
-                    .child(SharedString::from(tr_args(
-                        cx,
-                        "node-effects-delete-from-the-library-691a8b98",
-                        &[&row.name],
-                    )))
-                    .child(div().text_color(pal.muted).child(SharedString::from(tr(
-                        cx,
-                        "node-effects-files-that-use-it-keep",
-                    ))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(
-                                button(
-                                    "node-library-confirm-delete",
-                                    tr(cx, "node-effects-delete"),
-                                    false,
-                                    false,
-                                    true,
-                                    &pal,
-                                )
-                                .text_color(pal.danger)
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.delete(cx)),
-                                ),
-                            )
-                            .child(
-                                button(
-                                    "node-library-cancel-delete",
-                                    tr(cx, "node-effects-cancel"),
-                                    true,
-                                    false,
-                                    true,
-                                    &pal,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        this.asking_delete = false;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
-            );
-        }
-        div()
-            .id("node-library-dialog")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(pal.panel)
-            .text_color(pal.text)
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .child(body)
-            .child(
-                div()
-                    .w_full()
-                    .p(px(24.0))
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .child(
-                        button(
-                            "node-library-close",
-                            tr(cx, "node-effects-close-6ea9454a"),
-                            true,
-                            false,
-                            true,
-                            &pal,
-                        )
-                        .on_click(
-                            cx.listener(|_, _: &ClickEvent, window, _| window.remove_window()),
-                        ),
-                    ),
-            )
+        body.child(
+            div()
+                .absolute()
+                .child(self.messages.read(cx).box_view().clone()),
+        )
     }
 }

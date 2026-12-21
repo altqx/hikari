@@ -2,6 +2,7 @@ use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
 
+use crate::controller::{WireProblem, port_type_title_id};
 use crate::with_bundled_i18n;
 
 fn with<R>(cx: &App, f: impl FnOnce(&hikari_i18n::I18n) -> R) -> R {
@@ -33,6 +34,24 @@ pub fn tr_count(cx: &App, id: &str, count: usize, args: &[&str]) -> String {
         fluent.set(format!("arg{}", i + 1), FluentValue::from(*a));
     }
     with(cx, |i18n| i18n.format(id, &fluent))
+}
+
+/// Translates a wire refusal into the current locale.
+pub fn wire_problem_text(cx: &App, problem: WireProblem) -> String {
+    match problem {
+        WireProblem::NoGraph => tr(cx, "node-effects-there-is-no-graph-to"),
+        WireProblem::Types { from, to } => tr_args(
+            cx,
+            "node-effects-a-can-t-connect-to",
+            &[
+                &tr(cx, port_type_title_id(from)),
+                &tr(cx, port_type_title_id(to)),
+            ],
+        ),
+        WireProblem::Loop => tr(cx, "node-effects-that-wire-would-make-a"),
+        WireProblem::SameNode => tr(cx, "node-effects-a-node-can-t-take"),
+        WireProblem::UnknownPort => tr(cx, "node-effects-that-port-doesn-t-exist"),
+    }
 }
 
 /// A shortcut as Qt menus show it: `Ctrl+Shift+A`.
