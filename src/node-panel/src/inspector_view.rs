@@ -1342,7 +1342,7 @@ impl NodeInspectorView {
                 row = row
                     .child(
                         tool_button(
-                            SharedString::from(format!("goto-{name}")),
+                            format!("goto-{name}"),
                             "go-to-selection",
                             None,
                             true,
@@ -1357,7 +1357,7 @@ impl NodeInspectorView {
                     )
                     .child(
                         tool_button(
-                            SharedString::from(format!("disc-{name}")),
+                            format!("disc-{name}"),
                             "node-disconnect",
                             None,
                             editable,
@@ -1470,7 +1470,7 @@ impl NodeInspectorView {
                     ))
                     .child(
                         tool_button(
-                            SharedString::from(format!("list-remove-{name}-{i}")),
+                            format!("list-remove-{name}-{i}"),
                             "remove",
                             None,
                             editable,
@@ -1503,7 +1503,7 @@ impl NodeInspectorView {
             col.child(
                 div().child(
                     tool_button(
-                        SharedString::from(format!("list-add-{name}")),
+                        format!("list-add-{name}"),
                         "add",
                         Some(tr(cx, "node-effects-add-value").into()),
                         editable,
@@ -1961,7 +1961,7 @@ impl NodeInspectorView {
             let field = name.clone();
             row.child(
                 tool_button(
-                    SharedString::from(format!("pick-{name}")),
+                    format!("pick-{name}"),
                     "tool-crosshair",
                     None,
                     editable,
@@ -2149,7 +2149,7 @@ impl NodeInspectorView {
                 let field = name.clone();
                 slot = slot.child(
                     tool_button(
-                        SharedString::from(format!("reset-{name}")),
+                        format!("reset-{name}"),
                         "undo",
                         None,
                         editable,
@@ -2398,7 +2398,7 @@ impl NodeInspectorView {
                     .child(div().flex_1())
                     .child(
                         tool_button(
-                            SharedString::from(format!("tag-goto-{i}")),
+                            format!("tag-goto-{i}"),
                             "go-to-selection",
                             None,
                             true,
@@ -2413,7 +2413,7 @@ impl NodeInspectorView {
                     )
                     .child(
                         tool_button(
-                            SharedString::from(format!("tag-disc-{i}")),
+                            format!("tag-disc-{i}"),
                             "node-disconnect",
                             None,
                             editable,
@@ -2576,7 +2576,7 @@ impl NodeInspectorView {
                 .child(div().flex_1().min_w_0().child(value_el))
                 .child(
                     tool_button(
-                        SharedString::from(format!("tag-input-{i}")),
+                        format!("tag-input-{i}"),
                         "link",
                         None,
                         can_input,
@@ -2592,7 +2592,7 @@ impl NodeInspectorView {
                 )
                 .child(
                     tool_button(
-                        SharedString::from(format!("tag-remove-{i}")),
+                        format!("tag-remove-{i}"),
                         "remove",
                         None,
                         editable,
