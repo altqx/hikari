@@ -242,6 +242,23 @@ pub fn tier_from_text(text: &str) -> Option<Tier> {
     }
 }
 
+/// The tier remembered for `bucket` in `workspace.saveTiers` rows (`"<bucket>\t<tier>"`).
+pub fn remembered_save_tier(rows: &[String], bucket: &str) -> Option<Tier> {
+    rows.iter().find_map(|row| {
+        row.strip_prefix(bucket)
+            .and_then(|rest| rest.strip_prefix('\t'))
+            .and_then(tier_from_text)
+    })
+}
+
+/// `rows` with `bucket`'s `workspace.saveTiers` row replaced by `tier`.
+pub fn remember_save_tier(mut rows: Vec<String>, bucket: &str, tier: Tier) -> Vec<String> {
+    let prefix = format!("{bucket}\t");
+    rows.retain(|row| !row.starts_with(&prefix));
+    rows.push(format!("{prefix}{}", tier_text(tier)));
+    rows
+}
+
 /// Suggested free name in the opposite tier for a clash review row.
 pub fn tier_clash_suggestion<T: HasTierMark + Clone>(
     all: &[T],

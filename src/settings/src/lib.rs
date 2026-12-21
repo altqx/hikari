@@ -69,8 +69,9 @@ pub use setting_link::{SettingLink, parse_setting_link};
 pub use settings::{Defaults, SetError, Settings};
 pub use storage::{LayeredStorage, MemoryStorage, SettingsStorage, SharedStorage};
 pub use tiered_presets::{
-    NamedPreset, PresetsFile, TieredPresets, json_of, presets_of, presets_of_rows, rows_of,
-    tier_clash_suggestion, tier_from_text, tier_text,
+    NamedPreset, PresetsFile, TieredPresets, json_of, presets_of, presets_of_rows,
+    remember_save_tier, remembered_save_tier, rows_of, tier_clash_suggestion, tier_from_text,
+    tier_text,
 };
 pub use tiers::{
     ClashAction, ClashChoice, HasTierMark, Tier, TierMark, TierRule, TierStore, TieredName,

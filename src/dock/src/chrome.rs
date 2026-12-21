@@ -1,12 +1,13 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Axis, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, px,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -59,8 +60,8 @@ impl DockPalette {
                 focus: roles.focus().to_hsla(),
                 drop_fill: accent.with_alpha(0x4D).to_hsla(),
                 separator_thickness: px(1.0),
-                header_height: px(32.0),
-                sidebar_strip_height: px(35.0),
+                header_height: px(ThemeMetrics::HEADER_HEIGHT),
+                sidebar_strip_height: px(ThemeMetrics::HEADER_HEIGHT),
                 radius: px(ThemeMetrics::RADIUS),
             };
         }
@@ -80,8 +81,8 @@ impl DockPalette {
             focus: theme.ring,
             drop_fill: accent_colour.with_alpha(0x4D).to_hsla(),
             separator_thickness: px(1.0),
-            header_height: px(32.0),
-            sidebar_strip_height: px(35.0),
+            header_height: px(ThemeMetrics::HEADER_HEIGHT),
+            sidebar_strip_height: px(ThemeMetrics::HEADER_HEIGHT),
             radius: px(ThemeMetrics::RADIUS),
         }
     }
@@ -125,6 +126,7 @@ pub(crate) struct DockA11yShared {
     pub(crate) labels: RefCell<DockLabels>,
     pub(crate) open_menu_panel: RefCell<Option<String>>,
     pub(crate) panel_descriptions: RefCell<HashMap<String, SharedString>>,
+    pub(crate) rtl: Cell<bool>,
 }
 
 impl DockA11yShared {
@@ -134,6 +136,7 @@ impl DockA11yShared {
             labels: RefCell::new(labels),
             open_menu_panel: RefCell::new(None),
             panel_descriptions: RefCell::new(HashMap::new()),
+            rtl: Cell::new(false),
         }
     }
 
@@ -253,6 +256,26 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         cx: &mut App,
     ) -> AnyElement {
         let bar = self.inner.render_tab_bar(group, window, cx);
+        let focused = group.active_panel().is_some_and(|panel| {
+            self.a11y
+                .catalog
+                .get(panel.panel_name(cx))
+                .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        });
+        let bar = if focused {
+            div()
+                .relative()
+                .w_full()
+                .child(bar)
+                .child(panel_focus_mark(
+                    DockPalette::from_app(cx).accent,
+                    self.a11y.rtl.get(),
+                    window,
+                ))
+                .into_any_element()
+        } else {
+            bar
+        };
         if !window.is_a11y_active() {
             return bar;
         }
@@ -339,6 +362,35 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+/// qt-final's `PanelFocusMark`: an accent triangle in the header's trailing top corner.
+pub(crate) fn panel_focus_mark(accent: Hsla, rtl: bool, window: &Window) -> impl IntoElement {
+    let scale = window.scale_factor().max(1.0);
+    let leg = px((8.0 * scale).round().max(1.0) / scale);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (corner, inward) = if rtl {
+                (bounds.origin, leg)
+            } else {
+                (bounds.top_right(), -leg)
+            };
+            let mut path = PathBuilder::fill();
+            path.move_to(corner);
+            path.line_to(point(corner.x + inward, corner.y));
+            path.line_to(point(corner.x, corner.y + leg));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, accent);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .when(rtl, |mark| mark.left_0())
+    .when(!rtl, |mark| mark.right_0())
+    .size(leg)
 }
 
 fn push_more_options_button(

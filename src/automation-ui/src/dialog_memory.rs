@@ -7,7 +7,8 @@ use hikari_lua_protocol::{
 };
 use hikari_settings::{
     ClashChoice, MemoryStorage, NamedPreset, PresetsFile, Settings, SettingsStorage, Tier,
-    TieredName, TieredPresets, ids, json_of, other_tier, presets_of, tier_from_text, tier_text,
+    TieredName, TieredPresets, ids, json_of, other_tier, presets_of, remember_save_tier,
+    remembered_save_tier,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use sha2::{Digest, Sha256};
@@ -467,22 +468,13 @@ impl<S: SettingsStorage> ScriptDialogMemory<S> {
         if !self.has_project() {
             return Tier::Mine;
         }
-        let prefix = format!("{DIALOG_PRESETS_SAVE_TIER_KEY}\t");
-        for row in self.settings.list(ids::WORKSPACE_SAVE_TIERS) {
-            if let Some(rest) = row.strip_prefix(&prefix)
-                && let Some(tier) = tier_from_text(rest)
-            {
-                return tier;
-            }
-        }
-        Tier::Project
+        let rows = self.settings.list(ids::WORKSPACE_SAVE_TIERS);
+        remembered_save_tier(&rows, DIALOG_PRESETS_SAVE_TIER_KEY).unwrap_or(Tier::Project)
     }
 
     pub fn set_preferred_save_tier(&mut self, tier: Tier) {
-        let prefix = format!("{DIALOG_PRESETS_SAVE_TIER_KEY}\t");
-        let mut rows = self.settings.list(ids::WORKSPACE_SAVE_TIERS);
-        rows.retain(|row| !row.starts_with(&prefix));
-        rows.push(format!("{prefix}{}", tier_text(tier)));
+        let rows = self.settings.list(ids::WORKSPACE_SAVE_TIERS);
+        let rows = remember_save_tier(rows, DIALOG_PRESETS_SAVE_TIER_KEY, tier);
         let _ = self.settings.set(ids::WORKSPACE_SAVE_TIERS, rows);
     }
 
