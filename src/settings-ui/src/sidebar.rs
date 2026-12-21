@@ -159,7 +159,7 @@ pub fn build_sidebar_entries(
                     .iter()
                     .map(|s| MergedSection {
                         id: s.id.as_ref().to_owned(),
-                        title: i18n.get(s.title_ftl.as_ref()).into_owned(),
+                        title: s.title(i18n),
                         project: s.project,
                         yours: true,
                     })
@@ -209,7 +209,7 @@ pub fn build_sidebar_entries(
                 .iter()
                 .map(|s| MergedSection {
                     id: s.id.as_ref().to_owned(),
-                    title: i18n.get(s.title_ftl.as_ref()).into_owned(),
+                    title: s.title(i18n),
                     project: s.project,
                     yours: true,
                 })

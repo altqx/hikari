@@ -93,9 +93,11 @@ pub struct VisibleSettingRow {
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
     CATALOGUE_PAGES.iter().any(|p| p.id == page_id)
-        || cx
-            .try_global::<SettingsPageRegistry>()
-            .is_some_and(|reg| reg.list().iter().any(|meta| meta.id.as_str() == page_id))
+        || cx.try_global::<SettingsPageRegistry>().is_some_and(|reg| {
+            reg.list_live(cx)
+                .iter()
+                .any(|meta| meta.id.as_str() == page_id)
+        })
 }
 
 /// Interactive Settings panel with `#1658` fixed-geometry sidebar, search, Yours/Project scope,
@@ -261,7 +263,7 @@ impl SettingsPanelView {
             .map(|p| i18n.get(p.name_ftl).into_owned())
             .or_else(|| {
                 cx.try_global::<SettingsPageRegistry>().and_then(|reg| {
-                    reg.list()
+                    reg.list_live(cx)
                         .into_iter()
                         .find(|meta| meta.id.as_str() == page_id)
                         .map(|meta| i18n.get(meta.title_ftl.as_ref()).into_owned())
@@ -1063,7 +1065,7 @@ impl SettingsPanelView {
 
     fn external_page_metas(&self, cx: &App) -> Vec<SettingsPageMeta> {
         cx.try_global::<SettingsPageRegistry>()
-            .map(|reg| reg.list())
+            .map(|reg| reg.list_live(cx))
             .unwrap_or_default()
     }
 
@@ -1107,7 +1109,7 @@ impl SettingsPanelView {
                     if project && !sec.project {
                         continue;
                     }
-                    let sec_title = i18n.runtime().get(sec.title_ftl.as_ref()).to_lowercase();
+                    let sec_title = sec.title(i18n.runtime()).to_lowercase();
                     let sec_kw = sec
                         .keywords_ftl
                         .as_ref()

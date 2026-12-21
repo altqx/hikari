@@ -210,6 +210,7 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("plugins.updates"),
                     title_ftl: Cow::Borrowed("plugins-plugin-updates"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: false,
                     setting_ids: vec![
@@ -220,6 +221,7 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("plugins.installed"),
                     title_ftl: Cow::Borrowed("plugins-installed-plugins"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: true,
                     setting_ids: Vec::new(),

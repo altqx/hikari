@@ -33,9 +33,20 @@ pub enum SettingsTab {
 pub struct SettingsSectionMeta {
     pub id: Cow<'static, str>,
     pub title_ftl: Cow<'static, str>,
+    /// Shown as given in place of the translated `title_ftl`, e.g. a plugin's own name.
+    pub literal_title: Option<Cow<'static, str>>,
     pub keywords_ftl: Option<Cow<'static, str>>,
     pub project: bool,
     pub setting_ids: Vec<Cow<'static, str>>,
+}
+
+impl SettingsSectionMeta {
+    pub fn title(&self, i18n: &hikari_i18n::I18n) -> String {
+        match &self.literal_title {
+            Some(title) => title.as_ref().to_owned(),
+            None => i18n.get(self.title_ftl.as_ref()).into_owned(),
+        }
+    }
 }
 
 /// Descriptor for a page displayed in the Settings window sidebar and search index.
@@ -70,6 +81,12 @@ pub trait SettingsPageRegistration: Send + Sync + 'static {
     /// Plugins while a plugin has project-settable settings.
     fn has_project_content(&self, _cx: &App) -> bool {
         false
+    }
+
+    /// Sections that change while the app runs, such as one per installed plugin; `None` keeps
+    /// [`SettingsPageMeta::sections`] from [`Self::meta`].
+    fn live_sections(&self, _cx: &App) -> Option<Vec<SettingsSectionMeta>> {
+        None
     }
 }
 
@@ -145,6 +162,23 @@ impl SettingsPageRegistry {
                 self.entries
                     .get(id)
                     .is_some_and(|entry| entry.page.has_project_content(cx))
+            })
+            .collect()
+    }
+
+    /// [`Self::list`] with each page's [`SettingsPageRegistration::live_sections`] in place.
+    pub fn list_live(&self, cx: &App) -> Vec<SettingsPageMeta> {
+        self.list()
+            .into_iter()
+            .map(|mut meta| {
+                if let Some(sections) = self
+                    .entries
+                    .get(&meta.id)
+                    .and_then(|entry| entry.page.live_sections(cx))
+                {
+                    meta.sections = sections;
+                }
+                meta
             })
             .collect()
     }

@@ -398,7 +398,7 @@ impl SettingsPanelView {
         }
         let registered = cx
             .try_global::<SettingsPageRegistry>()
-            .map(|registry| registry.list())
+            .map(|registry| registry.list_live(cx))
             .unwrap_or_default();
         for id in extra_project_pages(cx) {
             let Some(view) = self.ensure_external_view(&id, window, cx) else {

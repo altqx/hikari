@@ -635,6 +635,7 @@ impl SettingsPageRegistration for SpellingSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("spelling"),
                     title_ftl: Cow::Borrowed("options-spelling"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: true,
                     setting_ids: vec![
@@ -646,6 +647,7 @@ impl SettingsPageRegistration for SpellingSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("grammar"),
                     title_ftl: Cow::Borrowed("options-grammar"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: true,
                     setting_ids: vec![Cow::Borrowed(ids::GRAMMAR_LANGUAGE)],
@@ -653,6 +655,7 @@ impl SettingsPageRegistration for SpellingSettingsPageRegistration {
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ruleGroups"),
                     title_ftl: Cow::Borrowed("options-rule-groups"),
+                    literal_title: None,
                     keywords_ftl: None,
                     project: true,
                     setting_ids: vec![
