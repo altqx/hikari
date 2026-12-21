@@ -88,9 +88,9 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
         },
     ));
     items.push(MenuItem::Separator);
-    items.push(MenuItem::command(
-        "GLOBAL_TOGGLE_LOCK_LAYOUT",
+    items.push(super::view_menu::lock_layout_row(
         "workspace-lock-layout",
+        cx,
     ));
     items.push(MenuItem::Separator);
     items.push(MenuItem::command(PANEL_MENU_CLOSE, "workspace-close"));
