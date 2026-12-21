@@ -1335,7 +1335,6 @@ impl DockWorkspace {
     }
 
     fn grow_window_to_least(&mut self, window: &mut Window, cx: &App) {
-        // GPUI 0.3 has no runtime window minimum, so only a change of the least size acts.
         if self.painted_size.get().width <= px(0.0) {
             return;
         }
@@ -1344,13 +1343,23 @@ impl DockWorkspace {
             return;
         }
         self.window_least = Some(least);
+        window.set_min_size(Some(least));
         let size = window.viewport_size();
         let grown = Size {
             width: size.width.max(least.width),
             height: size.height.max(least.height),
         };
-        if grown != size {
-            window.resize(grown);
+        if grown == size {
+            return;
+        }
+        let screen = window.display(cx).map(|display| display.visible_bounds());
+        let before = window.bounds();
+        window.resize(grown);
+        if let Some(screen) = screen.filter(|screen| holds(screen, &before)) {
+            let fitted = whole_on(Bounds::new(before.origin, grown), screen);
+            if fitted.origin != before.origin {
+                window.set_position(fitted.origin);
+            }
         }
     }
 
@@ -1990,6 +1999,31 @@ fn fit_sizes(sizes: &[f32], mins: &[f32]) -> Option<Vec<f32>> {
         }
     }
     changed.then_some(fitted)
+}
+
+fn holds(outer: &Bounds<Pixels>, inner: &Bounds<Pixels>) -> bool {
+    inner.origin.x >= outer.origin.x
+        && inner.origin.y >= outer.origin.y
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
+    let outer = Size {
+        width: frame.size.width.min(target.size.width),
+        height: frame.size.height.min(target.size.height),
+    };
+    let x = frame
+        .origin
+        .x
+        .min(target.right() - outer.width)
+        .max(target.origin.x);
+    let y = frame
+        .origin
+        .y
+        .min(target.bottom() - outer.height)
+        .max(target.origin.y);
+    Bounds::new(gpui::point(x, y), outer)
 }
 
 #[cfg(test)]
