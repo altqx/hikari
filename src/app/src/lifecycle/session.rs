@@ -365,9 +365,13 @@ pub(super) fn apply_pending(cx: &mut App) {
     });
     cx.global_mut::<SessionState>().unresolved.clear();
     let open_windows = windows::places(cx).len().max(1);
-    for record in session.windows.iter().skip(open_windows) {
-        windows::open_placed(place_of(record), cx).detach();
-    }
+    let opening: Vec<_> = session
+        .windows
+        .iter()
+        .skip(open_windows)
+        .map(|record| windows::open_placed(place_of(record), cx))
+        .collect();
+    let first_place = session.windows.first().map(place_of);
     cx.global_mut::<SessionState>().windows = session.windows;
     let (mut active, mut last) = (None, None);
     for tab in session.tabs {
@@ -404,8 +408,21 @@ pub(super) fn apply_pending(cx: &mut App) {
             ws.update(cx, |ws, cx| ws.create_new(cx));
         }
     }
-    save_last_session(false, cx);
+    if let Some(place) = first_place {
+        windows::place_window(0, place, cx);
+    }
     unresolved_changed(cx);
+    if opening.is_empty() {
+        save_last_session(false, cx);
+        return;
+    }
+    cx.spawn(async move |cx| {
+        for window in opening {
+            window.await.ok();
+        }
+        cx.update(|cx| save_last_session(false, cx));
+    })
+    .detach();
 }
 
 fn media_of(tab: &TabJson) -> [(&'static str, String); 4] {

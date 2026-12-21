@@ -43,6 +43,7 @@ enum Wording {
     All,
     Files,
     Open,
+    Tab,
 }
 
 /// The command `documents.review_close` runs once its review lets the close through.
@@ -99,7 +100,7 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
             save: tr(cx, "documents-save-and-quit"),
             discard: tr(cx, "documents-quit-without-saving"),
         },
-        CloseKind::Tab(_) => Words {
+        CloseKind::Tab(_) | CloseKind::Command(Wording::Tab) => Words {
             title: tr(cx, "documents-close-tab"),
             many: SharedString::default(),
             one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
@@ -300,6 +301,7 @@ fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     let wording = match args.get("kind").and_then(Value::as_str) {
         Some("all") => Wording::All,
         Some("files") => Wording::Files,
+        Some("tab" | "close") => Wording::Tab,
         _ => Wording::Open,
     };
     let docs: Vec<Unsaved> = unsaved_documents(cx)

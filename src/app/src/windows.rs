@@ -563,6 +563,19 @@ pub(crate) fn places(cx: &App) -> Vec<WindowPlace> {
         .unwrap_or_default()
 }
 
+/// Qt's `placeShellWindow` for shell window `k` (0 = the first), if it is open.
+pub(crate) fn place_window(k: usize, place: WindowPlace, cx: &mut App) {
+    let handle = cx
+        .try_global::<ShellWindows>()
+        .and_then(|windows| windows.open.get(k))
+        .map(|w| w.handle);
+    if let Some(handle) = handle {
+        handle
+            .update(cx, |_, window, cx| place_open(window, place, cx))
+            .ok();
+    }
+}
+
 fn names_a_file(request: &ForwardedRequest) -> bool {
     request
         .files
