@@ -30,8 +30,9 @@ use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
 use hikari_settings::UserFolderEnv;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
-    ServiceRegistryGlobal, SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, MediaSessionChanged,
+    MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
@@ -482,6 +483,13 @@ fn watch_app(cx: &mut App) {
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
         subs.push(cx.subscribe(&projects, |_, _: &ProjectChanged, cx| observe_changes(cx)));
     }
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        subs.push(cx.subscribe(&media, |_, change: &MediaSessionChanged, cx| {
+            if change.timeline_changed {
+                close_other_videos(cx);
+            }
+        }));
+    }
     let store = shared_problems(cx);
     subs.push(
         cx.subscribe(&store, |_, change: &SharedProblemsChanged, cx| {
@@ -553,6 +561,16 @@ fn studio(cx: &mut App) -> Option<Rc<Studio>> {
     let studio = Rc::new(Studio::start(decoders, renderers).ok()?);
     cx.global_mut::<AppApi>().studio = Some(Rc::clone(&studio));
     Some(studio)
+}
+
+fn close_other_videos(cx: &App) {
+    if let Some(studio) = cx
+        .try_global::<AppApi>()
+        .and_then(|api| api.studio.as_ref())
+    {
+        let live = cx.try_global::<LiveVideoHandle>();
+        studio.keep_only(live.and_then(|live| live.0.path()));
+    }
 }
 
 /// Opens the open video again for API calls, apart from playback.

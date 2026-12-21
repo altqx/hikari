@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc;
 
 use futures::channel::oneshot;
 use hikari_api::{
@@ -18,8 +17,6 @@ use hikari_seams::{
     SubtitleSurface,
 };
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
-
-const DECODER_IDLE: Duration = Duration::from_secs(30);
 
 /// A script drawn over frames, with each frame's start time in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,9 +108,14 @@ impl SlowWork {
 
 type Reply = oneshot::Sender<Done>;
 
+enum VideoJob {
+    Work(VideoWork, Reply),
+    KeepOnly(Option<PathBuf>),
+}
+
 /// Does API calls' slow work: one thread decodes and draws, apart from playback's decoder.
 pub(super) struct Studio {
-    video: mpsc::Sender<(VideoWork, Reply)>,
+    video: mpsc::Sender<VideoJob>,
 }
 
 impl Studio {
@@ -121,7 +123,7 @@ impl Studio {
         decoders: Arc<dyn VideoDecoderFactory>,
         renderers: Arc<dyn SubtitleRendererFactory>,
     ) -> std::io::Result<Self> {
-        let (video, jobs) = mpsc::channel::<(VideoWork, Reply)>();
+        let (video, jobs) = mpsc::channel::<VideoJob>();
         std::thread::Builder::new()
             .name("api-frames".to_owned())
             .spawn(move || {
@@ -131,17 +133,21 @@ impl Studio {
                     video: None,
                     titles: None,
                 };
-                loop {
-                    match jobs.recv_timeout(DECODER_IDLE) {
-                        Ok((work, reply)) => {
+                for job in jobs {
+                    match job {
+                        VideoJob::Work(work, reply) => {
                             let _ = reply.send(desk.run(&work));
                         }
-                        Err(RecvTimeoutError::Timeout) => desk.rest(),
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        VideoJob::KeepOnly(video) => desk.keep_only(video.as_deref()),
                     }
                 }
             })?;
         Ok(Self { video })
+    }
+
+    /// Closes the decoder unless it has `video` open, so a long video is indexed only once.
+    pub(super) fn keep_only(&self, video: Option<PathBuf>) {
+        let _ = self.video.send(VideoJob::KeepOnly(video));
     }
 
     /// The answer, or a cancelled receiver when the work can't be started.
@@ -149,7 +155,7 @@ impl Studio {
         let (reply, done) = oneshot::channel();
         match wanted {
             Wanted::Video(work) => {
-                let _ = self.video.send((work, reply));
+                let _ = self.video.send(VideoJob::Work(work, reply));
             }
             Wanted::Onsets(audio) => run_apart(reply, move || {
                 Done::Onsets(detect_vocal_onsets(audio.as_ref(), None))
@@ -239,9 +245,11 @@ struct Desk {
 }
 
 impl Desk {
-    fn rest(&mut self) {
-        self.video = None;
-        self.titles = None;
+    fn keep_only(&mut self, video: Option<&Path>) {
+        if self.video.as_ref().map(|(open, _)| open.as_path()) != video {
+            self.video = None;
+            self.titles = None;
+        }
     }
 
     fn run(&mut self, work: &VideoWork) -> Done {
