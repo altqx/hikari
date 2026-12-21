@@ -14,7 +14,7 @@ use hikari_shell::{
     colour_to_rgba, empty_state_icon_asset_path,
 };
 use hikari_subtitle::SharedLine;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::shift_times::ShiftTimesSettings;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
@@ -35,18 +35,12 @@ const LEGACY_PANEL_BIT: i32 = 16;
 const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
 const CHANGE_FIELD_WIDTH_PX: f32 = 110.0;
-#[cfg(target_os = "windows")]
-const MONO_FAMILY: &str = "Consolas";
-#[cfg(target_os = "macos")]
-const MONO_FAMILY: &str = "Menlo";
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-const MONO_FAMILY: &str = "DejaVu Sans Mono";
 
-fn text_width(window: &Window, text: &str, mono: bool) -> gpui::Pixels {
+fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
     let style = window.text_style();
     let mut run = style.to_run(text.len());
     if mono {
-        run.font.family = MONO_FAMILY.into();
+        run.font.family = UiFont::mono_family(cx);
     }
     let size = style.font_size.to_pixels(window.rem_size());
     window
@@ -891,7 +885,13 @@ impl Render for TimingAssistantView {
             )
             .child(strip(&line, &roles));
 
-        let mono = |s: String| div().font_family(MONO_FAMILY).whitespace_nowrap().child(s);
+        let mono_family = UiFont::mono_family(cx);
+        let mono = |s: String| {
+            div()
+                .font_family(mono_family.clone())
+                .whitespace_nowrap()
+                .child(s)
+        };
         let edit_box = |this: &Self, field: EditField, value: &str| {
             let active = this.editing == field;
             let border = if active { roles.focus() } else { roles.line() };
@@ -909,7 +909,7 @@ impl Render for TimingAssistantView {
                 .border_1()
                 .border_color(colour_to_rgba(border))
                 .rounded(px(ThemeMetrics::RADIUS))
-                .font_family(MONO_FAMILY);
+                .font_family(mono_family.clone());
             if active && this.replace_on_type {
                 cell = cell.child(
                     div()
@@ -948,18 +948,18 @@ impl Render for TimingAssistantView {
         let shown_labels = if s.linked.is_some() { 3 } else { 2 };
         let label_w = labels[..shown_labels]
             .iter()
-            .map(|l| text_width(window, l, false))
+            .map(|l| text_width(window, l, false, cx))
             .fold(px(0.0), gpui::Pixels::max);
         let times_w = [s.start_before, s.end_before, s.start_ms, s.end_ms]
             .into_iter()
-            .map(|t| text_width(window, &time_text(t), true))
+            .map(|t| text_width(window, &time_text(t), true, cx))
             .fold(px(0.0), gpui::Pixels::max);
-        let now_w = times_w.max(text_width(window, &now_head, false));
-        let mut sug_w = times_w.max(text_width(window, &suggested_head, false));
+        let now_w = times_w.max(text_width(window, &now_head, false, cx));
+        let mut sug_w = times_w.max(text_width(window, &suggested_head, false, cx));
         if self.changing {
             sug_w = sug_w.max(px(CHANGE_FIELD_WIDTH_PX));
         }
-        let arrow_w = text_width(window, "→", false);
+        let arrow_w = text_width(window, "→", false, cx);
         let row = |label: String,
                    before: String,
                    after: gpui::AnyElement,
@@ -1101,7 +1101,10 @@ impl Render for TimingAssistantView {
             div()
                 .id("assistant-tally")
                 .text_color(muted)
-                .text_size(px(11.0))
+                .type_role(
+                    TypeRole::pixels_less(1.0, 10.0, gpui::FontWeight::NORMAL),
+                    cx,
+                )
                 .child(i18n.format("time-shift-accepted-skipped-each-accepted-line", &tally)),
         )
     }

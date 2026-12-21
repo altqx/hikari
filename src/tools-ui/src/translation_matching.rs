@@ -2,26 +2,27 @@ use std::{
     borrow::Cow,
     collections::HashSet,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Point, Render, SharedString, Size, Styled as _, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, TextRun, Window,
+    div, font, px,
 };
 use hikari_document::LineId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, FileDialogOutcome,
-    FileDialogRole, FileDialogService, FileFilter, I18nEntity, I18nHandle, LastDirMemory,
-    LocaleChanged, OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, active_theme,
-    colour_to_rgba,
+    CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowHandle,
+    DialogWindowSpec, DocumentSessionEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
+    FileFilter, I18nEntity, I18nHandle, LastDirMemory, LocaleChanged, OpenFileRequest, ToastHandle,
+    ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba, controls::Button,
+    open_dialog_window,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_text_encoding::read_legacy_text_file;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::UiFont;
 use hikari_tools::translation_mode::{TranslationMove, move_translation, paste_translation};
 use serde_json::json;
 
@@ -29,8 +30,9 @@ use crate::translation_panel::translation_mode_available;
 
 pub const PASTE_TRANSLATION_COMMAND_ID: &str = "GRID_PASTE_TRANSLATION";
 pub const TRANSLATION_MATCHING_COMMAND_ID: &str = "GRID_TRANSLATION_DIALOG";
-const WINDOW_SIZE: (f32, f32) = (966.0, 500.0);
 const MOVE_BUTTON_MIN_WIDTH_PX: f32 = 96.0;
+const COLUMN_GAP_PX: f32 = 20.0;
+const BODY_GAP_PX: f32 = 12.0;
 
 fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     cx.try_global::<WorkspaceHandle>()?
@@ -187,7 +189,7 @@ pub fn register_translation_matching_commands(reg: &mut CommandRegistry) {
         }
     });
 
-    reg.register_handler(TRANSLATION_MATCHING_COMMAND_ID, |args, _window, cx| {
+    reg.register_handler(TRANSLATION_MATCHING_COMMAND_ID, |args, window, cx| {
         if !can_shift_translation(cx) {
             return Ok(json!({ "opened": false }));
         }
@@ -198,8 +200,17 @@ pub fn register_translation_matching_commands(reg: &mut CommandRegistry) {
         {
             return Ok(json!({ "moved": shift_translation(mv, cx) }));
         }
-        open_translation_matching_window(cx);
-        Ok(json!({ "opened": true }))
+        let opened = match window {
+            Some(window) => open_translation_matching_window(window, cx),
+            None => cx.active_window().is_some_and(|active| {
+                active
+                    .update(cx, |_, window, cx| {
+                        open_translation_matching_window(window, cx)
+                    })
+                    .unwrap_or(false)
+            }),
+        };
+        Ok(json!({ "opened": opened }))
     });
     reg.set_availability(TRANSLATION_MATCHING_COMMAND_ID, |cx| {
         if can_shift_translation(cx) {
@@ -222,58 +233,45 @@ fn translation_move(mode: u64) -> Option<TranslationMove> {
     })
 }
 
-struct MatchingWindow(WindowHandle<TranslationMatchingView>);
+struct MatchingWindow(DialogWindowHandle);
 
 impl Global for MatchingWindow {}
 
-fn open_translation_matching_window(cx: &mut App) {
-    if let Some(handle) = cx.try_global::<MatchingWindow>().map(|w| w.0)
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+fn close_matching_window(cx: &mut App) {
+    if let Some(handle) = cx.try_global::<MatchingWindow>().map(|w| w.0.clone()) {
+        handle.reject(cx);
+    }
+}
+
+fn open_translation_matching_window(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(handle) = cx.try_global::<MatchingWindow>().map(|w| w.0.clone())
+        && handle.is_open(cx)
     {
-        return;
+        handle.raise(cx);
+        return true;
     }
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
-        return;
+        return false;
     };
-    let title: SharedString = i18n
+    let title = i18n
         .read(cx)
         .get("translation-translation-matching-options")
-        .into_owned()
-        .into();
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::new(px(160.0), px(230.0)),
-            size: Size::new(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
-        })),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: WindowKind::Floating,
-        is_movable: true,
-        is_resizable: true,
-        ..Default::default()
-    };
-    let opening = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| TranslationMatchingView::new(i18n, cx));
-        let focus = view.read(cx).focus_handle.clone();
-        window.focus(&focus, cx);
-        view
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(handle) = opening.await {
-            cx.update(|cx| cx.set_global(MatchingWindow(handle)));
+        .into_owned();
+    let view = cx.new(|cx| TranslationMatchingView::new(i18n, cx));
+    let mut spec = DialogWindowSpec::new("translationShift", title);
+    spec.default_button = Some(view.read(cx).close_focus.clone());
+    spec.on_enter = Some(Rc::new(|_, cx| close_matching_window(cx)));
+    match open_dialog_window(window, cx, view, spec) {
+        Some(handle) => {
+            cx.set_global(MatchingWindow(handle));
+            true
         }
-    })
-    .detach();
+        None => false,
+    }
 }
 
 pub struct TranslationMatchingView {
-    focus_handle: FocusHandle,
+    close_focus: FocusHandle,
     i18n: Entity<I18nEntity>,
     _subs: Vec<Subscription>,
 }
@@ -281,16 +279,32 @@ pub struct TranslationMatchingView {
 impl TranslationMatchingView {
     fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            close_focus: cx.focus_handle(),
             _subs: vec![cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify())],
             i18n,
         }
     }
-}
 
-impl Focusable for TranslationMatchingView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    /// Qt's natural width of the two columns: each one's widest unwrapped hint, though the
+    /// columns then share the space equally.
+    fn columns_width(&self, window: &Window, cx: &App) -> Pixels {
+        let ui = UiFont::current(cx);
+        let i18n = self.i18n.read(cx);
+        let mut widest = [px(0.0); 2];
+        for (index, (_, _, _, hint)) in MOVES.iter().enumerate() {
+            let text = i18n.get(hint).into_owned();
+            let run = TextRun {
+                len: text.len(),
+                font: font(ui.family.clone()),
+                ..Default::default()
+            };
+            let width = window
+                .text_system()
+                .shape_line(text.into(), ui.size, &[run], None)
+                .width();
+            widest[index % 2] = widest[index % 2].max(width.ceil());
+        }
+        widest[0] + widest[1] + px(COLUMN_GAP_PX)
     }
 }
 
@@ -348,8 +362,9 @@ fn lead_in_bold(text: &str) -> gpui::Div {
 }
 
 impl Render for TranslationMatchingView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
+        let width = self.columns_width(window, cx);
         let i18n = self.i18n.read(cx);
         let text = |key: &str| i18n.get(key).into_owned();
         let muted = colour_to_rgba(roles.muted());
@@ -365,6 +380,7 @@ impl Render for TranslationMatchingView {
             .child(lead_in_bold(&text("translation-original-the-text")))
             .child(lead_in_bold(&text("translation-translation-the-text")));
 
+        let row = || div().flex().flex_row().gap(px(COLUMN_GAP_PX));
         let heading = |key: &str| {
             div()
                 .flex_1()
@@ -373,91 +389,55 @@ impl Render for TranslationMatchingView {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(text(key))
         };
-        let mut grid = div().flex().flex_col().gap(px(12.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(20.0))
+        let mut grid = div().flex().flex_col().gap(px(12.0)).w(width).child(
+            row()
                 .child(heading("translation-original"))
                 .child(heading("translation-translation")),
         );
         for pair in MOVES.chunks(2) {
-            let mut row = div().flex().flex_row().gap(px(20.0));
-            for &(mv, id, label, hint) in pair {
-                let button = div()
-                    .id(id)
+            grid = grid.child(row().children(pair.iter().map(|&(mv, id, label, hint)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .min_w(px(MOVE_BUTTON_MIN_WIDTH_PX))
-                    .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                    .px(px(12.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(roles.raised()))
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.control()))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(colour_to_rgba(roles.hover())))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, _: &MouseDownEvent, _, cx| {
-                            shift_translation(mv, cx);
-                            cx.stop_propagation();
-                        }),
+                    .flex_col()
+                    .items_start()
+                    .gap(px(4.0))
+                    .child(
+                        Button::new(id, text(label))
+                            .min_width(MOVE_BUTTON_MIN_WIDTH_PX)
+                            .on_click(move |_, _, cx| {
+                                shift_translation(mv, cx);
+                            }),
                     )
-                    .child(text(label));
-                row = row.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(4.0))
-                        .child(button)
-                        .child(div().text_color(muted).child(text(hint))),
-                );
-            }
-            grid = grid.child(row);
+                    .child(div().w_full().text_color(muted).child(text(hint)))
+            })));
         }
 
-        let close = div()
-            .id("translation-shift-close")
-            .flex()
-            .items_center()
-            .justify_center()
-            .min_w(px(80.0))
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .px(px(16.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.accent()))
-            .text_color(colour_to_rgba(roles.on_accent()))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _: &MouseDownEvent, window, _| window.remove_window()),
-            )
-            .child(text("translation-close"));
-
         div()
-            .id("translation-shift")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
-                if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
-                    window.remove_window();
-                }
-            }))
-            .size_full()
             .flex()
             .flex_col()
-            .gap(px(20.0))
-            .p(px(24.0))
-            .bg(colour_to_rgba(roles.panel()))
+            .gap(px(BODY_GAP_PX))
             .text_color(colour_to_rgba(roles.text()))
             .child(help)
             .child(grid)
-            .child(div().flex_1())
-            .child(div().flex().flex_row().justify_end().child(close))
+    }
+}
+
+impl DialogContent for TranslationMatchingView {
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let label: SharedString = self
+            .i18n
+            .read(cx)
+            .get("translation-close")
+            .into_owned()
+            .into();
+        vec![
+            Button::new("translation-shift-close", label)
+                .primary()
+                .track_focus(&self.close_focus)
+                .on_click(|_, _, cx| close_matching_window(cx))
+                .into_any_element(),
+        ]
     }
 }
