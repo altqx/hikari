@@ -473,6 +473,7 @@ fn watch_app(cx: &mut App) {
             cx.subscribe(&workspace, |ws, change: &WorkspaceChanged, cx| {
                 watch_sessions(&ws, cx);
                 observe_changes(cx);
+                close_other_videos(cx);
                 if let WorkspaceChanged::Saved(document) = change {
                     announce_saved(&ws, *document, cx);
                 }
