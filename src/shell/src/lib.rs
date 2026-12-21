@@ -8,7 +8,7 @@ pub mod controls;
 pub mod crash_scrub;
 pub mod current_misspell;
 pub mod dialog_frame;
-pub mod dialog_window;
+pub mod dialog_open;
 pub mod editbox_selection;
 pub mod file_dialog;
 pub mod font_catalog_bar;
@@ -60,10 +60,7 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
-pub use dialog_window::{
-    DialogWindowSpec, close_dialog_window, open_dialog_window, open_dialog_window_handle,
-    raise_dialog_window,
-};
+pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };

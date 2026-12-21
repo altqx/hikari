@@ -1,20 +1,22 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, size,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 use hikari_fonts::CollectorAction;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    DialogWindowSpec, I18nHandle, close_dialog_window,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle,
     controls::{
         Button, ButtonKind, CheckBox, ControlColours, FieldLook, JoinedEdges, field_frame,
         icon_element, rgba,
     },
-    open_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window,
 };
 use hikari_theme::Colour;
 use hikari_theme::ThemeMetrics;
@@ -24,6 +26,7 @@ use crate::widgets::{below, menu_row, popup_frame};
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
 pub(crate) const BODY_TEXT_PX: f32 = 13.33;
+const NATURAL_WIDTH: f32 = 725.0;
 
 pub const FONT_COLLECTOR_DIALOG_ID: &str = "fontCollector";
 
@@ -65,7 +68,7 @@ pub struct FontCollectorView {
     path: Entity<InputState>,
     acknowledge: bool,
     start_menu_open: bool,
-    focus: FocusHandle,
+    start_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -78,37 +81,21 @@ impl FontCollectorView {
         let initial = controller.read(cx).path_text().to_owned();
         let path = cx.new(|cx| InputState::new(window, cx).default_value(initial));
         let ctrl = controller.clone();
-        let path_sub = cx.subscribe_in(
-            &path,
-            window,
-            move |this, state, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
+        let path_sub =
+            cx.subscribe_in(&path, window, move |_, state, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
                     let text = state.read(cx).value().to_string();
                     ctrl.update(cx, |c, cx| c.set_path_text(text, cx));
                 }
-                InputEvent::PressEnter { .. } => this.start(false, window, cx),
-                _ => {}
-            },
-        );
+            });
         let observe = cx.observe(&controller, |_, _, cx| cx.notify());
-        let own_window = window.window_handle().window_id();
-        let ctrl_close = controller.clone();
-        let closed = cx.on_window_closed(move |cx, closed| {
-            if closed == own_window {
-                ctrl_close.update(cx, |c, cx| {
-                    if c.stage() != CollectorStage::Running {
-                        c.close(cx);
-                    }
-                });
-            }
-        });
         Self {
             controller,
             path,
             acknowledge: false,
             start_menu_open: false,
-            focus: cx.focus_handle(),
-            _subscriptions: vec![path_sub, observe, closed],
+            start_focus: cx.focus_handle().tab_stop(true),
+            _subscriptions: vec![path_sub, observe],
         }
     }
 
@@ -438,7 +425,10 @@ impl FontCollectorView {
         div()
             .flex()
             .flex_col()
-            .flex_1()
+            .h(px(ThemeMetrics::GRID_HEADER_HEIGHT
+                + 10.0 * ThemeMetrics::GRID_ROW_HEIGHT
+                + 2.0))
+            .flex_grow_1()
             .min_h(px(ThemeMetrics::GRID_HEADER_HEIGHT
                 + 4.0 * ThemeMetrics::GRID_ROW_HEIGHT
                 + 2.0))
@@ -532,7 +522,7 @@ fn colour(cx: &App, role: impl Fn(&hikari_theme::Roles) -> Colour) -> Colour {
 
 impl Focusable for FontCollectorView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        self.start_focus.clone()
     }
 }
 
@@ -542,7 +532,7 @@ impl Render for FontCollectorView {
         let c = ControlColours::active(cx);
         let theme = gpui_component::Theme::global(cx);
         let (font, font_size) = (theme.font_family.clone(), px(BODY_TEXT_PX));
-        let (action, stage, from_mkv, from_mkv_enabled, subs_dir, hint, can_show) = {
+        let (action, stage, from_mkv, from_mkv_enabled, subs_dir, hint) = {
             let ctrl = self.controller.read(cx);
             (
                 ctrl.action(),
@@ -551,7 +541,6 @@ impl Render for FontCollectorView {
                 ctrl.from_mkv_enabled(cx),
                 ctrl.use_subs_directory(),
                 ctrl.action_hint(cx),
-                ctrl.output_folder().is_some_and(|p| p.is_dir()),
             )
         };
         let working = stage == CollectorStage::Running;
@@ -655,46 +644,22 @@ impl Render for FontCollectorView {
                 )
             });
         let summary = self.summary(cx);
-        let start_label = tr(cx, "fonts-start");
-        let close_label = tr(cx, "fonts-close");
-        let start_menu = self.start_menu_open.then(|| {
-            let enabled = !working && self.controller.read(cx).action() != CollectorAction::Attach;
-            popup_frame("font-collector-start-menu-popup", cx)
-                .min_w(px(180.0))
-                .child(
-                    menu_row("font-collector-start-on-tabs", enabled, cx)
-                        .child(tr(cx, "fonts-start-on-all-tabs"))
-                        .when(enabled, |row| {
-                            row.on_click(cx.listener(|this, _, window, cx| {
-                                this.start(true, window, cx);
-                            }))
-                        }),
-                )
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.start_menu_open = false;
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        div()
+        let body = div()
             .id("font-collector-dialog")
-            .track_focus(&self.focus)
             .flex()
             .flex_col()
-            .size_full()
-            .p(px(24.0))
             .gap(px(12.0))
-            .bg(rgba(c.panel))
             .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     if this.start_menu_open {
                         this.start_menu_open = false;
                         cx.notify();
                     } else {
-                        close_dialog_window(FONT_COLLECTOR_DIALOG_ID, window, cx);
+                        close_collector(cx);
                     }
                 }
             }))
@@ -731,74 +696,109 @@ impl Render for FontCollectorView {
                         .child(summary),
                 )
             })
-            .children(self.render_review(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .pt(px(12.0))
-                    .child(div().flex_1().flex().when(
-                        action != CollectorAction::Check && !attaching,
-                        |el| {
-                            el.child(
-                                Button::new(
-                                    "font-collector-show-folder",
-                                    tr(cx, "fonts-show-folder"),
-                                )
-                                .flat()
-                                .disabled(!(can_show && !working))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(folder) =
-                                            this.controller.read(cx).output_folder()
-                                        {
-                                            cx.open_with_system(&folder);
-                                        }
-                                    },
-                                )),
-                            )
-                        },
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .child(
-                                Button::new("font-collector-start", start_label)
-                                    .primary()
-                                    .joined(JoinedEdges {
-                                        left: false,
-                                        right: true,
-                                    })
-                                    .disabled(working)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.start(false, window, cx)
-                                    })),
-                            )
-                            .child(below(
-                                Button::new("font-collector-start-menu", "▾")
-                                    .primary()
-                                    .min_width(24.0)
-                                    .joined(JoinedEdges {
-                                        left: true,
-                                        right: false,
-                                    })
-                                    .disabled(working)
-                                    .no_focus()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.start_menu_open = !this.start_menu_open;
-                                        cx.notify();
-                                    }))
-                                    .into_any_element(),
-                                start_menu,
-                            )),
-                    )
-                    .child(Button::new("font-collector-close", close_label).on_click(
-                        |_, window, cx| close_dialog_window(FONT_COLLECTOR_DIALOG_ID, window, cx),
-                    )),
+            .children(self.render_review(window, cx));
+        dialog_body(NATURAL_WIDTH, body)
+    }
+}
+
+fn close_collector(cx: &mut App) {
+    if let Some(handle) = dialog_window_handle(FONT_COLLECTOR_DIALOG_ID, cx) {
+        handle.reject(cx);
+    }
+}
+
+impl AppDialog for FontCollectorView {
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controller.read(cx).stage() != CollectorStage::Running {
+            self.start(false, window, cx);
+        }
+    }
+}
+
+impl DialogContent for FontCollectorView {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (action, working, can_show) = {
+            let ctrl = self.controller.read(cx);
+            (
+                ctrl.action(),
+                ctrl.stage() == CollectorStage::Running,
+                ctrl.output_folder().is_some_and(|p| p.is_dir()),
             )
+        };
+        if action == CollectorAction::Check || action == CollectorAction::Attach {
+            return Vec::new();
+        }
+        vec![
+            Button::new("font-collector-show-folder", tr(cx, "fonts-show-folder"))
+                .flat()
+                .disabled(!(can_show && !working))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(folder) = this.controller.read(cx).output_folder() {
+                        cx.open_with_system(&folder);
+                    }
+                }))
+                .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let working = self.controller.read(cx).stage() == CollectorStage::Running;
+        let start_menu = self.start_menu_open.then(|| {
+            let enabled = !working && self.controller.read(cx).action() != CollectorAction::Attach;
+            popup_frame("font-collector-start-menu-popup", cx)
+                .min_w(px(180.0))
+                .child(
+                    menu_row("font-collector-start-on-tabs", enabled, cx)
+                        .child(tr(cx, "fonts-start-on-all-tabs"))
+                        .when(enabled, |row| {
+                            row.on_click(cx.listener(|this, _, window, cx| {
+                                this.start(true, window, cx);
+                            }))
+                        }),
+                )
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.start_menu_open = false;
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        let start = div()
+            .flex()
+            .flex_row()
+            .child(
+                Button::new("font-collector-start", tr(cx, "fonts-start"))
+                    .primary()
+                    .track_focus(&self.start_focus)
+                    .joined(JoinedEdges {
+                        left: false,
+                        right: true,
+                    })
+                    .disabled(working)
+                    .on_click(cx.listener(|this, _, window, cx| this.start(false, window, cx))),
+            )
+            .child(below(
+                Button::new("font-collector-start-menu", "▾")
+                    .primary()
+                    .min_width(24.0)
+                    .joined(JoinedEdges {
+                        left: true,
+                        right: false,
+                    })
+                    .disabled(working)
+                    .no_focus()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_menu_open = !this.start_menu_open;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                start_menu,
+            ));
+        vec![
+            start.into_any_element(),
+            Button::new("font-collector-close", tr(cx, "fonts-close"))
+                .on_click(|_, _, cx| close_collector(cx))
+                .into_any_element(),
+        ]
     }
 }
 
@@ -862,22 +862,24 @@ pub fn open_font_collector(cx: &mut App) {
     else {
         return;
     };
-    if hikari_shell::raise_dialog_window(FONT_COLLECTOR_DIALOG_ID, cx) {
+    if let Some(handle) = dialog_window_handle(FONT_COLLECTOR_DIALOG_ID, cx) {
+        handle.raise(cx);
         return;
     }
     controller.update(cx, |c, cx| c.open(cx));
-    let spec = DialogWindowSpec {
-        id: FONT_COLLECTOR_DIALOG_ID,
-        title: tr(cx, "fonts-collect-fonts").into(),
-        size: size(px(773.0), px(488.0)),
-        minimum: size(px(560.0), px(400.0)),
-        modal: false,
-        resizable: true,
-    };
-    let ctrl = controller.clone();
-    open_dialog_window(
+    let mut spec = DialogWindowSpec::new(FONT_COLLECTOR_DIALOG_ID, tr(cx, "fonts-collect-fonts"));
+    spec.resizable = true;
+    let closed = controller.clone();
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        closed.update(cx, |c, cx| {
+            if c.stage() != CollectorStage::Running {
+                c.close(cx);
+            }
+        });
+    }));
+    show_dialog_window(
         spec,
-        move |window, cx| cx.new(|cx| FontCollectorView::new(ctrl.clone(), window, cx)),
+        move |window, cx| cx.new(|cx| FontCollectorView::new(controller.clone(), window, cx)),
         cx,
     );
 }

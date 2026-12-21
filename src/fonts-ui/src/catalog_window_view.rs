@@ -7,17 +7,16 @@ use gpui::{
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     PromptLevel, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    px, size, uniform_list,
+    px, uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_fonts::{LoadAction, LoadChoice, PickerResolution};
 use hikari_shell::{
-    DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel, active_theme,
-    close_dialog_window, colour_to_rgba,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel,
     controls::{
         Button, CheckBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba,
     },
-    open_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
@@ -29,6 +28,7 @@ use crate::widgets::{
 };
 
 pub const FONT_CATALOGS_DIALOG_ID: &str = "fontCatalogs";
+const NATURAL_WIDTH: f32 = 816.0;
 
 const ROW_HEIGHT: f32 = 28.0;
 const FONT_COLUMN: f32 = 170.0;
@@ -126,9 +126,6 @@ impl FontCatalogWindowView {
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
-        subs.push(cx.on_release(|this, cx| {
-            this.state.update(cx, |st, cx| st.close(cx));
-        }));
         let mut view = Self {
             state,
             search,
@@ -147,7 +144,6 @@ impl FontCatalogWindowView {
         };
         let font = view.state.read(cx).current_font().to_owned();
         view.select_font(Some(&font), cx);
-        window.focus(&view.focus, cx);
         view
     }
 
@@ -356,11 +352,20 @@ impl FontCatalogWindowView {
         };
         let text = self.renaming.clone();
         self.popover = Some(popover);
-        self.name.update(cx, |s, cx| {
-            s.set_value(text, window, cx);
-            s.focus(window, cx);
-        });
+        self.name.update(cx, |s, cx| s.set_value(text, window, cx));
         cx.notify();
+    }
+
+    fn show_name_popover(
+        &mut self,
+        popover: NamePopover,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_name_popover(popover, window, cx);
+        if self.popover.is_some() {
+            self.name.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -485,9 +490,10 @@ impl FontCatalogWindowView {
                 if self.popover.take().is_some() {
                     cx.notify();
                 } else {
-                    close_dialog_window(FONT_CATALOGS_DIALOG_ID, window, cx);
+                    close_catalogs(cx);
                 }
             }
+            "enter" if self.popover.is_some() => cx.stop_propagation(),
             "up" | "down" | "space" if !self.focus.is_focused(window) => {}
             "up" => self.step(-1, cx),
             "down" => self.step(1, cx),
@@ -578,7 +584,7 @@ impl FontCatalogWindowView {
                     cx,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_name_popover(NamePopover::New, window, cx)
+                    this.show_name_popover(NamePopover::New, window, cx)
                 }))
                 .into_any_element(),
                 new_popover,
@@ -592,7 +598,7 @@ impl FontCatalogWindowView {
                     cx,
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_name_popover(NamePopover::Rename, window, cx)
+                    this.show_name_popover(NamePopover::Rename, window, cx)
                 }))
                 .into_any_element(),
                 rename_popover,
@@ -1063,13 +1069,58 @@ impl FontCatalogWindowView {
 }
 
 impl Focusable for FontCatalogWindowView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.popover.is_some() {
+            self.name.focus_handle(cx)
+        } else {
+            self.focus.clone()
+        }
     }
 }
 
 impl Render for FontCatalogWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let body = div()
+            .id("font-catalog-window")
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .text_color(rgba(c.text))
+            .text_size(px(BODY_TEXT_PX))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.on_key_down(event, window, cx)
+            }))
+            .child(
+                div()
+                    .h(px(541.0))
+                    .flex_grow_1()
+                    .min_h(px(200.0))
+                    .flex()
+                    .flex_row()
+                    .gap(px(16.0))
+                    .pt(px(6.0))
+                    .child(self.render_catalogues(window, cx))
+                    .child(self.render_fonts(window, cx)),
+            );
+        dialog_body(NATURAL_WIDTH, body)
+    }
+}
+
+fn close_catalogs(cx: &mut App) {
+    if let Some(handle) = dialog_window_handle(FONT_CATALOGS_DIALOG_ID, cx) {
+        handle.reject(cx);
+    }
+}
+
+impl AppDialog for FontCatalogWindowView {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        close_catalogs(cx);
+    }
+}
+
+impl DialogContent for FontCatalogWindowView {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = ControlColours::active(cx);
         let warning = rgba(c.warning);
         let autosave = self
@@ -1100,44 +1151,19 @@ impl Render for FontCatalogWindowView {
                     },
                 ))
         });
-        let close = Button::new("font-catalog-close", tr(cx, "fonts-close"))
-            .primary()
-            .on_click(|_, window, cx| close_dialog_window(FONT_CATALOGS_DIALOG_ID, window, cx));
-        div()
-            .id("font-catalog-window")
-            .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(colour_to_rgba(active_theme(cx).roles.panel()))
-            .text_color(rgba(c.text))
-            .text_size(px(BODY_TEXT_PX))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.on_key_down(event, window, cx)
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .gap(px(16.0))
-                    .pt(px(30.0))
-                    .px(px(24.0))
-                    .child(self.render_catalogues(window, cx))
-                    .child(self.render_fonts(window, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .p(px(24.0))
-                    .children(status)
-                    .child(div().flex_1())
-                    .child(close),
-            )
+        status
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect()
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("font-catalog-close", tr(cx, "fonts-close"))
+                .primary()
+                .on_click(|_, _, cx| close_catalogs(cx))
+                .into_any_element(),
+        ]
     }
 }
 
@@ -1149,18 +1175,20 @@ fn open_window(font: Option<String>, then_new: bool, cx: &mut App) {
         return;
     };
     state.update(cx, |st, cx| st.open_for(font.unwrap_or_default(), None, cx));
-    if hikari_shell::raise_dialog_window(FONT_CATALOGS_DIALOG_ID, cx) {
+    if let Some(handle) = dialog_window_handle(FONT_CATALOGS_DIALOG_ID, cx) {
+        handle.raise(cx);
         return;
     }
-    let spec = DialogWindowSpec {
-        id: FONT_CATALOGS_DIALOG_ID,
-        title: tr(cx, "fonts-manage-font-catalogues").into(),
-        size: size(px(864.0), px(637.0)),
-        minimum: size(px(640.0), px(480.0)),
-        modal: false,
-        resizable: true,
-    };
-    open_dialog_window(
+    let mut spec = DialogWindowSpec::new(
+        FONT_CATALOGS_DIALOG_ID,
+        tr(cx, "fonts-manage-font-catalogues"),
+    );
+    spec.resizable = true;
+    let closed = state.clone();
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        closed.update(cx, |st, cx| st.close(cx));
+    }));
+    show_dialog_window(
         spec,
         move |window, cx| {
             cx.new(|cx| {

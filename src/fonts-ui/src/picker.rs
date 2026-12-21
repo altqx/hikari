@@ -1,8 +1,10 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, size,
+    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -15,11 +17,11 @@ use hikari_fonts::PickerResolution;
 use hikari_i18n::FluentArgs;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    DialogWindowSpec, DocumentSessionEntity, EditboxSelection, I18nEntity, I18nHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, WorkspaceEntity, active_theme,
-    close_dialog_window, colour_to_rgba,
+    AppDialog, DialogContent, DialogWindowSpec, DocumentSessionEntity, EditboxSelection,
+    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, Modality,
+    WorkspaceEntity,
     controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
-    open_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -592,6 +594,7 @@ fn visible_non_drawing_text(raw: &str) -> String {
 pub const FONT_PICKER_DIALOG_ID: &str = "fontPicker";
 
 const LIST_ROW_HEIGHT: f32 = 28.0;
+const NATURAL_WIDTH: f32 = 526.0;
 const FAMILY_TEXT_PX: f32 = 15.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -626,19 +629,13 @@ impl FontPickerView {
         let characters = cx.new(|cx| InputState::new(window, cx));
         let mut subs = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.subscribe_in(
-                &search,
-                window,
-                |this, input, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        let text = input.read(cx).value().to_string();
-                        this.state.update(cx, |st, cx| st.set_search(text, cx));
-                        this.pick_typed(cx);
-                    }
-                    InputEvent::PressEnter { .. } => this.accept(window, cx),
-                    _ => {}
-                },
-            ),
+            cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.state.update(cx, |st, cx| st.set_search(text, cx));
+                    this.pick_typed(cx);
+                }
+            }),
             cx.subscribe(&size, |this, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     let text = input.read(cx).value().trim().to_owned();
@@ -665,10 +662,6 @@ impl FontPickerView {
         }
         let catalogs = state.read(cx).catalogs().clone();
         subs.push(cx.observe(&catalogs, |_, _, cx| cx.notify()));
-        subs.push(cx.on_release(|this, cx| {
-            this.state.update(cx, |st, cx| st.cancel(cx));
-        }));
-        search.update(cx, |s, cx| s.focus(window, cx));
         let view = Self {
             state,
             search,
@@ -728,14 +721,16 @@ impl FontPickerView {
         self.pick(shown[at].clone(), cx);
     }
 
-    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |st, cx| st.accept(cx));
-        close_dialog_window(FONT_PICKER_DIALOG_ID, window, cx);
+    fn accept(&self, cx: &mut Context<Self>) {
+        if let Some(handle) = dialog_window_handle(FONT_PICKER_DIALOG_ID, cx) {
+            handle.accept(cx);
+        }
     }
 
-    fn reject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |st, cx| st.cancel(cx));
-        close_dialog_window(FONT_PICKER_DIALOG_ID, window, cx);
+    fn reject(&self, cx: &mut Context<Self>) {
+        if let Some(handle) = dialog_window_handle(FONT_PICKER_DIALOG_ID, cx) {
+            handle.reject(cx);
+        }
     }
 
     fn toggle_popup(&mut self, popup: PickerPopup, window: &mut Window, cx: &mut Context<Self>) {
@@ -781,7 +776,7 @@ impl FontPickerView {
                 if self.popup.is_some() {
                     self.close_popup(cx);
                 } else {
-                    self.reject(window, cx);
+                    self.reject(cx);
                 }
             }
             "f" if ks.modifiers.control || ks.modifiers.platform => {
@@ -1010,7 +1005,7 @@ impl FontPickerView {
         let family = self.state.read(cx).family();
         let catalogs = self.state.read(cx).catalogs().clone();
         let count = shown.len();
-        let shown = std::rc::Rc::new(shown);
+        let shown = Rc::new(shown);
         let rows = {
             let shown = shown.clone();
             uniform_list(
@@ -1352,7 +1347,8 @@ impl Render for FontPickerView {
             .child(styles);
 
         let main_row = div()
-            .flex_1()
+            .h(px(280.0))
+            .flex_grow_1()
             .min_h(px(160.0))
             .flex()
             .flex_row()
@@ -1360,69 +1356,71 @@ impl Render for FontPickerView {
             .child(self.render_list(shown, unlisted, cx))
             .child(side);
 
-        let manage = Button::new(
-            "font-picker-manage",
-            crate::collector_view::tr(cx, "fonts-manage-font-catalogues"),
-        )
-        .icon("font-catalogs")
-        .on_click(cx.listener(|this, _, _, cx| {
-            let family = this.state.read(cx).family();
-            crate::catalog_window_view::open_font_catalogs(Some(family), cx);
-        }));
-        let ok = Button::new("font-picker-ok", crate::collector_view::tr(cx, "fonts-ok"))
-            .primary()
-            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
-        let cancel = Button::new(
-            "font-picker-cancel",
-            crate::collector_view::tr(cx, "fonts-cancel"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.reject(window, cx)));
-
-        let theme = active_theme(cx);
-        div()
+        let body = div()
             .id("font-picker-dialog")
-            .size_full()
             .flex()
             .flex_col()
-            .bg(colour_to_rgba(theme.roles.panel()))
+            .gap(px(12.0))
             .text_color(rgba(c.text))
             .text_size(px(crate::collector_view::BODY_TEXT_PX))
             .text_align_for(dir)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key_down(event, window, cx)
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .pt(px(24.0))
-                    .px(px(24.0))
-                    .child(toolbar)
-                    .child(main_row)
-                    .child(small_label(count_text, rgba(c.muted)).mt(px(-4.0)))
-                    .child(self.preview(cx))
-                    .children(resolution_note(
-                        self.state.read(cx).resolution(),
-                        window,
-                        cx,
-                    ))
-                    .child(small_label(source, rgba(c.muted)).mt(px(-4.0))),
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.popup.is_some() && event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(toolbar)
+            .child(main_row)
+            .child(small_label(count_text, rgba(c.muted)).mt(px(-4.0)))
+            .child(self.preview(cx))
+            .children(resolution_note(
+                self.state.read(cx).resolution(),
+                window,
+                cx,
+            ))
+            .child(small_label(source, rgba(c.muted)).mt(px(-4.0)));
+        dialog_body(NATURAL_WIDTH, body)
+    }
+}
+
+impl AppDialog for FontPickerView {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.accept(cx);
+    }
+}
+
+impl DialogContent for FontPickerView {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new(
+                "font-picker-manage",
+                crate::collector_view::tr(cx, "fonts-manage-font-catalogues"),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .p(px(24.0))
-                    .child(manage)
-                    .child(div().flex_1())
-                    .child(ok)
-                    .child(cancel),
+            .icon("font-catalogs")
+            .on_click(cx.listener(|this, _, _, cx| {
+                let family = this.state.read(cx).family();
+                crate::catalog_window_view::open_font_catalogs(Some(family), cx);
+            }))
+            .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("font-picker-ok", crate::collector_view::tr(cx, "fonts-ok"))
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| this.accept(cx)))
+                .into_any_element(),
+            Button::new(
+                "font-picker-cancel",
+                crate::collector_view::tr(cx, "fonts-cancel"),
             )
+            .on_click(cx.listener(|this, _, _, cx| this.reject(cx)))
+            .into_any_element(),
+        ]
     }
 }
 
@@ -1446,15 +1444,21 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
     if !opened {
         return false;
     }
-    let spec = DialogWindowSpec {
-        id: FONT_PICKER_DIALOG_ID,
-        title: crate::collector_view::tr(cx, "fonts-choose-font").into(),
-        size: size(px(574.0), px(612.0)),
-        minimum: size(px(480.0), px(480.0)),
-        modal: true,
-        resizable: true,
-    };
-    open_dialog_window(
+    let mut spec = DialogWindowSpec::new(
+        FONT_PICKER_DIALOG_ID,
+        crate::collector_view::tr(cx, "fonts-choose-font"),
+    );
+    spec.modality = Modality::Window;
+    spec.resizable = true;
+    let accepted = state.clone();
+    spec.on_accept = Some(Rc::new(move |_, cx| {
+        accepted.update(cx, |st, cx| st.accept(cx));
+    }));
+    let rejected = state.clone();
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        rejected.update(cx, |st, cx| st.cancel(cx));
+    }));
+    show_dialog_window(
         spec,
         move |window, cx| cx.new(|cx| FontPickerView::new(state.clone(), window, cx)),
         cx,

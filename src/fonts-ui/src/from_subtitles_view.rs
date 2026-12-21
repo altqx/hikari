@@ -3,20 +3,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::{
-    DialogWindowSpec, I18nHandle, LocaleChanged, ToastHandle, ToastLevel, WorkspaceHandle,
-    active_theme, close_dialog_window, colour_to_rgba,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality, ToastHandle,
+    ToastLevel, WorkspaceHandle,
     controls::{
         Button, CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame,
         paint_chevron, rgba,
     },
-    open_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window,
 };
 
 use crate::catalog_window::FontsFromSubtitlesState;
@@ -26,6 +26,7 @@ use crate::widgets::{NOTE_TEXT_PX, body_input, segmented};
 pub const FONTS_FROM_SUBTITLES_DIALOG_ID: &str = "fontsFromSubtitles";
 
 const FIELD_WIDTH: f32 = 260.0;
+const NATURAL_WIDTH: f32 = 330.0;
 
 /// Gets the catalogue that Add fonts from subtitles added fonts to.
 pub type AddedHandler = Rc<dyn Fn(String, &mut App)>;
@@ -56,21 +57,18 @@ impl FontsFromSubtitlesView {
             cx.subscribe_in(
                 &catalogue,
                 window,
-                |this, input, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
+                |this, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
                         let text = input.read(cx).value().to_string();
                         this.state
                             .update(cx, |st, cx| st.set_catalog_text(text, cx));
                     }
-                    InputEvent::PressEnter { .. } => this.add(window, cx),
-                    _ => {}
                 },
             ),
         ];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
             subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
-        catalogue.update(cx, |s, cx| s.focus(window, cx));
         Self {
             state,
             catalogue,
@@ -82,7 +80,7 @@ impl FontsFromSubtitlesView {
         }
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add(&mut self, cx: &mut Context<Self>) {
         if self.state.read(cx).catalog_text().trim().is_empty() {
             return;
         }
@@ -105,7 +103,9 @@ impl FontsFromSubtitlesView {
         if let Some(on_added) = self.on_added.take() {
             on_added(outcome.catalog_name, cx);
         }
-        close_dialog_window(FONTS_FROM_SUBTITLES_DIALOG_ID, window, cx);
+        if let Some(handle) = dialog_window_handle(FONTS_FROM_SUBTITLES_DIALOG_ID, cx) {
+            handle.accept(cx);
+        }
     }
 
     fn pick_name(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -260,12 +260,10 @@ impl Render for FontsFromSubtitlesView {
                 .child(text)
         };
         let body = div()
-            .flex_1()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .pt(px(32.0))
-            .px(px(24.0))
+            .pt(px(8.0))
             .child(grid_row(Some(tr(cx, "fonts-catalogue")), combo))
             .child(grid_row(
                 None,
@@ -274,43 +272,61 @@ impl Render for FontsFromSubtitlesView {
             .child(grid_row(Some(tr(cx, "fonts-from-8900f0e2")), from))
             .child(grid_row(None, replace_box))
             .child(grid_row(None, note(hint)));
-        let add = Button::new("fonts-from-subtitles-add", tr(cx, "fonts-add-fonts"))
-            .primary()
-            .disabled(chosen.is_empty())
-            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-        let cancel = Button::new("fonts-from-subtitles-cancel", tr(cx, "fonts-cancel")).on_click(
-            |_, window, cx| close_dialog_window(FONTS_FROM_SUBTITLES_DIALOG_ID, window, cx),
-        );
-        div()
+        let content = div()
             .id("fonts-from-subtitles-dialog")
-            .size_full()
             .flex()
             .flex_col()
-            .bg(colour_to_rgba(active_theme(cx).roles.panel()))
             .text_color(rgba(c.text))
             .text_size(px(BODY_TEXT_PX))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
                     if this.popup_open {
                         this.popup_open = false;
                         cx.notify();
-                    } else {
-                        close_dialog_window(FONTS_FROM_SUBTITLES_DIALOG_ID, window, cx);
+                    } else if let Some(handle) =
+                        dialog_window_handle(FONTS_FROM_SUBTITLES_DIALOG_ID, cx)
+                    {
+                        handle.reject(cx);
                     }
                 }
             }))
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .p(px(24.0))
-                    .child(add)
-                    .child(cancel),
-            )
+            .child(body);
+        dialog_body(NATURAL_WIDTH, content)
+    }
+}
+
+impl Focusable for FontsFromSubtitlesView {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.catalogue.focus_handle(cx)
+    }
+}
+
+impl AppDialog for FontsFromSubtitlesView {
+    fn enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.popup_open {
+            self.add(cx);
+        }
+    }
+}
+
+impl DialogContent for FontsFromSubtitlesView {
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let nothing_chosen = self.state.read(cx).catalog_text().trim().is_empty();
+        vec![
+            Button::new("fonts-from-subtitles-add", tr(cx, "fonts-add-fonts"))
+                .primary()
+                .disabled(nothing_chosen)
+                .on_click(cx.listener(|this, _, _, cx| this.add(cx)))
+                .into_any_element(),
+            Button::new("fonts-from-subtitles-cancel", tr(cx, "fonts-cancel"))
+                .on_click(|_, _, cx| {
+                    if let Some(handle) = dialog_window_handle(FONTS_FROM_SUBTITLES_DIALOG_ID, cx) {
+                        handle.reject(cx);
+                    }
+                })
+                .into_any_element(),
+        ]
     }
 }
 
@@ -345,15 +361,12 @@ pub fn open_fonts_from_subtitles_then(
         .cloned()
         .unwrap_or_default();
     state.update(cx, |st, cx| st.open(chosen, file_name, open_files, cx));
-    let spec = DialogWindowSpec {
-        id: FONTS_FROM_SUBTITLES_DIALOG_ID,
-        title: tr(cx, "fonts-add-fonts-from-subtitles-970d76e0").into(),
-        size: size(px(378.0), px(250.0)),
-        minimum: size(px(378.0), px(250.0)),
-        modal: true,
-        resizable: false,
-    };
-    open_dialog_window(
+    let mut spec = DialogWindowSpec::new(
+        FONTS_FROM_SUBTITLES_DIALOG_ID,
+        tr(cx, "fonts-add-fonts-from-subtitles-970d76e0"),
+    );
+    spec.modality = Modality::Window;
+    show_dialog_window(
         spec,
         move |window, cx| {
             cx.new(|cx| FontsFromSubtitlesView::new(state.clone(), on_added.clone(), window, cx))
