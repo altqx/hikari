@@ -17,7 +17,9 @@ use hikari_a11y::{
     attach_virtual_table_a11y,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
-use hikari_document::{ChangeState, CommandRefusal, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{
+    ChangeState, CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument,
+};
 use hikari_grid_core::{
     FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
     LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
@@ -58,6 +60,7 @@ use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
 };
+use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -2888,6 +2891,8 @@ pub struct GridPanelView {
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
     active_session: Option<Entity<DocumentSessionEntity>>,
+    shown_document: Option<DocumentId>,
+    scroll_restore_pending: bool,
     filter_input: Option<Entity<InputState>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -2953,10 +2958,21 @@ impl GridPanelView {
             i18n: i18n.clone(),
             focus_handle,
             active_session: None,
+            shown_document: None,
+            scroll_restore_pending: false,
             filter_input: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
+
+        subs.push(cx.observe(&grid, |this, grid, cx| {
+            if let Some(doc) = this.shown_document
+                && !this.scroll_restore_pending
+            {
+                let row = grid.read(cx).top_visible_row();
+                record_grid_scroll_position(doc, row, cx);
+            }
+        }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
             if let Some(session) = this.active_session.clone() {
@@ -2997,11 +3013,14 @@ impl GridPanelView {
         }));
 
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            let initial = ws.read(cx).active_session_entity();
-            panel.bind_session(initial, cx);
+            let (initial_doc, initial) = {
+                let ws = ws.read(cx);
+                (ws.active_document(), ws.active_session_entity())
+            };
+            panel.bind_session(initial_doc, initial, cx);
             subs.push(
                 cx.subscribe(&ws, |this, _, event: &ActiveDocumentChanged, cx| {
-                    this.bind_session(event.session.clone(), cx);
+                    this.bind_session(event.current, event.session.clone(), cx);
                 }),
             );
         }
@@ -3054,6 +3073,7 @@ impl GridPanelView {
 
     fn bind_session(
         &mut self,
+        document: Option<DocumentId>,
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
@@ -3075,6 +3095,8 @@ impl GridPanelView {
                         change_states(s.session()),
                     )
                 };
+                self.shown_document = document;
+                let shown = doc.clone();
                 self.grid.update(cx, |g, cx| {
                     g.model.set_change_state(states);
                     g.reset_original_columns();
@@ -3082,8 +3104,11 @@ impl GridPanelView {
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
                 });
+                self.restore_scroll(&shown, cx);
             }
             None => {
+                self.shown_document = None;
+                self.scroll_restore_pending = false;
                 self.grid.update(cx, |g, cx| g.clear_document(cx));
             }
         }
@@ -3093,6 +3118,27 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             self.sync_playing_frame(&media, cx);
         }
+    }
+
+    fn restore_scroll(&mut self, doc: &SubtitleDocument, cx: &mut Context<Self>) {
+        let Some(document) = self.shown_document else {
+            return;
+        };
+        self.scroll_restore_pending = self.grid.read(cx).model.row_count() == 0;
+        if self.scroll_restore_pending {
+            return;
+        }
+        let row = grid_scroll_position(document, cx).unwrap_or_else(|| {
+            hikari_workspace::saved_view(doc)
+                .scroll_position
+                .unwrap_or(0)
+                .max(0) as usize
+        });
+        let top = self.grid.update(cx, |g, cx| {
+            g.scroll_to_top_row(row, cx);
+            g.top_visible_row()
+        });
+        record_grid_scroll_position(document, top, cx);
     }
 
     fn sync_from_session(
@@ -3111,6 +3157,7 @@ impl GridPanelView {
                 refresh.then(|| change_states(s.session())),
             )
         };
+        let loaded = doc.clone().filter(|_| self.scroll_restore_pending);
         self.grid.update(cx, |g, cx| {
             if let Some(states) = states {
                 g.model.set_change_state(states);
@@ -3125,6 +3172,9 @@ impl GridPanelView {
                 g.set_draft(draft, cx);
             }
         });
+        if let Some(doc) = loaded {
+            self.restore_scroll(&doc, cx);
+        }
     }
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).

@@ -9,6 +9,7 @@ pub mod context_menu;
 pub mod geometry;
 pub mod minimap;
 pub mod settings;
+mod tab_scroll;
 pub mod view;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};
@@ -38,6 +39,7 @@ pub use settings::{
     grid_font_size_px, grid_row_height_for_font_size, grid_tags_mode_from_i64,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
+pub use tab_scroll::grid_scroll_position;
 pub use view::{
     GridActiveLineEvent, GridClickEvent, GridMinBodySizeChanged, GridPanelRegistration,
     GridPanelView, GridView, PANEL_GRID, column_header_ftl, column_tooltip_ftl,
