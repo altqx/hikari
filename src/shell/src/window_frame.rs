@@ -1,4 +1,6 @@
-use gpui::{App, Bounds, Context, EventEmitter, Pixels, Point, Size, WindowDecorations, px};
+use gpui::{
+    App, Bounds, Context, EventEmitter, Global, Pixels, Point, Size, Window, WindowDecorations, px,
+};
 
 use crate::preferences::ShellPreferences;
 
@@ -681,4 +683,16 @@ impl WindowFrameController {
             cx.notify();
         }
     }
+}
+
+/// Where a window really is on screen; the app installs the platform's answer.
+// MUST KILL: gpui's X11 bounds() keeps a stale origin after external moves (through hikari.6)
+pub struct ScreenBoundsHook(pub fn(&Window, &App) -> Bounds<Pixels>);
+
+impl Global for ScreenBoundsHook {}
+
+/// `window`'s rect on screen, through [`ScreenBoundsHook`] when the app installed one.
+pub fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
+    cx.try_global::<ScreenBoundsHook>()
+        .map_or_else(|| window.bounds(), |hook| (hook.0)(window, cx))
 }
