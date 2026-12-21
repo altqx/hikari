@@ -3799,6 +3799,7 @@ dependencies = [
  "hikari-package-info",
  "hikari-panel-explorer",
  "hikari-panel-grid",
+ "hikari-panel-reference",
  "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
