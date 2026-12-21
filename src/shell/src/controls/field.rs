@@ -843,7 +843,6 @@ impl SpinBox {
         }
     }
 
-    /// Takes the typed text as the value, as QtQuick's `SpinBox` does when its dialog accepts.
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_text(window, cx);
     }
