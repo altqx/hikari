@@ -88,9 +88,9 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
         },
     ));
     items.push(MenuItem::Separator);
-    items.push(MenuItem::command(
-        "GLOBAL_TOGGLE_LOCK_LAYOUT",
+    items.push(super::view_menu::lock_layout_row(
         "workspace-lock-layout",
+        cx,
     ));
     items.push(MenuItem::Separator);
     items.push(MenuItem::command(PANEL_MENU_CLOSE, "workspace-close"));
@@ -106,10 +106,19 @@ pub(super) fn open_panel_menu(
     cx: &mut App,
 ) {
     let items = if window_menu {
+        let text = |id: &str| {
+            cx.try_global::<Panels>()
+                .map(|p| p.i18n.read(cx).get(id).into_owned())
+                .unwrap_or_default()
+        };
         vec![
-            MenuItem::command(FLOATING_WINDOW_DOCK, "workspace-dock").icon("panel-dock"),
+            MenuItem::literal(FLOATING_WINDOW_DOCK, text("workspace-dock"))
+                .icon("panel-dock")
+                .into(),
             MenuItem::Separator,
-            MenuItem::command(FLOATING_WINDOW_CLOSE, "workspace-close").icon("tab-close"),
+            MenuItem::literal(FLOATING_WINDOW_CLOSE, text("workspace-close"))
+                .icon("tab-close")
+                .into(),
         ]
     } else {
         panel_menu_items(name, cx)

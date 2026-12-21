@@ -1025,6 +1025,10 @@ impl SpinBox {
         }
     }
 
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_text(window, cx);
+    }
+
     /// Takes the typed text as the value now, as Enter or leaving the field would.
     pub fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
