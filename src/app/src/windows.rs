@@ -7,7 +7,7 @@ use gpui::{
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens};
 use hikari_i18n::FluentArgs;
-use hikari_os_hooks::place_x11_window;
+use hikari_os_hooks::{place_x11_window, x11_client_origin};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
@@ -163,17 +163,23 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
+fn x11_window(window: &Window) -> Result<u32, String> {
+    match raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Xcb(xcb)) => Ok(xcb.window.get()),
+        handle => Err(format!("no X11 window ({handle:?})")),
+    }
+}
+
 // MUST KILL: gpui's X11 backend (through hikari.6) sets no USPosition hint and requests window states before mapping.
 fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
-    let handle = raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw());
-    let Ok(RawWindowHandle::Xcb(xcb)) = handle else {
-        eprintln!("window placement skipped: no X11 window ({handle:?})");
-        return;
+    let x11_window = match x11_window(window) {
+        Ok(id) => id,
+        Err(err) => return eprintln!("window placement skipped: {err}"),
     };
     let scale = window.scale_factor();
     let physical = |v: Pixels| (f32::from(v) * scale).round() as i32;
     if let Err(err) = place_x11_window(
-        xcb.window.get(),
+        x11_window,
         physical(bounds.origin.x),
         physical(bounds.origin.y),
         physical(bounds.size.width),
@@ -181,6 +187,18 @@ fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
     ) {
         eprintln!("window placement skipped: {err}");
     }
+}
+
+// MUST KILL: gpui's X11 bounds keep a stale origin across resizes and take frame-relative ones on moves.
+fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
+    let mut bounds = window.bounds();
+    if backend(cx) == Backend::X11
+        && let Ok((x, y)) = x11_window(window).and_then(x11_client_origin)
+    {
+        let scale = window.scale_factor();
+        bounds.origin = point(px(x as f32 / scale), px(y as f32 / scale));
+    }
+    bounds
 }
 
 /// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
@@ -354,7 +372,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
     });
     shell.update(cx, |_, cx| {
         cx.observe_window_bounds(window, move |_, window, cx| {
-            let bounds = window.bounds();
+            let bounds = bounds_on_screen(window, cx);
             let maximized = window.is_maximized();
             let full_screen = window.is_fullscreen();
             with_windows(cx, |windows| {
