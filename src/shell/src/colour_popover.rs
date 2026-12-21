@@ -413,7 +413,8 @@ impl ColourPopover {
         self.options.anchor
     }
 
-    /// Room the expanded picker takes with its margins, as last drawn.
+    /// Room the expanded picker takes with its margins, as last drawn; a smaller host window
+    /// shows the picker in a window of its own.
     pub fn full_size(&self) -> Size<Pixels> {
         self.full_size
     }
@@ -442,11 +443,6 @@ impl ColourPopover {
 
     pub(crate) fn set_full_size(&mut self, full_size: Size<Pixels>) {
         self.full_size = full_size;
-    }
-
-    /// Whether a host window of size `host` is too small to show the picker inside it.
-    pub fn needs_own_window(&self, host: Size<Pixels>) -> bool {
-        host.width < self.full_size.width || host.height < self.full_size.height
     }
 
     pub fn palette_colours(&self) -> &'static [TagColour] {
