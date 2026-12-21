@@ -6,11 +6,11 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Decorations, Entity,
-    Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, ResizeEdge, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, WeakEntity,
-    Window, WindowBounds, WindowControlArea, WindowOptions, canvas, div, img,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, CursorStyle,
+    Decorations, Entity, Global, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ResizeEdge,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, canvas, div, img,
     prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{DockWorkspace, SideBarEdge, SideBarFrameState};
@@ -47,7 +47,8 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
         include_bytes!("../../../packaging/icons/dawn-peek/app.svg").to_vec(),
     ))
 });
-const RESIZE_BAND: f32 = 6.0;
+const RESIZE_BAND: f32 = 4.0;
+const RESIZE_CORNER: f32 = RESIZE_BAND + 6.0;
 const SWITCHER_GAP: f32 = 8.0;
 const TAB_GAP: f32 = 8.0;
 const LAYOUT_MENU_WIDTH: f32 = 220.0;
@@ -1001,41 +1002,55 @@ fn save_then_close(id: DocumentId, untitled: bool, cx: &mut App) {
     }
 }
 
-fn resize_edge(position: Point<Pixels>, size: gpui::Size<Pixels>) -> Option<ResizeEdge> {
-    let (x, y) = (f32::from(position.x), f32::from(position.y));
-    let (w, h) = (f32::from(size.width), f32::from(size.height));
-    let left = x < RESIZE_BAND;
-    let right = x > w - RESIZE_BAND;
-    let top = y < RESIZE_BAND;
-    let bottom = y > h - RESIZE_BAND;
-    Some(match (top, bottom, left, right) {
-        (true, _, true, _) => ResizeEdge::TopLeft,
-        (true, _, _, true) => ResizeEdge::TopRight,
-        (_, true, true, _) => ResizeEdge::BottomLeft,
-        (_, true, _, true) => ResizeEdge::BottomRight,
-        (true, ..) => ResizeEdge::Top,
-        (_, true, ..) => ResizeEdge::Bottom,
-        (_, _, true, _) => ResizeEdge::Left,
-        (_, _, _, true) => ResizeEdge::Right,
-        _ => return None,
-    })
+fn resize_strip(edge: ResizeEdge) -> gpui::Div {
+    div()
+        .absolute()
+        .block_mouse_except_scroll()
+        .cursor(match edge {
+            ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+            ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+            ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+            ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+        })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            cx.stop_propagation();
+            window.start_window_resize(edge);
+        })
 }
 
-/// Qt's `MainWindowEdges`: the resize band around a custom-framed window.
+fn resize_edges(line: gpui::Rgba) -> impl IntoElement {
+    let (band, corner) = (px(RESIZE_BAND), px(RESIZE_CORNER));
+    let side = |edge| resize_strip(edge).top(corner).bottom(corner).w(band);
+    let level = |edge| resize_strip(edge).left(corner).right(corner).h(band);
+    let corners = [(corner, band), (band, corner)]
+        .into_iter()
+        .flat_map(move |(width, height)| {
+            let piece = move |edge| resize_strip(edge).w(width).h(height);
+            [
+                piece(ResizeEdge::TopLeft).top_0().left_0(),
+                piece(ResizeEdge::TopRight).top_0().right_0(),
+                piece(ResizeEdge::BottomLeft).bottom_0().left_0(),
+                piece(ResizeEdge::BottomRight).bottom_0().right_0(),
+            ]
+        });
+    div()
+        .absolute()
+        .inset_0()
+        .child(div().absolute().inset_0().border_1().border_color(line))
+        .child(side(ResizeEdge::Left).left_0())
+        .child(side(ResizeEdge::Right).right_0())
+        .child(level(ResizeEdge::Top).top_0())
+        .child(level(ResizeEdge::Bottom).bottom_0())
+        .children(corners)
+}
+
+/// Qt's `MainWindowEdges`: the boundary line and resize band around a custom-framed window.
 pub fn window_edges(window: &Window, cx: &App) -> Option<impl IntoElement> {
-    (draws_own_frame(window, cx) && !window.is_maximized() && !cfg!(windows)).then(|| {
-        div()
-            .id("window-edges")
-            .absolute()
-            .inset_0()
-            .block_mouse_except_scroll()
-            .on_mouse_down(MouseButton::Left, |event: &MouseDownEvent, window, cx| {
-                if let Some(edge) = resize_edge(event.position, window.bounds().size) {
-                    cx.stop_propagation();
-                    window.start_window_resize(edge);
-                }
-            })
-    })
+    let shown = draws_own_frame(window, cx)
+        && !window.is_maximized()
+        && !window.is_fullscreen()
+        && !cfg!(windows);
+    shown.then(|| resize_edges(colour_to_rgba(active_theme(cx).roles.line())))
 }
 
 impl Render for WindowChrome {
@@ -1180,5 +1195,43 @@ impl Render for WindowChrome {
             .w_full()
             .child(title_row)
             .child(self.strip.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, point, rgb, size};
+
+    struct FramedWindow {
+        clicks: usize,
+    }
+
+    impl Render for FramedWindow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("content")
+                        .size_full()
+                        .on_click(cx.listener(|this, _, _, _| this.clicks += 1)),
+                )
+                .child(resize_edges(rgb(0)))
+        }
+    }
+
+    #[gpui::test]
+    fn the_resize_band_leaves_the_window_inside_it_clickable(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| FramedWindow { clicks: 0 });
+        cx.simulate_resize(size(px(400.0), px(300.0)));
+        for at in [
+            point(px(200.0), px(150.0)),
+            point(px(5.0), px(150.0)),
+            point(px(200.0), px(295.0)),
+        ] {
+            cx.simulate_click(at, Modifiers::none());
+        }
+        assert_eq!(view.read_with(cx, |view, _| view.clicks), 3);
     }
 }
