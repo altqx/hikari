@@ -3,18 +3,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    SharedString, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_panel_video::{AspectChoice, VideoFrameSource as _, active_video_panel};
-use hikari_shell::{MediaSessionChanged, MediaSessionEntity, MediaSessionHandle, active_theme};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, Modality, active_theme, open_dialog_window,
+};
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
-use super::kit::{Palette, dialog_frame, open_dialog_window, push_button, tr, tr_args};
+use super::kit::{DialogHandle, Palette, push_button, tr, tr_args};
 use crate::video_wiring::LiveVideoHandle;
 
 const SLIDER_TALLER: i32 = 1_000_000;
@@ -58,8 +61,14 @@ fn apply(choice: AspectChoice, cx: &mut App) {
     }
 }
 
+struct OpenAspectRatio(DialogWindowHandle);
+
+impl Global for OpenAspectRatio {}
+
 pub(crate) struct AspectRatioWindow {
     focus: FocusHandle,
+    ok_focus: FocusHandle,
+    handle: DialogHandle,
     popover: bool,
     before: AspectChoice,
     slider: i32,
@@ -80,16 +89,18 @@ fn media(cx: &App) -> Option<Entity<MediaSessionEntity>> {
     cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
 }
 
-impl Focusable for AspectRatioWindow {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 impl AspectRatioWindow {
-    fn new(before: AspectChoice, aspect: f32, popover: bool, cx: &mut Context<Self>) -> Self {
+    fn new(
+        before: AspectChoice,
+        aspect: f32,
+        popover: bool,
+        handle: DialogHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus: cx.focus_handle(),
+            ok_focus: cx.focus_handle().tab_stop(true),
+            handle,
             popover,
             before,
             slider: aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER),
@@ -130,37 +141,93 @@ impl AspectRatioWindow {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, cx: &mut Context<Self>) {
         self.closed = true;
         if self.popover {
             close_stage_popover(cx);
-        } else {
-            window.remove_window();
+        } else if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
         }
     }
 
-    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close(window, cx);
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
+        if self.popover {
+            apply(self.before, cx);
+            close_stage_popover(cx);
+        } else if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
     }
 
-    fn reject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        apply(self.before, cx);
-        self.close(window, cx);
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let step = (SLIDER_TALLER - SLIDER_WIDER) / 100;
         match ev.keystroke.key.as_str() {
-            "escape" => self.reject(window, cx),
-            "enter" => self.accept(window, cx),
-            "left" | "down" => self.moved(self.slider + step, cx),
-            "right" | "up" => self.moved(self.slider - step, cx),
-            "pageup" => self.moved(self.slider - step * 10, cx),
-            "pagedown" => self.moved(self.slider + step * 10, cx),
-            "home" => self.moved(SLIDER_TALLER, cx),
-            "end" => self.moved(SLIDER_WIDER, cx),
+            "escape" if self.popover => {
+                self.reject(cx);
+                cx.stop_propagation();
+            }
+            "enter" if self.popover => {
+                self.accept(cx);
+                cx.stop_propagation();
+            }
+            "left" | "down" => {
+                self.moved(self.slider + step, cx);
+                cx.stop_propagation();
+            }
+            "right" | "up" => {
+                self.moved(self.slider - step, cx);
+                cx.stop_propagation();
+            }
+            "pageup" => {
+                self.moved(self.slider - step * 10, cx);
+                cx.stop_propagation();
+            }
+            "pagedown" => {
+                self.moved(self.slider + step * 10, cx);
+                cx.stop_propagation();
+            }
+            "home" => {
+                self.moved(SLIDER_TALLER, cx);
+                cx.stop_propagation();
+            }
+            "end" => {
+                self.moved(SLIDER_WIDER, cx);
+                cx.stop_propagation();
+            }
             _ => {}
         }
+    }
+
+    fn reset_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = Palette::of(cx);
+        let roles = active_theme(cx).roles;
+        let reset_icon = IconBridge::try_global(cx).and_then(|b| {
+            b.icon_element(
+                "restore-default",
+                px(16.0),
+                roles.text(),
+                roles.accent(),
+                false,
+                window,
+            )
+        });
+        div()
+            .id("aspect-ratio-reset")
+            .h(px(24.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(ThemeMetrics::RADIUS))
+            .border_1()
+            .border_color(p.control)
+            .bg(p.raised)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .children(reset_icon)
+            .child(tr(cx, "video-reset"))
+            .on_click(cx.listener(|this, _, _, cx| this.reset(cx)))
     }
 }
 
@@ -270,40 +337,14 @@ impl Render for AspectRatioWindow {
                     .child(div().flex_1())
                     .child(tr(cx, "video-wider")),
             );
-        let roles = active_theme(cx).roles;
-        let reset_icon = IconBridge::try_global(cx).and_then(|b| {
-            b.icon_element(
-                "restore-default",
-                px(16.0),
-                roles.text(),
-                roles.accent(),
-                false,
-                window,
-            )
-        });
-        let reset = div()
-            .id("aspect-ratio-reset")
-            .h(px(24.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(p.control)
-            .bg(p.raised)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.hover))
-            .children(reset_icon)
-            .child(tr(cx, "video-reset"))
-            .on_click(cx.listener(|this, _, _, cx| this.reset(cx)));
         if self.popover {
+            let reset = self.reset_button(window, cx);
             return div()
                 .id("aspect-ratio-popover")
                 .occlude()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_key))
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.accept(window, cx)))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.accept(cx)))
                 .p(px(12.0))
                 .rounded(px(4.0))
                 .bg(p.panel)
@@ -324,8 +365,24 @@ impl Render for AspectRatioWindow {
                 .child(div().flex().child(reset))
                 .into_any_element();
         }
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .child(body)
+            .into_any_element()
+    }
+}
+
+impl DialogContent for AspectRatioWindow {
+    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![self.reset_button(window, cx).into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
         let ok = push_button("aspect-ratio-ok", tr(cx, "video-ok"), true, true, &p)
-            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx)));
+            .track_focus(&self.ok_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.accept(cx)));
         let cancel = push_button(
             "aspect-ratio-cancel",
             tr(cx, "video-cancel"),
@@ -333,18 +390,8 @@ impl Render for AspectRatioWindow {
             true,
             &p,
         )
-        .on_click(cx.listener(|this, _, window, cx| this.reject(window, cx)));
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .child(dialog_frame(
-                &p,
-                body,
-                vec![reset.into_any_element()],
-                vec![ok.into_any_element(), cancel.into_any_element()],
-            ))
-            .into_any_element()
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![ok.into_any_element(), cancel.into_any_element()]
     }
 }
 
@@ -353,35 +400,52 @@ fn opening(cx: &App) -> Option<(AspectChoice, f32)> {
     Some((before, current_aspect(before, cx)?))
 }
 
-pub(crate) fn open_aspect_ratio(cx: &mut App) -> bool {
+pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx
+        .try_global::<OpenAspectRatio>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
     let Some((before, aspect)) = opening(cx) else {
         return false;
     };
-    let title = tr(cx, "video-change-aspect-ratio-069a699c");
-    open_dialog_window(title, (448.0, 151.0), cx, move |window, cx| {
-        let entity: gpui::WeakEntity<AspectRatioWindow> = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            if let Some(this) = entity.upgrade()
-                && !this.read(cx).closed
-            {
-                apply(this.read(cx).before, cx);
-            }
-            true
-        });
-        let mut this = AspectRatioWindow::new(before, aspect, false, cx);
+    let handle: DialogHandle = Rc::default();
+    let view_handle = handle.clone();
+    let view = cx.new(|cx| {
+        let mut this = AspectRatioWindow::new(before, aspect, false, view_handle, cx);
         this._media = media(cx).map(|m| {
-            cx.subscribe_in(
-                &m,
-                window,
-                |this, _, ev: &MediaSessionChanged, window, cx| {
-                    if this.video_reopened(ev, cx) {
-                        this.accept(window, cx);
-                    }
-                },
-            )
+            cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
+                if this.video_reopened(ev, cx) {
+                    this.accept(cx);
+                }
+            })
         });
         this
-    })
+    });
+    let enter = handle.clone();
+    let mut spec =
+        DialogWindowSpec::new("aspectRatio", tr(cx, "video-change-aspect-ratio-069a699c"));
+    spec.modality = Modality::Window;
+    spec.resizable = false;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).ok_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(handle) = enter.borrow().clone() {
+            handle.accept(cx);
+        }
+    }));
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        apply(before, cx);
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenAspectRatio(opened));
+    true
 }
 
 /// Opens qt-final's compact "Change aspect ratio" popover under the window point `at`.
@@ -394,7 +458,7 @@ pub(crate) fn open_aspect_ratio_popover(
         return false;
     };
     let view = cx.new(|cx| {
-        let mut this = AspectRatioWindow::new(before, aspect, true, cx);
+        let mut this = AspectRatioWindow::new(before, aspect, true, Rc::default(), cx);
         this._media = media(cx).map(|m| {
             cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
                 if this.video_reopened(ev, cx) {

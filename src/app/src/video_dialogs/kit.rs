@@ -1,13 +1,16 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Focusable,
-    IntoElement, KeyDownEvent, Point, Render, Rgba, SharedString, Size, Stateful, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions, anchored, deferred, div, point, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, KeyDownEvent, Render, Rgba,
+    SharedString, Stateful, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::{I18nHandle, active_theme, colour_to_rgba};
+use hikari_shell::{DialogWindowHandle, I18nHandle, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
+
+pub(crate) type DialogHandle = Rc<RefCell<Option<DialogWindowHandle>>>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
@@ -79,75 +82,6 @@ pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, FluentValue<'static>)])
         fluent.set(*name, value.clone());
     }
     i18n.0.read(cx).format(id, &fluent)
-}
-
-pub(crate) fn open_dialog_window<V: Render + Focusable>(
-    title: SharedString,
-    size: (f32, f32),
-    cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
-) -> bool {
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::new(px(160.0), px(120.0)),
-            size: Size::new(px(size.0), px(size.1)),
-        })),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: WindowKind::Floating,
-        is_movable: true,
-        is_resizable: true,
-        ..Default::default()
-    };
-    cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| build(window, cx));
-        let focus = view.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        view
-    })
-    .detach();
-    true
-}
-
-pub(crate) fn dialog_frame(
-    p: &Palette,
-    body: impl IntoElement,
-    leading: Vec<AnyElement>,
-    buttons: Vec<AnyElement>,
-) -> Div {
-    div()
-        .size_full()
-        .bg(p.panel)
-        .text_color(p.text)
-        .text_size(px(13.0))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pt(px(24.0))
-                .px(px(24.0))
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(body),
-        )
-        .child(
-            div()
-                .m(px(24.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .children(leading)
-                .child(div().flex_1())
-                .children(buttons),
-        )
 }
 
 pub(crate) fn push_button(

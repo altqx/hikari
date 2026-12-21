@@ -1,10 +1,11 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, Render, SharedString, Subscription, Window, anchored, deferred, div,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle,
+    Focusable as _, Global, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Window,
+    anchored, deferred, div, prelude::*, px,
 };
 use hikari_editor::{
     ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
@@ -12,13 +13,16 @@ use hikari_editor::{
 use hikari_editor_core::TagColour;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
-use hikari_shell::{I18nHandle, SettingsHandle};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
+    open_dialog_window,
+};
 use hikari_theme::ThemeMetrics;
 use hikari_video::sources::{DummyVideoDecoder, dummy_video_frames, dummy_video_text};
 
 use super::kit::{
-    Palette, TextKey, check_box, chevron_pointing, combo_box, dialog_frame, editable_combo,
-    form_row, note, open_dialog_window, popup_list, push_button, text_box, text_key, tr, tr_args,
+    DialogHandle, Palette, TextKey, check_box, chevron_pointing, combo_box, editable_combo,
+    form_row, note, popup_list, push_button, text_box, text_key, tr, tr_args,
 };
 use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, sync_media_timeline};
 
@@ -113,9 +117,15 @@ enum Menu {
     Fps,
 }
 
+struct OpenDummyVideo(DialogWindowHandle);
+
+impl Global for OpenDummyVideo {}
+
 pub(crate) struct DummyVideoWindow {
     focus: FocusHandle,
-    main_window: Option<AnyWindowHandle>,
+    open_focus: FocusHandle,
+    handle: DialogHandle,
+    main_window: AnyWindowHandle,
     width: String,
     height: String,
     colour: String,
@@ -130,16 +140,12 @@ pub(crate) struct DummyVideoWindow {
     refused: Option<String>,
 }
 
-impl Focusable for DummyVideoWindow {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 impl DummyVideoWindow {
-    fn new(main_window: Option<AnyWindowHandle>, cx: &mut Context<Self>) -> Self {
+    fn new(main_window: AnyWindowHandle, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
+            open_focus: cx.focus_handle().tab_stop(true),
+            handle,
             main_window,
             width: "1920".to_owned(),
             height: "1080".to_owned(),
@@ -153,6 +159,18 @@ impl DummyVideoWindow {
             picker: None,
             _picker_events: None,
             refused: None,
+        }
+    }
+
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
         }
     }
 
@@ -215,7 +233,7 @@ impl DummyVideoWindow {
         cx.notify();
     }
 
-    fn open_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_video(&mut self, cx: &mut Context<Self>) {
         self.commit_field();
         let Some(duration) = duration_ms(&self.duration) else {
             return;
@@ -245,7 +263,7 @@ impl DummyVideoWindow {
         };
         let opened = open_dummy(&text, self.main_window, cx);
         if opened {
-            window.remove_window();
+            self.accept(cx);
         } else {
             self.refused = Some(tr(cx, "video-invalid-fps-value").to_string());
             cx.notify();
@@ -300,15 +318,17 @@ impl DummyVideoWindow {
         cx.notify();
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.as_ref().is_some_and(|p| p.read(cx).is_open()) {
             return;
         }
         let key = text_key(ev);
         match (key, self.field) {
-            (TextKey::Escape, _) if self.menu.is_some() => self.menu = None,
-            (TextKey::Escape, _) => window.remove_window(),
-            (TextKey::Enter, _) => self.open_video(window, cx),
+            (TextKey::Escape, _) if self.menu.is_some() => {
+                self.menu = None;
+                cx.stop_propagation();
+            }
+            (TextKey::Escape | TextKey::Enter, _) => return,
             (TextKey::Tab, _) => {
                 self.commit_field();
                 self.field = Some(match self.field {
@@ -318,9 +338,11 @@ impl DummyVideoWindow {
                     Some(Field::Fps) => Field::Duration,
                     Some(Field::Duration) | None => Field::Width,
                 });
+                cx.stop_propagation();
             }
             (TextKey::Backspace, Some(field)) => {
                 self.text_mut(field).pop();
+                cx.stop_propagation();
             }
             (TextKey::Insert(text), Some(field)) => {
                 let allowed = |c: char| match field {
@@ -330,17 +352,20 @@ impl DummyVideoWindow {
                 };
                 let target = self.text_mut(field);
                 target.extend(text.chars().filter(|c| allowed(*c)));
+                cx.stop_propagation();
             }
             _ => match ev.keystroke.key.as_str() {
                 "up" if matches!(self.field, Some(Field::Width | Field::Height)) => {
                     if let Some(f) = self.field {
                         self.step(f, 1, cx);
                     }
+                    cx.stop_propagation();
                 }
                 "down" if matches!(self.field, Some(Field::Width | Field::Height)) => {
                     if let Some(f) = self.field {
                         self.step(f, -1, cx);
                     }
+                    cx.stop_propagation();
                 }
                 _ => return,
             },
@@ -555,6 +580,11 @@ impl Render for DummyVideoWindow {
                             .bg(p.panel)
                             .shadow_md()
                             .child(picker.clone())
+                            .on_key_down(|ev: &KeyDownEvent, _, cx| {
+                                if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
+                                    cx.stop_propagation();
+                                }
+                            })
                             .on_mouse_down_out(move |_, _, cx| {
                                 pop.update(cx, |pop, cx| pop.accept(cx));
                             }),
@@ -654,7 +684,9 @@ impl Render for DummyVideoWindow {
             duration_col = duration_col.child(note(refused.clone(), p.danger));
         }
 
-        let body = div()
+        div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -677,12 +709,18 @@ impl Render for DummyVideoWindow {
                 tr(cx, "video-duration"),
                 LABEL_WIDTH,
                 duration_col,
-            ));
+            ))
+    }
+}
 
-        let can_open = frames.is_some() && duration.is_some();
-        let mut open = push_button("dummy-video-open", tr(cx, "video-open"), true, can_open, &p);
+impl DialogContent for DummyVideoWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let can_open = self.frames().is_some() && duration_ms(&self.duration).is_some();
+        let mut open = push_button("dummy-video-open", tr(cx, "video-open"), true, can_open, &p)
+            .track_focus(&self.open_focus);
         if can_open {
-            open = open.on_click(cx.listener(|this, _, window, cx| this.open_video(window, cx)));
+            open = open.on_click(cx.listener(|this, _, _, cx| this.open_video(cx)));
         }
         let cancel = push_button(
             "dummy-video-cancel",
@@ -691,21 +729,12 @@ impl Render for DummyVideoWindow {
             true,
             &p,
         )
-        .on_click(|_, window, _| window.remove_window());
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .child(dialog_frame(
-                &p,
-                body,
-                Vec::new(),
-                vec![open.into_any_element(), cancel.into_any_element()],
-            ))
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![open.into_any_element(), cancel.into_any_element()]
     }
 }
 
-fn open_dummy(text: &str, main_window: Option<AnyWindowHandle>, cx: &mut App) -> bool {
+fn open_dummy(text: &str, main_window: AnyWindowHandle, cx: &mut App) -> bool {
     let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
         return false;
     };
@@ -719,17 +748,39 @@ fn open_dummy(text: &str, main_window: Option<AnyWindowHandle>, cx: &mut App) ->
         return false;
     }
     sync_media_timeline(&live, cx);
-    if let (Some(handle), Some(dock)) = (main_window, crate::audio_wiring::main_dock(cx)) {
-        let _ = handle.update(cx, |_, window, cx| {
+    if let Some(dock) = crate::audio_wiring::main_dock(cx) {
+        let _ = main_window.update(cx, |_, window, cx| {
             ensure_video_panel_visible(&dock, window, cx)
         });
     }
     true
 }
 
-pub(crate) fn open_dummy_video(main_window: Option<AnyWindowHandle>, cx: &mut App) -> bool {
-    let title = tr(cx, "video-open-dummy-video");
-    open_dialog_window(title, (436.0, 314.0), cx, move |_, cx| {
-        DummyVideoWindow::new(main_window, cx)
-    })
+pub(crate) fn open_dummy_video(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx.try_global::<OpenDummyVideo>().map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
+    let main_window = window.window_handle();
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| DummyVideoWindow::new(main_window, handle.clone(), cx));
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new("dummyVideo", tr(cx, "video-open-dummy-video"));
+    spec.modality = Modality::Window;
+    spec.resizable = false;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).open_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.open_video(cx));
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenDummyVideo(opened));
+    true
 }

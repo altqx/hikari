@@ -14,20 +14,21 @@ pub(crate) fn install(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("GLOBAL_VIDEO_DETAILS", |_args, _window, cx| {
-            Ok(json!({ "opened": details::open_video_details(cx) }))
+        reg.register_handler("GLOBAL_VIDEO_DETAILS", |_args, window, cx| {
+            let opened = window.is_some_and(|w| details::open_video_details(w, cx));
+            Ok(json!({ "opened": opened }))
         });
-        reg.register_handler("GRID_SET_NEW_FPS", |_args, _window, cx| {
-            Ok(json!({ "opened": new_fps::open_set_new_fps(cx) }))
+        reg.register_handler("GRID_SET_NEW_FPS", |_args, window, cx| {
+            let opened = window.is_some_and(|w| new_fps::open_set_new_fps(w, cx));
+            Ok(json!({ "opened": opened }))
         });
         reg.register_handler("GLOBAL_OPEN_DUMMY_VIDEO", |_args, window, cx| {
-            let main = window
-                .map(|w| w.window_handle())
-                .or_else(|| cx.active_window());
-            Ok(json!({ "opened": dummy::open_dummy_video(main, cx) }))
+            let opened = window.is_some_and(|w| dummy::open_dummy_video(w, cx));
+            Ok(json!({ "opened": opened }))
         });
-        reg.register_handler("video.aspect_ratio_dialog", |_args, _window, cx| {
-            Ok(json!({ "opened": aspect::open_aspect_ratio(cx) }))
+        reg.register_handler("video.aspect_ratio_dialog", |_args, window, cx| {
+            let opened = window.is_some_and(|w| aspect::open_aspect_ratio(w, cx));
+            Ok(json!({ "opened": opened }))
         });
         reg.register_handler("video.aspect_ratio_popover", |args, window, cx| {
             let given = args
@@ -40,8 +41,9 @@ pub(crate) fn install(cx: &mut App) {
             };
             Ok(json!({ "opened": aspect::open_aspect_ratio_popover(at, window, cx) }))
         });
-        reg.register_handler("audio.tap_calibration", |_args, _window, cx| {
-            Ok(json!({ "opened": tap::open_tap_calibration(cx) }))
+        reg.register_handler("audio.tap_calibration", |_args, window, cx| {
+            let opened = window.is_some_and(|w| tap::open_tap_calibration(w, cx));
+            Ok(json!({ "opened": opened }))
         });
     });
 }

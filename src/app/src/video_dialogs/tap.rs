@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, SharedString,
-    Task, Window, canvas, div, fill, point, prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    Render, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 use hikari_audio_core::{
     AudioBoxPlayer, CALIBRATION_BEEP_RATE, DisplayAudio, TapCalibrationController,
@@ -12,10 +13,10 @@ use hikari_audio_core::{
 use hikari_audio_output::CpalOutput;
 use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::SettingsHandle;
+use hikari_shell::{IntMargins, IntRect, IntSize, SettingsHandle, centred_dialog_rect};
 use hikari_theme::ThemeMetrics;
 
-use super::kit::{Palette, open_dialog_window, push_button, tr, tr_args};
+use super::kit::{Palette, push_button, tr, tr_args};
 
 const LATENCY_RANGE: (i32, i32) = (-200, 500);
 const PLOT_LEFT: f32 = 10.0;
@@ -488,7 +489,46 @@ impl Render for TapCalibrationWindow {
     }
 }
 
-pub(crate) fn open_tap_calibration(cx: &mut App) -> bool {
+fn int_rect(bounds: Bounds<gpui::Pixels>) -> IntRect {
+    IntRect::new(
+        f32::from(bounds.origin.x).round() as i32,
+        f32::from(bounds.origin.y).round() as i32,
+        f32::from(bounds.size.width).round() as i32,
+        f32::from(bounds.size.height).round() as i32,
+    )
+}
+
+pub(crate) fn open_tap_calibration(window: &mut Window, cx: &mut App) -> bool {
     let title = tr(cx, "audio-calibrate-tap-latency");
-    open_dialog_window(title, (480.0, 290.0), cx, TapCalibrationWindow::new)
+    let opener = int_rect(window.bounds());
+    let area = window
+        .display(cx)
+        .map_or(opener, |display| int_rect(display.visible_bounds()));
+    let rect = centred_dialog_rect(opener, IntSize::new(480, 290), area, IntMargins::default());
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(rect.x as f32), px(rect.y as f32)),
+            size(px(rect.width as f32), px(rect.height as f32)),
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title),
+            ..Default::default()
+        }),
+        focus: true,
+        show: true,
+        kind: WindowKind::Dialog,
+        is_movable: true,
+        is_resizable: true,
+        is_minimizable: false,
+        window_min_size: Some(size(px(400.0), px(290.0))),
+        ..Default::default()
+    };
+    cx.open_window(options, |window, cx| {
+        let view = cx.new(|cx| TapCalibrationWindow::new(window, cx));
+        let focus = view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        view
+    })
+    .detach();
+    true
 }

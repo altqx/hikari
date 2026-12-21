@@ -1,16 +1,20 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Global, IntoElement, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_shell::{MediaSessionHandle, WorkspaceHandle};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionHandle, Modality,
+    WorkspaceHandle, open_dialog_window,
+};
 use hikari_video::frame::PixelFormat;
 use hikari_video::sources::{Ratio, length_text, rate_decimal, rate_is_rounded};
 
-use super::kit::{Palette, Tip, dialog_frame, open_dialog_window, push_button, tr, tr_args};
+use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
 use crate::video_wiring::LiveVideoHandle;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -231,42 +235,40 @@ fn gather(cx: &App) -> Option<Details> {
     })
 }
 
+struct OpenVideoDetails(DialogWindowHandle);
+
+impl Global for OpenVideoDetails {}
+
 pub(crate) struct VideoDetailsWindow {
-    focus: FocusHandle,
+    close_focus: FocusHandle,
     details: Details,
+    handle: DialogHandle,
     _media: Option<Subscription>,
 }
 
-impl Focusable for VideoDetailsWindow {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 impl VideoDetailsWindow {
-    fn new(details: Details, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(details: Details, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         let media = cx
             .try_global::<MediaSessionHandle>()
             .map(|h| h.0.clone())
             .map(|media| {
-                cx.observe_in(&media, window, |this, _, window, cx| match gather(cx) {
+                cx.observe(&media, |this, _, cx| match gather(cx) {
                     Some(details) => {
                         this.details = details;
                         cx.notify();
                     }
-                    None => window.remove_window(),
+                    None => {
+                        if let Some(handle) = this.handle.borrow().clone() {
+                            handle.reject(cx);
+                        }
+                    }
                 })
             });
         Self {
-            focus: cx.focus_handle(),
+            close_focus: cx.focus_handle().tab_stop(true),
             details,
+            handle,
             _media: media,
-        }
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, _cx: &mut Context<Self>) {
-        if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
-            window.remove_window();
         }
     }
 }
@@ -319,34 +321,59 @@ impl Render for VideoDetailsWindow {
             }
             values = values.child(cell);
         }
-        let body = div()
+        div()
             .w(px(460.0))
             .flex()
             .flex_row()
             .gap(px(16.0))
             .child(names)
-            .child(values);
-        let close = push_button("video-details-close", tr(cx, "video-close"), true, true, &p)
-            .on_click(|_, window, _| window.remove_window());
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .child(dialog_frame(
-                &p,
-                body,
-                Vec::new(),
-                vec![close.into_any_element()],
-            ))
+            .child(values)
     }
 }
 
-pub(crate) fn open_video_details(cx: &mut App) -> bool {
+impl DialogContent for VideoDetailsWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let accept = self.handle.clone();
+        let close = push_button("video-details-close", tr(cx, "video-close"), true, true, &p)
+            .track_focus(&self.close_focus)
+            .on_click(move |_, _, cx| {
+                if let Some(handle) = accept.borrow().clone() {
+                    handle.accept(cx);
+                }
+            });
+        vec![close.into_any_element()]
+    }
+}
+
+pub(crate) fn open_video_details(window: &mut Window, cx: &mut App) -> bool {
     let Some(details) = gather(cx) else {
         return false;
     };
-    let title = tr(cx, "video-video-details");
-    open_dialog_window(title, (508.0, 260.0), cx, move |window, cx| {
-        VideoDetailsWindow::new(details, window, cx)
-    })
+    if let Some(open) = cx
+        .try_global::<OpenVideoDetails>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| VideoDetailsWindow::new(details, handle.clone(), cx));
+    let enter = handle.clone();
+    let mut spec = DialogWindowSpec::new("videoDetails", tr(cx, "video-video-details"));
+    spec.modality = Modality::None;
+    spec.resizable = false;
+    spec.default_button = Some(view.read(cx).close_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(handle) = enter.borrow().clone() {
+            handle.accept(cx);
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenVideoDetails(opened));
+    true
 }
