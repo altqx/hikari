@@ -1,5 +1,5 @@
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
     size, svg,
@@ -161,10 +161,12 @@ impl OriginalTool {
     }
 }
 
-/// Read-only Original text of the active line, shown beside the Line editor in Translation mode.
+/// The active line's Original text above the Line editor in Translation mode; hosts the editor's own
+/// original field once one is given with [`OriginalTextPanelView::set_original_input`].
 pub struct OriginalTextPanelView {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
+    original_input: Option<AnyView>,
     session_sub: Option<(gpui::EntityId, Subscription)>,
     _subs: Vec<Subscription>,
 }
@@ -189,6 +191,7 @@ impl OriginalTextPanelView {
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             i18n,
+            original_input: None,
             session_sub: None,
             _subs: subs,
         };
@@ -207,6 +210,11 @@ impl OriginalTextPanelView {
                 )
             });
         }
+        cx.notify();
+    }
+
+    pub fn set_original_input(&mut self, input: Option<AnyView>, cx: &mut Context<Self>) {
+        self.original_input = input;
         cx.notify();
     }
 
@@ -355,7 +363,13 @@ impl Render for OriginalTextPanelView {
                     .border_1()
                     .border_color(colour_to_rgba(roles.line()))
                     .rounded(px(ThemeMetrics::RADIUS))
-                    .child(original.map(|(t, _)| t).unwrap_or_default()),
+                    .child(match self.original_input.clone() {
+                        Some(input) => input.into_any_element(),
+                        None => original
+                            .map(|(t, _)| t)
+                            .unwrap_or_default()
+                            .into_any_element(),
+                    }),
             )
     }
 }
