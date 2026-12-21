@@ -155,6 +155,15 @@ impl AudioOutputControl for AudioControl {
         generation
     }
 
+    fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64 {
+        let generation = self.begin();
+        self.run_started(generation, move |player| {
+            player.set_volume(volume);
+            player.play_clip(Some(clip));
+        });
+        generation
+    }
+
     fn stop(&self) {
         self.shared.generation.fetch_add(1, Ordering::AcqRel);
         self.shared.state.store(IDLE, Ordering::Release);
