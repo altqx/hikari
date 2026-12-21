@@ -3,13 +3,13 @@ use std::time::Instant;
 
 use gpui::{
     App, Bounds, ClickEvent, ContentMask, Context, Div, FontWeight, IntoElement, KeyDownEvent,
-    KeyUpEvent, PathBuilder, Pixels, Rgba, SharedString, Stateful, Subscription, Window, canvas,
-    div, point, prelude::*, px, rgba, size,
+    KeyUpEvent, PathBuilder, Pixels, Rgba, SharedString, Stateful, Subscription, Task, Window,
+    WindowHandle, canvas, div, point, prelude::*, px, rgba, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_audio_core::{
-    AudioCommitRequest, KaraokeTap, KaraokeTapMode, ONSET_SNAP_WINDOW_MS, TapEvent,
-    TapSyllableState, commit_audio_times, legacy_key_from_position, legacy_play_range,
+    AudioCommitRequest, KaraokeTap, KaraokeTapMode, ONSET_SNAP_WINDOW_MS, TapCalibrationController,
+    TapEvent, TapSyllableState, commit_audio_times, legacy_key_from_position, legacy_play_range,
     snap_to_onset, tap_song_ms,
 };
 use hikari_document::Selection;
@@ -18,6 +18,7 @@ use hikari_settings::ids;
 use hikari_shell::{WorkspaceHandle, active_theme};
 use hikari_theme::{Colour, ThemeRole};
 
+use super::tap_calibration::TapCalibrationWindow;
 use super::{AudioPanelView, TIMELINE_HEIGHT};
 use crate::buttons;
 
@@ -39,7 +40,7 @@ pub(crate) enum TapState {
 
 #[derive(Default)]
 pub(crate) struct TapUi {
-    state: TapState,
+    pub(super) state: TapState,
     message: SharedString,
     // MUST KILL: tap_playing is a hidden argument to play_range letting tap plays through while tapping
     tap_playing: bool,
@@ -49,6 +50,11 @@ pub(crate) struct TapUi {
     focus_out_sub: Option<Subscription>,
     was_playing: bool,
     play_end_ms: Option<i32>,
+    pub(super) calibration: TapCalibrationController,
+    pub(super) calibration_play: Option<u64>,
+    pub(super) calibration_tick: Option<Task<()>>,
+    pub(super) calibration_window: Option<WindowHandle<TapCalibrationWindow>>,
+    pub(super) calibration_opening: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,27 +66,27 @@ pub(crate) struct TapLaneSpan {
 }
 
 #[derive(Clone, Copy)]
-struct TapPalette {
-    panel: Rgba,
-    line: Rgba,
-    text: Rgba,
-    muted: Rgba,
-    raised: Rgba,
-    field: Rgba,
-    control: Rgba,
-    select: Rgba,
-    accent: Rgba,
-    on_accent: Rgba,
-    danger: Rgba,
-    text_colour: Colour,
-    accent_colour: Colour,
-    on_accent_colour: Colour,
-    dark: bool,
-    high_contrast: bool,
+pub(super) struct TapPalette {
+    pub(super) panel: Rgba,
+    pub(super) line: Rgba,
+    pub(super) text: Rgba,
+    pub(super) muted: Rgba,
+    pub(super) raised: Rgba,
+    pub(super) field: Rgba,
+    pub(super) control: Rgba,
+    pub(super) select: Rgba,
+    pub(super) accent: Rgba,
+    pub(super) on_accent: Rgba,
+    pub(super) danger: Rgba,
+    pub(super) text_colour: Colour,
+    pub(super) accent_colour: Colour,
+    pub(super) on_accent_colour: Colour,
+    pub(super) dark: bool,
+    pub(super) high_contrast: bool,
 }
 
 impl TapPalette {
-    fn from_app(cx: &App) -> Self {
+    pub(super) fn from_app(cx: &App) -> Self {
         let theme = active_theme(cx);
         let roles = theme.roles;
         Self {
@@ -105,12 +111,12 @@ impl TapPalette {
 }
 
 // MUST KILL: swap for TypeRole::NOTE once the theme helpers land
-fn note_text<E: Styled>(el: E, window: &Window) -> E {
+pub(super) fn note_text<E: Styled>(el: E, window: &Window) -> E {
     el.text_size(px((f32::from(window.rem_size()) * 0.85).round()))
 }
 
 // MUST KILL: swap for TypeRole::pixel_factor(0.8) once the theme helpers land
-fn small_text<E: Styled>(el: E, window: &Window) -> E {
+pub(super) fn small_text<E: Styled>(el: E, window: &Window) -> E {
     el.text_size(px((f32::from(window.rem_size()) * 0.8).round()))
 }
 
@@ -148,7 +154,12 @@ fn visible_text_utf8(bytes: &[u8]) -> String {
     visible_text_str(&String::from_utf8_lossy(bytes))
 }
 
-fn render_keycap(id: &'static str, key: SharedString, pal: &TapPalette, window: &Window) -> Div {
+pub(super) fn render_keycap(
+    id: &'static str,
+    key: SharedString,
+    pal: &TapPalette,
+    window: &Window,
+) -> Div {
     let min_size = f32::from(window.rem_size()).round() + 3.0;
     div()
         .relative()
@@ -298,7 +309,7 @@ impl AudioPanelView {
         self.shared.audio.lock().ok().is_some_and(|g| g.is_some())
     }
 
-    fn is_clock_playing(&self) -> bool {
+    pub(super) fn is_clock_playing(&self) -> bool {
         self.shared
             .clock
             .lock()

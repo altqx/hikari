@@ -42,6 +42,7 @@ use crate::spectrum_tiles::{
 };
 
 mod tap;
+mod tap_calibration;
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -203,6 +204,7 @@ pub trait AudioOutputControl: Send + Sync {
     /// Starts playing and returns the play's number, which [`Self::current_play`] reports while it
     /// is the one heard.
     fn play(&self, start_sample: i64, sample_count: i64, volume: f64, speed: f64) -> u64;
+    fn play_clip(&self, clip: Arc<DisplayAudio>, volume: f64) -> u64;
     fn stop(&self);
     fn set_volume(&self, volume: f64);
     fn current_play(&self) -> Option<u64>;
