@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size, StyledText,
     Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*, px,
 };
@@ -16,12 +16,12 @@ use crate::commands::CommandRegistry;
 use crate::dynamic_menu::fill_open_submenus;
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
-use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_help::set_menu_help;
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
-    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps,
-    command_id_of, literal_args, render_menu_popups,
+    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
+    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -210,6 +210,9 @@ pub struct LiteralMenuItem {
     pub radio: bool,
     pub strong: bool,
     pub help: Option<SharedString>,
+    /// Shift+click captures a shortcut in this hotkey window; `true` adds Ctrl+click for the second hotkey.
+    pub gesture: Option<(HotkeyWindow, bool)>,
+    pub closes_menu: bool,
 }
 
 impl LiteralMenuItem {
@@ -226,6 +229,8 @@ impl LiteralMenuItem {
             radio: false,
             strong: false,
             help: None,
+            gesture: None,
+            closes_menu: false,
         }
     }
 
@@ -273,6 +278,19 @@ impl LiteralMenuItem {
 
     pub fn strong(mut self) -> Self {
         self.strong = true;
+        self
+    }
+
+    /// Shift+click opens shortcut capture for the command in `window`, and Ctrl+click the
+    /// command's second hotkey when `has_second`, as qt-final's mapped buttons do.
+    pub fn gesture(mut self, window: HotkeyWindow, has_second: bool) -> Self {
+        self.gesture = Some((window, has_second));
+        self
+    }
+
+    /// Closes the menu although the row is checkable; checkable rows keep it open otherwise.
+    pub fn closes_menu(mut self) -> Self {
+        self.closes_menu = true;
         self
     }
 }
@@ -640,7 +658,9 @@ impl MenuBarHost {
                     .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
             match outcome {
                 MenuKeyOutcome::Handled => cx.notify(),
-                MenuKeyOutcome::Activate(item) => self.activate_item(item, false, window, cx),
+                MenuKeyOutcome::Activate(item) => {
+                    self.activate_item(item, Modifiers::default(), window, cx)
+                }
                 MenuKeyOutcome::Dismiss => {
                     self.close(cx);
                     if self.keyboard_title.is_some() {
@@ -749,17 +769,31 @@ impl MenuBarHost {
     fn activate_item(
         &mut self,
         item: MenuItem,
-        shift: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(command_id) = command_id_of(&item).map(str::to_owned) else {
             return;
         };
-        if shift {
-            self.click_command_item(command_id, true, window, cx);
-        } else {
-            self.trigger_with_args(command_id, literal_args(&item), window, cx);
+        match row_action(&item, modifiers, cx) {
+            RowAction::Capture => {
+                self.dismiss(cx);
+                capture_shortcut(&item, modifiers, window, cx);
+            }
+            RowAction::Run { keep_open: true } => {
+                cx.emit(MenuBarEvent::CommandTriggered(command_id.clone()));
+                let _ = CommandRegistry::dispatch_global(
+                    &command_id,
+                    &literal_args(&item),
+                    Some(window),
+                    cx,
+                );
+                cx.notify();
+            }
+            RowAction::Run { keep_open: false } => {
+                self.trigger_with_args(command_id, literal_args(&item), window, cx)
+            }
         }
     }
 
@@ -801,11 +835,11 @@ impl MenuPopupHost for MenuBarHost {
     fn menu_activate(
         &mut self,
         item: MenuItem,
-        shift: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activate_item(item, shift, window, cx);
+        self.activate_item(item, modifiers, window, cx);
     }
 
     fn menu_dismiss(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

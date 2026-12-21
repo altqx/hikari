@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, AvailableSpace, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Global, Pixels, Point, Render, SharedString, Size, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowId, WindowKind, WindowOptions, accesskit, canvas, div,
-    point, prelude::*, px, size,
+    FocusHandle, Global, Modifiers, Pixels, Point, Render, SharedString, Size, Subscription,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
+    accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
@@ -34,8 +34,8 @@ use crate::menu_bar::{MenuItem, RenderedMenuRow};
 use crate::menu_help::set_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
-    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps,
-    command_id_of, literal_args, render_menu_popups,
+    MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
+    capture_shortcut, command_id_of, literal_args, render_menu_popups, row_action,
 };
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
@@ -2732,7 +2732,7 @@ impl ContextMenuHost {
         };
         match self.nav.activate_highlighted(&items, cx) {
             Some(item) => {
-                self.activate_item(item, false, window, cx);
+                self.activate_item(item, Modifiers::default(), window, cx);
                 true
             }
             None => {
@@ -2757,7 +2757,9 @@ impl ContextMenuHost {
             .nav
             .handle_key(&items, keystroke, self.i18n.read(cx).runtime(), rtl, cx);
         match outcome {
-            MenuKeyOutcome::Activate(item) => self.activate_item(item, false, window, cx),
+            MenuKeyOutcome::Activate(item) => {
+                self.activate_item(item, Modifiers::default(), window, cx)
+            }
             MenuKeyOutcome::Dismiss => {
                 self.close(cx);
             }
@@ -2800,17 +2802,23 @@ impl ContextMenuHost {
     fn activate_item(
         &mut self,
         item: MenuItem,
-        shift: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(command_id) = command_id_of(&item).map(str::to_owned) else {
             return;
         };
-        if shift && !command_id.is_empty() && matches!(item, MenuItem::Command { .. }) {
-            self.click_command_item(command_id, true, window, cx);
-        } else {
-            self.trigger(command_id, literal_args(&item), window, cx);
+        match row_action(&item, modifiers, cx) {
+            RowAction::Capture if !command_id.is_empty() => {
+                self.close(cx);
+                capture_shortcut(&item, modifiers, window, cx);
+            }
+            RowAction::Run { keep_open: true } => {
+                self.run(command_id, literal_args(&item), false, window, cx);
+                cx.notify();
+            }
+            _ => self.trigger(command_id, literal_args(&item), window, cx),
         }
     }
 
@@ -2821,8 +2829,21 @@ impl ContextMenuHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.run(command_id, args, true, window, cx);
+    }
+
+    fn run(
+        &mut self,
+        command_id: String,
+        args: JsonValue,
+        close: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let handler = self.active.as_ref().and_then(|s| s.on_activate.clone());
-        self.close(cx);
+        if close {
+            self.close(cx);
+        }
         cx.emit(ContextMenuEvent::CommandTriggered(command_id.clone()));
         let handled = handler.is_some_and(|h| h(&command_id, &args, window, cx));
         if !handled && !command_id.is_empty() {
@@ -2840,11 +2861,11 @@ impl MenuPopupHost for ContextMenuHost {
     fn menu_activate(
         &mut self,
         item: MenuItem,
-        shift: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activate_item(item, shift, window, cx);
+        self.activate_item(item, modifiers, window, cx);
     }
 
     fn menu_dismiss(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

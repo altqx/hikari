@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -48,12 +48,21 @@ impl Render for Root {
 fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext) {
     let saves = Arc::new(AtomicUsize::new(0));
     let saves_cb = saves.clone();
+    let locked = Arc::new(AtomicBool::new(false));
+    let (lock_cb, lock_probe) = (locked.clone(), locked.clone());
     cx.update(|cx| {
         ensure_theme_initialized(cx);
         let mut reg = CommandRegistry::with_builtin_actions();
         reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
             saves_cb.fetch_add(1, Ordering::SeqCst);
             Ok(serde_json::Value::Null)
+        });
+        reg.register_handler("GLOBAL_TOGGLE_LOCK_LAYOUT", move |_, _, _| {
+            lock_cb.fetch_xor(true, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        reg.set_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", move |_| {
+            lock_probe.load(Ordering::SeqCst)
         });
         cx.set_global(reg);
         cx.bind_keys([KeyBinding::new("down", PanelDown, Some(GRID_KEY_CONTEXT))]);
@@ -128,6 +137,30 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     assert!(!menu.read_with(vcx, |m, _| m.is_open()));
 
+    vcx.update(|window, cx| {
+        hikari_shell::show_context_menu(
+            window,
+            cx,
+            ContextMenuSpec::new(
+                point(px(10.0), px(40.0)),
+                vec![
+                    MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "Lock"),
+                    MenuItem::command("GLOBAL_SAVE_SUBS", "Save"),
+                ],
+            ),
+        );
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("down enter");
+    assert!(locked.load(Ordering::SeqCst));
+    assert!(
+        menu.read_with(vcx, |m, _| m.is_open()),
+        "a checkable row keeps its menu open, as qt-final's"
+    );
+    vcx.simulate_keystrokes("down enter");
+    assert_eq!(saves.load(Ordering::SeqCst), 3);
+    assert!(!menu.read_with(vcx, |m, _| m.is_open()));
+
     vcx.simulate_keystrokes("alt-f");
     assert_eq!(bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
     vcx.simulate_keystrokes("escape");
@@ -137,7 +170,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     vcx.simulate_keystrokes("s");
     assert_eq!(
         saves.load(Ordering::SeqCst),
-        3,
+        4,
         "a row mnemonic activates it"
     );
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
