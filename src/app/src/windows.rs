@@ -163,7 +163,7 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
-// MUST KILL: gpui's X11 backend sets no position hint and requests window states before mapping (hikari.6 platform_placement).
+// MUST KILL: gpui's X11 backend (through hikari.6) sets no USPosition hint and requests window states before mapping.
 fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
     let handle = raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw());
     let Ok(RawWindowHandle::Xcb(xcb)) = handle else {
