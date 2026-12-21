@@ -225,6 +225,7 @@ fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
     spec.modality = Modality::Window;
     spec.resizable = true;
     spec.flush = true;
+    spec.footer_margin = Some(12.0);
     spec.smallest_width = Some(px(720.0));
     spec.smallest_height = Some(px(452.0));
     show_dialog_window(
