@@ -41,6 +41,8 @@ use crate::spectrum_tiles::{
     MAX_CACHED_TILES, SPECTRUM_TILE_WIDTH, SpectrumTileCache, SpectrumTileKey,
 };
 
+mod tap;
+
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
 const CHROME_HEIGHT: f32 = buttons::ROW_HEIGHT + 2.0 + SCROLL_TRACK_HEIGHT + 4.0;
@@ -281,6 +283,7 @@ pub struct AudioPanelView {
     previous_active_index: Option<i32>,
     karaoke: AudioKaraoke,
     karaoke_tap: KaraokeTap,
+    tap: tap::TapUi,
     karaoke_mode: bool,
     spectrum_mode: bool,
     spectrum_tiles: SpectrumTileCache,
@@ -384,6 +387,7 @@ impl AudioPanelView {
             previous_active_index: None,
             karaoke: AudioKaraoke::new(),
             karaoke_tap,
+            tap: tap::TapUi::default(),
             karaoke_mode: false,
             spectrum_mode: false,
             spectrum_tiles: SpectrumTileCache::new(MAX_CACHED_TILES),
@@ -661,6 +665,7 @@ impl AudioPanelView {
                 if let Ok(mut tl) = self.shared.timeline.lock() {
                     tl.clear_audio();
                 }
+                self.leave_tap_mode(cx);
             }
         }
         cx.notify();
@@ -682,6 +687,8 @@ impl AudioPanelView {
             self.karaoke_mode = enabled;
             if enabled {
                 self.reload_karaoke_from_active_line();
+            } else {
+                self.leave_tap_mode(cx);
             }
             cx.notify();
         }
@@ -765,6 +772,9 @@ impl AudioPanelView {
     }
 
     pub fn play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) -> bool {
+        if self.tap_blocks_play() {
+            return false;
+        }
         let mark = self.timing.has_mark().then(|| self.timing.mark_ms());
         let Some(req) = legacy_play_request(
             mode,
@@ -809,6 +819,9 @@ impl AudioPanelView {
     }
 
     pub fn play_selection(&mut self, cx: &mut Context<Self>) {
+        if self.tap_blocks_play() {
+            return;
+        }
         if let Some(audio) = self
             .shared
             .audio
@@ -1080,6 +1093,7 @@ impl AudioPanelView {
         if !self.timing_options.dont_play_when_line_changes {
             let _ = self.play_mode(PlayMode::Line, cx);
         }
+        self.tap_line_changed(cx);
     }
 
     fn session_line_spans(&self) -> (Vec<AudioLineSpan>, i32) {
@@ -1207,6 +1221,9 @@ impl AudioPanelView {
     }
 
     pub fn dispatch_audio_action(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(handled) = self.tap_intercept(action, cx) {
+            return handled;
+        }
         match action {
             "AUDIO_SCROLL_RIGHT" => {
                 let next = (self.view.position() - SCROLL_HOTKEY_STEP).max(0);
@@ -1596,6 +1613,9 @@ impl AudioPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tap_key_down(event, cx) {
+            return;
+        }
         if self.handle_keystroke(HotkeyWindow::Audio, &event.keystroke, Some(window), cx) {
             cx.stop_propagation();
         }
@@ -1677,6 +1697,7 @@ impl Render for AudioPanelView {
             .and_then(|guard| guard.clone());
 
         self.follow_output(cx);
+        self.tap_frame(window, cx);
         let (playing, cursor_ms) = self
             .shared
             .clock
@@ -1892,6 +1913,7 @@ impl Render for AudioPanelView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::tap_key_up))
             .child(body);
         if has_audio {
             let ink = buttons::Ink::from_app(cx);
