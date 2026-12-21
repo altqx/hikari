@@ -139,7 +139,7 @@ fn window_bounds_for(place: &WindowPlace, cx: &App) -> WindowBounds {
     let wayland = is_wayland(cx);
     let screens = screens(cx);
     let normal = match placed_rect(place, &screens, wayland) {
-        Some(rect) if wayland => Bounds::centered(None, pixel_bounds(rect).size, cx),
+        Some(rect) if wayland => Bounds::centered(None, pixel_bounds(rect).size.max(&MIN_SIZE), cx),
         Some(rect) => pixel_bounds(rect),
         None => Bounds::centered(None, DEFAULT_SIZE, cx),
     };
@@ -212,7 +212,7 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
         if x11 {
             place_on_x11(window, target);
         } else {
-            window.resize(target.size);
+            window.resize(target.size.max(&MIN_SIZE));
         }
     }
     if place.maximized {
