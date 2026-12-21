@@ -309,6 +309,7 @@ pub struct AudioPanelView {
     karaoke_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     tap_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     hover_x: Option<f32>,
+    pointer_over: bool,
     canvas_bounds: Option<Bounds<Pixels>>,
     scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     scroll_drag: Option<f32>,
@@ -415,6 +416,7 @@ impl AudioPanelView {
             karaoke_face_bounds: Rc::default(),
             tap_face_bounds: Rc::default(),
             hover_x: None,
+            pointer_over: false,
             canvas_bounds: None,
             scroll_track_bounds: Rc::default(),
             scroll_drag: None,
@@ -1280,7 +1282,7 @@ impl AudioPanelView {
                 let split = self.karaoke.split_at_cursor(
                     &self.view,
                     self.hover_x.map(|x| x as i32),
-                    self.hover_x.is_some(),
+                    self.pointer_over,
                     self.selection_start_ms,
                 );
                 if split {
@@ -1540,6 +1542,7 @@ impl AudioPanelView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        self.hover_x = None;
         let Some(bounds) = self.canvas_bounds else {
             return;
         };
@@ -1576,13 +1579,14 @@ impl AudioPanelView {
         };
         let lx = f32::from(event.position.x - bounds.origin.x);
         let ly = f32::from(event.position.y - bounds.origin.y);
-        self.hover_x = if lx >= 0.0 && ly >= 0.0 && lx <= f32::from(bounds.size.width) {
-            Some(lx)
-        } else {
-            None
-        };
-        if self.hover_x.is_some()
+        self.pointer_over = lx >= 0.0
+            && ly >= 0.0
+            && lx < f32::from(bounds.size.width)
+            && ly < self.view.height() as f32;
+        self.hover_x = (self.pointer_over && event.pressed_button.is_none()).then_some(lx);
+        if self.pointer_over
             && self.audio_settings.auto_focus
+            && !self.tap_on()
             && !self.focus_handle.is_focused(window)
         {
             window.focus(&self.focus_handle, cx);
@@ -1604,6 +1608,14 @@ impl AudioPanelView {
                 cx,
             );
         } else {
+            cx.notify();
+        }
+    }
+
+    fn on_panel_hover(&mut self, hovered: &bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if !hovered {
+            self.pointer_over = false;
+            self.hover_x = None;
             cx.notify();
         }
     }
@@ -1930,6 +1942,7 @@ impl Render for AudioPanelView {
             .text_color(theme.roles.get(ThemeRole::Text).to_gpui_rgba())
             .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_hover(cx.listener(Self::on_panel_hover))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_key_down(cx.listener(Self::on_key_down))
