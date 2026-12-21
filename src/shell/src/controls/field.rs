@@ -942,6 +942,8 @@ enum SpinArrow {
     Down,
 }
 
+type SpinFormat = Box<dyn Fn(&str) -> String>;
+
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
 /// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
 /// or when focus leaves.
@@ -954,6 +956,8 @@ pub struct SpinBox {
     decimals: u32,
     disabled: bool,
     hovered: Option<SpinArrow>,
+    format: Option<SpinFormat>,
+    aria_label: Option<SharedString>,
     _input_sub: Subscription,
 }
 
@@ -989,12 +993,18 @@ impl SpinBox {
             decimals: 0,
             disabled: false,
             hovered: None,
+            format: None,
+            aria_label: None,
             _input_sub: sub,
         }
     }
 
     pub fn value(&self) -> i64 {
         self.value
+    }
+
+    pub fn typed_value(&self, cx: &App) -> Option<i64> {
+        self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
     pub fn set_step(&mut self, step: i64) {
@@ -1005,7 +1015,7 @@ impl SpinBox {
     /// for the lyrics import's centisecond spin boxes; the value stays an integer.
     pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.decimals = decimals;
-        let text = value_text(self.value, decimals);
+        let text = self.format_value(self.value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         cx.notify();
@@ -1016,11 +1026,39 @@ impl SpinBox {
         cx.notify();
     }
 
+    pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.aria_label = Some(label.into());
+        cx.notify();
+    }
+
+    /// Puts text around the shown number, such as a unit; typing takes the number out of it again.
+    pub fn set_format(
+        &mut self,
+        format: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = Some(Box::new(format));
+        let text = self.format_value(self.value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        self.value = value;
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        let text = value_text(value, self.decimals);
+        let text = self.format_value(value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
@@ -1040,9 +1078,20 @@ impl SpinBox {
         self.commit_text(window, cx);
     }
 
+    fn format_value(&self, value: i64) -> String {
+        let number = value_text(value, self.decimals);
+        match &self.format {
+            Some(format) => format(&number),
+            None => number,
+        }
+    }
+
+    fn parse_text(&self, cx: &App) -> Option<i64> {
+        parse_value(&self.input.read(cx).value(), self.decimals)
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
-        let value = parse_value(&text, self.decimals).unwrap_or(self.value);
+        let value = self.parse_text(cx).unwrap_or(self.value);
         self.set_value(value, window, cx);
     }
 
@@ -1128,7 +1177,11 @@ impl Render for SpinBox {
             .min_w(px(60.0))
             .pl(px(8.0))
             .pr(px(20.0))
-            .child(input)
+            .child(input);
+        if let Some(label) = self.aria_label.clone() {
+            frame = frame.aria_label(label);
+        }
+        frame = frame
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1,
@@ -1224,6 +1277,7 @@ mod tests {
         }
         assert_eq!(parse_value("1,25", 2), Some(125));
         assert_eq!(parse_value("12 frames", 0), Some(12));
+        assert_eq!(parse_value("2.50 s", 2), Some(250));
         assert_eq!(parse_value("1.5", 0), Some(15));
         assert_eq!(parse_value("", 2), None);
     }
