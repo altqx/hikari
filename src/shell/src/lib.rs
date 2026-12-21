@@ -190,6 +190,7 @@ use gpui::AppContext as _;
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
+    fonts::register_last_resort_fonts(cx);
     hikari_dock::init(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
