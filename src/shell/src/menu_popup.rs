@@ -12,7 +12,7 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
-use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFontStyled as _};
+use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
@@ -27,7 +27,6 @@ use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 pub const MENU_ROW_HEIGHT: f32 = 28.0;
-const TEXT_LINE_HEIGHT: f32 = 15.0;
 const ITEM_PADDING: f32 = 6.0;
 const ITEM_SPACING: f32 = 6.0;
 const INDICATOR_SIZE: f32 = 14.0;
@@ -1129,10 +1128,11 @@ fn render_row<V: MenuPopupHost>(
         row = row.bg(accent);
     }
 
+    let text_height = f32::from(UiFont::current(cx).role_line_height(TypeRole::BODY));
     let text_or_icon = if content.icon.is_some() {
-        ICON_SIZE
+        ICON_SIZE.max(text_height)
     } else {
-        TEXT_LINE_HEIGHT
+        text_height
     };
     let space = |width: f32| div().flex_none().w(px(width));
     let mut line = div()
