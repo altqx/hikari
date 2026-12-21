@@ -155,7 +155,7 @@ impl PanelRegistration for AgentPanelRegistration {
         let mut desc = PanelDescriptor::new(PANEL_AGENT, "agent-agent");
         desc.icon = Some(Cow::Borrowed("ai-assistant"));
         desc.preferred_placement = DockPlacement::Right;
-        desc.minimum_body_hint = size(px(260.0), px(240.0));
+        desc.minimum_body_hint = size(px(300.0), px(240.0));
         desc.closable = true;
         desc.floatable = true;
         desc.allowed_in_sidebar = true;

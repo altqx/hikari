@@ -8,6 +8,7 @@ mod api_host;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod panels;
 mod video_source;
 mod video_wiring;
 
@@ -37,13 +38,8 @@ use hikari_ai_ui::{
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
-use hikari_dock::{
-    DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
-    WorkspaceEnvelope,
-};
-use hikari_editor::{
-    EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
-};
+use hikari_dock::{DockLabels, DockWorkspace};
+use hikari_editor::{EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys};
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
@@ -58,8 +54,7 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
-    register_video_panel,
+    DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -74,7 +69,7 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
     HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
-    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
+    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
@@ -87,7 +82,7 @@ use hikari_spelling_ui::{
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
-use hikari_theme::HikariAssets;
+use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
 use hikari_updates::{UpdateEnvironment, UpdateInstaller};
 use hikari_visual_overlay::HikariShapeClipper;
 use hikari_webview_core::WebViewBackend;
@@ -764,6 +759,7 @@ fn install_standard_globals(
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
     }
+    cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
@@ -1078,84 +1074,7 @@ impl ShellWindow {
             host
         });
 
-        let catalog = PanelCatalog::new();
-        if cx.has_global::<PanelRegistrationStore>() {
-            cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
-                store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
-            });
-            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME, PANEL_VIDEO] {
-                let factory = cx.global::<PanelRegistrationStore>().get(panel_id).cloned();
-                if let Some(factory) = factory {
-                    let entry = factory.build_entry(&i18n, window, cx);
-                    catalog.insert(entry);
-                }
-            }
-        }
-        let catalog_for_init = catalog.clone();
-        let mut sidebars =
-            SideBarFrameState::with_defaults(&[], &[], f32::from(window.bounds().size.width));
-        let (initial_labels, initial_rtl) = {
-            let entity = i18n.read(cx);
-            (
-                DockLabels::from_i18n(entity.runtime()),
-                entity.right_to_left(),
-            )
-        };
-        sidebars.rtl = initial_rtl;
-        let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
-        let dock = cx.new(|cx| {
-            DockWorkspace::new(
-                "hikari-main-dock",
-                catalog,
-                1,
-                move |dock_area, window, cx| {
-                    match (
-                        catalog_for_init.get(EDITOR_PANEL_NAME),
-                        catalog_for_init.get(PANEL_GRID),
-                    ) {
-                        (Some(editor_entry), Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::v_split()
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(editor_entry.panel_view(), cx),
-                                            None,
-                                        )
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(grid_entry.panel_view(), cx),
-                                            None,
-                                        ),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        (_, Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::tabs().panel_view(grid_entry.panel_view(), cx),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        _ => {}
-                    }
-                    WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
-                },
-                translation_preset,
-                sidebars,
-                FloatingWindowConfig {
-                    labels: initial_labels,
-                    decorations: None,
-                    rtl: initial_rtl,
-                },
-                window,
-                cx,
-            )
-        });
+        let dock = panels::build_dock(&i18n, &context_menu, window, cx);
         let initial_grid_desc = active_grid_description(&i18n, cx);
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
@@ -1211,11 +1130,12 @@ impl Render for ShellWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        div()
+        hikari_shell::route_shell_keys(div())
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            .ui_font(cx)
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(self.menu_bar.clone())
@@ -1310,7 +1230,9 @@ fn main() -> ExitCode {
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
-    let user_folder_for_app = if interactive {
+    let explicit_profile =
+        !config.quit_after_first_frame && std::env::var_os("HIKARISUB_USER_DIR").is_some();
+    let user_folder_for_app = if interactive || explicit_profile {
         Some(user_folder.clone())
     } else {
         None
@@ -1405,9 +1327,11 @@ fn main() -> ExitCode {
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
+            let bounds = panels::layout_main_window_bounds(cx).unwrap_or_else(|| {
+                WindowBounds::Windowed(Bounds::centered(None, size(px(1280.0), px(800.0)), cx))
+            });
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(bounds),
                 titlebar: Some(TitlebarOptions {
                     title: Some("HikariSub".into()),
                     ..Default::default()
@@ -1757,7 +1681,7 @@ mod tests {
                 );
                 assert!(
                     cx.global::<PanelRegistrationStore>()
-                        .get(PANEL_VIDEO)
+                        .get(hikari_panel_video::PANEL_VIDEO)
                         .is_some()
                 );
                 assert!(cx.has_global::<AutomationCommandsGlobal>());
