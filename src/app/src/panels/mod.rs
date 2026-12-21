@@ -510,6 +510,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
             anchor,
             button,
             window,
+            ..
         } => menu::open_panel_menu(
             panel_name,
             *trigger == MenuTrigger::FloatingWindowMenu,

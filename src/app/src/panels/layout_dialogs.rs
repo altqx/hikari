@@ -794,7 +794,7 @@ fn tier_chip(
     });
     div()
         .id(("manage-layout-tier", index))
-        .role(accesskit::Role::StaticText)
+        .role(accesskit::Role::Label)
         .aria_label(text.clone())
         .flex()
         .flex_row()
