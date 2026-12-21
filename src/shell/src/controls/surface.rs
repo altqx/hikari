@@ -312,7 +312,7 @@ impl RenderOnce for DialogCard {
             );
         if has_footer {
             if self.footer_rule {
-                card = card.child(div().mt(px(20.0)).h(px(1.0)).bg(rgba(c.line)));
+                card = card.child(div().h(px(1.0)).bg(rgba(c.line)));
             }
             let margin = self
                 .footer_margin
