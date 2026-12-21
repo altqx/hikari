@@ -1,37 +1,36 @@
+mod ports;
+#[cfg(test)]
+mod tests;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, BorrowAppContext, Entity, Global, Subscription};
-use hikari_ai::review_controller::ReviewController;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     Access, AiReviewHost, Api, ApiError as HikariApiError, ApiHost, Caller, DocumentHost,
-    FROZEN_REFERENCE_JSON, FileHost, ProjectHost, ProjectState, Registry, TranslationHost,
-    WorkspaceDocument,
+    FROZEN_REFERENCE_JSON, ProjectState, Registry, SettingsHost, WorkspaceDocument,
 };
-use hikari_document::{
-    ContentId, DocumentId, DocumentSession, Selection, SessionGenerations, SubtitleDocument,
-    atomic_write,
-};
-use hikari_settings::{
-    Defaults, Hub, SettingValue, SettingsStorage as _, find_setting, ids, load_project_file,
-};
+use hikari_document::{DocumentId, SessionGenerations};
+use hikari_settings::{Defaults, Hub};
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
     SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, active_project,
     document_project, document_settings_window,
 };
 use hikari_tools::translation_project::honya_folder_for_document;
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use ports::{
+    AppCell, DocumentsPort, FilesPort, ProjectPort, ReviewPort, SettingsPort, TranslationPort,
+};
 
 fn untitled_title(cx: &App) -> String {
     match cx.try_global::<I18nHandle>() {
@@ -47,10 +46,8 @@ fn untitled_title(cx: &App) -> String {
     }
 }
 
-const MAX_STAGED_BEFORE_BYTES: usize = 16 * 1024 * 1024 + 1;
-
-type AfterCallAction = Box<dyn FnOnce(&mut App)>;
-type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
+pub(super) type AfterCallAction = Box<dyn FnOnce(&mut App)>;
+pub(super) type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
 
 pub(crate) struct AppApi {
     api: Option<Api>,
@@ -85,171 +82,6 @@ fn current_project(cx: &App) -> Option<ProjectState> {
         root: project.root.to_string_lossy().into_owned(),
         trusted: project.trusted,
     })
-}
-
-struct DocumentsPort {
-    documents: Vec<WorkspaceDocument>,
-    editing_target: Option<DocumentId>,
-    sessions: HashMap<DocumentId, DocumentSession>,
-    committed: Vec<DocumentId>,
-}
-
-impl DocumentHost for DocumentsPort {
-    fn documents(&self) -> Vec<WorkspaceDocument> {
-        self.documents.clone()
-    }
-
-    fn editing_target(&self) -> Option<DocumentId> {
-        self.editing_target
-    }
-
-    fn reference(&self) -> Option<DocumentId> {
-        None
-    }
-
-    fn session(&self, document: DocumentId) -> Option<&DocumentSession> {
-        self.sessions.get(&document)
-    }
-
-    fn session_mut(&mut self, document: DocumentId) -> Option<&mut DocumentSession> {
-        self.sessions.get_mut(&document)
-    }
-
-    fn select(&mut self, document: DocumentId, selection: Selection) -> bool {
-        let Some(session) = self.sessions.get_mut(&document) else {
-            return false;
-        };
-        session.set_selection(selection);
-        true
-    }
-
-    fn committed(&mut self, document: DocumentId) {
-        if !self.committed.contains(&document) {
-            self.committed.push(document);
-        }
-    }
-}
-
-struct ReviewPort {
-    controller: Arc<ReviewController>,
-    caller_id: String,
-    caller_label: String,
-}
-
-fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(limit as u64).read_to_end(&mut buf).ok()?;
-    Some(buf)
-}
-
-struct FilesPort;
-
-impl FileHost for FilesPort {
-    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
-        read_bounded(path, at_most)
-    }
-
-    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        let target = fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-        atomic_write(&target, bytes, None).is_ok()
-    }
-}
-
-struct ProjectPort {
-    project: Option<ProjectState>,
-}
-
-impl ProjectHost for ProjectPort {
-    fn project(&self) -> Option<ProjectState> {
-        self.project.clone()
-    }
-
-    fn ai_exclude(&self, project_root: &str) -> Vec<String> {
-        if project_root.is_empty() {
-            return Vec::new();
-        }
-        let Some(setting) = find_setting(ids::AI_EXCLUDE) else {
-            return Vec::new();
-        };
-        let hikari = Path::new(project_root).join(".hikari");
-        for name in ["project.local.toml", "project.toml"] {
-            if let Ok(storage) = load_project_file(&hikari.join(name))
-                && let Some(SettingValue::List(globs)) = storage.read(setting)
-            {
-                return globs;
-            }
-        }
-        Vec::new()
-    }
-}
-
-struct TranslationPort {
-    folders: HashMap<DocumentId, String>,
-}
-
-impl TranslationHost for TranslationPort {
-    fn project_folder(&self, document: DocumentId) -> Option<String> {
-        self.folders.get(&document).cloned()
-    }
-}
-
-impl AiReviewHost for ReviewPort {
-    fn stage_file_write(
-        &mut self,
-        handle: &str,
-        name: &str,
-        path: &str,
-        bytes: &[u8],
-    ) -> Result<Value, String> {
-        let before = read_bounded(path, MAX_STAGED_BEFORE_BYTES);
-        self.controller.with_review_mut(|review| {
-            review.stage_file(
-                &self.caller_id,
-                &self.caller_label,
-                path,
-                name,
-                before,
-                bytes,
-            );
-        });
-        self.controller.notify_current_changed();
-        Ok(json!({
-            "file": handle,
-            "size": bytes.len(),
-            "staged": true,
-        }))
-    }
-
-    fn stage_document_edit(
-        &mut self,
-        _document: DocumentId,
-        _edits: &Value,
-        _summary: &str,
-    ) -> Result<Value, String> {
-        Err("Document edits are applied with document.apply.".to_owned())
-    }
-
-    fn record_document_edit(
-        &mut self,
-        document: DocumentId,
-        caller_id: &str,
-        caller_label: &str,
-        name: &str,
-        before: &SubtitleDocument,
-        previous: ContentId,
-        session: &DocumentSession,
-    ) {
-        self.controller.record(
-            document,
-            caller_id,
-            caller_label,
-            name,
-            before,
-            previous,
-            session,
-        );
-    }
 }
 
 fn is_api_busy(cx: &App) -> bool {
@@ -363,10 +195,18 @@ pub(crate) fn with_api_host<R>(
     let translation_port = TranslationPort {
         folders: translation_folders,
     };
+    let has_settings = cx.has_global::<SettingsHandle>();
 
     let out = {
+        let cx_cell = RefCell::new(&mut *cx);
+        let app_cell = AppCell::new(&cx_cell);
+        let mut settings_port = has_settings.then(|| SettingsPort {
+            cx: app_cell,
+            after: Rc::clone(&after),
+        });
         let mut host = ApiHost {
             documents: documents_port.as_mut().map(|p| p as &mut dyn DocumentHost),
+            settings: settings_port.as_mut().map(|p| p as &mut dyn SettingsHost),
             files: Some(&mut files_port),
             review: review_port.as_mut().map(|p| p as &mut dyn AiReviewHost),
             skills: skills.as_ref().map(|s| s as &dyn SkillHost),
@@ -611,157 +451,4 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
     .detach();
 
     Arc::new(AppAiApiHost { sender })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use gpui::{AppContext as _, TestAppContext};
-    use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiSettingsStore};
-    use hikari_ai::review_controller::ReviewController;
-    use hikari_ai_ui::review::AiReviewHub;
-    use hikari_api::Caller;
-    use hikari_ass::load_ass;
-    use hikari_document::SubtitleDocument;
-    use hikari_settings::MemoryStorage;
-    use hikari_shell::{WorkspaceEntity, WorkspaceHandle};
-    use serde_json::json;
-
-    use super::{install_api_host, with_api_host};
-
-    const SAMPLE_ASS: &[u8] = concat!(
-        "[Script Info]\n",
-        "Title: Test\n",
-        "ScriptType: v4.00+\n",
-        "\n",
-        "[Events]\n",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n",
-    )
-    .as_bytes();
-
-    #[gpui::test]
-    fn reviewed_document_apply_updates_session_history_and_review(cx: &mut TestAppContext) {
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        let doc_id = workspace.update(cx, |ws, cx| {
-            ws.create_unsaved(SubtitleDocument::new(load_ass(SAMPLE_ASS).document), cx)
-        });
-        let session_entity = cx.read(|cx| {
-            workspace
-                .read(cx)
-                .session_entity(doc_id)
-                .expect("document session entity")
-        });
-
-        let review_controller = Arc::new(ReviewController::new());
-        let _host = cx.update(|cx| {
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
-            let features = AiFeatures::new(settings, AiFeaturePorts::default());
-            AiReviewHub::install(Arc::clone(&review_controller), features, cx);
-            install_api_host(None, cx)
-        });
-
-        let (revision, line_id, steps_before) = cx.read(|cx| {
-            let doc = session_entity.read(cx);
-            let line = doc.document().lines().next().expect("initial line").id;
-            (doc.session().revision(), line.0, doc.history_steps().len())
-        });
-
-        let caller = Caller {
-            id: "ai".to_owned(),
-            label: "AI".to_owned(),
-            reviewed: true,
-            ..Caller::default()
-        };
-        let params = json!({
-            "revision": revision,
-            "name": "Fix wording",
-            "edits": [
-                {
-                    "op": "set_line",
-                    "line": line_id,
-                    "fields": { "text": "Updated" }
-                },
-                {
-                    "op": "insert_line",
-                    "after": line_id,
-                    "fields": { "text": "Second" }
-                }
-            ]
-        });
-
-        let result = cx.update(|cx| {
-            with_api_host(cx, Some(&caller), |api, host| {
-                api.call(host, &caller, "document.apply", &params)
-            })
-        });
-        let value = result.expect("document.apply should succeed");
-        assert_eq!(value["changed"], json!(true));
-
-        let (texts, steps_after) = cx.read(|cx| {
-            let doc = session_entity.read(cx);
-            let texts: Vec<Vec<u8>> = doc
-                .document()
-                .lines()
-                .map(|line| line.text.clone())
-                .collect();
-            (texts, doc.history_steps().len())
-        });
-        assert_eq!(texts, vec![b"Updated".to_vec(), b"Second".to_vec()]);
-        assert_eq!(steps_after, steps_before + 1);
-
-        let changes = review_controller.with_review(|review| {
-            review
-                .changes(doc_id)
-                .into_iter()
-                .map(|c| (c.caller.clone(), c.name.clone(), c.items.len()))
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(
-            changes,
-            vec![("AI".to_owned(), "Fix wording".to_owned(), 2)]
-        );
-    }
-
-    #[gpui::test]
-    fn files_write_replaces_granted_file_atomically(cx: &mut TestAppContext) {
-        let dir =
-            std::env::temp_dir().join(format!("hikari-api-host-write-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create temp dir");
-        let target = dir.join("note.txt");
-        std::fs::write(&target, b"before").expect("seed target");
-
-        let _host = cx.update(|cx| install_api_host(None, cx));
-        let caller = Caller {
-            id: "plugin".to_owned(),
-            label: "Plugin".to_owned(),
-            reviewed: false,
-            ..Caller::default()
-        };
-        let target_str = target.to_string_lossy().into_owned();
-        let value = cx
-            .update(|cx| {
-                with_api_host(cx, Some(&caller), |api, host| {
-                    let handle = api.grant_file(&caller.id, &target_str, true);
-                    api.call(
-                        host,
-                        &caller,
-                        "files.write",
-                        &json!({ "file": handle, "data": "after" }),
-                    )
-                })
-            })
-            .expect("files.write should succeed");
-
-        assert_eq!(value["size"], json!(5));
-        assert_eq!(std::fs::read(&target).expect("read target"), b"after");
-        let entries: Vec<_> = std::fs::read_dir(&dir)
-            .expect("read dir")
-            .map(|e| e.expect("entry").file_name())
-            .collect();
-        assert_eq!(entries, vec![std::ffi::OsString::from("note.txt")]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
