@@ -412,6 +412,7 @@ impl VideoPanelView {
             return root;
         }
         self.stage.borrow_mut().pending_snap_stage = None;
+        self.schedule_vsync_tick(window, cx);
 
         let pal = TransportPalette::from_app(cx);
         let meta = self.active_meta(cx);

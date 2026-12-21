@@ -386,7 +386,7 @@ pub struct VideoPanelView {
     recent_subtitles: Vec<String>,
     recent_videos: Vec<String>,
     monitor_count: usize,
-    vsync_scheduled: bool,
+    vsync_driver: Option<gpui::WindowId>,
     released: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -569,7 +569,7 @@ impl VideoPanelView {
             recent_subtitles: Vec::new(),
             recent_videos: Vec::new(),
             monitor_count: 1,
-            vsync_scheduled: false,
+            vsync_driver: None,
             released: false,
             _subscriptions: subscriptions,
         }
@@ -578,7 +578,7 @@ impl VideoPanelView {
     fn teardown(&mut self, cx: &mut App) {
         self.released = true;
         self.playing = false;
-        self.vsync_scheduled = false;
+        self.vsync_driver = None;
         self.fullscreen_idle_task = None;
         if let Some(fs) = self.fullscreen_window.take() {
             cx.defer(move |cx| {
@@ -1919,7 +1919,7 @@ impl VideoPanelView {
         if self.playing {
             self.playing = false;
             self.play_until_ms = None;
-            self.vsync_scheduled = false;
+            self.vsync_driver = None;
             self.adopt_presented_frame(cx);
             if let Some(source) = self.active_source(cx) {
                 source.on_play_pause_requested();
@@ -2151,7 +2151,7 @@ impl VideoPanelView {
     }
 
     pub fn is_vsync_scheduled(&self) -> bool {
-        self.vsync_scheduled
+        self.vsync_driver.is_some()
     }
 
     /// Runs one vsync poll against the active [`VideoFrameSource`] using
@@ -2190,17 +2190,22 @@ impl VideoPanelView {
     /// Drives a vsync poll through [`VideoFrameSource::poll_vsync`] from `window.on_next_frame`
     /// while playing (no sleep timer).
     pub fn schedule_vsync_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vsync_scheduled || self.released || !self.playing {
+        let driver = window.window_handle().window_id();
+        let covered = self.fullscreen_window.is_some() && !self.is_fullscreen_window(window);
+        if covered || self.vsync_driver == Some(driver) || self.released || !self.playing {
             return;
         }
-        self.vsync_scheduled = true;
+        self.vsync_driver = Some(driver);
         let weak = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
             let Some(entity) = weak.upgrade() else {
                 return;
             };
             entity.update(cx, |view, cx| {
-                view.vsync_scheduled = false;
+                if view.vsync_driver != Some(driver) {
+                    return;
+                }
+                view.vsync_driver = None;
                 if view.released {
                     return;
                 }
