@@ -9,7 +9,7 @@ use gpui::{
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens};
 use hikari_i18n::FluentArgs;
-use hikari_os_hooks::{place_x11_window, x11_client_origin};
+use hikari_os_hooks::{place_x11_window, x11_client_origin, x11_set_maximized};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
@@ -210,6 +210,9 @@ fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
 /// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
 /// saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
+    if backend(cx) == Backend::X11 {
+        return place_on_x11_explicitly(window, place, cx);
+    }
     if window.is_maximized() {
         window.zoom_window();
         let id = window.window_handle().window_id();
@@ -227,14 +230,25 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
     place_normal(window, place, cx);
 }
 
-fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
-    let x11 = backend(cx) == Backend::X11;
-    if let Some(target) = placed_rect(&place, &screens(cx), !x11).map(pixel_bounds) {
-        if x11 {
-            place_on_x11(window, target);
-        } else {
-            window.resize(target.size.max(&MIN_SIZE));
+// MUST KILL: gpui's X11 zoom toggles from a stale is_maximized, so a second placement before the WM answers cancels the first.
+fn place_on_x11_explicitly(window: &mut Window, place: WindowPlace, cx: &mut App) {
+    let set_maximized = |window: &Window, maximized: bool| {
+        if let Err(err) = x11_window(window).and_then(|id| x11_set_maximized(id, maximized)) {
+            eprintln!("window state skipped: {err}");
         }
+    };
+    set_maximized(window, false);
+    if let Some(target) = placed_rect(&place, &screens(cx), false).map(pixel_bounds) {
+        place_on_x11(window, target);
+    }
+    if place.maximized {
+        set_maximized(window, true);
+    }
+}
+
+fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
+    if let Some(target) = placed_rect(&place, &screens(cx), true).map(pixel_bounds) {
+        window.resize(target.size.max(&MIN_SIZE));
     }
     if place.maximized {
         window.zoom_window();
