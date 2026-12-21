@@ -1,6 +1,11 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read as _;
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
 use futures::StreamExt as _;
@@ -9,17 +14,24 @@ use gpui::{App, AsyncApp, BorrowAppContext, Entity, Global, Subscription};
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
 use hikari_ai_ui::review::AiReviewHub;
+use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
     Access, AiReviewHost, Api, ApiError as HikariApiError, ApiHost, Caller, DocumentHost,
-    FROZEN_REFERENCE_JSON, Registry, WorkspaceDocument,
+    FROZEN_REFERENCE_JSON, FileHost, ProjectHost, ProjectState, Registry, TranslationHost,
+    WorkspaceDocument,
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SessionGenerations, SubtitleDocument,
 };
-use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, WorkspaceChanged, WorkspaceEntity,
-    WorkspaceHandle,
+use hikari_settings::{
+    Defaults, Hub, SettingValue, SettingsStorage as _, WindowId, find_setting, ids,
+    load_project_file,
 };
+use hikari_shell::{
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, SettingsHandle, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle,
+};
+use hikari_tools::translation_project::honya_folder_for_document;
 use serde_json::{Value, json};
 
 fn untitled_title(cx: &App) -> String {
@@ -38,8 +50,14 @@ fn untitled_title(cx: &App) -> String {
 
 const MAX_STAGED_BEFORE_BYTES: usize = 16 * 1024 * 1024 + 1;
 
+static WRITE_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+type AfterCallAction = Box<dyn FnOnce(&mut App)>;
+type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
+
 pub(crate) struct AppApi {
     api: Option<Api>,
+    skills: Option<SkillTiers>,
     _workspace_sub: Option<Subscription>,
     session_subs: HashMap<DocumentId, Subscription>,
 }
@@ -47,9 +65,13 @@ pub(crate) struct AppApi {
 impl Global for AppApi {}
 
 impl AppApi {
-    fn new() -> Self {
+    fn new(user_folder: Option<&Path>) -> Self {
+        let skills = user_folder
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .map(|folder| SkillTiers::new(folder.join("ai").join("skills")));
         Self {
             api: Some(Api::new()),
+            skills,
             _workspace_sub: None,
             session_subs: HashMap::new(),
         }
@@ -110,6 +132,118 @@ fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     file.take(limit as u64).read_to_end(&mut buf).ok()?;
     Some(buf)
+}
+
+fn temp_sibling_path(target: &Path) -> Option<PathBuf> {
+    let file_name = target.file_name()?;
+    let seq = WRITE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let mut name = OsString::from(".");
+    name.push(file_name);
+    name.push(format!(".hikari-tmp-{pid}-{seq}"));
+    Some(target.with_file_name(name))
+}
+
+fn write_atomic(target: &Path, bytes: &[u8]) -> bool {
+    const MAX_ATTEMPTS: u32 = 32;
+    let existing_permissions = fs::metadata(target)
+        .ok()
+        .filter(|meta| meta.is_file())
+        .map(|meta| meta.permissions());
+
+    let mut created = None;
+    for _ in 0..MAX_ATTEMPTS {
+        let Some(candidate) = temp_sibling_path(target) else {
+            return false;
+        };
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+    let Some((temp_path, mut file)) = created else {
+        return false;
+    };
+
+    let written = file.write_all(bytes);
+    if written.is_ok() {
+        let _ = file.sync_all();
+    }
+    drop(file);
+
+    if written.is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return false;
+    }
+
+    if let Some(perms) = existing_permissions
+        && !perms.readonly()
+    {
+        let _ = fs::set_permissions(&temp_path, perms);
+    }
+
+    if fs::rename(&temp_path, target).is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return false;
+    }
+    true
+}
+
+struct FilesPort;
+
+impl FileHost for FilesPort {
+    fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
+        read_bounded(path, at_most)
+    }
+
+    fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
+        write_atomic(Path::new(path), bytes)
+    }
+}
+
+struct ProjectPort;
+
+impl ProjectHost for ProjectPort {
+    // MUST KILL: no project is wired in the app yet, so every caller sees "no project"
+    fn project(&self) -> Option<ProjectState> {
+        None
+    }
+
+    fn ai_exclude(&self, project_root: &str) -> Vec<String> {
+        if project_root.is_empty() {
+            return Vec::new();
+        }
+        let Some(setting) = find_setting(ids::AI_EXCLUDE) else {
+            return Vec::new();
+        };
+        let hikari = Path::new(project_root).join(".hikari");
+        for name in ["project.local.toml", "project.toml"] {
+            if let Ok(storage) = load_project_file(&hikari.join(name))
+                && let Some(SettingValue::List(globs)) = storage.read(setting)
+            {
+                return globs;
+            }
+        }
+        Vec::new()
+    }
+}
+
+struct TranslationPort {
+    folders: HashMap<DocumentId, String>,
+}
+
+impl TranslationHost for TranslationPort {
+    fn project_folder(&self, document: DocumentId) -> Option<String> {
+        self.folders.get(&document).cloned()
+    }
 }
 
 impl AiReviewHost for ReviewPort {
@@ -180,18 +314,22 @@ pub(crate) fn with_api_host<R>(
     caller: Option<&Caller>,
     f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R,
 ) -> R {
-    let mut api = cx.update_global::<AppApi, _>(|state, _| {
-        state
+    let (mut api, skills) = cx.update_global::<AppApi, _>(|state, _| {
+        let api = state
             .api
             .take()
-            .expect("AppApi cannot be entered recursively")
+            .expect("AppApi cannot be entered recursively");
+        let skills = state.skills.take();
+        (api, skills)
     });
+    let after: AfterCallQueue = Rc::new(RefCell::new(Vec::new()));
 
     let mut taken: Vec<(
         DocumentId,
         Entity<DocumentSessionEntity>,
         SessionGenerations,
     )> = Vec::new();
+    let mut translation_folders = HashMap::new();
     let mut documents_port = if let Some(workspace) =
         cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
     {
@@ -200,6 +338,14 @@ pub(crate) fn with_api_host<R>(
             Vec<(WorkspaceDocument, Entity<DocumentSessionEntity>)>,
         ) = {
             let untitled = untitled_title(cx);
+            let settings_entity = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
+            let default_hub = settings_entity
+                .is_none()
+                .then(|| Hub::new(Defaults::default()));
+            let settings_hub = match &settings_entity {
+                Some(entity) => entity.read(cx).hub(),
+                None => default_hub.as_ref().expect("created when settings missing"),
+            };
             let ws = workspace.read(cx);
             let editing_target = ws.active_document();
             let specs = ws
@@ -208,6 +354,15 @@ pub(crate) fn with_api_host<R>(
                 .filter_map(|&id| {
                     let entity = ws.session_entity(id)?;
                     let dest = ws.destination(id);
+                    if let Some(folder) = honya_folder_for_document(
+                        settings_hub,
+                        WindowId(0),
+                        None,
+                        entity.read(cx).document(),
+                        dest,
+                    ) {
+                        translation_folders.insert(id, folder.to_string_lossy().into_owned());
+                    }
                     let title = dest
                         .and_then(|p| p.file_name())
                         .and_then(|s| s.to_str())
@@ -251,11 +406,20 @@ pub(crate) fn with_api_host<R>(
         caller_id: caller.map(|c| c.id.clone()).unwrap_or_default(),
         caller_label: caller.map(|c| c.label.clone()).unwrap_or_default(),
     });
+    let mut files_port = FilesPort;
+    let project_port = ProjectPort;
+    let translation_port = TranslationPort {
+        folders: translation_folders,
+    };
 
     let out = {
         let mut host = ApiHost {
             documents: documents_port.as_mut().map(|p| p as &mut dyn DocumentHost),
+            files: Some(&mut files_port),
             review: review_port.as_mut().map(|p| p as &mut dyn AiReviewHost),
+            skills: skills.as_ref().map(|s| s as &dyn SkillHost),
+            project: Some(&project_port),
+            translation: Some(&translation_port),
             ..ApiHost::default()
         };
         f(&mut api, &mut host)
@@ -273,7 +437,12 @@ pub(crate) fn with_api_host<R>(
 
     cx.update_global::<AppApi, _>(|state, _| {
         state.api = Some(api);
+        state.skills = skills;
     });
+
+    for action in after.take() {
+        action(cx);
+    }
 
     out
 }
@@ -411,9 +580,9 @@ fn watch_sessions(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     }
 }
 
-pub(crate) fn install_api_host(cx: &mut App) -> Arc<dyn AiApiHost> {
+pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {
     if !cx.has_global::<AppApi>() {
-        cx.set_global(AppApi::new());
+        cx.set_global(AppApi::new(user_folder));
     }
 
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
@@ -514,7 +683,7 @@ mod tests {
             let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
             let features = AiFeatures::new(settings, AiFeaturePorts::default());
             AiReviewHub::install(Arc::clone(&review_controller), features, cx);
-            install_api_host(cx)
+            install_api_host(None, cx)
         });
 
         let (revision, line_id, steps_before) = cx.read(|cx| {
@@ -577,5 +746,48 @@ mod tests {
             changes,
             vec![("AI".to_owned(), "Fix wording".to_owned(), 2)]
         );
+    }
+
+    #[gpui::test]
+    fn files_write_replaces_granted_file_atomically(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-api-host-write-{}-{}",
+            std::process::id(),
+            super::WRITE_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let target = dir.join("note.txt");
+        std::fs::write(&target, b"before").expect("seed target");
+
+        let _host = cx.update(|cx| install_api_host(None, cx));
+        let caller = Caller {
+            id: "plugin".to_owned(),
+            label: "Plugin".to_owned(),
+            reviewed: false,
+            ..Caller::default()
+        };
+        let target_str = target.to_string_lossy().into_owned();
+        let value = cx
+            .update(|cx| {
+                with_api_host(cx, Some(&caller), |api, host| {
+                    let handle = api.grant_file(&caller.id, &target_str, true);
+                    api.call(
+                        host,
+                        &caller,
+                        "files.write",
+                        &json!({ "file": handle, "data": "after" }),
+                    )
+                })
+            })
+            .expect("files.write should succeed");
+
+        assert_eq!(value["size"], json!(5));
+        assert_eq!(std::fs::read(&target).expect("read target"), b"after");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("note.txt")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -392,7 +392,7 @@ fn install_ai_runtime(
         key_store: Some(key_store),
         ..AiFeaturePorts::default()
     };
-    let api_host = api_host::install_api_host(cx);
+    let api_host = api_host::install_api_host(user_folder, cx);
     ai_ports::sidecar_ports(user_folder, Some(api_host), &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
