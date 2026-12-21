@@ -89,6 +89,10 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_theme::{
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
+    UiFontStyled, open_hikari_window, points_to_px,
+};
 pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
     HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
@@ -130,13 +134,15 @@ pub use occlusion::{
     OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton, DialogButtonRole,
-    DialogCallback, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, LastDialogAnswer, MAX_DIALOG_MEMORY,
-    MAX_TOASTS, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
-    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
-    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result, is_question,
-    last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
+    ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogAction, DialogButton,
+    DialogButtonRole, DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent,
+    DialogMemoryStore, DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType,
+    DialogWindowHandle, DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS,
+    Modality, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
+    ToastButton, ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value,
+    cancel_answer, clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
+    is_question, last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer,
+    safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelCatalog,
@@ -190,7 +196,7 @@ pub use status_bar::{
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar,
+    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
@@ -201,9 +207,10 @@ pub use wheel_scroll::{
     WheelSource, wheel_scroll_pixels,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameVisibility, TitleBarHit, TitleBarLayout,
-    TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints, classify_desktop,
-    system_title_bar_by_default, uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
+    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
+    classify_desktop, current_desktop, frame_mode, system_title_bar_by_default,
+    uses_system_title_bar,
 };
 
 use gpui::AppContext as _;

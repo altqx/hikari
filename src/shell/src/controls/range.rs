@@ -4,11 +4,11 @@ use std::time::Duration;
 use gpui::{
     App, Bounds, DispatchPhase, ElementId, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, ScrollDelta,
-    ScrollEvent, SharedString, Window, accesskit, canvas, div, prelude::*, px,
+    ScrollEvent, SharedString, Window, accesskit, canvas, div, point, prelude::*, px, size,
 };
 
 use super::focus::{control_focus, visual_focus};
-use super::style::{ControlColours, focus_ring, rgba};
+use super::style::{ControlColours, focus_ring, rgba, with_opacity};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
@@ -427,6 +427,36 @@ pub struct ScrollBar {
 struct ScrollDrag {
     grab: Option<f32>,
     track: Option<Bounds<Pixels>>,
+    hovered: bool,
+}
+
+struct ThumbGeometry {
+    at: f32,
+    length: f32,
+    content: f32,
+    viewport: f32,
+}
+
+fn thumb_geometry(handle: &gpui::ScrollHandle, track: Bounds<Pixels>) -> Option<ThumbGeometry> {
+    let viewport = f32::from(handle.bounds().size.height);
+    let content = viewport + f32::from(handle.max_offset().y);
+    if content <= viewport + 0.5 {
+        return None;
+    }
+    let offset = -f32::from(handle.offset().y);
+    let (at, length) = scroll_thumb(
+        f32::from(track.size.height),
+        viewport,
+        content,
+        offset,
+        24.0,
+    );
+    Some(ThumbGeometry {
+        at,
+        length,
+        content,
+        viewport,
+    })
 }
 
 impl ScrollBar {
@@ -450,66 +480,63 @@ impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
-        let viewport = f32::from(self.handle.bounds().size.height);
-        let content = viewport + f32::from(self.handle.max_offset().y);
-        let offset = -f32::from(self.handle.offset().y);
         let pad = match self.style {
             ScrollBarStyle::Fusion => 2.0,
             ScrollBarStyle::Grid => 0.0,
         };
-        let track = drag
-            .read(cx)
-            .track
-            .map_or(viewport - 2.0 * pad, |b| f32::from(b.size.height));
-        let (at, length) = scroll_thumb(track, viewport, content, offset, 24.0);
         let dragging = drag.read(cx).grab.is_some();
-        let scrollable = content > viewport + 0.5;
-
         let (thumb_colour, rest, lit) = match self.style {
             ScrollBarStyle::Fusion => (c.line, 0.75, 0.75),
             ScrollBarStyle::Grid => (if dragging { c.text } else { c.muted }, 0.6, 0.9),
         };
-        let group: SharedString = format!("hikari-scrollbar-{:?}", self.id).into();
-        let thumb_opacity = if dragging { lit } else { rest };
-        let thumb = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(at))
-            .h(px(length))
-            .rounded(px(Self::THICKNESS / 2.0))
-            .bg(rgba(thumb_colour))
-            .opacity(thumb_opacity)
-            .group_hover(group.clone(), move |s| s.opacity(lit));
+        let thumb_opacity = if dragging || drag.read(cx).hovered {
+            lit
+        } else {
+            rest
+        };
+        let thumb_ink = rgba(with_opacity(thumb_colour, thumb_opacity));
 
         let recorder = drag.clone();
-        let mut lane = div().relative().size_full().child(
+        let painter = self.handle.clone();
+        let lane = div().relative().size_full().child(
             canvas(
                 move |bounds, _, cx| recorder.update(cx, |d, _| d.track = Some(bounds)),
-                |_, _, _, _| {},
+                move |track, _, window, _| {
+                    if let Some(g) = thumb_geometry(&painter, track) {
+                        let thumb = Bounds::new(
+                            point(track.origin.x, track.origin.y + px(g.at)),
+                            size(track.size.width, px(g.length)),
+                        );
+                        window.paint_quad(
+                            gpui::fill(thumb, gpui::Hsla::from(thumb_ink))
+                                .corner_radii(gpui::Corners::all(px(Self::THICKNESS / 2.0))),
+                        );
+                    }
+                },
             )
             .absolute()
             .size_full(),
         );
-        if scrollable {
-            lane = lane.child(thumb);
-        }
+        let hover = drag.clone();
         let mut bar = div()
             .id(self.id)
-            .group(group)
             .w(px(Self::THICKNESS + 2.0 * pad))
             .h_full()
             .p(px(pad))
-            .flex_shrink_0();
+            .flex_shrink_0()
+            .on_hover(move |hovered: &bool, _, cx| {
+                let hovered = *hovered;
+                hover.update(cx, |d, cx| {
+                    d.hovered = hovered;
+                    cx.notify();
+                });
+            });
         if self.style == ScrollBarStyle::Grid {
             bar = bar
                 .rounded(px(Self::THICKNESS / 2.0))
                 .bg(rgba(c.field))
                 .border_1()
                 .border_color(rgba(c.line));
-        }
-        if !scrollable {
-            return bar.child(lane);
         }
         let handle = self.handle.clone();
         let press = drag.clone();
@@ -519,14 +546,17 @@ impl RenderOnce for ScrollBar {
                 let Some(track) = press.read(cx).track else {
                     return;
                 };
+                let Some(g) = thumb_geometry(&handle, track) else {
+                    return;
+                };
                 let y = f32::from(event.position.y - track.origin.y);
-                let grab = if y >= at && y <= at + length {
-                    y - at
+                let grab = if y >= g.at && y <= g.at + g.length {
+                    y - g.at
                 } else {
-                    length / 2.0
+                    g.length / 2.0
                 };
                 press.update(cx, |d, _| d.grab = Some(grab));
-                scroll_to(&handle, y - grab, track, length, content, viewport);
+                scroll_to(&handle, y - grab, track, g.length, g.content, g.viewport);
                 window.refresh();
                 cx.stop_propagation();
             },
@@ -545,9 +575,18 @@ impl RenderOnce for ScrollBar {
                                 return;
                             }
                             let state = moving_for_move.read(cx);
-                            if let (Some(grab), Some(track)) = (state.grab, state.track) {
+                            if let (Some(grab), Some(track)) = (state.grab, state.track)
+                                && let Some(g) = thumb_geometry(&handle, track)
+                            {
                                 let y = f32::from(event.position.y - track.origin.y);
-                                scroll_to(&handle, y - grab, track, length, content, viewport);
+                                scroll_to(
+                                    &handle,
+                                    y - grab,
+                                    track,
+                                    g.length,
+                                    g.content,
+                                    g.viewport,
+                                );
                                 window.refresh();
                             }
                         });

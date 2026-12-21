@@ -1,6 +1,6 @@
 use gpui::SharedString;
 
-pub const DOCK_HEADER_HEIGHT: f32 = 32.0;
+pub const DOCK_HEADER_HEIGHT: f32 = hikari_theme::ThemeMetrics::HEADER_HEIGHT;
 pub const DOCK_MENU_BUTTON_SIZE: f32 = 20.0;
 pub const DOCK_MENU_INSET: f32 = 4.0;
 pub const DOCK_CUTOFF_TAB_WIDTH: f32 = 32.0;

@@ -8,7 +8,7 @@ use gpui::{
     Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, px,
 };
 use gpui_component::{Root, button::Button, h_flex, v_flex};
-use hikari_theme::{HikariTheme, IconBridge};
+use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 
 use crate::chrome::{DockLabels, DockPalette};
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
@@ -188,6 +188,7 @@ impl Render for FloatingWindowView {
         v_flex()
             .id(self.shell_id.clone())
             .size_full()
+            .ui_font(cx)
             .bg(palette.panel)
             .text_color(palette.text)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {

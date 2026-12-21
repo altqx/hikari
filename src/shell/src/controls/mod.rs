@@ -20,9 +20,10 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, FieldLook, SelectHandler, SpinBox, SpinBoxEvent,
-    TextField, field_frame,
+    ComboBox, ComboPopupList, DismissHandler, FieldAlign, FieldInput, FieldLook, SelectHandler,
+    SpinBox, SpinBoxEvent, TextField, field_frame, int_input,
 };
+pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, visual_focus,

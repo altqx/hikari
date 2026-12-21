@@ -1,22 +1,28 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use gpui::{
-    Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, SharedString, Size,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render,
+    ScrollHandle, SharedString, Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
+use hikari_theme::UiFontStyled as _;
 
 use hikari_a11y::ControlA11yExt;
 
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
     BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
 use crate::menu_placement::fit_menu_origin;
+use crate::overlays::{
+    OpenerText, close_dialog_window, dialog_window_root, measure_then_open, message_window_options,
+    when_open,
+};
 use crate::theme_bridge::active_theme;
+use crate::window_frame::frame_mode;
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
@@ -125,6 +131,9 @@ pub struct MessageBoxView {
     focus_handle: FocusHandle,
     button_focus: Vec<FocusHandle>,
     focus_pending: bool,
+    window: Option<AnyWindowHandle>,
+    opening: bool,
+    opener: Option<AnyWindowHandle>,
 }
 
 impl EventEmitter<MessageBoxEvent> for MessageBoxView {}
@@ -145,6 +154,9 @@ impl MessageBoxView {
             focus_handle: cx.focus_handle(),
             button_focus: Vec::new(),
             focus_pending: false,
+            window: None,
+            opening: false,
+            opener: None,
         }
     }
 
@@ -278,6 +290,10 @@ impl MessageBoxView {
         };
         self.details_expanded = false;
         self.dont_ask_checked = false;
+        self.opening = false;
+        if let Some(dialog) = self.window.take() {
+            close_dialog_window(dialog, self.opener, "", cx);
+        }
         if let Some(cb) = active.callback {
             cb(outcome.clone());
         }
@@ -327,12 +343,9 @@ impl Focusable for PromptBox {
 }
 
 impl Render for PromptBox {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // gpui draws a prompt beside the window's root view, so it inherits no text style.
-        div()
-            .size_full()
-            .text_size(px(BODY_TEXT))
-            .child(self.message.clone())
+        div().size_full().ui_font(cx).child(self.message.clone())
     }
 }
 
@@ -408,9 +421,35 @@ pub fn install_prompt_builder(cx: &mut gpui::App) {
 
 impl Render for MessageBoxView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(spec) = self.spec().cloned() else {
-            return div().id("hikari-message-box");
+        self.opener = Some(window.window_handle());
+        let layer = div().id("hikari-message-box-layer");
+        if self.window.is_some() || self.opening {
+            return layer;
+        }
+        let (Some((title, card)), Some((_, again))) = (
+            self.message_root(false, window, cx),
+            self.message_root(false, window, cx),
+        ) else {
+            return layer;
         };
+        self.opening = true;
+        let view = cx.entity();
+        let frame = frame_mode(cx);
+        layer.child(measure_then_open([card, again], move |measured, cx| {
+            let options = message_window_options(&measured, frame, title.clone(), cx);
+            open_message_window(view, options, title, measured.text, cx);
+        }))
+    }
+}
+
+impl MessageBoxView {
+    fn message_root(
+        &mut self,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(SharedString, AnyElement)> {
+        let spec = self.spec().cloned()?;
         let c = ControlColours::active(cx);
         let (details_label, dont_ask_label, copy_label) = {
             let i18n = self.i18n.read(cx);
@@ -462,16 +501,18 @@ impl Render for MessageBoxView {
         if let Some(icon) = message_icon(spec.severity, ink, window, cx) {
             icon_slot = icon_slot.child(icon);
         }
-        let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone()).body(
-            div()
-                .mt(px(8.0))
-                .w(px(420.0))
-                .flex()
-                .flex_row()
-                .gap(px(16.0))
-                .child(icon_slot)
-                .child(column),
-        );
+        let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
+            .windowed(frame_mode(cx))
+            .body(
+                div()
+                    .mt(px(8.0))
+                    .w(px(420.0))
+                    .flex()
+                    .flex_row()
+                    .gap(px(16.0))
+                    .child(icon_slot)
+                    .child(column),
+            );
         if let Some(details) = spec.details.clone() {
             let expanded = self.details_expanded;
             let toggler = entity.clone();
@@ -556,7 +597,8 @@ impl Render for MessageBoxView {
         let default_index = choices
             .iter()
             .position(|ch| default_id.as_deref() == Some(ch.id.as_str()));
-        if std::mem::take(&mut self.focus_pending)
+        if live
+            && std::mem::take(&mut self.focus_pending)
             && let Some(index) = default_index
         {
             let first = button_focus[index].clone();
@@ -588,16 +630,11 @@ impl Render for MessageBoxView {
             );
         }
 
-        control_scope(
+        let root = control_scope(
             div()
                 .id("hikari-message-box")
                 .track_focus(&self.focus_handle)
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
+                .w_full()
                 .text_color(rgba(c.text))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     let on_other_button = button_focus
@@ -625,8 +662,72 @@ impl Render for MessageBoxView {
                         )
                         .child(card),
                 ),
-        )
+        );
+        Some((spec.title.clone().into(), root.into_any_element()))
     }
+}
+
+struct MessageWindow {
+    view: Entity<MessageBoxView>,
+    title: SharedString,
+    text: OpenerText,
+}
+
+impl Render for MessageWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self
+            .view
+            .update(cx, |view, cx| view.message_root(true, window, cx));
+        let content = content.map(|(title, content)| {
+            if title != self.title {
+                window.set_window_title(&title);
+                self.title = title;
+            }
+            content
+        });
+        dialog_window_root(content, true, &self.text, cx)
+    }
+}
+
+fn open_message_window(
+    view: Entity<MessageBoxView>,
+    options: gpui::WindowOptions,
+    title: SharedString,
+    text: OpenerText,
+    cx: &mut gpui::App,
+) {
+    if !view.read(cx).is_visible() {
+        return;
+    }
+    let shown = view.clone();
+    let opened = cx.open_window(options, move |window, cx| {
+        let closer = shown.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            closer.update(cx, |view, cx| view.press_escape(cx));
+            false
+        });
+        cx.new(|_| MessageWindow {
+            view: shown,
+            title,
+            text,
+        })
+    });
+    when_open(opened, cx, move |opened, cx| {
+        let Some(handle) = opened else {
+            view.update(cx, |view, cx| view.press_escape(cx));
+            return;
+        };
+        let kept = view.update(cx, |view, _| {
+            let visible = view.is_visible();
+            if visible {
+                view.window = Some(handle);
+            }
+            visible
+        });
+        if !kept {
+            close_dialog_window(handle, None, "", cx);
+        }
+    });
 }
 
 fn message_icon_role(
@@ -1725,6 +1826,7 @@ pub struct ListChooser {
     current: usize,
     callback: Option<ListChooserCallback>,
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 impl Focusable for ListChooser {
@@ -1737,7 +1839,6 @@ impl ListChooser {
     pub const ROW_HEIGHT_PX: f32 = 28.0;
     pub const MAX_LIST_HEIGHT_PX: f32 = 8.0 * Self::ROW_HEIGHT_PX;
     pub const COMPACT_LIST_WIDTH_PX: f32 = 352.0;
-    pub const SCROLLBAR_WIDTH_PX: f32 = 10.0;
 
     pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
         Self {
@@ -1751,6 +1852,7 @@ impl ListChooser {
             current: 0,
             callback: None,
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -1788,14 +1890,6 @@ impl ListChooser {
         self.content_height_px() > self.list_height_px()
     }
 
-    pub fn row_width_px(&self) -> f32 {
-        if self.scrollbar_visible() {
-            Self::COMPACT_LIST_WIDTH_PX - Self::SCROLLBAR_WIDTH_PX
-        } else {
-            Self::COMPACT_LIST_WIDTH_PX
-        }
-    }
-
     pub fn choose(
         &mut self,
         spec: ListChooserSpec,
@@ -1816,6 +1910,7 @@ impl ListChooser {
     pub fn move_down(&mut self, cx: &mut Context<Self>) {
         if !self.rows.is_empty() && self.current + 1 < self.rows.len() {
             self.current += 1;
+            self.scroll.scroll_to_item(self.current);
             cx.notify();
         }
     }
@@ -1823,6 +1918,7 @@ impl ListChooser {
     pub fn move_up(&mut self, cx: &mut Context<Self>) {
         if self.current > 0 {
             self.current -= 1;
+            self.scroll.scroll_to_item(self.current);
             cx.notify();
         }
     }
@@ -1870,7 +1966,10 @@ impl Render for ListChooser {
             .role(gpui::accesskit::Role::List)
             .aria_label(self.title.clone())
             .h(px(self.list_height_px()))
+            .flex_1()
+            .min_w_0()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col();
         for (index, row) in self.rows.iter().enumerate() {
@@ -1887,7 +1986,7 @@ impl Render for ListChooser {
                 .role(gpui::accesskit::Role::ListItem)
                 .aria_label(row.text.clone())
                 .flex_shrink_0()
-                .w(px(self.row_width_px()))
+                .w_full()
                 .h(px(Self::ROW_HEIGHT_PX))
                 .px(px(6.0))
                 .flex()
@@ -1934,7 +2033,15 @@ impl Render for ListChooser {
                 .border_1()
                 .border_color(rgba(if list_focused { c.focus } else { c.line }));
         }
-        frame = frame.child(list);
+        frame = frame.child(div().flex().flex_row().child(list).when(
+            self.scrollbar_visible(),
+            |row| {
+                row.child(ScrollBar::vertical(
+                    "hikari-list-chooser-scroll",
+                    &self.scroll,
+                ))
+            },
+        ));
 
         let keys = cx.listener(|this, event: &KeyDownEvent, _window, cx| {
             match event.keystroke.key.as_str() {

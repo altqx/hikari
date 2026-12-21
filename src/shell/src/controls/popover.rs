@@ -1,9 +1,10 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Window, accesskit, anchored, deferred, div,
-    point, prelude::*, px,
+    AnyElement, App, Bounds, ElementId, FocusHandle, FontWeight, Global, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, RenderOnce, SharedString, Window, accesskit, anchored, canvas, deferred,
+    div, point, prelude::*, px,
 };
 
 use super::focus::control_scope;
@@ -12,10 +13,33 @@ use super::surface::popover_surface;
 
 pub type PopoverHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+#[derive(Default, Clone)]
+struct OpenPopovers {
+    next: Rc<Cell<u64>>,
+    stack: Rc<RefCell<Vec<u64>>>,
+}
+
+impl Global for OpenPopovers {}
+
 struct PopoverState {
     focus: FocusHandle,
     focused: bool,
     return_focus: Option<FocusHandle>,
+    level: u64,
+    open: Rc<RefCell<Vec<u64>>>,
+    height: Option<Pixels>,
+}
+
+impl PopoverState {
+    fn is_topmost(&self) -> bool {
+        self.open.borrow().last() == Some(&self.level)
+    }
+}
+
+impl Drop for PopoverState {
+    fn drop(&mut self) {
+        self.open.borrow_mut().retain(|level| *level != self.level);
+    }
 }
 
 /// qt-final's `Popover`: a panel 4 px below its anchor (above it when there is no room),
@@ -92,16 +116,26 @@ impl ParentElement for Popover {
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| PopoverState {
-            focus: cx.focus_handle(),
-            focused: false,
-            return_focus: window.focused(cx),
+        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
+            let open = cx.default_global::<OpenPopovers>().clone();
+            let level = open.next.get();
+            open.next.set(level + 1);
+            open.stack.borrow_mut().push(level);
+            PopoverState {
+                focus: cx.focus_handle(),
+                focused: false,
+                return_focus: window.focused(cx),
+                level,
+                open: open.stack,
+                height: None,
+            }
         });
-        let (focus, focused, return_focus) = {
+        let (focus, focused, return_focus, height) = {
             let s = state.read(cx);
-            (s.focus.clone(), s.focused, s.return_focus.clone())
+            (s.focus.clone(), s.focused, s.return_focus.clone(), s.height)
         };
-        if !focused {
+        let measuring = self.anchor.is_some() && height.is_none();
+        if !focused && !measuring {
             let first = self.initial_focus.clone().unwrap_or_else(|| focus.clone());
             window.defer(cx, move |window, cx| window.focus(&first, cx));
             state.update(cx, |s, _| s.focused = true);
@@ -120,6 +154,7 @@ impl RenderOnce for Popover {
         let keep = finish(self.on_keep.clone());
         let revert = finish(self.on_revert.clone());
         let outside = keep.clone();
+        let outside_state = state.downgrade();
         let mut column = div()
             .flex()
             .flex_col()
@@ -138,7 +173,7 @@ impl RenderOnce for Popover {
                 .role(accesskit::Role::Dialog)
                 .aria_label(self.title.clone())
                 .track_focus(&focus)
-                .occlude()
+                .when(!measuring, |panel| panel.occlude())
                 .p(px(self.padding))
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let ks = &event.keystroke;
@@ -152,7 +187,16 @@ impl RenderOnce for Popover {
                     }
                     cx.stop_propagation();
                 })
-                .on_mouse_down_out(move |_, window, cx| outside(window, cx))
+                .when(!measuring, |panel| {
+                    panel.on_mouse_down_out(move |_, window, cx| {
+                        if outside_state
+                            .upgrade()
+                            .is_some_and(|state| state.read(cx).is_topmost())
+                        {
+                            outside(window, cx);
+                        }
+                    })
+                })
                 .child(column.children(self.children)),
         );
         let viewport = window.viewport_size();
@@ -166,13 +210,48 @@ impl RenderOnce for Popover {
         );
         let margin = px(Self::MARGIN);
         let placed = match self.anchor {
-            Some(anchor) => anchored()
-                .attach(anchor, Anchor::BottomLeft)
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.0), px(Self::GAP)))
-                .snap_to_window_with_margin(margin)
-                .child(panel)
-                .into_any_element(),
+            Some(anchor) => {
+                let gap = px(Self::GAP);
+                let below = anchor.bottom() + gap;
+                let y = match height {
+                    Some(h)
+                        if viewport.height - below - margin < h
+                            && anchor.top() - gap - margin >= h =>
+                    {
+                        anchor.top() - gap - h
+                    }
+                    _ => below,
+                };
+                let recorder = state.downgrade();
+                let measured = canvas(
+                    move |bounds, window, cx| {
+                        let Some(state) = recorder.upgrade() else {
+                            return;
+                        };
+                        if state.read(cx).height != Some(bounds.size.height) {
+                            state.update(cx, |s, _| s.height = Some(bounds.size.height));
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0();
+                anchored()
+                    .position(point(anchor.left(), y))
+                    .snap_to_window_with_margin(margin)
+                    .child(
+                        div()
+                            .relative()
+                            .when(measuring, |panel| panel.opacity(0.0))
+                            .child(panel)
+                            .child(measured)
+                            .when(measuring, |panel| {
+                                panel.child(div().absolute().inset_0().occlude())
+                            }),
+                    )
+                    .into_any_element()
+            }
             None => anchored()
                 .position(point(px(0.0), px(0.0)))
                 .child(

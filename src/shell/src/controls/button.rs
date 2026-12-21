@@ -1,13 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement,
+    KeyboardButton, KeyboardClickEvent, RenderOnce, SharedString, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::{Colour, IconBridge, IconColours};
 
-use super::focus::{control_focus, visual_focus};
+use super::focus::{
+    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker, focus_ring,
     over, rgba, transparent, with_opacity,
@@ -52,6 +54,7 @@ pub struct Button {
     checked: bool,
     joined: JoinedEdges,
     min_width: f32,
+    elide: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
@@ -70,6 +73,7 @@ impl Button {
             checked: false,
             joined: JoinedEdges::default(),
             min_width: 80.0,
+            elide: false,
             tooltip: None,
             focus: None,
             tab_index: None,
@@ -117,6 +121,13 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Lets a row narrower than the button shrink it, eliding the label at the end, as qt-final's
+    /// IconLabel does when its layout gives the button less than its implicit width.
+    pub fn elide(mut self) -> Self {
+        self.elide = true;
         self
     }
 
@@ -277,6 +288,8 @@ impl RenderOnce for Button {
         let right_radius = if self.joined.right { px(0.0) } else { radius };
         let group: SharedString = format!("hikari-button-{:?}", self.id).into();
         let id_for_focus = self.id.clone();
+        let space = space_held(&self.id, window, cx);
+        let base = if *space.read(cx) { down.or(base) } else { base };
 
         let mut face = div()
             .id("face")
@@ -329,7 +342,17 @@ impl RenderOnce for Button {
         {
             face = face.child(icon);
         }
-        face = face.child(self.label.clone());
+        face = if self.elide {
+            face.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
+        } else {
+            face.child(self.label.clone())
+        };
 
         let ring = focus_ring(&colours);
         let mut button = div()
@@ -337,8 +360,8 @@ impl RenderOnce for Button {
             .group(group)
             .a11y_button(self.label.clone())
             .h(px(button_height(window, cx)))
-            .min_w(px(self.min_width))
-            .flex_shrink_0()
+            .min_w(px(if self.elide { 0.0 } else { self.min_width }))
+            .when(!self.elide, |button| button.flex_shrink_0())
             .child(face);
         if !square_focus {
             button = button.rounded(radius);
@@ -354,13 +377,31 @@ impl RenderOnce for Button {
             if visual_focus(&focus, window, cx) {
                 button = button.shadow(ring);
             }
+            note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
         }
         if let Some(handler) = self.on_click {
-            button = button.on_click(move |event, window, cx| handler(event, window, cx));
+            let on_space = Rc::clone(&handler);
+            button = space_activates(
+                button,
+                space,
+                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(event, window, cx);
+                }
+            });
         }
         with_tooltip(button, self.tooltip)
     }
+}
+
+fn keyboard_click() -> ClickEvent {
+    ClickEvent::Keyboard(KeyboardClickEvent {
+        button: KeyboardButton::Space,
+        bounds: Bounds::default(),
+    })
 }
 
 /// qt-final's `IconToolButton`: a 24 px square tool button showing one icon.
@@ -437,6 +478,12 @@ impl RenderOnce for ToolButton {
         let base = (self.checked && !self.disabled).then_some(c.select);
         let side = (self.icon_size + 8.0).max(CONTROL_HEIGHT);
         let focus_id = self.id.clone();
+        let space = space_held(&self.id, window, cx);
+        let base = if *space.read(cx) && !self.disabled {
+            Some(over(c.pressed, base))
+        } else {
+            base
+        };
         let ring = focus_ring(&c);
         let mut button = div()
             .id(self.id)
@@ -482,12 +529,23 @@ impl RenderOnce for ToolButton {
             if visual_focus(&focus, window, cx) {
                 button = button.shadow(ring);
             }
+            note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
         }
         if !self.disabled
             && let Some(handler) = self.on_click
         {
-            button = button.on_click(move |event, window, cx| handler(event, window, cx));
+            let on_space = Rc::clone(&handler);
+            button = space_activates(
+                button,
+                space,
+                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(event, window, cx);
+                }
+            });
         }
         with_tooltip(button, Some(self.label))
     }

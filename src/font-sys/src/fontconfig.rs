@@ -392,13 +392,13 @@ pub fn test_generic_rule(xml: &str, generic_family: &str) -> Option<String> {
     family
 }
 
-pub fn match_face(family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+fn best_match(family: &str, bold: bool, italic: bool) -> *mut FcPattern {
     // SAFETY: FcInit is idempotent and initializes fontconfig.
     unsafe { FcInit() };
     // SAFETY: FcPatternCreate returns an owned pattern or null.
     let pattern = unsafe { FcPatternCreate() };
     if pattern.is_null() {
-        return None;
+        return ptr::null_mut();
     }
     if let Ok(cfamily) = CString::new(family) {
         // SAFETY: `pattern`, `c"family"`, and `cfamily` are valid NUL-terminated pointers.
@@ -430,7 +430,25 @@ pub fn match_face(family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u3
     let mut result: c_int = 0;
     // SAFETY: `pattern` is valid and `result` is a valid out-pointer.
     let matched = unsafe { FcFontMatch(ptr::null_mut(), pattern, &mut result) };
-    let found = if matched.is_null() {
+    // SAFETY: `pattern` was created by FcPatternCreate.
+    unsafe { FcPatternDestroy(pattern) };
+    matched
+}
+
+pub fn match_family(family: &str) -> Option<String> {
+    let matched = best_match(family, false, false);
+    if matched.is_null() {
+        return None;
+    }
+    let found = pattern_get_string(matched, c"family", 0);
+    // SAFETY: `matched` was returned by FcFontMatch.
+    unsafe { FcPatternDestroy(matched) };
+    found.filter(|f| !f.is_empty())
+}
+
+pub fn match_face(family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+    let matched = best_match(family, bold, italic);
+    if matched.is_null() {
         None
     } else {
         let file = pattern_get_string(matched, c"file", 0);
@@ -447,8 +465,5 @@ pub fn match_face(family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u3
         unsafe { FcPatternDestroy(matched) };
         file.filter(|f| !f.is_empty())
             .map(|f| (PathBuf::from(f), index))
-    };
-    // SAFETY: `pattern` was created by FcPatternCreate.
-    unsafe { FcPatternDestroy(pattern) };
-    found
+    }
 }
