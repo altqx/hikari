@@ -263,6 +263,7 @@ pub(crate) fn text_box(
         .child(div().text_color(p.accent).child(caret))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn editable_combo(
     id: &'static str,
     text: &str,
@@ -344,6 +345,7 @@ pub(crate) fn combo_box(
         .child(chevron(p.text))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn popup_list<V: 'static>(
     id: &'static str,
     at: Option<(f32, f32)>,

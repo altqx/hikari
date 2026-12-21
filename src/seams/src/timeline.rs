@@ -337,6 +337,7 @@ pub struct MediaTimeline {
     keyframes_ms: Arc<[i64]>,
     current_frame: Option<i64>,
     generation: u64,
+    video_openings: u64,
 }
 
 impl Default for MediaTimeline {
@@ -361,6 +362,7 @@ impl MediaTimeline {
             keyframes_ms: Arc::from([]),
             current_frame: None,
             generation: 1,
+            video_openings: 0,
         }
     }
 
@@ -419,6 +421,11 @@ impl MediaTimeline {
 
     pub const fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Counts video opens and unloads, so reopening the same file still changes it.
+    pub const fn video_openings(&self) -> u64 {
+        self.video_openings
     }
 
     #[inline]
@@ -537,6 +544,7 @@ impl MediaTimeline {
         self.frame_timeline = timecodes.to_frame_timeline();
         self.timecodes = timecodes;
         self.set_keyframes_inner(keyframes);
+        self.video_openings = self.video_openings.wrapping_add(1);
         self.bump();
     }
 
@@ -588,6 +596,7 @@ impl MediaTimeline {
         self.keyframes.clear();
         self.keyframes_ms = Arc::from([]);
         self.current_frame = None;
+        self.video_openings = self.video_openings.wrapping_add(1);
         self.bump();
     }
 

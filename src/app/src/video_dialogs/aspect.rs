@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -66,17 +65,13 @@ pub(crate) struct AspectRatioWindow {
     track: Rc<Cell<Bounds<Pixels>>>,
     dragging: bool,
     closed: bool,
-    video: Option<PathBuf>,
+    opening: u64,
     _media: Option<Subscription>,
 }
 
-fn open_video(cx: &App) -> Option<PathBuf> {
-    cx.try_global::<MediaSessionHandle>()?
-        .0
-        .read(cx)
-        .timeline()
-        .video_path()
-        .map(Path::to_path_buf)
+fn video_opening(cx: &App) -> u64 {
+    cx.try_global::<MediaSessionHandle>()
+        .map_or(0, |h| h.0.read(cx).timeline().video_openings())
 }
 
 fn media(cx: &App) -> Option<Entity<MediaSessionEntity>> {
@@ -100,13 +95,13 @@ impl AspectRatioWindow {
             track: Rc::new(Cell::new(Bounds::default())),
             dragging: false,
             closed: false,
-            video: open_video(cx),
+            opening: video_opening(cx),
             _media: None,
         }
     }
 
-    fn other_video(&self, ev: &MediaSessionChanged, cx: &App) -> bool {
-        ev.timeline_changed && !self.closed && open_video(cx) != self.video
+    fn video_reopened(&self, ev: &MediaSessionChanged, cx: &App) -> bool {
+        ev.timeline_changed && !self.closed && video_opening(cx) != self.opening
     }
 
     fn moved(&mut self, value: i32, cx: &mut Context<Self>) {
@@ -373,7 +368,7 @@ pub(crate) fn open_aspect_ratio(cx: &mut App) -> bool {
                 &m,
                 window,
                 |this, _, ev: &MediaSessionChanged, window, cx| {
-                    if this.other_video(ev, cx) {
+                    if this.video_reopened(ev, cx) {
                         this.accept(window, cx);
                     }
                 },
@@ -396,7 +391,7 @@ pub(crate) fn open_aspect_ratio_popover(
         let mut this = AspectRatioWindow::new(before, aspect, true, cx);
         this._media = media(cx).map(|m| {
             cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
-                if this.other_video(ev, cx) {
+                if this.video_reopened(ev, cx) {
                     this.closed = true;
                     close_stage_popover(cx);
                 }
