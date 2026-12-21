@@ -58,6 +58,7 @@ pub struct GridPalette {
     pub success: Colour,
     pub tag_ink: Colour,
     pub spell_wave: Colour,
+    pub current_spell_fill: Colour,
     pub playing_tint: Colour,
     pub labels: [Rgb; 4],
     pub comparison: [Rgb; 5],
@@ -112,6 +113,7 @@ impl GridPalette {
             success: roles.success(),
             tag_ink,
             spell_wave: theme.content.spellcheck,
+            current_spell_fill: theme.danger_fill(),
             playing_tint,
             labels: [
                 colour_to_rgb(grid.labels[0]),

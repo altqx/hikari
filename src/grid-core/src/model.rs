@@ -870,6 +870,10 @@ impl LineTableModel {
         self.qc_current = current;
     }
 
+    pub fn current_misspell(&self) -> Option<CurrentMisspell> {
+        self.current_misspell
+    }
+
     pub fn set_current_misspell(&mut self, misspell: Option<CurrentMisspell>) {
         self.current_misspell = misspell;
     }
