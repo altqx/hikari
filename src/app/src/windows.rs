@@ -207,7 +207,7 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
     if window.is_maximized() {
         window.zoom_window();
         let id = window.window_handle().window_id();
-        // Wayland un-maximises on the compositor's next configure, which would undo a resize sent now.
+        // MUST KILL: gpui's Wayland un-maximise restores its own size on the compositor's configure, undoing an earlier or nested resize.
         if backend(cx) != Backend::X11
             && with_windows(cx, |windows| {
                 windows.entry(id).map(|w| w.placing = Some(place))
@@ -409,7 +409,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                 entry.placing.take_if(|_| !maximized)
             });
             if let Some(place) = placing.flatten() {
-                place_normal(window, place, cx);
+                window.on_next_frame(move |window, cx| place_normal(window, place, cx));
             }
         })
         .detach();
