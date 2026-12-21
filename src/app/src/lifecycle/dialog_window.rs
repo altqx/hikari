@@ -14,7 +14,7 @@ use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
     open_dialog_window,
 };
-use hikari_theme::{Colour, IconBridge};
+use hikari_theme::{Colour, IconBridge, UiFont};
 
 pub(crate) const BODY_TEXT_PX: f32 = controls::BODY_TEXT;
 
@@ -525,23 +525,25 @@ pub(crate) fn dialog_chrome(
         .flex_col()
         .bg(p.panel)
         .text_color(p.text)
-        .text_size(px(BODY_TEXT_PX))
         .child(LabelLines(controls::control_scope(column)))
 }
 
-/// A hosted dialog's body: Qt's 13 px dialog text at the font's own line height.
+/// A hosted dialog's body in the program font.
 pub(crate) fn body_text(content: Div) -> impl IntoElement {
-    LabelLines(content.text_size(px(BODY_TEXT_PX)))
+    LabelLines(content)
 }
 
-/// Qt lays text out at the font's height; GPUI's default line height is 1.618 em.
+/// The program font with every text, larger headings too, at its own font height as Qt lays it out.
 #[derive(IntoElement)]
 struct LabelLines(Div);
 
 impl RenderOnce for LabelLines {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let height = controls::label_height(window, cx);
-        self.0.line_height(gpui::relative(height / BODY_TEXT_PX))
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let font = UiFont::current(cx);
+        self.0
+            .font_family(font.family)
+            .text_size(font.size)
+            .line_height(gpui::relative(font.line_height / font.size))
     }
 }
 
