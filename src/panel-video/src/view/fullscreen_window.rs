@@ -229,7 +229,7 @@ pub(super) fn open_fallback_fullscreen_window(
     cx.spawn(async move |cx| match opening.await {
         Ok(handle) => {
             let any: AnyWindowHandle = handle.into();
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 if panel.read(cx).is_fullscreen() {
                     panel.update(cx, |p, _| p.set_fullscreen_window(any));
                 } else {
@@ -238,7 +238,7 @@ pub(super) fn open_fallback_fullscreen_window(
             });
         }
         Err(_) => {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 panel.update(cx, |p, cx| p.exit_fullscreen_in_window(None, cx));
             });
         }
@@ -440,7 +440,7 @@ mod tests {
                     });
                     cx.spawn(async move |cx| {
                         if let Ok(handle) = opening.await {
-                            let _ = cx.update(|cx| {
+                            cx.update(|cx| {
                                 panel.update(cx, |p, _| p.set_fullscreen_window(handle.into()));
                             });
                         }
@@ -475,6 +475,16 @@ mod tests {
         view.read_with(vcx, |v, _| {
             assert!(!v.fullscreen_bar_shown());
             assert!(v.fullscreen_pointer_hidden());
+        });
+
+        view.update(vcx, |v, _| {
+            v.fullscreen_mode = FullscreenMode::Typesetting;
+        });
+        view.read_with(vcx, |v, _| {
+            assert!(!v.fullscreen_pointer_hidden());
+        });
+        view.update(vcx, |v, _| {
+            v.fullscreen_mode = FullscreenMode::Simple;
         });
 
         view.update(vcx, |v, cx| {
@@ -547,6 +557,15 @@ mod tests {
         assert!(pick_cancelled.load(Ordering::SeqCst));
         view.read_with(vcx, |v, _| assert!(v.is_fullscreen()));
 
+        view.update(vcx, |v, cx| {
+            v.set_association_offer(
+                Some(AssociationOfferPrompt {
+                    text: "Load associated subtitles?".into(),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
         let _ = fs_handle.update(vcx, |_, win, cx| {
             view.update(cx, |v, cx| v.handle_key_down(&esc, win, cx));
         });
@@ -554,6 +573,7 @@ mod tests {
         view.read_with(vcx, |v, _| {
             assert!(!v.is_fullscreen());
             assert!(v.fullscreen_window().is_none());
+            assert!(v.association_offer().is_some());
         });
     }
 }

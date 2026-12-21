@@ -214,11 +214,19 @@ impl VideoPanelView {
                 window,
                 cx,
             ))
-            .child(
-                div()
-                    .ml(px(10.0))
-                    .child(self.render_time_field(pal, has_video, window, cx)),
-            );
+            .child(div().ml(px(10.0)).child(self.render_time_field(
+                pal,
+                TimeFieldProps {
+                    ink: STRIP_INK,
+                    row_id: "video-fullscreen-time-row",
+                    field_id: "video-fullscreen-time-field",
+                    time_id: "video-fullscreen-time",
+                    editable_here: self.fullscreen,
+                },
+                has_video,
+                window,
+                cx,
+            )));
 
         let mut trailing = div()
             .flex()

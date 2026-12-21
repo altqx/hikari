@@ -740,7 +740,7 @@ impl VideoPanelView {
         FullscreenBarState {
             awake: self.fullscreen_bar_awake,
             playing: self.playing,
-            menu_open: self.context_menu_open || self.zoom_menu_open,
+            menu_open: self.context_menu_open || self.zoom_menu_open || self.jump_to.is_visible(),
             pointer_over_bar: self.fullscreen_pointer_over_bar,
         }
     }
@@ -771,6 +771,7 @@ impl VideoPanelView {
 
     pub fn fullscreen_pointer_hidden(&self) -> bool {
         self.fullscreen
+            && self.fullscreen_mode == FullscreenMode::Simple
             && fullscreen_pointer_hidden(
                 self.fullscreen_settings.hide_pointer,
                 self.fullscreen_bar_state(),
@@ -1027,6 +1028,9 @@ impl VideoPanelView {
     pub fn open_jump_to(&mut self, cx: &mut Context<Self>) {
         let tc = self.timecode_text();
         self.jump_to.open(&tc);
+        if self.fullscreen {
+            self.wake_fullscreen_bar(cx);
+        }
         cx.notify();
     }
 
@@ -1037,6 +1041,10 @@ impl VideoPanelView {
 
     pub fn cancel_jump_to(&mut self, cx: &mut Context<Self>) {
         self.jump_to.cancel();
+        if self.fullscreen {
+            self.fullscreen_bar_awake = true;
+            self.restart_fullscreen_idle_timer(cx);
+        }
         cx.notify();
     }
 
@@ -1051,6 +1059,10 @@ impl VideoPanelView {
                 .submit(self.current_frame, frame_count, fps, &tc, i18n.runtime())
         };
         if let Ok(target) = res {
+            if self.fullscreen {
+                self.fullscreen_bar_awake = true;
+                self.restart_fullscreen_idle_timer(cx);
+            }
             self.seek_to_frame(target, cx);
         } else {
             cx.notify();
@@ -2555,7 +2567,7 @@ impl VideoPanelView {
             cx.stop_propagation();
             return;
         }
-        if ev.keystroke.key == "escape" && self.association_offer.is_some() {
+        if !self.fullscreen && ev.keystroke.key == "escape" && self.association_offer.is_some() {
             self.answer_association_offer(2, window, cx);
             return;
         }
@@ -2620,11 +2632,7 @@ impl VideoPanelView {
                 return;
             }
         }
-        if self.fullscreen
-            && (ev.keystroke.key.as_str() == "escape"
-                || (!ev.keystroke.modifiers.modified()
-                    && matches!(ev.keystroke.key.as_str(), "b" | "f")))
-        {
+        if self.fullscreen && matches!(ev.keystroke.key.as_str(), "escape" | "b" | "f") {
             self.exit_fullscreen_in_window(Some(window), cx);
             cx.stop_propagation();
         }
@@ -3005,7 +3013,19 @@ impl VideoPanelView {
                 window,
                 cx,
             ))
-            .child(self.render_time_field(pal, has_video, window, cx));
+            .child(self.render_time_field(
+                pal,
+                TimeFieldProps {
+                    ink: pal.text,
+                    row_id: "video-time-row",
+                    field_id: "video-time-field",
+                    time_id: "video-time",
+                    editable_here: !self.fullscreen,
+                },
+                has_video,
+                window,
+                cx,
+            ));
 
         let readout = if has_video {
             self.frame_status_text(cx)
@@ -3148,34 +3168,36 @@ impl VideoPanelView {
         true
     }
 
-    fn render_time_field(
+    pub(super) fn render_time_field(
         &mut self,
         pal: &TransportPalette,
+        props: TimeFieldProps,
         has_video: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
-        let ink = if keyframe { pal.warning } else { pal.text };
+        let ink = if keyframe { pal.warning } else { props.ink };
         let (hover, control) = (pal.hover, pal.control);
         let mut field = div()
-            .id("video-time-row")
+            .id(props.row_id)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(4.0))
             .ml(px(4.0))
             .flex_shrink_0();
-        if self.jump_to.is_visible() {
+        if props.editable_here && self.jump_to.is_visible() {
             let error = self.jump_to.error().is_some();
+            let roles = active_theme(cx).roles;
             let edge = if error {
-                colour_to_rgba(active_theme(cx).roles.danger())
+                colour_to_rgba(roles.danger())
             } else {
-                colour_to_rgba(active_theme(cx).roles.focus())
+                colour_to_rgba(roles.focus())
             };
             field = field.child(
                 div()
-                    .id("video-time-field")
+                    .id(props.field_id)
                     .px(px(4.0))
                     .py(px(2.0))
                     .rounded(px(2.0))
@@ -3184,7 +3206,7 @@ impl VideoPanelView {
                     .bg(pal.field)
                     .font_family("monospace")
                     .text_size(px(20.0))
-                    .text_color(colour_to_rgba(pal.text))
+                    .text_color(colour_to_rgba(roles.text()))
                     .child(SharedString::from(self.jump_to.text().to_owned())),
             );
         } else {
@@ -3194,7 +3216,7 @@ impl VideoPanelView {
                 "0:00:00.00".to_owned()
             };
             let mut button = div()
-                .id("video-time")
+                .id(props.time_id)
                 .px(px(4.0))
                 .py(px(2.0))
                 .rounded(px(2.0))
@@ -3483,6 +3505,15 @@ fn active_line_span_ms(cx: &App) -> Option<(i64, i64)> {
     ))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TimeFieldProps {
+    pub ink: hikari_theme::Colour,
+    pub row_id: &'static str,
+    pub field_id: &'static str,
+    pub time_id: &'static str,
+    pub editable_here: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SliderDrag {
     Seek,
@@ -3662,7 +3693,7 @@ mod tests {
         let (settings, view, vcx) = setup_video_panel_window(cx);
 
         settings.update(vcx, |s, cx| {
-            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(1), cx)
+            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(0), cx)
                 .unwrap();
         });
         view.update(vcx, |v, cx| {
@@ -3675,7 +3706,7 @@ mod tests {
 
         view.read_with(vcx, |v, _| {
             assert!(v.is_fullscreen());
-            assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Simple);
             assert!(!v.fullscreen_bar_shown());
             assert!(v.fullscreen_pointer_hidden());
             assert!(v.fullscreen_overlays_shown());
@@ -3699,7 +3730,7 @@ mod tests {
                 cx,
             )
             .unwrap();
-            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(0), cx)
+            s.set(ids::VIDEO_FULLSCREEN_OPENS_IN, SettingValue::Int(1), cx)
                 .unwrap();
         });
         vcx.run_until_parked();
@@ -3716,7 +3747,7 @@ mod tests {
             assert!(!v.fullscreen_pointer_hidden());
             assert!(!v.fullscreen_overlays_shown());
             assert!(!v.paint_stats().cursor_hidden);
-            assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Simple);
         });
 
         view.update(vcx, |v, cx| {
@@ -3724,7 +3755,8 @@ mod tests {
             v.toggle_fullscreen(cx);
         });
         view.read_with(vcx, |v, _| {
-            assert_eq!(v.fullscreen_mode(), FullscreenMode::Simple);
+            assert_eq!(v.fullscreen_mode(), FullscreenMode::Typesetting);
+            assert!(!v.fullscreen_pointer_hidden());
         });
     }
 
