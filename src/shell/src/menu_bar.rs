@@ -122,6 +122,7 @@ pub enum MenuItem {
         icon: Option<SharedString>,
         enabled: Option<bool>,
         checked: Option<bool>,
+        detail: Option<SharedString>,
     },
     Separator,
 }
@@ -168,7 +169,16 @@ impl MenuItem {
             icon: None,
             enabled: None,
             checked: None,
+            detail: None,
         }
+    }
+
+    /// Sets a submenu row's right-hand detail text (qt-final `detailText`); other rows are returned unchanged.
+    pub fn submenu_detail(mut self, text: impl Into<SharedString>) -> Self {
+        if let Self::Submenu { detail, .. } = &mut self {
+            *detail = Some(text.into());
+        }
+        self
     }
 
     /// Sets a submenu row's icon role; other rows are returned unchanged.
