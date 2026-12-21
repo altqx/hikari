@@ -10,7 +10,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
-use super::focus::{control_focus, tab_focused, visual_focus};
+use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
 use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, offset_shadow,
     over, paint_chevron, rgba,
@@ -912,7 +912,7 @@ impl Render for SpinBox {
         let look = FieldLook {
             disabled: self.disabled,
             editing,
-            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            keyboard_focus: editing && tab_key_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
         };

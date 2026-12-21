@@ -18,8 +18,7 @@ use crate::controls::{
 };
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
-    OpenerText, close_dialog_window, dialog_window_root, measure_then_open, message_window_options,
-    when_open,
+    close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
 };
 use crate::theme_bridge::active_theme;
 use crate::window_frame::frame_mode;
@@ -437,7 +436,7 @@ impl Render for MessageBoxView {
         let frame = frame_mode(cx);
         layer.child(measure_then_open([card, again], move |measured, cx| {
             let options = message_window_options(&measured, frame, title.clone(), cx);
-            open_message_window(view, options, title, measured.text, cx);
+            open_message_window(view, options, title, cx);
         }))
     }
 }
@@ -670,7 +669,6 @@ impl MessageBoxView {
 struct MessageWindow {
     view: Entity<MessageBoxView>,
     title: SharedString,
-    text: OpenerText,
 }
 
 impl Render for MessageWindow {
@@ -685,7 +683,7 @@ impl Render for MessageWindow {
             }
             content
         });
-        dialog_window_root(content, true, &self.text, cx)
+        dialog_window_root(content, true, cx)
     }
 }
 
@@ -693,7 +691,6 @@ fn open_message_window(
     view: Entity<MessageBoxView>,
     options: gpui::WindowOptions,
     title: SharedString,
-    text: OpenerText,
     cx: &mut gpui::App,
 ) {
     if !view.read(cx).is_visible() {
@@ -706,11 +703,7 @@ fn open_message_window(
             closer.update(cx, |view, cx| view.press_escape(cx));
             false
         });
-        cx.new(|_| MessageWindow {
-            view: shown,
-            title,
-            text,
-        })
+        cx.new(|_| MessageWindow { view: shown, title })
     });
     when_open(opened, cx, move |opened, cx| {
         let Some(handle) = opened else {

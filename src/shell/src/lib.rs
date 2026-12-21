@@ -205,10 +205,10 @@ pub use wheel_scroll::{
     WheelSource, wheel_scroll_pixels,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
-    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
-    classify_desktop, current_desktop, frame_mode, system_title_bar_by_default,
-    uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
+    TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
+    WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
+    system_title_bar_by_default, uses_system_title_bar,
 };
 
 use gpui::AppContext as _;
