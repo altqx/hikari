@@ -373,7 +373,7 @@ impl Render for TranslationMatchingView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .p(px(8.0))
+            .p(px(7.0))
             .bg(colour_to_rgba(roles.raised()))
             .border_1()
             .border_color(colour_to_rgba(roles.line()))

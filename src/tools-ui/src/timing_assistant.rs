@@ -1,9 +1,8 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px, svg,
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
@@ -11,7 +10,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
     MediaSessionHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme,
-    colour_to_rgba, empty_state_icon_asset_path,
+    colour_to_rgba,
+    controls::{Button, ButtonKind},
 };
 use hikari_subtitle::SharedLine;
 use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
@@ -47,6 +47,7 @@ fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels
         .text_system()
         .shape_line(text.to_owned().into(), size, &[run], None)
         .width()
+        .ceil()
 }
 
 /// Postprocessor rules and line filter the assistant applies, read from `postprocessor.*` settings.
@@ -719,62 +720,19 @@ impl TimingAssistantView {
     }
 }
 
-fn button(
-    id: &'static str,
-    icon: &'static str,
-    label: String,
-    tooltip: String,
-    primary: bool,
+/// A button's action, except on Enter: the panel's own Enter already accepts the line.
+fn on_press(
     cx: &Context<TimingAssistantView>,
-    on_click: impl Fn(&mut TimingAssistantView, &mut Window, &mut Context<TimingAssistantView>)
-    + 'static,
-) -> impl IntoElement {
-    let roles = active_theme(cx).roles;
-    let (bg, fg, icon_colour) = if primary {
-        (roles.accent(), roles.on_accent(), roles.on_accent())
-    } else {
-        (roles.control(), roles.text(), roles.accent())
-    };
-    let hover = if primary {
-        roles.accent()
-    } else {
-        roles.hover()
-    };
-    let mut row = div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(ThemeMetrics::CONTROL_HEIGHT + 4.0))
-        .px(px(10.0))
-        .rounded(px(ThemeMetrics::RADIUS))
-        .bg(colour_to_rgba(bg))
-        .border_1()
-        .border_color(colour_to_rgba(if primary { bg } else { roles.line() }))
-        .text_color(colour_to_rgba(fg))
-        .cursor_pointer()
-        .hover(move |s| s.bg(colour_to_rgba(hover)))
-        .tooltip(move |_window, cx| {
-            gpui::AnyView::from(cx.new(|_| TooltipText(SharedString::from(tooltip.clone()))))
-        })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
-                on_click(this, window, cx);
-                cx.stop_propagation();
-            }),
-        );
-    if let Some(path) = empty_state_icon_asset_path(icon) {
-        row = row.child(
-            svg()
-                .path(path)
-                .size(px(16.0))
-                .text_color(colour_to_rgba(icon_colour)),
-        );
-    }
-    row.child(label)
+    action: fn(&mut TimingAssistantView, &mut Context<TimingAssistantView>),
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, event: &ClickEvent, window, cx| {
+        if matches!(event, ClickEvent::Keyboard(key) if matches!(key.button, KeyboardButton::Enter))
+        {
+            return;
+        }
+        window.focus(&this.focus_handle, cx);
+        action(this, cx);
+    })
 }
 
 pub(crate) struct TooltipText(pub(crate) SharedString);
@@ -970,7 +928,14 @@ impl Render for TimingAssistantView {
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(div().flex_none().w(label_w).text_color(muted).child(label))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(label_w)
+                        .whitespace_nowrap()
+                        .text_color(muted)
+                        .child(label),
+                )
                 .child(div().flex_none().w(now_w).child(mono(before)))
                 .child(div().flex_none().w(arrow_w).text_color(muted).child("→"))
                 .child(div().flex_none().w(sug_w).child(after));
@@ -1065,34 +1030,31 @@ impl Render for TimingAssistantView {
                 .flex_row()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(button(
-                    "assistant-accept",
-                    "commit",
-                    i18n.get("time-shift-accept").into_owned(),
-                    i18n.get("time-shift-accept-enter").into_owned(),
-                    true,
-                    cx,
-                    |this, _, cx| this.step(true, cx),
-                ))
-                .child(button(
-                    "assistant-change",
-                    "edit",
-                    change_label,
-                    i18n.get("time-shift-change-the-suggested-times-alt")
-                        .into_owned(),
-                    false,
-                    cx,
-                    |this, _, cx| this.toggle_change(cx),
-                ))
-                .child(button(
-                    "assistant-skip",
-                    "chevron-right",
-                    i18n.get("time-shift-skip").into_owned(),
-                    i18n.get("time-shift-skip-this-line-alt-s").into_owned(),
-                    false,
-                    cx,
-                    |this, _, cx| this.step(false, cx),
-                )),
+                .child(
+                    Button::new(
+                        "assistant-accept",
+                        i18n.get("time-shift-accept").into_owned(),
+                    )
+                    .kind(ButtonKind::Highlighted)
+                    .icon("commit")
+                    .tooltip(i18n.get("time-shift-accept-enter").into_owned())
+                    .on_click(on_press(cx, |this, cx| this.step(true, cx))),
+                )
+                .child(
+                    Button::new("assistant-change", change_label)
+                        .icon("edit")
+                        .tooltip(
+                            i18n.get("time-shift-change-the-suggested-times-alt")
+                                .into_owned(),
+                        )
+                        .on_click(on_press(cx, |this, cx| this.toggle_change(cx))),
+                )
+                .child(
+                    Button::new("assistant-skip", i18n.get("time-shift-skip").into_owned())
+                        .icon("chevron-right")
+                        .tooltip(i18n.get("time-shift-skip-this-line-alt-s").into_owned())
+                        .on_click(on_press(cx, |this, cx| this.step(false, cx))),
+                ),
         );
         let mut tally = FluentArgs::new();
         tally.set("arg1", FluentValue::from(self.accepted as i64));
