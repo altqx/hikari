@@ -206,7 +206,22 @@ fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
     if window.is_maximized() {
         window.zoom_window();
+        let id = window.window_handle().window_id();
+        // Wayland un-maximises on the compositor's next configure, which would undo a resize sent now.
+        if backend(cx) != Backend::X11
+            && with_windows(cx, |windows| {
+                windows.entry(id).map(|w| w.placing = Some(place))
+            })
+            .flatten()
+            .is_some()
+        {
+            return;
+        }
     }
+    place_normal(window, place, cx);
+}
+
+fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
     let x11 = backend(cx) == Backend::X11;
     if let Some(target) = placed_rect(&place, &screens(cx), !x11).map(pixel_bounds) {
         if x11 {
@@ -249,6 +264,7 @@ struct OpenShellWindow {
     id: WindowId,
     handle: AnyWindowHandle,
     place: WindowPlace,
+    placing: Option<WindowPlace>,
 }
 
 #[derive(Default)]
@@ -271,6 +287,10 @@ impl ShellWindows {
             .and_then(|id| self.open.iter().find(|w| w.id == id))
             .or_else(|| self.open.last())
             .map(|w| w.handle)
+    }
+
+    fn entry(&mut self, id: WindowId) -> Option<&mut OpenShellWindow> {
+        self.open.iter_mut().find(|w| w.id == id)
     }
 
     fn contains(&self, id: WindowId) -> bool {
@@ -367,7 +387,12 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
     let id = window.window_handle().window_id();
     let handle = window.window_handle();
     with_windows(cx, |windows| {
-        windows.open.push(OpenShellWindow { id, handle, place });
+        windows.open.push(OpenShellWindow {
+            id,
+            handle,
+            place,
+            placing: None,
+        });
         windows.last_active = Some(id);
     });
     shell.update(cx, |_, cx| {
@@ -375,14 +400,17 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
             let bounds = bounds_on_screen(window, cx);
             let maximized = window.is_maximized();
             let full_screen = window.is_fullscreen();
-            with_windows(cx, |windows| {
+            let placing = with_windows(cx, |windows| {
                 if windows.quitting {
-                    return;
+                    return None;
                 }
-                if let Some(entry) = windows.open.iter_mut().find(|w| w.id == id) {
-                    entry.place = noted(entry.place, bounds, maximized, full_screen);
-                }
+                let entry = windows.entry(id)?;
+                entry.place = noted(entry.place, bounds, maximized, full_screen);
+                entry.placing.take_if(|_| !maximized)
             });
+            if let Some(place) = placing.flatten() {
+                place_normal(window, place, cx);
+            }
         })
         .detach();
         cx.observe_window_activation(window, |shell, window, cx| {
