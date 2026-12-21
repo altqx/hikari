@@ -1,27 +1,31 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
-
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions,
-    Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
-    prelude::FluentBuilder as _, px, size,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TitlebarOptions, Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit,
+    div, point, prelude::FluentBuilder as _, px, size,
 };
+use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef};
 use gpui_component::{Root, v_flex};
 use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 
-use crate::chrome::{DockLabels, DockPalette};
+use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
-use crate::envelope::{FloatingPanelState, SavedWindowBounds};
+use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
 use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X};
-use crate::header::{DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger};
+use crate::header::{
+    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
+};
 use crate::panel::{
-    DockArea, DockPanelEntry, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog, find_panel_placement,
+    DockArea, DockAreaState, DockPanelEntry, DockPlacement, PanelCatalog, PanelInfo, PanelState,
+    find_panel_placement, register_window_catalog, unregister_window_catalog,
 };
 
 /// Callback invoked when an unhandled key event reaches a floating panel window's root.
@@ -140,7 +144,7 @@ pub struct FloatingWindowConfig {
     pub overlay: Option<FloatingOverlay>,
 }
 
-/// Live runtime record for one torn-out floating panel window.
+/// Live runtime record for one torn-out floating panel entry.
 pub struct FloatingEntry {
     pub panel_name: String,
     pub entry: DockPanelEntry,
@@ -149,147 +153,274 @@ pub struct FloatingEntry {
     pub last_bounds: SavedWindowBounds,
 }
 
+/// Live runtime record for one floating OS window and its embedded [`DockArea`].
+pub struct FloatingWindowRecord {
+    pub window: AnyWindowHandle,
+    pub area: Entity<DockArea>,
+    pub last_bounds: SavedWindowBounds,
+    panels: Vec<String>,
+    group_count: usize,
+}
+
+enum FloatingAreaInit {
+    Layout(DockLayout),
+    State(DockAreaState),
+}
+
+fn panel_names_in_node(area: &DockArea, node: &PaneNode, cx: &App, out: &mut Vec<String>) {
+    match node.kind() {
+        PaneRef::Tabs { panels, .. } => {
+            for panel_id in panels {
+                if let Some(view) = area.panel(*panel_id) {
+                    let name = view.panel_name(cx);
+                    if !name.is_empty() && !out.iter().any(|existing| existing == name) {
+                        out.push(name.to_owned());
+                    }
+                }
+            }
+        }
+        PaneRef::Split { children, .. } => {
+            for child in children {
+                panel_names_in_node(area, child, cx, out);
+            }
+        }
+    }
+}
+
+fn area_panel_names(area: &DockArea, cx: &App) -> Vec<String> {
+    let mut names = Vec::new();
+    for placement in [
+        DockPlacement::Center,
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ] {
+        if let Some(tree) = area.layout(placement) {
+            panel_names_in_node(area, tree.root(), cx, &mut names);
+        }
+    }
+    names
+}
+
+fn count_tab_groups(node: &PaneNode) -> usize {
+    match node.kind() {
+        PaneRef::Tabs { panels, .. } => usize::from(!panels.is_empty()),
+        PaneRef::Split { children, .. } => children.iter().map(count_tab_groups).sum(),
+    }
+}
+
+fn area_tab_group_count(area: &DockArea) -> usize {
+    [
+        DockPlacement::Center,
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ]
+    .into_iter()
+    .filter_map(|placement| area.layout(placement))
+    .map(|tree| count_tab_groups(tree.root()))
+    .sum()
+}
+
+fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
+    match state.info {
+        PanelInfo::Panel(_) => {
+            if !state.panel_name.is_empty() && !out.contains(&state.panel_name) {
+                out.push(state.panel_name.clone());
+            }
+        }
+        PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => {
+            for child in &state.children {
+                collect_state_panel_names(child, out);
+            }
+        }
+    }
+}
+
 struct FloatingWindowView {
-    panel_name: String,
+    window_id: WindowId,
     shell_id: ElementId,
     header_id: ElementId,
     menu_id: ElementId,
-    pane_id: ElementId,
-    title: SharedString,
-    window_title: SharedString,
-    entry: DockPanelEntry,
+    area: Entity<DockArea>,
+    a11y: Rc<DockA11yShared>,
     host: Entity<FloatingHost>,
     overlay: Option<AnyView>,
-    _host_obs: Option<gpui::Subscription>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Render for FloatingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._host_obs.is_none() {
-            self._host_obs = Some(cx.observe(&self.host, |_, _, cx| cx.notify()));
-        }
         let palette = DockPalette::from_app(cx);
-        let (more_options, rtl, requester, expanded) = {
+        let (more_options, rtl, requester, expanded, system_title, title, primary_panel) = {
             let state = self.host.read(cx);
+            *self.a11y.labels.borrow_mut() = state.config.labels.clone();
+            self.a11y.header.rtl.set(state.config.rtl);
+            *self.a11y.open_menu_panel.borrow_mut() = state.open_menu.clone();
+            *self.a11y.header.menu_requester.borrow_mut() = state.menu_requester.clone();
+            *self.a11y.header.descriptors.borrow_mut() = state.panel_headers.clone();
+            let primary = state
+                .windows
+                .get(&self.window_id)
+                .and_then(|record| record.panels.first().cloned())
+                .unwrap_or_else(|| {
+                    area_panel_names(self.area.read(cx), cx)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default()
+                });
+            let title = if !state.config.labels.floating_window_prefix.is_empty() {
+                state.config.labels.floating_window_prefix.clone()
+            } else {
+                state
+                    .catalog
+                    .get(&primary)
+                    .map(|entry| entry.title())
+                    .unwrap_or_else(|| primary.clone().into())
+            };
             (
                 state.config.labels.more_options.clone(),
                 state.config.rtl,
                 state.menu_requester.clone(),
-                state.open_menu.as_deref() == Some(self.panel_name.as_str()),
+                state.open_window_menu == Some(self.window_id),
+                state.window_system_title(self.window_id),
+                title,
+                primary,
             )
         };
-        let menu_icon = IconBridge::try_global(cx)
-            .zip(HikariTheme::try_global(cx))
-            .and_then(|(bridge, theme)| {
-                bridge.icon_element(
-                    "panel-menu",
-                    px(16.0),
-                    theme.resolved.roles.text(),
-                    theme.resolved.roles.accent(),
-                    rtl,
-                    window,
-                )
-            });
-        let panel_name_for_dclick = self.panel_name.clone();
-        let panel_name_for_key = self.panel_name.clone();
-        let host_for_dclick = self.host.clone();
-        let host_for_key = self.host.clone();
-        let window_width = window.viewport_size().width;
-        let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
-        let button_x = if rtl {
-            px(DOCK_MENU_INSET)
-        } else {
-            window_width - px(DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE)
-        };
-        let button_bounds = Bounds::new(
-            point(button_x, px(inset)),
-            size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
-        );
 
-        let menu_button = {
-            let requester = requester.clone();
-            let name = self.panel_name.clone();
-            div()
-                .id(self.menu_id.clone())
-                .role(accesskit::Role::Button)
-                .aria_label(more_options)
-                .aria_expanded(expanded)
-                .absolute()
-                .top(px(inset))
-                .left(button_x)
-                .size(px(DOCK_MENU_BUTTON_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(palette.radius)
-                .hover(|s| s.bg(palette.hover))
-                .children(menu_icon)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    if let Some(request) = requester.as_ref() {
-                        request(
-                            name.clone(),
-                            MenuTrigger::MenuButtonClick,
-                            event.position(),
-                            Some(button_bounds),
-                            window,
-                            cx,
-                        );
-                    }
-                })
-        };
-
-        let show_title = self.window_title != self.title;
-        let name_for_menu = self.panel_name.clone();
-        let header = div()
-            .id(self.header_id.clone())
-            .role(accesskit::Role::TitleBar)
-            .aria_label(self.title.clone())
-            .relative()
-            .flex_shrink_0()
-            .w_full()
-            .h(px(DOCK_HEADER_HEIGHT))
-            .bg(palette.panel)
-            .when(show_title, |header| {
-                header.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .when(rtl, |d| d.right(px(TITLE_X)))
-                        .when(!rtl, |d| d.left(px(TITLE_X)))
-                        .text_size(px(HEADER_FONT_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text)
-                        .child(self.title.clone()),
-                )
-            })
-            .child(menu_button)
-            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                if event.click_count == 2
-                    && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
-                {
-                    let _ = host_for_dclick
-                        .update(cx, |host, cx| host.dock_back(&panel_name_for_dclick, cx));
-                }
-            })
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                if let Some(request) = requester.as_ref() {
-                    request(
-                        name_for_menu.clone(),
-                        MenuTrigger::HeaderRightClick,
-                        event.position,
-                        None,
+        let group_count = area_tab_group_count(self.area.read(cx));
+        let win_id = self.window_id;
+        let header = if group_count >= 2 {
+            let menu_icon = IconBridge::try_global(cx)
+                .zip(HikariTheme::try_global(cx))
+                .and_then(|(bridge, theme)| {
+                    bridge.icon_element(
+                        "panel-menu",
+                        px(16.0),
+                        theme.resolved.roles.text(),
+                        theme.resolved.roles.accent(),
+                        rtl,
                         window,
-                        cx,
-                    );
-                }
-            });
+                    )
+                });
+            let window_width = window.viewport_size().width;
+            let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
+            let button_x = if rtl {
+                px(DOCK_MENU_INSET)
+            } else {
+                window_width - px(DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE)
+            };
+            let button_bounds = Bounds::new(
+                point(button_x, px(inset)),
+                size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
+            );
+            let title_width = (f32::from(window_width)
+                - TITLE_X
+                - DOCK_MENU_INSET
+                - DOCK_MENU_BUTTON_SIZE
+                - FLOATING_TITLE_GAP_PX as f32)
+                .max(0.0);
 
+            let menu_button = {
+                let requester = requester.clone();
+                let name = primary_panel.clone();
+                div()
+                    .id(self.menu_id.clone())
+                    .role(accesskit::Role::Button)
+                    .aria_label(more_options)
+                    .aria_expanded(expanded)
+                    .absolute()
+                    .top(px(inset))
+                    .left(button_x)
+                    .size(px(DOCK_MENU_BUTTON_SIZE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(palette.radius)
+                    .hover(|s| s.bg(palette.hover))
+                    .children(menu_icon)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(request) = requester.as_ref() {
+                            request(
+                                name.clone(),
+                                MenuTrigger::FloatingWindowMenu,
+                                event.position(),
+                                Some(button_bounds),
+                                window,
+                                cx,
+                            );
+                        }
+                    })
+            };
+
+            let host_for_dclick = self.host.clone();
+            let name_for_menu = primary_panel;
+            Some(
+                div()
+                    .id(self.header_id.clone())
+                    .role(accesskit::Role::TitleBar)
+                    .aria_label(title.clone())
+                    .relative()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(DOCK_HEADER_HEIGHT))
+                    .bg(palette.panel)
+                    .when(!system_title, |header| {
+                        header.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .h_full()
+                                .w(px(title_width))
+                                .flex()
+                                .items_center()
+                                .when(rtl, |d| d.right(px(TITLE_X)).justify_end())
+                                .when(!rtl, |d| d.left(px(TITLE_X)))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(HEADER_FONT_SIZE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette.text)
+                                .child(title.clone()),
+                        )
+                    })
+                    .child(menu_button)
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        if event.click_count == 2
+                            && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
+                        {
+                            let bounds = SavedWindowBounds::from_gpui(window.window_bounds());
+                            let host = host_for_dclick.clone();
+                            cx.defer(move |cx| {
+                                host.update(cx, |host, cx| {
+                                    let _ = host.dock_window_back(win_id, Some(bounds), true, cx);
+                                });
+                            });
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(request) = requester.as_ref() {
+                            request(
+                                name_for_menu.clone(),
+                                MenuTrigger::FloatingWindowMenu,
+                                event.position,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+            )
+        } else {
+            None
+        };
+
+        let host_for_key = self.host.clone();
         v_flex()
             .id(self.shell_id.clone())
             .relative()
@@ -298,27 +429,21 @@ impl Render for FloatingWindowView {
             .bg(palette.panel)
             .text_color(palette.text)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let (handler, main_window) = {
+                let (handler, main_window, active_panel) = {
                     let state = host_for_key.read(cx);
-                    (state.key_handler.clone(), state.main_window)
+                    let active = state
+                        .active_panel_in_window(win_id, window, cx)
+                        .unwrap_or_default();
+                    (state.key_handler.clone(), state.main_window, active)
                 };
                 if let Some(handler) = handler
-                    && handler(&panel_name_for_key, event, main_window, window, cx)
+                    && handler(&active_panel, event, main_window, window, cx)
                 {
                     cx.stop_propagation();
                 }
             })
-            .child(header)
-            .child(
-                div()
-                    .id(self.pane_id.clone())
-                    .role(accesskit::Role::Pane)
-                    .aria_label(self.title.clone())
-                    .flex_1()
-                    .min_h_0()
-                    .p(px(PANEL_BODY_MARGIN))
-                    .child(self.entry.any_view()),
-            )
+            .when_some(header, |shell, header| shell.child(header))
+            .child(div().flex_1().min_h_0().w_full().child(self.area.clone()))
             .children(self.overlay.clone())
     }
 }
@@ -331,7 +456,7 @@ pub struct FloatingHost {
     config: FloatingWindowConfig,
     entries: HashMap<String, FloatingEntry>,
     remembered_bounds: HashMap<String, SavedWindowBounds>,
-    grouped_windows: HashMap<WindowId, Vec<String>>,
+    windows: HashMap<WindowId, FloatingWindowRecord>,
     scale_guards: HashMap<String, ScaleSizeGuard>,
     key_handler: Option<FloatingKeyHandler>,
     compositing: bool,
@@ -339,6 +464,8 @@ pub struct FloatingHost {
     system_frame_changes: usize,
     pub(crate) menu_requester: Option<MenuRequester>,
     pub(crate) open_menu: Option<String>,
+    pub(crate) open_window_menu: Option<WindowId>,
+    pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
 }
 
 impl FloatingHost {
@@ -355,7 +482,7 @@ impl FloatingHost {
             config,
             entries: HashMap::new(),
             remembered_bounds: HashMap::new(),
-            grouped_windows: HashMap::new(),
+            windows: HashMap::new(),
             scale_guards: HashMap::new(),
             key_handler: None,
             compositing: true,
@@ -363,6 +490,8 @@ impl FloatingHost {
             system_frame_changes: 0,
             menu_requester: None,
             open_menu: None,
+            open_window_menu: None,
+            panel_headers: HashMap::new(),
         }
     }
 
@@ -406,6 +535,10 @@ impl FloatingHost {
         self.main_window
     }
 
+    pub fn floating_window_record(&self, window_id: WindowId) -> Option<&FloatingWindowRecord> {
+        self.windows.get(&window_id)
+    }
+
     /// Returns the computed chrome state for a floating (or main) window.
     pub fn window_chrome_state(&self, window_id: WindowId) -> FloatingChromeState {
         let frame = self
@@ -414,9 +547,9 @@ impl FloatingHost {
             .copied()
             .unwrap_or(SystemFrame::None);
         let multi_group = self
-            .grouped_windows
+            .windows
             .get(&window_id)
-            .is_some_and(|panels| panels.len() > 1);
+            .is_some_and(|record| record.group_count > 1);
         FloatingChromeState::compute(self.compositing, frame, multi_group)
     }
 
@@ -486,6 +619,53 @@ impl FloatingHost {
         self.remembered_bounds.get(panel_name)
     }
 
+    fn active_panel_in_window(
+        &self,
+        win_id: WindowId,
+        window: &Window,
+        cx: &App,
+    ) -> Option<String> {
+        let record = self.windows.get(&win_id)?;
+        for name in &record.panels {
+            if let Some(entry) = self.entries.get(name)
+                && entry.entry.focus_handle(cx).contains_focused(window, cx)
+            {
+                return Some(name.clone());
+            }
+        }
+        record.panels.first().cloned()
+    }
+
+    fn sync_window_record(&mut self, win_id: WindowId, cx: &App) {
+        let Some(record) = self.windows.get_mut(&win_id) else {
+            return;
+        };
+        let area = record.area.read(cx);
+        record.panels = area_panel_names(area, cx);
+        record.group_count = area_tab_group_count(area);
+    }
+
+    fn on_floating_area_changed(&mut self, win_id: WindowId, cx: &mut Context<Self>) {
+        if !self.windows.contains_key(&win_id) {
+            return;
+        }
+        self.sync_window_record(win_id, cx);
+        let empty = self
+            .windows
+            .get(&win_id)
+            .is_some_and(|record| record.panels.is_empty());
+        if empty && let Some(record) = self.windows.remove(&win_id) {
+            self.entries
+                .retain(|_, entry| entry.window.window_id() != win_id);
+            unregister_window_catalog(win_id, cx);
+            let win = record.window;
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+    }
+
     /// Tears `panel_name` out of `dock_area` into its own `WindowKind::Floating` GPUI window.
     ///
     /// Takes `window: &mut Window` directly because GPUI temporarily removes an active window
@@ -509,7 +689,7 @@ impl FloatingHost {
                     .remembered_bounds
                     .get(panel_name)
                     .cloned()
-                    .unwrap_or_else(|| SavedWindowBounds::default_floating(state.entries.len()));
+                    .unwrap_or_else(|| SavedWindowBounds::default_floating(state.windows.len()));
                 (state.dock_area.clone(), state.catalog.clone(), bounds)
             };
 
@@ -557,6 +737,17 @@ impl FloatingHost {
         })
     }
 
+    /// Opens a `WindowKind::Floating` window hosting `layout` and tracking `panels`.
+    pub fn open_floating_layout(
+        host: Entity<FloatingHost>,
+        layout: DockLayout,
+        panels: Vec<(DockPanelEntry, DockPlacement)>,
+        bounds: SavedWindowBounds,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        Self::open_floating_area(host, FloatingAreaInit::Layout(layout), panels, bounds, cx)
+    }
+
     /// Opens a `WindowKind::Floating` window hosting `entry` directly (used by tear-out and restore).
     pub fn open_floating_window(
         host: Entity<Self>,
@@ -565,28 +756,58 @@ impl FloatingHost {
         bounds: SavedWindowBounds,
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
-        let panel_name = entry.name().to_string();
-        let title = entry.title();
-        let min_size = entry.meta().min_size;
-        let (config, main_window) = {
+        let layout = DockLayout::tabs().panel_view(entry.panel_view(), cx);
+        Self::open_floating_layout(host, layout, vec![(entry, last_placement)], bounds, cx)
+    }
+
+    fn open_floating_area(
+        host: Entity<Self>,
+        init: FloatingAreaInit,
+        panels: Vec<(DockPanelEntry, DockPlacement)>,
+        bounds: SavedWindowBounds,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        if panels.is_empty() {
+            return Task::ready(Err(DockError::PanelNotFound(String::new())));
+        }
+        let min_size = panels
+            .iter()
+            .fold(panels[0].0.meta().min_size, |acc, (e, _)| {
+                let m = e.meta().min_size;
+                size(acc.width.max(m.width), acc.height.max(m.height))
+            });
+        let (config, main_window, catalog) = {
             let state = host.read(cx);
-            (state.config.clone(), state.main_window)
+            (
+                state.config.clone(),
+                state.main_window,
+                state.catalog.clone(),
+            )
         };
         // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
         let _ = main_window.update(cx, |_, window, _| window.activate_window());
-        let window_title = if config.labels.floating_window_prefix.is_empty() {
-            title.clone()
+        let window_title: SharedString = if panels.len() == 1 {
+            let title = panels[0].0.title();
+            if config.labels.floating_window_prefix.is_empty() {
+                title
+            } else {
+                format!("{} — {}", config.labels.floating_window_prefix, title).into()
+            }
+        } else if !config.labels.floating_window_prefix.is_empty() {
+            config.labels.floating_window_prefix.clone()
         } else {
-            format!("{} — {}", config.labels.floating_window_prefix, title).into()
+            panels[0].0.title()
         };
 
         let host_for_view = host.clone();
         let host_for_close = host.downgrade();
-        let entry_for_view = entry.clone();
-        let panel_name_for_view = panel_name.clone();
-
-        let window_title_for_view = window_title.clone();
         let config_overlay = config.overlay.clone();
+        let labels = config.labels.clone();
+        let area_slot: Rc<RefCell<Option<Entity<DockArea>>>> = Rc::new(RefCell::new(None));
+        let area_slot_inner = area_slot.clone();
+        let load_error_slot: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let load_error_inner = load_error_slot.clone();
+
         let options = WindowOptions {
             window_bounds: Some(bounds.to_gpui()),
             titlebar: Some(TitlebarOptions {
@@ -604,47 +825,77 @@ impl FloatingHost {
         };
 
         let opening = cx.open_window(options, move |window, cx| {
-            let panel_name_close = panel_name_for_view.clone();
+            let win_id = window.window_handle().window_id();
+            register_window_catalog(win_id, &catalog, cx);
             let host_close = host_for_close.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 let closing_bounds = SavedWindowBounds::from_gpui(window.window_bounds());
-                let panel_name_close = panel_name_close.clone();
+                let closing_win_id = window.window_handle().window_id();
                 let host_close = host_close.clone();
                 cx.defer(move |cx| {
                     let _ = host_close.update(cx, |host, cx| {
-                        let _ = host.dock_back_internal(
-                            &panel_name_close,
-                            None,
-                            Some(closing_bounds),
-                            false,
-                            cx,
-                        );
+                        let _ =
+                            host.dock_window_back(closing_win_id, Some(closing_bounds), false, cx);
                     });
                 });
                 true
             });
 
+            let area_id = format!("hikari-floating-area-{}", win_id.as_u64());
+            let (area, _skin, a11y) =
+                create_dock_area_accessible(area_id, None, catalog.clone(), labels, window, cx);
+            {
+                let state = host_for_view.read(cx);
+                *a11y.header.menu_requester.borrow_mut() = state.menu_requester.clone();
+                a11y.header.rtl.set(state.config.rtl);
+                *a11y.header.descriptors.borrow_mut() = state.panel_headers.clone();
+                *a11y.open_menu_panel.borrow_mut() = state.open_menu.clone();
+            }
+            match init {
+                FloatingAreaInit::Layout(layout) => {
+                    area.update(cx, |area, cx| area.set_center(layout, window, cx));
+                }
+                FloatingAreaInit::State(dock_state) => {
+                    if let Err(err) = area.update(cx, |area, cx| area.load(dock_state, window, cx))
+                    {
+                        *load_error_inner.borrow_mut() = Some(err.to_string());
+                    }
+                }
+            }
+            *area_slot_inner.borrow_mut() = Some(area.clone());
+
             let shell_id =
-                ElementId::Name(format!("hikari-floating-shell-{panel_name_for_view}").into());
+                ElementId::Name(format!("hikari-floating-shell-{}", win_id.as_u64()).into());
             let header_id =
-                ElementId::Name(format!("hikari-floating-header-{panel_name_for_view}").into());
+                ElementId::Name(format!("hikari-floating-header-{}", win_id.as_u64()).into());
             let menu_id =
-                ElementId::Name(format!("hikari-floating-menu-{panel_name_for_view}").into());
+                ElementId::Name(format!("hikari-floating-menu-{}", win_id.as_u64()).into());
             let overlay = config_overlay.as_ref().map(|make| (make.0)(window, cx));
-            let pane_id =
-                ElementId::Name(format!("hikari-floating-pane-{panel_name_for_view}").into());
-            let view = cx.new(|_| FloatingWindowView {
-                panel_name: panel_name_for_view,
-                shell_id,
-                header_id,
-                menu_id,
-                pane_id,
-                title,
-                window_title: window_title_for_view,
-                entry: entry_for_view,
-                host: host_for_view,
-                overlay,
-                _host_obs: None,
+            let view = cx.new(|cx| {
+                let host_for_layout = host_for_view.downgrade();
+                let area_sub = cx.subscribe(&area, move |_, _, event: &DockEvent, cx| {
+                    if matches!(event, DockEvent::LayoutChanged) {
+                        let host = host_for_layout.clone();
+                        cx.defer(move |cx| {
+                            let _ = host.update(cx, |host, cx| {
+                                host.on_floating_area_changed(win_id, cx);
+                            });
+                        });
+                        cx.notify();
+                    }
+                });
+                let host_obs = cx.observe(&host_for_view, |_, _, cx| cx.notify());
+                FloatingWindowView {
+                    window_id: win_id,
+                    shell_id,
+                    header_id,
+                    menu_id,
+                    area,
+                    a11y,
+                    host: host_for_view,
+                    overlay,
+                    _subscriptions: [host_obs, area_sub],
+                }
             });
             cx.new(|cx| Root::new(view, window, cx))
         });
@@ -654,25 +905,56 @@ impl FloatingHost {
                 .await
                 .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
             let any_handle: AnyWindowHandle = handle.into();
+            let win_id = any_handle.window_id();
+            let area = area_slot.borrow_mut().take().ok_or_else(|| {
+                DockError::WindowUnavailable("floating dock area unavailable".into())
+            })?;
+            if let Some(err) = load_error_slot.borrow_mut().take() {
+                cx.update(|cx| {
+                    unregister_window_catalog(win_id, cx);
+                    let _ = any_handle.update(cx, |_, window, _| window.remove_window());
+                });
+                return Err(DockError::Engine(err));
+            }
             cx.update(|cx| {
                 let actual_bounds = any_handle
                     .update(cx, |_, window, _| {
                         SavedWindowBounds::from_gpui(window.window_bounds())
                     })
                     .unwrap_or_else(|_| bounds.clone());
+                let (layout_panels, group_count) = {
+                    let area_ref = area.read(cx);
+                    (
+                        area_panel_names(area_ref, cx),
+                        area_tab_group_count(area_ref),
+                    )
+                };
                 host.update(cx, |host, cx| {
-                    host.remembered_bounds
-                        .insert(panel_name.clone(), actual_bounds.clone());
-                    host.entries.insert(
-                        panel_name.clone(),
-                        FloatingEntry {
-                            panel_name,
-                            entry,
-                            last_placement,
+                    host.windows.insert(
+                        win_id,
+                        FloatingWindowRecord {
                             window: any_handle,
-                            last_bounds: actual_bounds,
+                            area,
+                            last_bounds: actual_bounds.clone(),
+                            panels: layout_panels,
+                            group_count,
                         },
                     );
+                    for (entry, last_placement) in panels {
+                        let panel_name = entry.name().to_string();
+                        host.remembered_bounds
+                            .insert(panel_name.clone(), actual_bounds.clone());
+                        host.entries.insert(
+                            panel_name.clone(),
+                            FloatingEntry {
+                                panel_name,
+                                entry,
+                                last_placement,
+                                window: any_handle,
+                                last_bounds: actual_bounds.clone(),
+                            },
+                        );
+                    }
                     cx.notify();
                 });
             });
@@ -707,6 +989,93 @@ impl FloatingHost {
         Ok(())
     }
 
+    fn dock_window_back(
+        &mut self,
+        win_id: WindowId,
+        closing_bounds: Option<SavedWindowBounds>,
+        close_window: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), DockError> {
+        let panels = self
+            .windows
+            .get(&win_id)
+            .map(|record| record.panels.clone())
+            .filter(|list| !list.is_empty())
+            .unwrap_or_else(|| {
+                let mut names: Vec<String> = self
+                    .entries
+                    .values()
+                    .filter(|entry| entry.window.window_id() == win_id)
+                    .map(|entry| entry.panel_name.clone())
+                    .collect();
+                names.sort_unstable();
+                names
+            });
+        if panels.is_empty() {
+            if self.windows.remove(&win_id).is_some() {
+                unregister_window_catalog(win_id, cx);
+                cx.notify();
+            }
+            return Ok(());
+        }
+        for name in panels {
+            self.dock_back_internal(&name, None, closing_bounds.clone(), close_window, cx)?;
+        }
+        Ok(())
+    }
+
+    fn remove_from_window_record(
+        &mut self,
+        win_id: WindowId,
+        panel_name: &str,
+        entry: &DockPanelEntry,
+        close_if_empty: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((win_handle, area)) = self
+            .windows
+            .get(&win_id)
+            .map(|record| (record.window, record.area.clone()))
+        else {
+            return;
+        };
+
+        let removed_sync = win_handle
+            .update(cx, |_, fw, cx| {
+                area.update(cx, |area, cx| entry.remove_from_dock(area, fw, cx));
+            })
+            .is_ok();
+        if removed_sync {
+            self.sync_window_record(win_id, cx);
+        } else if let Some(record) = self.windows.get_mut(&win_id) {
+            record.panels.retain(|p| p != panel_name);
+        }
+
+        let window_empty = self
+            .windows
+            .get(&win_id)
+            .is_none_or(|record| record.panels.is_empty());
+        if window_empty {
+            self.windows.remove(&win_id);
+            unregister_window_catalog(win_id, cx);
+            if self.open_window_menu == Some(win_id) {
+                self.open_window_menu = None;
+            }
+            if close_if_empty {
+                cx.defer(move |cx| {
+                    let _ = win_handle.update(cx, |_, window, _| window.remove_window());
+                });
+            }
+        } else if !removed_sync {
+            let entry = entry.clone();
+            cx.defer(move |cx| {
+                let _ = win_handle.update(cx, |_, fw, cx| {
+                    area.update(cx, |area, cx| entry.remove_from_dock(area, fw, cx));
+                });
+            });
+        }
+    }
+
     fn dock_back_internal(
         &mut self,
         panel_name: &str,
@@ -720,17 +1089,6 @@ impl FloatingHost {
         };
         self.scale_guards.remove(panel_name);
         let win_id = floating.window.window_id();
-        let window_empty = if let Some(group) = self.grouped_windows.get_mut(&win_id) {
-            group.retain(|p| p != panel_name);
-            if group.is_empty() {
-                self.grouped_windows.remove(&win_id);
-                true
-            } else {
-                false
-            }
-        } else {
-            true
-        };
         let bounds = closing_bounds.unwrap_or_else(|| {
             floating
                 .window
@@ -739,7 +1097,10 @@ impl FloatingHost {
                 })
                 .unwrap_or_else(|_| floating.last_bounds.clone())
         });
-        self.remembered_bounds.insert(floating.panel_name, bounds);
+        self.remembered_bounds
+            .insert(floating.panel_name.clone(), bounds);
+
+        self.remove_from_window_record(win_id, panel_name, &floating.entry, close_window, cx);
 
         let dock_area = self.dock_area.clone();
         let view = floating.entry.panel_view();
@@ -758,28 +1119,27 @@ impl FloatingHost {
                 .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
         }
 
-        if close_window && window_empty {
-            let floating_window = floating.window;
-            cx.defer(move |cx| {
-                let _ = floating_window.update(cx, |_, window, _| window.remove_window());
-            });
-        }
         cx.notify();
         Ok(())
     }
 
     /// Closes all floating windows without re-inserting their panels into `dock_area`.
     pub fn close_all_without_docking(&mut self, cx: &mut Context<Self>) {
-        self.grouped_windows.clear();
         self.scale_guards.clear();
-        let drained: Vec<FloatingEntry> = self.entries.drain().map(|(_, entry)| entry).collect();
-        for floating in drained {
+        self.open_window_menu = None;
+        let drained_entries: Vec<FloatingEntry> =
+            self.entries.drain().map(|(_, entry)| entry).collect();
+        for floating in drained_entries {
             if let Ok(bounds) = floating.window.update(cx, |_, window, _| {
                 SavedWindowBounds::from_gpui(window.window_bounds())
             }) {
                 self.remembered_bounds.insert(floating.panel_name, bounds);
             }
-            let win = floating.window;
+        }
+        let drained_windows: Vec<(WindowId, FloatingWindowRecord)> = self.windows.drain().collect();
+        for (win_id, record) in drained_windows {
+            unregister_window_catalog(win_id, cx);
+            let win = record.window;
             cx.defer(move |cx| {
                 let _ = win.update(cx, |_, window, _| window.remove_window());
             });
@@ -797,28 +1157,13 @@ impl FloatingHost {
         self.scale_guards.remove(panel_name);
         let win = floating.window;
         let win_id = win.window_id();
-        let close_window = if let Some(group) = self.grouped_windows.get_mut(&win_id) {
-            group.retain(|p| p != panel_name);
-            if group.is_empty() {
-                self.grouped_windows.remove(&win_id);
-                true
-            } else {
-                false
-            }
-        } else {
-            true
-        };
         if let Ok(bounds) = win.update(cx, |_, window, _| {
             SavedWindowBounds::from_gpui(window.window_bounds())
         }) {
             self.remembered_bounds
                 .insert(floating.panel_name.clone(), bounds);
         }
-        if close_window {
-            cx.defer(move |cx| {
-                let _ = win.update(cx, |_, window, _| window.remove_window());
-            });
-        }
+        self.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
         cx.notify();
         Some(floating)
     }
@@ -841,18 +1186,28 @@ impl FloatingHost {
         rect: ScreenRect,
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
-        let entry = self
+        let win_id = self
             .entries
-            .get_mut(panel_name)
-            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
+            .get(panel_name)
+            .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?
+            .window
+            .window_id();
         let saved = SavedWindowBounds::Windowed {
             x: rect.x as f32,
             y: rect.y as f32,
             width: rect.width as f32,
             height: rect.height as f32,
         };
-        entry.last_bounds = saved.clone();
-        self.remembered_bounds.insert(panel_name.to_string(), saved);
+        if let Some(record) = self.windows.get_mut(&win_id) {
+            record.last_bounds = saved.clone();
+        }
+        for entry in self.entries.values_mut() {
+            if entry.window.window_id() == win_id {
+                entry.last_bounds = saved.clone();
+                self.remembered_bounds
+                    .insert(entry.panel_name.clone(), saved.clone());
+            }
+        }
         cx.notify();
         Ok(())
     }
@@ -890,8 +1245,7 @@ impl FloatingHost {
         Ok(resized)
     }
 
-    /// Pairs `secondary` (docked or already floating) into `primary`'s floating window, creating
-    /// a multi-group floating window with its own window-level menu.
+    /// Adds `secondary` (docked or already floating) as a new tab in `primary`'s floating group.
     pub fn pair_floating_panels(
         &mut self,
         primary: &str,
@@ -899,46 +1253,30 @@ impl FloatingHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<AnyWindowHandle, DockError> {
-        let (target_window, bounds) = {
+        let (target_window, bounds, primary_id) = {
             let p = self
                 .entries
                 .get(primary)
                 .ok_or_else(|| DockError::PanelNotFound(primary.to_string()))?;
-            (p.window, p.last_bounds.clone())
+            (p.window, p.last_bounds.clone(), p.entry.panel_id(cx))
         };
         let target_win_id = target_window.window_id();
+        let target_area = self
+            .windows
+            .get(&target_win_id)
+            .ok_or_else(|| DockError::WindowUnavailable("floating window record missing".into()))?
+            .area
+            .clone();
+        if primary == secondary {
+            return Ok(target_window);
+        }
 
-        if let Some(existing) = self.entries.remove(secondary) {
-            let old_win = existing.window;
-            let old_win_id = old_win.window_id();
+        let (entry, last_placement) = if let Some(existing) = self.entries.remove(secondary) {
+            let old_win_id = existing.window.window_id();
             if old_win_id != target_win_id {
-                let close_old = if let Some(old_group) = self.grouped_windows.get_mut(&old_win_id) {
-                    old_group.retain(|p| p != secondary);
-                    if old_group.is_empty() {
-                        self.grouped_windows.remove(&old_win_id);
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                };
-                if close_old {
-                    cx.defer(move |cx| {
-                        let _ = old_win.update(cx, |_, window, _| window.remove_window());
-                    });
-                }
+                self.remove_from_window_record(old_win_id, secondary, &existing.entry, true, cx);
             }
-            self.entries.insert(
-                secondary.to_string(),
-                FloatingEntry {
-                    panel_name: secondary.to_string(),
-                    entry: existing.entry,
-                    last_placement: existing.last_placement,
-                    window: target_window,
-                    last_bounds: bounds,
-                },
-            );
+            (existing.entry, existing.last_placement)
         } else {
             let entry = self
                 .catalog
@@ -950,36 +1288,70 @@ impl FloatingHost {
             self.dock_area.update(cx, |area, cx| {
                 entry.remove_from_dock(area, window, cx);
             });
-            self.entries.insert(
-                secondary.to_string(),
-                FloatingEntry {
-                    panel_name: secondary.to_string(),
-                    entry,
-                    last_placement: placement,
-                    window: target_window,
-                    last_bounds: bounds,
-                },
-            );
+            (entry, placement)
+        };
+
+        let secondary_id = entry.panel_id(cx);
+        let add_into_group = |fw: &mut Window, cx: &mut App| {
+            target_area.update(cx, |area, cx| {
+                let target_node = find_panel_placement(area, primary_id)
+                    .and_then(|placement| area.layout(placement))
+                    .and_then(|tree| tree.find_panel_node(primary_id));
+                if area.panel(secondary_id).is_none() {
+                    area.add_panel_view(entry.panel_view(), DockPlacement::Center, None, fw, cx);
+                }
+                if let Some(node) = target_node {
+                    let current_node = find_panel_placement(area, secondary_id)
+                        .and_then(|placement| area.layout(placement))
+                        .and_then(|tree| tree.find_panel_node(secondary_id));
+                    if current_node != Some(node) {
+                        area.move_panel(
+                            secondary_id,
+                            InsertTarget::Tabs {
+                                node,
+                                ix: None,
+                                activate: true,
+                            },
+                            fw,
+                            cx,
+                        );
+                    }
+                }
+            });
+        };
+
+        if window.window_handle() == target_window {
+            add_into_group(window, cx);
+        } else {
+            target_window
+                .update(cx, |_, fw, cx| add_into_group(fw, cx))
+                .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
         }
 
-        let group = self
-            .grouped_windows
-            .entry(target_win_id)
-            .or_insert_with(|| vec![primary.to_string()]);
-        if !group.iter().any(|p| p == secondary) {
-            group.push(secondary.to_string());
-        }
+        self.entries.insert(
+            secondary.to_string(),
+            FloatingEntry {
+                panel_name: secondary.to_string(),
+                entry,
+                last_placement,
+                window: target_window,
+                last_bounds: bounds,
+            },
+        );
+        self.sync_window_record(target_win_id, cx);
         cx.notify();
         Ok(target_window)
     }
 
-    /// Returns all panel names sharing the floating window that hosts `panel_name`.
+    /// Returns all panel names sharing the floating window that hosts `panel_name`, in layout order.
     pub fn floating_group_panels(&self, panel_name: &str) -> Vec<String> {
         let Some(entry) = self.entries.get(panel_name) else {
             return Vec::new();
         };
-        if let Some(group) = self.grouped_windows.get(&entry.window.window_id()) {
-            return group.clone();
+        if let Some(record) = self.windows.get(&entry.window.window_id())
+            && !record.panels.is_empty()
+        {
+            return record.panels.clone();
         }
         vec![panel_name.to_string()]
     }
@@ -1017,57 +1389,81 @@ impl FloatingHost {
         )
     }
 
-    /// Captures live bounds and per-panel state for every open floating window.
-    pub fn dump_floating(host: &Entity<Self>, cx: &mut App) -> Vec<FloatingPanelState> {
-        let mut snapshot: Vec<(
-            String,
-            DockPanelEntry,
-            DockPlacement,
-            AnyWindowHandle,
-            SavedWindowBounds,
-        )> = host
+    /// Captures live bounds, dock layout, and per-panel state for every open floating window.
+    pub fn dump_floating(host: &Entity<Self>, cx: &mut App) -> Vec<FloatingWindowState> {
+        let windows_snapshot: Vec<(AnyWindowHandle, Entity<DockArea>, SavedWindowBounds)> = host
             .read(cx)
-            .entries
+            .windows
             .values()
-            .map(|item| {
+            .map(|record| {
                 (
-                    item.panel_name.clone(),
-                    item.entry.clone(),
-                    item.last_placement,
-                    item.window,
-                    item.last_bounds.clone(),
+                    record.window,
+                    record.area.clone(),
+                    record.last_bounds.clone(),
                 )
             })
             .collect();
-        snapshot.sort_unstable_by(|a, b| a.0.cmp(&b.0));
 
-        snapshot
-            .into_iter()
-            .map(|(panel_name, entry, last_placement, window, fallback)| {
-                let bounds = window
-                    .update(cx, |_, window, _| {
-                        SavedWindowBounds::from_gpui(window.window_bounds())
+        let mut states = Vec::with_capacity(windows_snapshot.len());
+        for (window, area, fallback_bounds) in windows_snapshot {
+            let bounds = window
+                .update(cx, |_, window, _| {
+                    SavedWindowBounds::from_gpui(window.window_bounds())
+                })
+                .unwrap_or(fallback_bounds);
+            let (dock, panel_names) = {
+                let area_ref = area.read(cx);
+                (area_ref.dump(cx), area_panel_names(area_ref, cx))
+            };
+            let panels: Vec<FloatingPanelState> = panel_names
+                .into_iter()
+                .filter_map(|name| {
+                    let (entry, last_placement) = {
+                        let state = host.read(cx);
+                        let item = state.entries.get(&name)?;
+                        (item.entry.clone(), item.last_placement)
+                    };
+                    let panel_state = match entry.dump_state(cx).info {
+                        PanelInfo::Panel(value) => value,
+                        _ => serde_json::Value::Null,
+                    };
+                    Some(FloatingPanelState {
+                        panel_name: name,
+                        last_placement,
+                        bounds: None,
+                        open: true,
+                        state: panel_state,
                     })
-                    .unwrap_or(fallback);
-                let state = match entry.dump_state(cx).info {
-                    crate::panel::PanelInfo::Panel(value) => value,
-                    _ => serde_json::Value::Null,
-                };
-                FloatingPanelState {
-                    panel_name,
-                    last_placement,
-                    bounds: Some(bounds),
-                    open: true,
-                    state,
-                }
-            })
-            .collect()
+                })
+                .collect();
+            states.push(FloatingWindowState {
+                dock,
+                bounds: Some(bounds),
+                open: true,
+                panels,
+            });
+        }
+
+        states.sort_unstable_by(|a, b| {
+            let a_key = a
+                .panels
+                .first()
+                .map(|p| p.panel_name.as_str())
+                .unwrap_or("");
+            let b_key = b
+                .panels
+                .first()
+                .map(|p| p.panel_name.as_str())
+                .unwrap_or("");
+            a_key.cmp(b_key)
+        });
+        states
     }
 
     /// Replaces the currently open floating windows with `floating`, optionally clamping bounds to `available`.
     pub fn restore_floating(
         host: Entity<Self>,
-        floating: Vec<FloatingPanelState>,
+        floating: Vec<FloatingWindowState>,
         available: Option<Bounds<Pixels>>,
         cx: &mut App,
     ) -> Task<Result<usize, DockError>> {
@@ -1080,9 +1476,44 @@ impl FloatingHost {
                 if !item.open {
                     continue;
                 }
-                let Some(entry) = catalog.get(&item.panel_name) else {
+                let placements: HashMap<String, DockPlacement> = item
+                    .panels
+                    .iter()
+                    .map(|fp| (fp.panel_name.clone(), fp.last_placement))
+                    .collect();
+                let mut names = Vec::new();
+                collect_state_panel_names(&item.dock.center, &mut names);
+                for dock in [
+                    item.dock.left_dock.as_ref(),
+                    item.dock.right_dock.as_ref(),
+                    item.dock.bottom_dock.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    collect_state_panel_names(dock.panel(), &mut names);
+                }
+                if names.is_empty() {
+                    for fp in &item.panels {
+                        if fp.open && !names.contains(&fp.panel_name) {
+                            names.push(fp.panel_name.clone());
+                        }
+                    }
+                }
+                let panels: Vec<(DockPanelEntry, DockPlacement)> = names
+                    .into_iter()
+                    .filter_map(|name| {
+                        let entry = catalog.get(&name)?;
+                        let placement = placements
+                            .get(&name)
+                            .copied()
+                            .unwrap_or(entry.meta().preferred_placement);
+                        Some((entry, placement))
+                    })
+                    .collect();
+                if panels.is_empty() {
                     continue;
-                };
+                }
                 let mut bounds = item
                     .bounds
                     .unwrap_or_else(|| SavedWindowBounds::default_floating(index));
@@ -1090,7 +1521,13 @@ impl FloatingHost {
                     bounds = bounds.clamp_to_bounds(area);
                 }
                 let task = cx.update(|cx| {
-                    Self::open_floating_window(host.clone(), entry, item.last_placement, bounds, cx)
+                    Self::open_floating_area(
+                        host.clone(),
+                        FloatingAreaInit::State(item.dock),
+                        panels,
+                        bounds,
+                        cx,
+                    )
                 });
                 task.await?;
                 opened += 1;
@@ -1123,5 +1560,195 @@ pub fn clamp_window_to_available(
             y: desired.origin.y.clamp(available.origin.y, max_y),
         },
         size: gpui::Size { width, height },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext, VisualTestContext};
+    use gpui_component::dock::{BasePanel, Panel, PanelEvent};
+
+    use super::*;
+    use crate::panel::{DockPanelMeta, register_catalog_panels};
+
+    struct BlankView;
+
+    impl Render for BlankView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct DockFixturePanel {
+        name: &'static str,
+        focus: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for DockFixturePanel {}
+
+    impl Focusable for DockFixturePanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for DockFixturePanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for DockFixturePanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for DockFixturePanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn count_more_options(vcx: &mut VisualTestContext) -> usize {
+        vcx.simulate_accessibility_activation();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let json = vcx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree captured");
+        let tree: serde_json::Value = serde_json::from_str(&json).expect("a11y json");
+        tree["nodes"]
+            .as_object()
+            .expect("a11y nodes")
+            .values()
+            .filter(|node| {
+                node["aria"]["role"] == "Button" && node["aria"]["label"] == "More options"
+            })
+            .count()
+    }
+
+    #[gpui::test]
+    async fn multi_group_floating_window_has_one_options_button_per_group_plus_window(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let mut host_slot = None;
+        let mut entries_slot = None;
+        let main_handle: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let catalog = PanelCatalog::new();
+                let mut entries = Vec::new();
+                for name in ["Styles", "Template", "Search"] {
+                    let entity = cx.new(|cx| DockFixturePanel {
+                        name,
+                        focus: cx.focus_handle(),
+                    });
+                    let entry = DockPanelEntry::new(DockPanelMeta::new(name, name), entity);
+                    catalog.insert(entry.clone());
+                    entries.push(entry);
+                }
+                register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+                let (dock_area, _) = crate::chrome::create_dock_area("main", None, window, cx);
+                let host = cx.new(|_| {
+                    FloatingHost::new(
+                        window.window_handle(),
+                        dock_area,
+                        catalog,
+                        FloatingWindowConfig::default(),
+                    )
+                });
+                host_slot = Some(host);
+                entries_slot = Some(entries);
+                BlankView
+            })
+            .into();
+
+        let host = host_slot.expect("host");
+        let entries = entries_slot.expect("entries");
+        let float_handle = cx
+            .update(|cx| {
+                let layout = DockLayout::h_split()
+                    .child(
+                        DockLayout::tabs()
+                            .panel_view(entries[0].panel_view(), cx)
+                            .panel_view(entries[1].panel_view(), cx)
+                            .active_index(1),
+                        None,
+                    )
+                    .child(
+                        DockLayout::tabs().panel_view(entries[2].panel_view(), cx),
+                        None,
+                    );
+                let panels = vec![
+                    (entries[0].clone(), DockPlacement::Right),
+                    (entries[1].clone(), DockPlacement::Right),
+                    (entries[2].clone(), DockPlacement::Bottom),
+                ];
+                FloatingHost::open_floating_layout(
+                    host.clone(),
+                    layout,
+                    panels,
+                    SavedWindowBounds::default_floating(0),
+                    cx,
+                )
+            })
+            .await
+            .expect("floating window opens");
+
+        let mut float_vcx = VisualTestContext::from_window(float_handle, cx);
+        float_vcx.simulate_resize(size(px(800.0), px(400.0)));
+        assert_eq!(count_more_options(&mut float_vcx), 3);
+        assert_eq!(
+            cx.update(|cx| host.read(cx).floating_group_panels("Styles")),
+            vec!["Styles", "Template", "Search"]
+        );
+
+        let dumped = cx.update(|cx| FloatingHost::dump_floating(&host, cx));
+        assert_eq!(dumped.len(), 1);
+        assert_eq!(dumped[0].panels.len(), 3);
+        let restored = cx
+            .update(|cx| FloatingHost::restore_floating(host.clone(), dumped, None, cx))
+            .await
+            .expect("restore floating");
+        cx.run_until_parked();
+        assert_eq!(restored, 1);
+        let restored_handle = cx
+            .update(|cx| host.read(cx).floating_window("Styles"))
+            .expect("restored handle");
+        let mut restored_vcx = VisualTestContext::from_window(restored_handle, cx);
+        restored_vcx.simulate_resize(size(px(800.0), px(400.0)));
+        assert_eq!(count_more_options(&mut restored_vcx), 3);
+
+        cx.update(|cx| {
+            host.update(cx, |host, cx| host.dock_back("Search", cx))
+                .expect("dock back Search");
+        });
+        cx.run_until_parked();
+        assert_eq!(count_more_options(&mut restored_vcx), 1);
+
+        cx.update(|cx| {
+            let _ = main_handle.update(cx, |_, window, cx| {
+                host.update(cx, |host, cx| {
+                    host.pair_floating_panels("Styles", "Search", window, cx)
+                        .expect("pair Search into Styles group")
+                })
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(count_more_options(&mut restored_vcx), 1);
+        assert_eq!(
+            cx.update(|cx| host.read(cx).floating_group_panels("Styles")),
+            vec!["Styles", "Template", "Search"]
+        );
+
+        cx.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.dock_back("Styles", cx).expect("dock Styles");
+                host.dock_back("Template", cx).expect("dock Template");
+                host.dock_back("Search", cx).expect("dock Search");
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| host.read(cx).floating_count()), 0);
     }
 }

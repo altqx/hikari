@@ -282,6 +282,7 @@ pub enum MenuTrigger {
     ContextMenuKey,
     KeyboardContextMenu,
     SideBarIconContextMenu,
+    FloatingWindowMenu,
 }
 
 /// Focusable target inside a dock group header.

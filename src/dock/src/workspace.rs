@@ -437,6 +437,7 @@ impl DockWorkspace {
     pub fn set_open_menu_panel(&mut self, panel: Option<String>, cx: &mut Context<Self>) {
         self.floating_host.update(cx, |host, cx| {
             host.open_menu = panel.clone();
+            host.open_window_menu = None;
             cx.notify();
         });
         *self.a11y.open_menu_panel.borrow_mut() = panel;
@@ -529,14 +530,15 @@ impl DockWorkspace {
         };
         let locked = dock_area.read(cx).is_locked();
         let dock = dock_area.read(cx).dump(cx);
-        let floating = FloatingHost::dump_floating(&floating_host, cx);
+        let floating_windows = FloatingHost::dump_floating(&floating_host, cx);
         WorkspaceEnvelope {
             version: ENVELOPE_SCHEMA_VERSION,
             preset,
             saved_layout,
             locked,
             dock,
-            floating,
+            floating: Vec::new(),
+            floating_windows,
         }
     }
 
@@ -583,7 +585,7 @@ impl DockWorkspace {
         self.refresh_constraints(window, cx);
         let restore_floating = FloatingHost::restore_floating(
             self.floating_host.clone(),
-            target.floating,
+            target.resolved_floating_windows(),
             available,
             cx,
         );
@@ -691,6 +693,11 @@ impl DockWorkspace {
             .descriptors
             .borrow_mut()
             .insert(panel_name.clone(), descriptor.clone());
+        self.floating_host.update(cx, |host, cx| {
+            host.panel_headers
+                .insert(panel_name.clone(), descriptor.clone());
+            cx.notify();
+        });
         self.panel_headers.insert(panel_name, descriptor);
         cx.notify();
     }
@@ -778,7 +785,19 @@ impl DockWorkspace {
             .panel_move_capabilities(panel_name)
             .map(|(_, left, right)| (true, left, right))
             .unwrap_or((false, false, false));
-        self.set_open_menu_panel(Some(panel_name.to_string()), cx);
+        if trigger == MenuTrigger::FloatingWindowMenu {
+            let win_id = self.menu_window.map(|w| w.window_id());
+            self.floating_host.update(cx, |host, cx| {
+                host.open_menu = None;
+                host.open_window_menu = win_id;
+                cx.notify();
+            });
+            *self.a11y.open_menu_panel.borrow_mut() = None;
+            self.dock_area.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        } else {
+            self.set_open_menu_panel(Some(panel_name.to_string()), cx);
+        }
         cx.emit(DockWorkspaceEvent::MenuRequested {
             panel_name: panel_name.to_string(),
             trigger,
