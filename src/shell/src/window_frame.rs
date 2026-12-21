@@ -1,5 +1,6 @@
 use gpui::{
-    App, Bounds, Context, EventEmitter, Global, Pixels, Point, Size, Window, WindowDecorations, px,
+    App, Bounds, Context, Decorations, EventEmitter, Global, Pixels, Point, Size, Window,
+    WindowDecorations, px,
 };
 
 use crate::preferences::ShellPreferences;
@@ -166,6 +167,18 @@ pub fn frame_mode(cx: &App) -> FrameMode {
         FrameMode::System
     } else {
         FrameMode::Custom
+    }
+}
+
+/// The frame `window` really has: a compositor without server-side decorations leaves it to us.
+pub fn granted_frame(window: &Window, cx: &App) -> FrameMode {
+    // gpui reports the granted decorations only on Linux; Windows and macOS always say Server.
+    if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        return frame_mode(cx);
+    }
+    match window.window_decorations() {
+        Decorations::Client { .. } => FrameMode::Custom,
+        Decorations::Server => FrameMode::System,
     }
 }
 
