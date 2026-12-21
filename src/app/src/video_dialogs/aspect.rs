@@ -20,7 +20,9 @@ use crate::video_wiring::LiveVideoHandle;
 const SLIDER_TALLER: i32 = 1_000_000;
 const SLIDER_WIDER: i32 = 100_000;
 const SLIDER_WIDTH: f32 = 400.0;
-const HANDLE: f32 = 16.0;
+const HANDLE: f32 = 12.0;
+const SLIDER_HEIGHT: f32 = 18.0;
+const GROOVE: f32 = 3.0;
 
 fn own_aspect(cx: &App) -> Option<f32> {
     let meta = cx
@@ -167,12 +169,12 @@ impl Render for AspectRatioWindow {
         let p = Palette::of(cx);
         let f = (SLIDER_TALLER - self.slider) as f32 / (SLIDER_TALLER - SLIDER_WIDER) as f32;
         let track = self.track.clone();
-        let filled = (SLIDER_WIDTH - HANDLE) * f;
+        let knob = if self.dragging { HANDLE + 2.0 } else { HANDLE };
         let mut slider = div()
             .id("aspect-ratio-slider")
             .relative()
             .w(px(SLIDER_WIDTH))
-            .h(px(HANDLE + 4.0))
+            .h(px(SLIDER_HEIGHT))
             .cursor_pointer()
             .child(
                 canvas(move |bounds, _, _| track.set(bounds), |_, _, _, _| {})
@@ -182,34 +184,37 @@ impl Render for AspectRatioWindow {
             .child(
                 div()
                     .absolute()
-                    .left(px(HANDLE / 2.0))
-                    .right(px(HANDLE / 2.0))
-                    .top(px(HANDLE / 2.0))
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(p.control),
+                    .left_0()
+                    .right_0()
+                    .top(px((SLIDER_HEIGHT - GROOVE) / 2.0))
+                    .h(px(GROOVE))
+                    .rounded(px(GROOVE / 2.0))
+                    .bg(p.line)
+                    .child(
+                        div()
+                            .h_full()
+                            .w(px(SLIDER_WIDTH * f))
+                            .rounded(px(GROOVE / 2.0))
+                            .bg(p.accent),
+                    ),
             )
             .child(
                 div()
                     .absolute()
-                    .left(px(HANDLE / 2.0))
-                    .w(px(filled))
-                    .top(px(HANDLE / 2.0))
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(p.accent),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(filled))
-                    .top(px(2.0))
-                    .w(px(HANDLE))
-                    .h(px(HANDLE))
-                    .rounded(px(HANDLE / 2.0))
+                    .left(px(((SLIDER_WIDTH - knob) * f).round()))
+                    .top(px(((SLIDER_HEIGHT - knob) / 2.0).round()))
+                    .size(px(knob))
+                    .rounded(px(knob / 2.0))
                     .border_1()
-                    .border_color(if self.dragging { p.accent } else { p.control })
-                    .bg(p.raised),
+                    .border_color(p.control)
+                    .bg(p.text)
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(knob / 2.0))
+                            .border_2()
+                            .border_color(p.panel),
+                    ),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -305,6 +310,7 @@ impl Render for AspectRatioWindow {
                 .border_1()
                 .border_color(p.line)
                 .shadow_lg()
+                .text_size(px(13.0))
                 .text_color(p.text)
                 .flex()
                 .flex_col()
