@@ -346,6 +346,7 @@ fn install(cx: &mut App) {
         return;
     }
     cx.set_app_identity(APP_ID, APP_NAME);
+    cx.set_global(hikari_shell::ScreenBoundsHook(bounds_on_screen));
     cx.set_global(ShellWindows::default());
     cx.on_window_closed(on_window_closed).detach();
     cx.on_app_quit(|cx| {
