@@ -190,7 +190,7 @@ impl GridView {
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             has_document: false,
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             current_column: 0,
             current_column_kind: GridColumn::Text,
             resizing: None,
@@ -2425,6 +2425,8 @@ impl GridPanelView {
             }
         });
         let focus_handle = cx.focus_handle();
+        let grid_focus = grid.focus_handle(cx);
+        hikari_dock::set_panel_initial_focus(&focus_handle, &grid_focus, cx);
         let mut subs = Vec::new();
         subs.push(cx.subscribe(i18n, |this, i18n, _: &LocaleChanged, cx| {
             let (title, i18n_gen) = {

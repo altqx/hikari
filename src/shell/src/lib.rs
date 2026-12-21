@@ -8,6 +8,7 @@ pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
 pub mod file_dialog;
+pub mod focus;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
@@ -192,6 +193,7 @@ use gpui::AppContext as _;
 pub fn install_shell_globals(cx: &mut gpui::App) {
     fonts::register_last_resort_fonts(cx);
     hikari_dock::init(cx);
+    focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());
