@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, ParentElement, Render, Styled, TestAppContext, Window, actions, div, point, px,
+    KeyBinding, Modifiers, ParentElement, Render, Styled, TestAppContext, Window, actions, div,
+    point, px,
 };
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
@@ -95,7 +96,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        handles = Some((bar.clone(), menu.clone()));
+        handles = Some((bar.clone(), menu.clone(), focus.clone()));
         Root {
             bar,
             menu,
@@ -103,7 +104,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             panel_keys: panel_keys.clone(),
         }
     });
-    let (bar, menu) = handles.expect("hosts built");
+    let (bar, menu, panel_focus) = handles.expect("hosts built");
     vcx.run_until_parked();
 
     vcx.simulate_keystrokes("ctrl-s");
@@ -187,6 +188,15 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         "Down passes over view rows"
     );
     assert!(!menu.read_with(vcx, |m, _| m.is_open()));
+
+    vcx.simulate_click(point(px(15.0), px(12.0)), Modifiers::default());
+    assert_eq!(bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
+    vcx.simulate_keystrokes("escape");
+    assert!(!bar.read_with(vcx, |b, _| b.is_open()));
+    assert!(
+        vcx.update(|window, _| panel_focus.is_focused(window)),
+        "a menu opened by mouse leaves the keyboard focus in the panel"
+    );
 
     vcx.simulate_keystrokes("alt-f");
     assert_eq!(bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));

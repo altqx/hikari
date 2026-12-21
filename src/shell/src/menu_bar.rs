@@ -1007,7 +1007,8 @@ impl Render for MenuBarHost {
                 .whitespace_nowrap()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
                         this.keyboard_title = None;
                         this.toggle_menu(idx, cx);
                     }),
