@@ -1,0 +1,49 @@
+//! Controls shared by every panel and dialog, each drawn like its `qt-final` `src/ui/style` counterpart.
+
+mod button;
+mod date_picker;
+mod field;
+mod focus;
+mod gallery;
+mod popover;
+mod range;
+mod style;
+mod surface;
+mod toggle;
+mod tooltip;
+
+pub use button::{
+    Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
+};
+pub use date_picker::{
+    DatePicker, DatePickerEvent, DateShortcut, first_weekday, format_date, local_today, month_grid,
+    parse_date, short_date_pattern,
+};
+pub use field::{
+    ComboBox, ComboPopupList, DismissHandler, FieldAlign, FieldInput, FieldLook, SelectHandler,
+    SpinBox, SpinBoxEvent, TextField, field_frame, int_input,
+};
+pub(crate) use focus::push_button_focused;
+pub use focus::{
+    CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
+    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, visual_focus,
+};
+pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
+pub use popover::{Popover, PopoverHandler};
+pub use range::{
+    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, scroll_thumb, slider_value_at,
+};
+pub use style::{
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
+    RADIUS, button_height, darker, focus_ring, label_height, over, paint_check_mark, paint_chevron,
+    popover_shadow, rgba, with_opacity,
+};
+pub use surface::{
+    DialogCard, FieldError, FooterRole, GroupBox, footer_order, frame, list_surface,
+    popover_surface,
+};
+pub use toggle::{
+    CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
+    ToggleHandler,
+};
+pub use tooltip::{HkTooltip, TOOLTIP_DELAY, ToolTip, tooltip_body, with_tooltip};

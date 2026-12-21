@@ -12,6 +12,8 @@ layer = "L2"
 
 [dependencies]
 gpui.workspace = true
+gpui-component.workspace = true
+jiff = "=1.1.1"
 hikari-a11y.workspace = true
 hikari-crash-report = { path = "../crash-report" }
 hikari-dock.workspace = true
