@@ -3,9 +3,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size, StyledText,
-    Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*, px,
+    AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size,
+    StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
+    px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -125,9 +126,36 @@ pub enum MenuItem {
         detail: Option<SharedString>,
     },
     Separator,
+    /// A row drawn by the caller's view (a slider, a note); never highlighted or activated, and
+    /// it keeps the menu open. The view re-renders on its own while the menu is open.
+    View(MenuView),
 }
 
+/// The view behind a [`MenuItem::View`] row; rows compare by entity.
+#[derive(Clone)]
+pub struct MenuView(pub AnyView);
+
+impl std::fmt::Debug for MenuView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MenuView")
+            .field(&self.0.entity_id())
+            .finish()
+    }
+}
+
+impl PartialEq for MenuView {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.entity_id() == other.0.entity_id()
+    }
+}
+
+impl Eq for MenuView {}
+
 impl MenuItem {
+    pub fn view(view: impl Into<AnyView>) -> Self {
+        Self::View(MenuView(view.into()))
+    }
+
     pub fn command(
         command_id: impl Into<Cow<'static, str>>,
         label_ftl: impl Into<Cow<'static, str>>,
@@ -383,7 +411,7 @@ fn collect_item_ids<'a>(items: &'a [MenuItem], out: &mut Vec<&'a str>) {
                 out.push(label_ftl.as_ref());
                 collect_item_ids(items, out);
             }
-            MenuItem::Separator => {}
+            MenuItem::Separator | MenuItem::View(_) => {}
         }
     }
 }

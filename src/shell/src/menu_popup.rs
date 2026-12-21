@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use gpui::Entity;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels,
-    Point, Rgba, SharedString, StyledText, UnderlineStyle, Window, accesskit, anchored, canvas,
-    deferred, div, hsla, point, prelude::*, px,
+    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, Point, Rgba, SharedString, StyledText, UnderlineStyle, Window, accesskit, anchored,
+    canvas, deferred, div, hsla, point, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -105,6 +105,30 @@ impl MenuNav {
         };
         self.filled = Some(self.path.clone());
         (first <= self.path.len()).then_some(first)
+    }
+
+    pub(crate) fn retain_valid(&mut self, root: &[MenuItem], cx: &App) {
+        let mut items = root;
+        let mut depth = 0;
+        while let Some(&idx) = self.path.get(depth) {
+            match items.get(idx) {
+                Some(MenuItem::Submenu {
+                    items: children, ..
+                }) if !children.is_empty() => {
+                    items = children;
+                    depth += 1;
+                }
+                _ => break,
+            }
+        }
+        self.path.truncate(depth);
+        self.highlight.truncate(depth + 1);
+        self.filled = None;
+        for level in 0..self.highlight.len() {
+            if let Some(level_rows) = level_items(root, &self.path[..level]) {
+                self.revalidate_highlight(level, level_rows, cx);
+            }
+        }
     }
 
     pub(crate) fn revalidate_highlight(&mut self, level: usize, items: &[MenuItem], cx: &App) {
@@ -473,7 +497,7 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
             check: MenuCheck::None,
             reason_ftl: None,
         },
-        MenuItem::Heading { .. } | MenuItem::Separator => MenuRowState {
+        MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => MenuRowState {
             visible: true,
             enabled: false,
             selectable: false,
@@ -879,7 +903,7 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 help: None,
             })
         }
-        MenuItem::Heading { .. } | MenuItem::Separator => None,
+        MenuItem::Heading { .. } | MenuItem::Separator | MenuItem::View(_) => None,
     }
 }
 
@@ -955,6 +979,7 @@ fn render_level<V: MenuPopupHost>(
     enum Resolved {
         Separator,
         Heading(SharedString),
+        View(AnyView),
         Row(MenuRowState, RowContent),
     }
     let resolved: Vec<(usize, Resolved)> = {
@@ -977,6 +1002,7 @@ fn render_level<V: MenuPopupHost>(
                 MenuItem::Heading { label_ftl } => {
                     out.push((idx, Resolved::Heading(label(i18n, label_ftl).0)));
                 }
+                MenuItem::View(view) => out.push((idx, Resolved::View(view.0.clone()))),
                 _ => {
                     if let Some(mut content) = row_content(item, painter, i18n) {
                         content.reason = state
@@ -1028,6 +1054,18 @@ fn render_level<V: MenuPopupHost>(
                         .text_color(painter.colour(|r| r.muted()))
                         .whitespace_nowrap()
                         .child(label),
+                );
+            }
+            Resolved::View(view) => {
+                popup = popup.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                            hover_row(this, level, idx, ev.position, cx);
+                            set_menu_help(window.window_handle().window_id(), None, cx);
+                        }))
+                        .child(view),
                 );
             }
             Resolved::Row(state, content) => {

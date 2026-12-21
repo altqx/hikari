@@ -194,7 +194,8 @@ fn walk_menu_items(
             MenuItem::Literal(_)
             | MenuItem::LabelOnly { .. }
             | MenuItem::Heading { .. }
-            | MenuItem::Separator => {}
+            | MenuItem::Separator
+            | MenuItem::View(_) => {}
         }
     }
 }

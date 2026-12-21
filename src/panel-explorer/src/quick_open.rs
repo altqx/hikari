@@ -228,7 +228,8 @@ fn collect_menu_paths(
             MenuItem::Literal(_)
             | MenuItem::Separator
             | MenuItem::LabelOnly { .. }
-            | MenuItem::Heading { .. } => {}
+            | MenuItem::Heading { .. }
+            | MenuItem::View(_) => {}
         }
     }
 }

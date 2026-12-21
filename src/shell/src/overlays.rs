@@ -2642,6 +2642,17 @@ impl ContextMenuHost {
             .flatten()
     }
 
+    /// Replaces the open menu's rows and keeps it open; `false` when no menu is open.
+    pub fn set_items(&mut self, items: Vec<MenuItem>, cx: &mut Context<Self>) -> bool {
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        active.items = items;
+        self.nav.retain_valid(&active.items, cx);
+        cx.notify();
+        true
+    }
+
     pub fn open(&mut self, spec: ContextMenuSpec, cx: &mut Context<Self>) {
         let approx = Bounds {
             origin: spec.anchor_bounds.map_or(spec.anchor, |b| b.bottom_left()),

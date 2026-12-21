@@ -611,7 +611,8 @@ fn collect_menu_global_ids(items: &[MenuItem], seen: &mut BTreeSet<i32>, out: &m
             MenuItem::Literal(_)
             | MenuItem::LabelOnly { .. }
             | MenuItem::Heading { .. }
-            | MenuItem::Separator => {}
+            | MenuItem::Separator
+            | MenuItem::View(_) => {}
         }
     }
 }

@@ -9,10 +9,18 @@ use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, I18nEntity, Keymap,
     LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, TopMenu, ensure_theme_initialized,
-    register_submenu_provider, route_shell_keys,
+    register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
+
+struct Note;
+
+impl Render for Note {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().h(px(20.0))
+    }
+}
 
 struct Root {
     bar: Entity<MenuBarHost>,
@@ -157,8 +165,27 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         menu.read_with(vcx, |m, _| m.is_open()),
         "a checkable row keeps its menu open, as qt-final's"
     );
+    let note = vcx.update(|_, cx| cx.new(|_| Note));
+    let replaced = vcx.update(|window, cx| {
+        update_context_menu(
+            window,
+            cx,
+            vec![
+                MenuItem::view(note.clone()),
+                MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "Lock"),
+                MenuItem::view(note.clone()),
+                MenuItem::command("GLOBAL_SAVE_SUBS", "Save"),
+            ],
+        )
+    });
+    vcx.run_until_parked();
+    assert!(replaced && menu.read_with(vcx, |m, _| m.is_open()));
     vcx.simulate_keystrokes("down enter");
-    assert_eq!(saves.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        saves.load(Ordering::SeqCst),
+        3,
+        "Down passes over view rows"
+    );
     assert!(!menu.read_with(vcx, |m, _| m.is_open()));
 
     vcx.simulate_keystrokes("alt-f");

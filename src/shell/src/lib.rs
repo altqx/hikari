@@ -120,14 +120,14 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
-    menu_bar_for, show_context_menu, show_dialog,
+    menu_bar_for, show_context_menu, show_dialog, update_context_menu,
 };
 pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};

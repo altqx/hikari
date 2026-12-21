@@ -12,7 +12,7 @@ actions!(
     ]
 );
 
-use crate::menu_bar::MenuBarHost;
+use crate::menu_bar::{MenuBarHost, MenuItem};
 use crate::overlays::{ContextMenuHost, ContextMenuSpec, DialogHost, DialogSpec, dialog_host_of};
 
 #[derive(Default, Clone)]
@@ -116,6 +116,18 @@ pub fn show_context_menu(window: &mut Window, cx: &mut App, spec: ContextMenuSpe
     host.update(cx, |host, cx| host.open(spec, cx));
     window.refresh();
     true
+}
+
+/// Replaces the rows of `window`'s open context menu, keeping it open (a device list that
+/// changes while shown); `false` when no context menu is open there.
+pub fn update_context_menu(window: &mut Window, cx: &mut App, items: Vec<MenuItem>) -> bool {
+    let id = window.window_handle().window_id();
+    let updated = context_menu_for(id, cx)
+        .is_some_and(|host| host.update(cx, |host, cx| host.set_items(items, cx)));
+    if updated {
+        window.refresh();
+    }
+    updated
 }
 
 /// Closes the context menu and any menu bar menu in `window`.
