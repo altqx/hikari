@@ -1735,12 +1735,12 @@ mod tests {
                 );
             });
             let win = session
-                .open_window(hikari_test_support::viewport(320, 240), |window, cx| {
+                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
                     cx.new(|cx| ShellWindow::new(window, cx))
                 })
                 .await?;
             let frame = session.capture_frame(win)?;
-            assert_eq!((frame.width, frame.height), (320, 240));
+            assert_eq!((frame.width, frame.height), (1280, 800));
             let _ = expected;
             assert!(frame.rgba.iter().any(|&b| b != 0));
 
