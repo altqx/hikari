@@ -1449,7 +1449,7 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
     let spec = DialogWindowSpec {
         id: FONT_PICKER_DIALOG_ID,
         title: crate::collector_view::tr(cx, "fonts-choose-font").into(),
-        size: size(px(574.0), px(599.0)),
+        size: size(px(574.0), px(612.0)),
         minimum: size(px(480.0), px(480.0)),
         modal: true,
         resizable: true,
