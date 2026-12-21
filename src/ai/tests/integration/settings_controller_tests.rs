@@ -460,7 +460,7 @@ impl Env {
                     cfg: Arc::clone(&c_c),
                 })
             })),
-            sidecar_host: Some(Arc::new(move |_| spawn_fake_host(&d_c))),
+            sidecar_host: Some(Arc::new(move |_| Some(spawn_fake_host(&d_c)))),
             sidecar_updater: Some(Arc::new(move || {
                 AiSidecarUpdater::new(
                     &u_dir,

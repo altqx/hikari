@@ -4,6 +4,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod ai_ports;
+mod ai_sandbox;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
