@@ -121,27 +121,24 @@ impl TitleBarThemeCoordinator {
     }
 
     pub fn resolved_theme_id(&self, cx: &gpui::App) -> String {
-        let (theme_id, follow_system) = if let Some(preview) = &self.preview {
-            (preview.theme_id.clone(), preview.follow_system)
-        } else {
-            let store = self.settings.read(cx);
-            (
+        let store = self.settings.read(cx);
+        let (theme_id, follow_system) = match &self.preview {
+            Some(preview) => (preview.theme_id.clone(), preview.follow_system),
+            None => (
                 store.text(ids::APPEARANCE_THEME, SettingsWindowId(0)),
                 store.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, SettingsWindowId(0)),
-            )
+            ),
         };
-        if follow_system {
-            match self.system_scheme {
-                SystemColorScheme::Light => return BuiltinTheme::Light.id().to_owned(),
-                SystemColorScheme::Dark => return BuiltinTheme::Dark.id().to_owned(),
-                SystemColorScheme::Unknown => {}
-            }
-        }
-        if BuiltinTheme::from_id(&theme_id).is_some() {
-            theme_id
-        } else {
-            BuiltinTheme::Dark.id().to_owned()
-        }
+        let system_dark = match self.system_scheme {
+            SystemColorScheme::Light => Some(false),
+            SystemColorScheme::Dark => Some(true),
+            SystemColorScheme::Unknown => None,
+        };
+        BuiltinTheme::effective(&theme_id, follow_system, system_dark, |side| {
+            store.text(theme_pair_setting(side), SettingsWindowId(0))
+        })
+        .id()
+        .to_owned()
     }
 
     pub fn current_theme_type(&self, cx: &gpui::App) -> ThemeType {
@@ -212,5 +209,14 @@ impl TitleBarThemeCoordinator {
         }
         cx.emit(TitleBarThemeEvent::Updated { dark });
         cx.notify();
+    }
+}
+
+pub const fn theme_pair_setting(side: ThemeType) -> &'static str {
+    match side {
+        ThemeType::Light => ids::APPEARANCE_LIGHT_THEME,
+        ThemeType::Dark => ids::APPEARANCE_DARK_THEME,
+        ThemeType::HighContrastLight => ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME,
+        ThemeType::HighContrastDark => ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME,
     }
 }

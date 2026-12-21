@@ -35,7 +35,7 @@ use hikari_shell::{
     active_theme,
 };
 use hikari_subtitle::{Line, LineId};
-use hikari_theme::Colour;
+use hikari_theme::{Colour, UiFont};
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -1779,9 +1779,9 @@ impl Element for SubtitleGridElement {
             )
         };
         let ui_font: Font = if font_family.trim().is_empty() {
-            font(".SystemUIFont")
+            font(UiFont::current(cx).family)
         } else {
-            font(font_family)
+            font(UiFont::resolve_family(font_family.into(), cx))
         };
         let header_font = Font {
             weight: FontWeight::MEDIUM,
