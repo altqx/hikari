@@ -375,9 +375,9 @@ impl Render for TranslationMatchingView {
                     .h(px(ThemeMetrics::CONTROL_HEIGHT))
                     .px(px(12.0))
                     .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(roles.control()))
+                    .bg(colour_to_rgba(roles.raised()))
                     .border_1()
-                    .border_color(colour_to_rgba(roles.text()))
+                    .border_color(colour_to_rgba(roles.control()))
                     .cursor_pointer()
                     .hover(move |s| s.bg(colour_to_rgba(roles.hover())))
                     .on_mouse_down(
