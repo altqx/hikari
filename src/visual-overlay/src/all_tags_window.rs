@@ -76,7 +76,7 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
     let view = cx.new(|cx| AllTagsWindow::new(state, handle.clone(), cx));
     let enter_view = view.downgrade();
     let enter_handle = handle.clone();
-    let reject_view = view.clone();
+    let reject_view = view.downgrade();
     let mut spec = DialogWindowSpec::new("allTagsEdition", AllTagsEditorState::title(cx));
     spec.modality = Modality::None;
     spec.resizable = true;
@@ -93,7 +93,9 @@ pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
         }
     }));
     spec.on_reject = Some(Rc::new(move |_, cx| {
-        reject_view.update(cx, |this, cx| this.leave(cx));
+        if let Some(view) = reject_view.upgrade() {
+            view.update(cx, |this, cx| this.leave(cx));
+        }
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return false;

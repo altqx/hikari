@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, Focusable,
-    Global, ImageSource, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, Pixels, Point, Render, RenderImage, Rgba, SharedString, StyledImage as _, Task,
-    Window, div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, Global, ImageSource,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
+    Point, Render, RenderImage, Rgba, SharedString, StyledImage as _, Task, Window, div, img,
+    prelude::*, px,
 };
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
@@ -674,14 +674,14 @@ impl DialogContent for AlignToVideoWindow {
     }
 }
 
-fn open_with(current: Option<i64>, cx: &mut App) -> Result<(), Problem> {
+fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<bool, Problem> {
     if let Some(open) = cx
         .try_global::<OpenAlignToVideo>()
         .map(|open| open.0.clone())
         && open.is_open(cx)
     {
         open.raise(cx);
-        return Ok(());
+        return Ok(true);
     }
     let current = current.ok_or(Problem::NoVideo)?;
     let media = cx
@@ -706,79 +706,62 @@ fn open_with(current: Option<i64>, cx: &mut App) -> Result<(), Problem> {
     media.update(cx, |m, mcx| {
         m.pause(Instant::now(), mcx);
     });
-    // MUST KILL: src/app/src/typeset_wiring.rs calls open_align_to_video without a window, so defer to the DialogHost window
-    cx.defer(move |cx| {
-        if let Some(open) = cx
-            .try_global::<OpenAlignToVideo>()
-            .map(|open| open.0.clone())
-            && open.is_open(cx)
-        {
-            open.raise(cx);
-            return;
-        }
-        let handle: DialogHandle = Rc::default();
-        let view = cx.new(|cx| AlignToVideoWindow {
-            focus: cx.focus_handle(),
-            align_focus: cx.focus_handle().tab_stop(true),
-            handle: handle.clone(),
-            path,
-            factory,
-            frame_count: i32::try_from(frame_count).unwrap_or(i32::MAX),
-            decoder: None,
-            still: None,
-            still_cell: Rc::new(Cell::new(Bounds::default())),
-            point: KeyPoint {
-                x: 0,
-                y: 0,
-                colour: KeyColour::default(),
-                tolerance: 0,
-            },
-            shape: None,
-            search: None,
-            generation: 0,
-            problem: None,
-            _task: None,
-        });
-        let enter = view.downgrade();
-        let reject = view.clone();
-        let mut spec = DialogWindowSpec::new("alignToVideo", translate(cx, "video-align-to-video"));
-        spec.modality = Modality::Window;
-        spec.resizable = true;
-        spec.smallest_width = Some(px(887.0));
-        spec.smallest_height = Some(px(486.0));
-        spec.initial_focus = Some(view.read(cx).focus.clone());
-        spec.default_button = Some(view.read(cx).align_focus.clone());
-        spec.on_enter = Some(Rc::new(move |_, cx| {
-            if let Some(view) = enter.upgrade() {
-                view.update(cx, |this, cx| this.align(cx));
-            }
-        }));
-        spec.on_reject = Some(Rc::new(move |_, cx| {
-            reject.update(cx, |this, _| this.cancel_search());
-        }));
-        let mut windows: Vec<AnyWindowHandle> = cx.active_window().into_iter().collect();
-        for win in cx.windows() {
-            if !windows.contains(&win) {
-                windows.push(win);
-            }
-        }
-        for win in windows {
-            let candidate_view = view.clone();
-            let candidate_spec = spec.clone();
-            if let Ok(Some(opened)) = win.update(cx, |_, window, cx| {
-                open_dialog_window(window, cx, candidate_view, candidate_spec)
-            }) {
-                *handle.borrow_mut() = Some(opened.clone());
-                cx.set_global(OpenAlignToVideo(opened));
-                view.update(cx, |this, cx| this.load_still(current, cx));
-                return;
-            }
-        }
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| AlignToVideoWindow {
+        focus: cx.focus_handle(),
+        align_focus: cx.focus_handle().tab_stop(true),
+        handle: handle.clone(),
+        path,
+        factory,
+        frame_count: i32::try_from(frame_count).unwrap_or(i32::MAX),
+        decoder: None,
+        still: None,
+        still_cell: Rc::new(Cell::new(Bounds::default())),
+        point: KeyPoint {
+            x: 0,
+            y: 0,
+            colour: KeyColour::default(),
+            tolerance: 0,
+        },
+        shape: None,
+        search: None,
+        generation: 0,
+        problem: None,
+        _task: None,
     });
-    Ok(())
+    let enter = view.downgrade();
+    let reject = view.downgrade();
+    let mut spec = DialogWindowSpec::new("alignToVideo", translate(cx, "video-align-to-video"));
+    spec.modality = Modality::Window;
+    spec.resizable = true;
+    spec.smallest_width = Some(px(887.0));
+    spec.smallest_height = Some(px(486.0));
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).align_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.align(cx));
+        }
+    }));
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        if let Some(view) = reject.upgrade() {
+            view.update(cx, |this, _| this.cancel_search());
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view.clone(), spec) else {
+        return Ok(false);
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenAlignToVideo(opened));
+    view.update(cx, |this, cx| this.load_still(current, cx));
+    Ok(true)
 }
 
 /// Opens "Align to video" on the shown frame `current` for the active line, or returns why it can't.
-pub fn open_align_to_video(current: Option<i64>, cx: &mut App) -> Result<(), String> {
-    open_with(current, cx).map_err(|p| translate(cx, p.ftl()).to_string())
+pub fn open_align_to_video(
+    current: Option<i64>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<bool, String> {
+    open_with(current, window, cx).map_err(|p| translate(cx, p.ftl()).to_string())
 }

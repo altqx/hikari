@@ -87,9 +87,12 @@ pub(crate) fn install(cx: &mut App) {
             Ok(json!({ "applied": snap_selection_to_scene(cx) }))
         });
         reg.set_availability("GLOBAL_SNAP_TO_SCENE", when_video_and_editing);
-        reg.register_handler("GLOBAL_ALIGN_TO_VIDEO", |_args, _window, cx| {
-            open_align_to_video(shown_frame(cx), cx)
-                .map(|()| json!({ "opened": true }))
+        reg.register_handler("GLOBAL_ALIGN_TO_VIDEO", |_args, window, cx| {
+            let Some(window) = window else {
+                return Ok(json!({ "opened": false }));
+            };
+            open_align_to_video(shown_frame(cx), window, cx)
+                .map(|opened| json!({ "opened": opened }))
                 .map_err(CommandError::Execution)
         });
         reg.set_availability("GLOBAL_ALIGN_TO_VIDEO", when_video_and_editing);
