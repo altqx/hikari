@@ -43,7 +43,8 @@ pub use adapters::{
     WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
-    LogNoticeRequest, LogSeverity, notice as log_notice, post_notice, set_app_log_sink,
+    LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
+    set_app_log_sink,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
