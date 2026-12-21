@@ -444,7 +444,7 @@ impl Geometry<'_> {
         for n in self.nodes {
             if self.card_rect(n).contains(world) {
                 hit = Some(n);
-                if self.selection.iter().any(|s| *s == n.id) {
+                if self.selection.contains(&n.id) {
                     return hit;
                 }
             }

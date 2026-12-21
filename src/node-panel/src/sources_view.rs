@@ -1,9 +1,11 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollHandle,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_seams::PlaybackRangeUs;
@@ -12,10 +14,10 @@ use hikari_subtitle::LineId;
 
 use crate::controller::SourceLineRow;
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{tr, tr_args, tr_count};
+use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuEntry, MenuItem, MenuKey, Pal, RADIUS,
-    TextInput, TextKey, alpha, button, combo, icon, menu_popup, text_field, tool_button,
+    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
+    bounds_probe, button, combo, icon, menu_popup, text_field, tool_button,
 };
 
 pub const PANEL_NODE_SOURCES: &str = "NodeSources";
@@ -44,6 +46,7 @@ pub struct NodeSourcesView {
     anchor_row: Option<usize>,
     loop_span: Option<(i64, i64)>,
     menu: Option<Menu>,
+    style_box: Rc<Cell<Bounds<Pixels>>>,
     list_scroll: ScrollHandle,
     preview_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -73,6 +76,7 @@ impl NodeSourcesView {
             anchor_row: None,
             loop_span: None,
             menu: None,
+            style_box: Rc::default(),
             list_scroll: ScrollHandle::new(),
             preview_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -222,7 +226,7 @@ impl NodeSourcesView {
         }
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if let Some(m) = self.menu.as_mut() {
             match m.handle_key(ks) {
@@ -240,7 +244,12 @@ impl NodeSourcesView {
         if self.filter_focused {
             match self.filter.handle_key_with_clipboard(ks, cx) {
                 TextKey::Cancel | TextKey::Accept => self.filter_focused = false,
-                TextKey::Ignored => return,
+                TextKey::Ignored => {
+                    if dispatch_global_key(ks, window, cx) {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 _ => {}
             }
             cx.stop_propagation();
@@ -263,7 +272,11 @@ impl NodeSourcesView {
                 }
             }
             "space" => self.tick_current(cx),
-            _ => return,
+            _ => {
+                if !dispatch_global_key(ks, window, cx) {
+                    return;
+                }
+            }
         }
         cx.stop_propagation();
         cx.notify();
@@ -633,30 +646,34 @@ impl NodeSourcesView {
                     .position(|s| *s == self.style_filter)
                     .map_or(0, |i| i + 1)
             };
+            let style_box = self.style_box.clone();
             filters = filters.child(
-                combo(
-                    "node-source-style",
-                    shown,
-                    120.0,
-                    true,
-                    self.menu.is_some(),
-                    pal,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        let entries = items
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| MenuEntry::Item(MenuItem::new(i.to_string(), t.clone())))
-                            .collect();
-                        let mut m = Menu::new("source-style", entries, ev.position);
-                        m.highlighted = Some(current);
-                        this.menu = Some(m);
-                        cx.notify();
-                    }),
-                ),
+                div()
+                    .relative()
+                    .child(bounds_probe(self.style_box.clone()))
+                    .child(
+                        combo(
+                            "node-source-style",
+                            shown,
+                            120.0,
+                            true,
+                            self.menu.is_some(),
+                            pal,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.menu = Some(Menu::combo_list(
+                                    "source-style",
+                                    items.iter().cloned(),
+                                    style_box.get(),
+                                    Some(current),
+                                ));
+                                cx.notify();
+                            }),
+                        ),
+                    ),
             );
         }
         filters = filters

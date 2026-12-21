@@ -11,7 +11,7 @@ use hikari_node_panel::{
     NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_INSPECTOR,
     PANEL_NODE_SOURCES, open_library_dialog, register_node_effects_command,
 };
-use hikari_shell::{CommandRegistry, PanelRegistrationStore};
+use hikari_shell::{CommandRegistry, I18nHandle, PanelRegistrationStore};
 
 /// Registers the Node effects panels and the `GLOBAL_NODE_EFFECTS` command, and points the
 /// controller at the user's graph library.
@@ -63,6 +63,11 @@ impl NodeModeHost {
             window,
             move |_, _, event: &NodeEffectsEvent, window, cx| match event {
                 NodeEffectsEvent::ModeChanged(on) => {
+                    if *on {
+                        for name in [PANEL_NODE_INSPECTOR, PANEL_NODE_SOURCES, PANEL_NODE_GRAPH] {
+                            ensure_entry(&dock, name, window, cx);
+                        }
+                    }
                     dock.update(cx, |ws, cx| {
                         for name in [PANEL_NODE_INSPECTOR, PANEL_NODE_SOURCES, PANEL_NODE_GRAPH] {
                             let _ = if *on {
@@ -75,11 +80,13 @@ impl NodeModeHost {
                     cx.notify();
                 }
                 NodeEffectsEvent::SourcesRequested => {
+                    ensure_entry(&dock, PANEL_NODE_SOURCES, window, cx);
                     dock.update(cx, |ws, cx| {
                         let _ = ws.show_panel(PANEL_NODE_SOURCES, window, cx);
                     });
                 }
                 NodeEffectsEvent::FocusGraph => {
+                    ensure_entry(&dock, PANEL_NODE_GRAPH, window, cx);
                     dock.update(cx, |ws, cx| {
                         let _ = ws.show_panel(PANEL_NODE_GRAPH, window, cx);
                     });
@@ -102,4 +109,19 @@ impl NodeModeHost {
             .is_some_and(|e| e.read(cx).mode_on())
             .then(|| self.bar.clone())
     }
+}
+
+fn ensure_entry(dock: &Entity<DockWorkspace>, name: &str, window: &mut Window, cx: &mut App) {
+    if dock.read(cx).catalog().get(name).is_some() {
+        return;
+    }
+    let (Some(factory), Some(i18n)) = (
+        cx.try_global::<PanelRegistrationStore>()
+            .and_then(|store| store.get(name).cloned()),
+        cx.try_global::<I18nHandle>().map(|h| h.0.clone()),
+    ) else {
+        return;
+    };
+    let entry = factory.build_entry(&i18n, window, cx);
+    dock.read(cx).catalog().insert(entry);
 }

@@ -1,6 +1,6 @@
-use gpui::App;
+use gpui::{App, Keystroke, Window};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_shell::I18nHandle;
+use hikari_shell::{CommandRegistry, HotkeyWindow, I18nHandle, KeymapHandle};
 
 use crate::with_bundled_i18n;
 
@@ -50,4 +50,24 @@ pub fn with_key(cx: &App, label: &str, action: &str) -> String {
     } else {
         format!("{label} ({key})")
     }
+}
+
+/// Runs the application-wide hotkey bound to `ks`, as Qt's application shortcuts do outside text input.
+pub fn dispatch_global_key(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+    let Some(action) = cx.try_global::<KeymapHandle>().and_then(|k| {
+        k.0.read(cx)
+            .keymap()
+            .resolve_keystroke(HotkeyWindow::Global, ks, false, true)
+            .map(str::to_owned)
+    }) else {
+        return false;
+    };
+    if !cx
+        .try_global::<CommandRegistry>()
+        .is_some_and(|reg| reg.has_handler(&action))
+    {
+        return false;
+    }
+    let _ = CommandRegistry::dispatch_global(&action, &serde_json::Value::Null, Some(window), cx);
+    true
 }

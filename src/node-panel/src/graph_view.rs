@@ -23,7 +23,7 @@ use crate::geometry::{
 };
 use crate::graph_menus::{self, MenuContext, PortInfo};
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{tr, tr_args, tr_count, with_key};
+use crate::text::{dispatch_global_key, tr, tr_args, tr_count, with_key};
 use crate::widgets::{
     BODY_SIZE, BorderPx as _, MONO, Menu, MenuKey, Pal, TextInput, TextKey, alpha, button, darker,
     hsla, icon, label, menu_popup, text_field, tool_button,
@@ -2002,6 +2002,7 @@ impl NodeGraphView {
         let m = ks.modifiers;
         let plain = !m.control && !m.alt && !m.shift && !m.platform;
         let symbol = self.action(ks, cx);
+        let graph_key = symbol.is_some();
         if ks.key == "space" && plain {
             self.space_held = true;
         } else if symbol.as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE") {
@@ -2027,6 +2028,7 @@ impl NodeGraphView {
             self.gesture = Gesture::None;
         } else if ks.key == "escape" && self.selected_wire.is_some() {
             self.select_wire(None, cx);
+        } else if !graph_key && dispatch_global_key(ks, window, cx) {
         } else if (ks.key == "menu" || (ks.key == "f10" && m.shift)) && !m.control {
             self.open_menu_from_keys(window, cx);
         } else if !m.control

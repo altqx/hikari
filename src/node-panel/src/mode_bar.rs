@@ -1,19 +1,20 @@
 use std::time::Instant;
 
 use gpui::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString,
-    Subscription, Window, anchored, deferred, div, point, prelude::*, px,
+    Anchor, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px, size,
 };
-use hikari_shell::MediaSessionHandle;
+use hikari_shell::{CommandRegistry, MediaSessionHandle};
 
 use crate::controller::ProblemItem;
 use crate::graph_menus::{library_entries, pick_graph_source, preset_entries};
-use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{tr, tr_args, tr_count};
+use crate::state::{COMMAND_NODE_EFFECTS, NodeEffects, NodeEffectsEvent};
+use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, Menu, MenuEntry, MenuItem, MenuKey, Pal, TextInput, TextKey,
-    button, combo, icon, label, menu_popup, popup_frame, text_field, tool_button,
+    BorderPx as _, CONTROL_HEIGHT, Menu, MenuEntry, MenuItem, MenuKey, POPUP_RADIUS, Pal, RADIUS,
+    TextInput, TextKey, alpha, button, combo, icon, label, menu_popup, popup_frame, primary_button,
+    text_field, tool_button,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +24,8 @@ enum Popover {
     Rename,
     Replace(String),
 }
+
+const INPUT_BOX_GAP_BELOW_BAR: f32 = 8.0;
 
 /// The bar over the dock area in Node effects mode: graph, style, seed, sources, problems and
 /// Apply (`NodeModeBar.qml`). The window places it full width above the docks while
@@ -337,7 +340,7 @@ impl NodeModeBarView {
         cx.notify();
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if let Some(m) = self.menu.as_mut() {
             match m.handle_key(ks) {
@@ -368,7 +371,7 @@ impl NodeModeBarView {
                     }
                 }
             }
-        } else {
+        } else if !dispatch_global_key(ks, window, cx) {
             return;
         }
         cx.stop_propagation();
@@ -590,71 +593,81 @@ impl NodeModeBarView {
             }
             Popover::Rename => {
                 let problem = self.rename_problem(cx);
-                let ok = problem.is_empty();
+                let error = !problem.is_empty();
+                let line = if error {
+                    problem
+                } else {
+                    tr(cx, "node-effects-graph-name")
+                };
+                let window_width = f32::from(window.viewport_size().width);
+                let width = (window_width - 48.0).clamp(360.0, 600.0);
+                let top = self.anchors.get("bar").copied().unwrap_or_default().y;
                 (
-                    popup_frame(pal)
-                        .bg(pal.panel)
-                        .occlude()
-                        .w(px(320.0))
-                        .p(px(12.0))
+                    div()
+                        .w(px(width))
+                        .p(px(5.0))
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .bg(pal.panel)
+                        .border_1()
+                        .border_color(pal.line)
+                        .rounded(px(POPUP_RADIUS))
+                        .when(!pal.high_contrast, |d| {
+                            d.shadow(vec![BoxShadow {
+                                color: gpui::hsla(0.0, 0.0, 0.0, 0.25),
+                                offset: point(px(0.0), px(2.0)),
+                                blur_radius: px(0.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            }])
+                        })
+                        .occlude()
                         .child(
                             div()
+                                .h(px(30.0))
+                                .px(px(6.0))
+                                .flex()
+                                .items_center()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(SharedString::from(tr(cx, "node-effects-rename-6e69cb43"))),
                         )
-                        .child(label(tr(cx, "node-effects-graph-name"), pal.text))
-                        .child(
-                            text_field("node-rename-graph", &self.rename, true, "", !ok, pal)
-                                .w_full(),
-                        )
-                        .when(!ok, |d| {
-                            d.child(
-                                div()
-                                    .text_color(pal.danger)
-                                    .child(SharedString::from(problem)),
-                            )
-                        })
                         .child(
                             div()
+                                .id("node-rename-graph")
+                                .h(px(28.0))
+                                .pl(px(13.0))
                                 .flex()
-                                .flex_row()
-                                .justify_end()
-                                .gap(px(8.0))
-                                .child(
-                                    button(
-                                        "node-rename-cancel",
-                                        tr(cx, "node-effects-cancel"),
-                                        false,
-                                        false,
-                                        true,
-                                        pal,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _, cx| {
-                                            this.popover = None;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    button(
-                                        "node-rename-ok",
-                                        tr(cx, "node-effects-rename-6e69cb43"),
-                                        true,
-                                        false,
-                                        ok,
-                                        pal,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _, cx| this.finish_rename(cx),
-                                    )),
-                                ),
+                                .items_center()
+                                .rounded(px(RADIUS))
+                                .bg(pal.field)
+                                .border_1()
+                                .border_color(if error { pal.danger } else { pal.accent })
+                                .cursor_text()
+                                .child(self.rename.render(true, "", pal.text, pal)),
+                        )
+                        .child(
+                            div()
+                                .py(px(4.0))
+                                .pl(px(6.0))
+                                .pr(px(6.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .text_color(if error { pal.danger } else { pal.muted })
+                                .child(if error {
+                                    icon("notice-error", 16.0, pal.danger, pal.danger, window, cx)
+                                } else {
+                                    div().into_any_element()
+                                })
+                                .child(div().flex_1().min_w_0().child(SharedString::from(line))),
                         )
                         .into_any_element(),
-                    self.anchors.get("graph-menu").copied().unwrap_or_default(),
+                    point(
+                        px(((window_width - width) / 2.0).round()),
+                        top + px(INPUT_BOX_GAP_BELOW_BAR),
+                    ),
                     Anchor::TopLeft,
                 )
             }
@@ -779,6 +792,8 @@ impl NodeModeBarView {
             |_, _, _, _| {},
         )
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
     }
 }
@@ -848,35 +863,36 @@ impl Render for NodeModeBarView {
             row = row.child(
                 div()
                     .relative()
+                    .flex()
                     .child(
                         combo("node-graph-box", name.clone(), 180.0, true, open, &pal)
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    let entries = names
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(i, n)| {
-                                            MenuItem::new(i.to_string(), n.clone()).entry()
-                                        })
-                                        .collect();
-                                    let at_pt =
-                                        this.anchors.get("graph-box").copied().unwrap_or_default();
-                                    this.open_menu("graph-box", entries, at_pt, cx);
-                                    if let Some(m) = this.menu.as_mut() {
-                                        m.highlighted = at;
-                                    }
+                                    let bounds = Bounds::new(
+                                        this.anchors.get("graph-box").copied().unwrap_or_default(),
+                                        size(px(180.0), px(CONTROL_HEIGHT)),
+                                    );
+                                    this.popover = None;
+                                    this.menu = Some(Menu::combo_list(
+                                        "graph-box",
+                                        names.iter().cloned(),
+                                        bounds,
+                                        at,
+                                    ));
+                                    cx.notify();
                                 }),
                             ),
                     )
-                    .child(self.anchor_probe("graph-box", Anchor::BottomLeft, cx)),
+                    .child(self.anchor_probe("graph-box", Anchor::TopLeft, cx)),
             );
         }
         let graph_menu_open = self.menu.as_ref().is_some_and(|m| m.key == "graph-menu");
         row = row.child(
             div()
                 .relative()
+                .flex()
                 .child(
                     tool_button(
                         "node-graph-menu",
@@ -924,6 +940,7 @@ impl Render for NodeModeBarView {
                     .child(
                         div()
                             .relative()
+                            .flex()
                             .child(
                                 combo("node-style-box", shown, 130.0, editable, open, &pal).when(
                                     editable,
@@ -932,35 +949,33 @@ impl Render for NodeModeBarView {
                                             MouseButton::Left,
                                             cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                                 cx.stop_propagation();
-                                                let entries = items
-                                                    .iter()
-                                                    .enumerate()
-                                                    .map(|(i, n)| {
-                                                        MenuItem::new(i.to_string(), n.clone())
-                                                            .entry()
-                                                    })
-                                                    .collect();
-                                                let at_pt = this
-                                                    .anchors
-                                                    .get("style-box")
-                                                    .copied()
-                                                    .unwrap_or_default();
-                                                this.open_menu("style-box", entries, at_pt, cx);
-                                                if let Some(m) = this.menu.as_mut() {
-                                                    m.highlighted = at;
-                                                }
+                                                let bounds = Bounds::new(
+                                                    this.anchors
+                                                        .get("style-box")
+                                                        .copied()
+                                                        .unwrap_or_default(),
+                                                    size(px(130.0), px(CONTROL_HEIGHT)),
+                                                );
+                                                this.popover = None;
+                                                this.menu = Some(Menu::combo_list(
+                                                    "style-box",
+                                                    items.iter().cloned(),
+                                                    bounds,
+                                                    at,
+                                                ));
+                                                cx.notify();
                                             }),
                                         )
                                     },
                                 ),
                             )
-                            .child(self.anchor_probe("style-box", Anchor::BottomLeft, cx)),
+                            .child(self.anchor_probe("style-box", Anchor::TopLeft, cx)),
                     );
             }
             row = row
                 .child(label(tr(cx, "node-effects-seed"), pal.text))
                 .child(
-                    div().w(px(80.0)).child(
+                    div().w(px(80.0)).flex_shrink_0().child(
                         text_field("node-seed", &self.seed, self.seed_focused, "", false, &pal)
                             .w_full()
                             .when(editable, |d| {
@@ -1125,19 +1140,17 @@ impl Render for NodeModeBarView {
             row = row.child(pill);
         }
         let arrow_enabled = has_graph && editable && !applying;
-        let apply_menu_open = self.menu.as_ref().is_some_and(|m| m.key == "apply-menu");
         row = row.child(
             div()
                 .relative()
                 .flex()
                 .flex_row()
                 .child(
-                    button(
+                    primary_button(
                         "node-apply",
                         tr(cx, "node-effects-apply"),
-                        true,
-                        false,
                         can_apply,
+                        false,
                         &pal,
                     )
                     .rounded_r(px(0.0))
@@ -1148,12 +1161,27 @@ impl Render for NodeModeBarView {
                     })),
                 )
                 .child(
-                    button("node-apply-arrow", "⌄", true, false, arrow_enabled, &pal)
+                    primary_button("node-apply-arrow", "⌄", arrow_enabled, !can_apply, &pal)
+                        .relative()
                         .w(px(24.0))
+                        .min_w(px(24.0))
                         .px(px(4.0))
                         .rounded_l(px(0.0))
-                        .border_l_1()
-                        .when(apply_menu_open, |d| d.bg(pal.pressed))
+                        .when(arrow_enabled && can_apply, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(5.0))
+                                    .bottom(px(5.0))
+                                    .w(px(1.0))
+                                    .bg(if pal.high_contrast {
+                                        pal.on_accent
+                                    } else {
+                                        alpha(pal.on_accent, 0.4)
+                                    }),
+                            )
+                        })
                         .when(arrow_enabled, |d| {
                             d.on_mouse_down(
                                 MouseButton::Left,
@@ -1161,7 +1189,12 @@ impl Render for NodeModeBarView {
                                     cx.stop_propagation();
                                     let entries = this.apply_menu_entries(cx);
                                     let at = this.anchors.get("apply").copied().unwrap_or_default();
-                                    this.open_menu("apply-menu", entries, at, cx);
+                                    this.popover = None;
+                                    this.menu = Some(
+                                        Menu::new("apply-menu", entries, at)
+                                            .hung_from(gpui::Anchor::TopRight),
+                                    );
+                                    cx.notify();
                                 }),
                             )
                         }),
@@ -1170,9 +1203,14 @@ impl Render for NodeModeBarView {
         );
         row = row.child(
             tool_button("node-leave", "exit", None, true, false, &pal, window, cx).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.effects.update(cx, |e, cx| e.set_mode(false, cx));
-                }),
+                |_: &ClickEvent, window, cx| {
+                    let _ = CommandRegistry::dispatch_global(
+                        COMMAND_NODE_EFFECTS,
+                        &serde_json::Value::Null,
+                        Some(window),
+                        cx,
+                    );
+                },
             ),
         );
 
@@ -1185,6 +1223,7 @@ impl Render for NodeModeBarView {
             .text_size(px(13.0))
             .text_color(pal.text)
             .track_focus(&self.focus)
+            .child(self.anchor_probe("bar", Anchor::TopLeft, cx))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
                 MouseButton::Left,

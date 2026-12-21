@@ -5,20 +5,27 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, ScrollHandle, SharedString, Subscription, Window, canvas, div, point, prelude::*, px,
+    Pixels, ScrollHandle, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use serde_json::{Map, Value, json};
 
 use crate::controller::{FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow};
 use crate::state::{NodeEffects, NodeEffectsEvent};
-use crate::text::{tr, tr_args, tr_count};
+use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuEntry, MenuItem, MenuKey, Pal, RADIUS,
-    TextInput, TextKey, alpha, button, code_spans, combo, icon, menu_popup, tool_button,
+    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
+    button, code_spans, combo, icon, menu_popup, port_marker, tool_button,
 };
 
 pub const PANEL_NODE_INSPECTOR: &str = "NodeInspector";
+
+#[derive(Clone, Copy)]
+struct FieldColumns<'a> {
+    label_width: f32,
+    trail_width: f32,
+    list_type: &'a str,
+}
 
 const LABEL_SIZE: f32 = 12.0;
 const BODY: f32 = 13.0;
@@ -718,6 +725,9 @@ impl NodeInspectorView {
             return;
         }
         let Some(ed) = self.editing.as_mut() else {
+            if dispatch_global_key(ks, window, cx) {
+                cx.stop_propagation();
+            }
             return;
         };
         let code = matches!(ed.target, Target::Code(_));
@@ -828,6 +838,7 @@ impl NodeInspectorView {
                     }
                 }
             }
+            TextKey::Ignored if !dispatch_global_key(ks, window, cx) => return,
             _ => {}
         }
         cx.stop_propagation();
@@ -911,19 +922,8 @@ impl NodeInspectorView {
         current: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let at = self
-            .probes
-            .borrow()
-            .get(key)
-            .map_or(point(px(0.0), px(0.0)), |b| b.bottom_left());
-        let entries = items
-            .into_iter()
-            .enumerate()
-            .map(|(i, t)| MenuEntry::Item(MenuItem::new(i.to_string(), t)))
-            .collect();
-        let mut menu = Menu::new("inspector-combo", entries, at);
-        menu.highlighted = current;
-        self.menu = Some(menu);
+        let bounds = self.probes.borrow().get(key).copied().unwrap_or_default();
+        self.menu = Some(Menu::combo_list("inspector-combo", items, bounds, current));
         self.menu_target = Some(target);
         cx.notify();
     }
@@ -994,6 +994,8 @@ impl NodeInspectorView {
             |_, _, _, _| {},
         )
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
     }
 
@@ -1262,13 +1264,16 @@ impl NodeInspectorView {
         &self,
         f: &FormFieldRow,
         insp: Option<&InspectorModel>,
-        label_width: f32,
-        trail_width: f32,
-        list_type: &str,
+        columns: FieldColumns<'_>,
         pal: &Pal,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let FieldColumns {
+            label_width,
+            trail_width,
+            list_type,
+        } = columns;
         let editable = self.editable(cx);
         let name = f.name.clone();
         let refusal = self.refusals.get(&name).cloned().unwrap_or_default();
@@ -1302,17 +1307,26 @@ impl NodeInspectorView {
                         .px(px(8.0))
                         .min_w_0()
                         .flex()
+                        .flex_row()
                         .items_center()
+                        .gap(px(4.0))
                         .rounded(px(RADIUS))
                         .bg(pal.raised)
                         .border_1()
                         .border_color(pal.line)
-                        .font_family(MONO)
-                        .text_size(px(LABEL_SIZE))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(f.from.clone())),
+                        .when(!f.port_type.is_empty(), |d| {
+                            d.child(port_marker(&f.port_type, false, pal))
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .font_family(MONO)
+                                .text_size(px(LABEL_SIZE))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(SharedString::from(f.from.clone())),
+                        ),
                 );
             } else {
                 row = row.child(
@@ -1546,9 +1560,9 @@ impl NodeInspectorView {
                 };
             let mut col = div().w_full().flex().flex_col().gap(px(4.0));
             let mut alphas = div().w_full().flex().flex_row().gap(px(4.0));
-            for i in 0..3 {
+            for (i, &value) in vals.iter().enumerate().take(3) {
                 let s = Scrub {
-                    value: vals[i],
+                    value,
                     blank: mixed,
                     min: Some(0.0),
                     max: Some(255.0),
@@ -1907,9 +1921,9 @@ impl NodeInspectorView {
         } else if f.kind == "Point" {
             let vals = point_values(f.value.as_ref());
             let mut row = div().w_full().flex().flex_row().items_center().gap(px(4.0));
-            for i in 0..2 {
+            for (i, &value) in vals.iter().enumerate().take(2) {
                 let s = Scrub {
-                    value: vals[i],
+                    value,
                     blank: mixed,
                     min: None,
                     max: None,
@@ -2723,11 +2737,11 @@ impl NodeInspectorView {
                             fade7_values(None)
                         };
                         let mut alphas = div().w_full().flex().flex_row().gap(px(4.0));
-                        for a in 0..3 {
+                        for (a, &value) in v.iter().enumerate().take(3) {
                             alphas = alphas.child(cell(
                                 a,
                                 format!("a{}", a + 1),
-                                v[a],
+                                value,
                                 Some(0.0),
                                 Some(255.0),
                                 1.0,
@@ -2887,7 +2901,7 @@ impl Render for NodeInspectorView {
             );
             return root.child(col).into_any_element();
         }
-        let form = form.unwrap_or_else(|| unreachable_form());
+        let form = form.unwrap_or_else(unreachable_form);
         let fields = form.fields.clone();
         let wired_rows: Vec<WiredInputRow> = if one { form.wired.clone() } else { Vec::new() };
         let list_type = fields
@@ -3075,9 +3089,11 @@ impl Render for NodeInspectorView {
                 body = body.child(self.field_editor(
                     f,
                     insp.as_ref().filter(|_| one),
-                    label_width,
-                    trail_width,
-                    &list_type,
+                    FieldColumns {
+                        label_width,
+                        trail_width,
+                        list_type: &list_type,
+                    },
                     &pal,
                     window,
                     cx,
@@ -3110,15 +3126,18 @@ impl Render for NodeInspectorView {
                     from: w.from.clone(),
                     from_node: w.from_node.clone(),
                     from_port: w.from_port.clone(),
+                    port_type: w.port_type.clone(),
                     tag_rows: Vec::new(),
                     styles: Vec::new(),
                 };
                 body = body.child(self.field_editor(
                     &row,
                     insp.as_ref(),
-                    label_width,
-                    0.0,
-                    "",
+                    FieldColumns {
+                        label_width,
+                        trail_width: 0.0,
+                        list_type: "",
+                    },
                     &pal,
                     window,
                     cx,
@@ -3221,7 +3240,7 @@ impl Render for NodeInspectorView {
                                     .flex_row()
                                     .items_center()
                                     .gap(px(4.0))
-                                    .child(port_dot(t, &pal))
+                                    .child(port_marker(t, false, &pal))
                                     .child(
                                         div()
                                             .min_w_0()
@@ -3415,22 +3434,4 @@ fn unreachable_form() -> FormModel {
         fields: Vec::new(),
         wired: Vec::new(),
     }
-}
-
-fn port_dot(port_type: &str, pal: &Pal) -> AnyElement {
-    let colour = pal.port(port_type);
-    let units = port_type == "Units";
-    let d = if units { 8.0 } else { 10.0 };
-    div()
-        .size(px(d))
-        .flex_shrink_0()
-        .rounded(px(if units || port_type == "Tags" {
-            1.0
-        } else {
-            d / 2.0
-        }))
-        .bg(colour)
-        .border_1()
-        .border_color(crate::widgets::darker(colour, 1.25))
-        .into_any_element()
 }

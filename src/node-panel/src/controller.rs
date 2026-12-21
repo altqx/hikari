@@ -335,6 +335,8 @@ pub struct FormFieldRow {
     pub from: String,
     pub from_node: Option<String>,
     pub from_port: Option<String>,
+    /// The wired input's port type, for a `Port` row's marker.
+    pub port_type: String,
     pub tag_rows: Vec<FormTagRow>,
     pub styles: Vec<String>,
 }
@@ -966,10 +968,8 @@ impl NodeEffectsController {
         for section in &doc.parts().sections {
             if section.kind == SectionKind::Styles {
                 for rec in section.records.iter() {
-                    if let Record::Style(st) = rec
-                        && let Some(first) = st.fields.first()
-                    {
-                        out.push(String::from_utf8_lossy(first).into_owned());
+                    if let Record::Style(st) = rec {
+                        out.push(String::from_utf8_lossy(&st.name).into_owned());
                     }
                 }
             }
@@ -2098,15 +2098,6 @@ impl NodeEffectsController {
                         .map(|t| format!("\\{t}"))
                         .collect::<Vec<_>>()
                         .join(" ")
-                } else if f.kind == FieldKind::Choice
-                    && let Some(raw_id) = val.as_str()
-                {
-                    let display = choice_title(&n.node_type, &f.name, raw_id, self.i18n.as_ref());
-                    if display.is_empty() {
-                        constant_text(&val)
-                    } else {
-                        display
-                    }
                 } else {
                     constant_text(&val)
                 };
@@ -2553,6 +2544,7 @@ impl NodeEffectsController {
                 .map_or_else(String::new, |e| format!("{} › {}", e.node, e.port)),
             from_node: feed.as_ref().map(|e| e.node.clone()),
             from_port: feed.as_ref().map(|e| e.port.clone()),
+            port_type: String::new(),
             tag_rows,
             styles: styles_out,
         }
@@ -4458,10 +4450,8 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
     for section in &doc.parts().sections {
         if section.kind == SectionKind::Styles {
             for rec in section.records.iter() {
-                if let Record::Style(st) = rec
-                    && let Some(first) = st.fields.first()
-                {
-                    return String::from_utf8_lossy(first).into_owned();
+                if let Record::Style(st) = rec {
+                    return String::from_utf8_lossy(&st.name).into_owned();
                 }
             }
         }

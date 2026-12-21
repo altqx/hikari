@@ -216,17 +216,10 @@ pub fn button(
     enabled: bool,
     pal: &Pal,
 ) -> Stateful<Div> {
-    let (bg, fg, border) = if primary {
-        if enabled {
-            (pal.accent, pal.on_accent, pal.accent)
-        } else {
-            (
-                alpha(pal.accent, 0.35),
-                alpha(pal.on_accent, 0.6),
-                alpha(pal.accent, 0.0),
-            )
-        }
-    } else if flat {
+    if primary {
+        return primary_button(id, text, enabled, false, pal);
+    }
+    let (bg, fg, border) = if flat {
         (
             alpha(pal.raised, 0.0),
             if enabled { pal.text } else { pal.disabled },
@@ -239,11 +232,7 @@ pub fn button(
             pal.control,
         )
     };
-    let hover = if primary {
-        alpha(pal.on_accent, 0.12)
-    } else {
-        pal.hover
-    };
+    let hover = pal.hover;
     let mut b = div()
         .id(id)
         .h(px(CONTROL_HEIGHT))
@@ -261,6 +250,111 @@ pub fn button(
         .child(label(text, fg));
     if enabled {
         b = b.cursor_pointer().hover(move |s| s.bg(hover));
+    }
+    b
+}
+
+/// A port's 10 px marker: a diamond for units, a rounded square for tags, else a dot.
+pub fn port_marker(port_type: &str, hollow: bool, pal: &Pal) -> AnyElement {
+    let colour = pal.port(port_type);
+    let fill = if hollow { pal.field } else { colour };
+    let edge = if hollow { colour } else { darker(colour, 1.25) };
+    let width = if hollow { 2.0 } else { 1.0 };
+    if port_type == "Units" {
+        let (fill, edge) = (hsla(fill), hsla(edge));
+        return gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let c = bounds.center();
+                let half = px(4.0 * std::f32::consts::SQRT_2);
+                let pts = [
+                    gpui::point(c.x, c.y - half),
+                    gpui::point(c.x + half, c.y),
+                    gpui::point(c.x, c.y + half),
+                    gpui::point(c.x - half, c.y),
+                ];
+                let mut f = gpui::PathBuilder::fill();
+                f.move_to(pts[0]);
+                for p in &pts[1..] {
+                    f.line_to(*p);
+                }
+                f.close();
+                if let Ok(path) = f.build() {
+                    window.paint_path(path, fill);
+                }
+                let mut e = gpui::PathBuilder::stroke(px(width));
+                e.move_to(pts[0]);
+                for p in &pts[1..] {
+                    e.line_to(*p);
+                }
+                e.close();
+                if let Ok(path) = e.build() {
+                    window.paint_path(path, edge);
+                }
+            },
+        )
+        .size(px(10.0))
+        .flex_shrink_0()
+        .into_any_element();
+    }
+    let d = 10.0;
+    div()
+        .size(px(d))
+        .flex_shrink_0()
+        .rounded(px(if port_type == "Tags" { 1.0 } else { d / 2.0 }))
+        .bg(fill)
+        .border_color(edge)
+        .border_px(px(width))
+        .into_any_element()
+}
+
+/// The accent button; `quiet` draws an enabled one outlined, like a disabled one.
+pub fn primary_button(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    enabled: bool,
+    quiet: bool,
+    pal: &Pal,
+) -> Stateful<Div> {
+    let filled = enabled && !quiet;
+    let dark = pal.theme.theme_type.is_dark();
+    let fg = if filled {
+        pal.on_accent
+    } else if enabled {
+        pal.text
+    } else {
+        pal.disabled
+    };
+    let (hover, down) = if filled {
+        (
+            darker(pal.accent, if dark { 1.1 } else { 1.15 }),
+            darker(pal.accent, if dark { 1.25 } else { 1.35 }),
+        )
+    } else {
+        (pal.hover, pal.pressed)
+    };
+    let mut b = div()
+        .id(id)
+        .h(px(CONTROL_HEIGHT))
+        .min_w(px(80.0))
+        .px(px(12.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .flex_shrink_0()
+        .child(label(text, fg).font_weight(FontWeight::SEMIBOLD));
+    b = if filled {
+        b.bg(pal.accent)
+    } else {
+        b.border_1().border_color(pal.line)
+    };
+    if enabled {
+        b = b
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(down));
     }
     b
 }
@@ -648,15 +742,12 @@ impl TextInput {
             row = row.child(caret(pal));
         }
         if to > from {
-            row = row.child(
-                piece(&self.text[from..to])
-                    .bg(if focused {
-                        pal.select
-                    } else {
-                        alpha(pal.select, 0.5)
-                    })
-                    .text_color(colour),
-            );
+            let selected = piece(&self.text[from..to]);
+            row = row.child(if focused {
+                selected.bg(pal.accent).text_color(pal.on_accent)
+            } else {
+                selected.text_color(colour)
+            });
         }
         if focused && self.cursor == to && to > from {
             row = row.child(caret(pal));
@@ -775,9 +866,29 @@ pub struct Menu {
     pub key: &'static str,
     pub entries: Vec<MenuEntry>,
     pub at: gpui::Point<Pixels>,
+    /// The menu corner placed at `at`.
+    pub corner: gpui::Anchor,
+    /// Drawn as a combo box's list (Fusion's ComboBox popup) instead of a menu.
+    pub list: Option<ComboList>,
     pub highlighted: Option<usize>,
     pub open_submenu: Option<usize>,
     pub sub_highlighted: Option<usize>,
+}
+
+/// How a [`Menu`] shown as a combo box's list is sized and which row is the box's value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComboList {
+    pub width: f32,
+    pub current: Option<usize>,
+}
+
+/// Records an element's bounds each frame, for a popup placed against it.
+pub fn bounds_probe(slot: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| slot.set(b), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
 }
 
 /// What a key did to an open menu.
@@ -794,10 +905,39 @@ impl Menu {
             key,
             entries,
             at,
+            corner: gpui::Anchor::TopLeft,
+            list: None,
             highlighted: None,
             open_submenu: None,
             sub_highlighted: None,
         }
+    }
+
+    /// A combo box's list over the box at `bounds`, its `current` row bold and highlighted.
+    pub fn combo_list(
+        key: &'static str,
+        items: impl IntoIterator<Item = String>,
+        bounds: gpui::Bounds<Pixels>,
+        current: Option<usize>,
+    ) -> Self {
+        let entries = items
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| MenuItem::new(i.to_string(), t).entry())
+            .collect();
+        let mut menu = Self::new(key, entries, bounds.origin);
+        menu.highlighted = current;
+        menu.list = Some(ComboList {
+            width: f32::from(bounds.size.width),
+            current,
+        });
+        menu
+    }
+
+    /// Places the menu's `corner` at its point, as Qt's `popup(x - width, …)` right-aligns one.
+    pub fn hung_from(mut self, corner: gpui::Anchor) -> Self {
+        self.corner = corner;
+        self
     }
 
     fn selectable(entries: &[MenuEntry], i: usize) -> bool {
@@ -914,9 +1054,9 @@ impl Menu {
 }
 
 pub const MENU_ROW_HEIGHT: f32 = 30.0;
-pub const MENU_MIN_WIDTH: f32 = 200.0;
-const MENU_HEADING_LINE: f32 = 16.0;
-const MENU_SEPARATOR_HEIGHT: f32 = 9.0;
+pub const MENU_MIN_WIDTH: f32 = 202.0;
+const MENU_HEADING_LINE: f32 = 15.0;
+const MENU_SEPARATOR_HEIGHT: f32 = 3.0;
 
 fn rows_height(entries: &[MenuEntry]) -> f32 {
     entries
@@ -967,6 +1107,26 @@ pub fn menu_popup<V: 'static>(
             });
         }
     };
+    if let Some(list) = menu.list {
+        let close = weak.clone();
+        return gpui::deferred(
+            gpui::anchored()
+                .position(menu.at)
+                .snap_to_window_with_margin(px(6.0))
+                .child(
+                    render_combo_rows(&menu.entries, list, menu.highlighted, pal, pick, hover)
+                        .occlude()
+                        .on_mouse_down_out(move |_, _, cx| {
+                            let _ = close.update(cx, |v, cx| {
+                                *slot(v) = None;
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
+        .with_priority(2)
+        .into_any_element();
+    }
     let main = render_menu_rows(
         &format!("menu-{}", menu.key),
         &menu.entries,
@@ -979,7 +1139,7 @@ pub fn menu_popup<V: 'static>(
         hover,
     )
     .occlude();
-    let mut container = div().flex().flex_row().items_start().child(main);
+    let mut container = div().relative().child(main);
     if let (Some(at), Some(entries)) = (menu.open_submenu, menu.submenu_entries()) {
         let sub_hover = {
             let weak = weak.clone();
@@ -996,27 +1156,35 @@ pub fn menu_popup<V: 'static>(
         };
         container = container.child(
             div()
-                .mt(px(rows_height(&menu.entries[..at])))
-                .ml(px(-4.0))
+                .absolute()
+                .top(px(rows_height(&menu.entries[..at])))
+                .left(gpui::relative(1.0))
+                .ml(px(-1.0))
                 .child(
-                    render_menu_rows(
-                        &format!("menu-{}-sub", menu.key),
-                        entries,
-                        menu.sub_highlighted,
-                        None,
-                        pal,
-                        window,
-                        cx,
-                        pick,
-                        sub_hover,
+                    gpui::deferred(
+                        gpui::anchored().snap_to_window_with_margin(px(4.0)).child(
+                            render_menu_rows(
+                                &format!("menu-{}-sub", menu.key),
+                                entries,
+                                menu.sub_highlighted,
+                                None,
+                                pal,
+                                window,
+                                cx,
+                                pick,
+                                sub_hover,
+                            )
+                            .occlude(),
+                        ),
                     )
-                    .occlude(),
+                    .with_priority(3),
                 ),
         );
     }
     let close = weak.clone();
     gpui::deferred(
         gpui::anchored()
+            .anchor(menu.corner)
             .position(menu.at)
             .snap_to_window_with_margin(px(4.0))
             .child(container.on_mouse_down_out(move |_, _, cx| {
@@ -1119,19 +1287,31 @@ pub fn render_menu_rows(
     on_hover: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
     let mut col = popup_frame(pal)
+        .bg(pal.panel)
+        .shadow(if pal.high_contrast {
+            Vec::new()
+        } else {
+            vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.2),
+                offset: gpui::point(px(1.0), px(1.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }]
+        })
         .min_w(px(MENU_MIN_WIDTH))
-        .py(px(4.0))
         .flex()
         .flex_col();
-    let any_icon = entries.iter().any(|e| match e {
-        MenuEntry::Item(item) => item.icon.is_some() || item.checkable,
-        MenuEntry::Submenu { icon, .. } => icon.is_some(),
-        _ => false,
-    });
     for (i, entry) in entries.iter().enumerate() {
         match entry {
             MenuEntry::Separator => {
-                col = col.child(div().h(px(1.0)).my(px(4.0)).mx(px(8.0)).bg(pal.line));
+                col = col.child(
+                    div()
+                        .h(px(1.0))
+                        .my(px(1.0))
+                        .mx(px(5.0))
+                        .bg(gpui::hsla(0.0, 0.0, 0.0, 0.24)),
+                );
             }
             MenuEntry::Heading(text) => {
                 col = col.child(
@@ -1161,9 +1341,7 @@ pub fn render_menu_rows(
                 let mut row = menu_row(format!("{id_prefix}-{i}"), lit, item.enabled, pal)
                     .child(menu_lead(
                         item.icon,
-                        item.checkable,
-                        item.checked,
-                        any_icon,
+                        item.checkable.then_some(item.checked),
                         item.enabled,
                         lit,
                         pal,
@@ -1181,6 +1359,7 @@ pub fn render_menu_rows(
                     row = row.child(
                         div()
                             .pl(px(24.0))
+                            .pr(px(5.0))
                             .text_color(if lit { pal.on_accent } else { pal.muted })
                             .whitespace_nowrap()
                             .child(SharedString::from(item.keys.clone())),
@@ -1213,9 +1392,7 @@ pub fn render_menu_rows(
                     pal.text
                 };
                 let mut row = menu_row(format!("{id_prefix}-{i}"), lit, *enabled, pal)
-                    .child(menu_lead(
-                        *icon, false, false, any_icon, *enabled, lit, pal, window, cx,
-                    ))
+                    .child(menu_lead(*icon, None, *enabled, lit, pal, window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -1223,7 +1400,7 @@ pub fn render_menu_rows(
                             .whitespace_nowrap()
                             .child(SharedString::from(text.clone())),
                     )
-                    .child(div().pl(px(16.0)).text_color(fg).child("›"));
+                    .child(menu_arrow(fg));
                 let hover = on_hover.clone();
                 row = row.on_mouse_move(move |_, window, cx| hover(i, window, cx));
                 if *enabled {
@@ -1240,17 +1417,79 @@ pub fn render_menu_rows(
     col
 }
 
+fn render_combo_rows(
+    entries: &[MenuEntry],
+    list: ComboList,
+    highlighted: Option<usize>,
+    pal: &Pal,
+    on_pick: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
+    on_hover: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    let mut col = div()
+        .w(px(list.width))
+        .flex()
+        .flex_col()
+        .bg(pal.panel)
+        .border_1()
+        .border_color(pal.line)
+        .rounded(px(POPUP_RADIUS))
+        .when(!pal.high_contrast, |d| {
+            d.shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0.0, 0.0, 0.0, 0.2),
+                offset: gpui::point(px(1.0), px(1.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+        })
+        .overflow_hidden()
+        .text_size(px(BODY_SIZE))
+        .text_color(pal.text);
+    for (i, entry) in entries.iter().enumerate() {
+        let MenuEntry::Item(item) = entry else {
+            continue;
+        };
+        let pick = on_pick.clone();
+        let hover = on_hover.clone();
+        let id = item.id.clone();
+        col = col.child(
+            div()
+                .id(SharedString::from(format!("combo-row-{i}")))
+                .h(px(24.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .when(highlighted == Some(i), |d| d.bg(pal.select))
+                .when(list.current == Some(i), |d| {
+                    d.font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(item.text.clone())),
+                )
+                .on_mouse_move(move |_, window, cx| hover(i, window, cx))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    pick(&id, window, cx);
+                }),
+        );
+    }
+    col
+}
+
 fn menu_row(id: String, lit: bool, enabled: bool, pal: &Pal) -> Stateful<Div> {
     let mut row = div()
         .id(SharedString::from(id))
         .h(px(MENU_ROW_HEIGHT))
-        .mx(px(4.0))
-        .px(px(8.0))
+        .pl(px(6.0))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .rounded(px(RADIUS))
         .text_size(px(BODY_SIZE));
     if lit {
         row = row.bg(pal.accent);
@@ -1261,28 +1500,22 @@ fn menu_row(id: String, lit: bool, enabled: bool, pal: &Pal) -> Stateful<Div> {
     row
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The check gutter and icon room every Qt menu row keeps, so labels line up.
 fn menu_lead(
     role: Option<&'static str>,
-    checkable: bool,
-    checked: bool,
-    any_icon: bool,
+    checked: Option<bool>,
     enabled: bool,
     lit: bool,
     pal: &Pal,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    if checkable {
+    let mut check = div().size(px(14.0)).flex_shrink_0();
+    if let Some(checked) = checked {
         let on = checked && enabled;
-        let mut b = div()
-            .size(px(14.0))
-            .flex_shrink_0()
+        check = check
             .rounded(px(3.0))
             .border_1()
-            .flex()
-            .items_center()
-            .justify_center()
             .bg(if on { pal.accent } else { pal.field })
             .border_color(if !enabled {
                 pal.disabled
@@ -1294,21 +1527,34 @@ fn menu_lead(
                 pal.control
             });
         if checked {
-            b = b.child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(if enabled { pal.on_accent } else { pal.disabled })
-                    .child("✓"),
+            let mark = hsla(if enabled { pal.on_accent } else { pal.disabled });
+            check = check.child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let o = bounds.origin;
+                        let mut path = gpui::PathBuilder::stroke(px(1.6));
+                        path.move_to(o + gpui::point(px(2.5), px(7.0)));
+                        path.line_to(o + gpui::point(px(5.4), px(9.9)));
+                        path.line_to(o + gpui::point(px(11.0), px(3.6)));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, mark);
+                        }
+                    },
+                )
+                .size_full(),
             );
         }
-        return div()
-            .w(px(16.0))
-            .flex()
-            .justify_center()
-            .child(b)
-            .into_any_element();
     }
-    match role {
+    let room = div()
+        .ml(px(6.0))
+        .mr(px(6.0))
+        .size(px(16.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center();
+    let room = match role {
         Some(role) => {
             let (c, a) = if !enabled {
                 (pal.disabled, pal.disabled)
@@ -1317,9 +1563,45 @@ fn menu_lead(
             } else {
                 (pal.text, pal.accent)
             };
-            icon(role, 16.0, c, a, window, cx)
+            room.child(icon(role, 16.0, c, a, window, cx))
         }
-        None if any_icon => div().w(px(16.0)).flex_shrink_0().into_any_element(),
-        None => div().into_any_element(),
-    }
+        None => room,
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .child(check)
+        .child(room)
+        .into_any_element()
+}
+
+/// Fusion's submenu arrow: a filled 3 × 6 triangle, 15 px in from the menu's right edge.
+fn menu_arrow(colour: Rgba) -> AnyElement {
+    let colour = hsla(colour);
+    div()
+        .w(px(3.0))
+        .h(px(6.0))
+        .ml(px(16.0))
+        .mr(px(14.0))
+        .flex_shrink_0()
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let o = bounds.origin;
+                    let mut path = gpui::PathBuilder::fill();
+                    path.move_to(o);
+                    path.line_to(o + gpui::point(px(3.0), px(3.0)));
+                    path.line_to(o + gpui::point(px(0.0), px(6.0)));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, colour);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
 }

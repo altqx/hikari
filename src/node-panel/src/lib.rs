@@ -30,11 +30,12 @@ pub use catalogue_text::{
     plain_without_backticks, untranslated_catalogue_text,
 };
 pub use controller::{
-    ApplyProgress, CanvasCardField, Confirmation, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
-    CanvasWireItem, CatalogueEntry, ClockFn, CompareController, ConnectChoice, FormChoiceItem,
-    FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel, LastApplySummary, LibraryTier,
-    LuaFactory, NodeEffectsController, PluginContentGraph, PluginGraphEntry, PluginGraphGroup,
-    ProblemItem, SnippetItem, SourceLineRow, SourcesFilter, UrlOpener, WiredInputRow,
+    ApplyProgress, CanvasCardField, CanvasFrameItem, CanvasNodeItem, CanvasPortItem,
+    CanvasWireItem, CatalogueEntry, ClockFn, CompareController, Confirmation, ConnectChoice,
+    FormChoiceItem, FormFieldRow, FormModel, FormTagRow, GraphEntry, InspectorModel,
+    LastApplySummary, LibraryTier, LuaFactory, NodeEffectsController, PluginContentGraph,
+    PluginGraphEntry, PluginGraphGroup, ProblemItem, SnippetItem, SourceLineRow, SourcesFilter,
+    UrlOpener, WiredInputRow,
 };
 pub use field_values::{
     TagFieldMeta, field_json, field_refusal, node_name_refusal, range_text, tag_field_meta,
