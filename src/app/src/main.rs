@@ -16,6 +16,7 @@ mod file_bars;
 mod lifecycle;
 mod panels;
 mod projects;
+mod reference_wiring;
 mod sample_frame;
 mod tab_menu;
 mod update_transport;
@@ -696,6 +697,7 @@ fn install_standard_globals(
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     document_commands::register_document_commands(cx);
+    reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
