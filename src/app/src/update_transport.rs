@@ -9,6 +9,7 @@ const API_HOST: &str = "api.github.com";
 const PROGRESS_FLOOR_BYTES: usize = 1 << 20;
 
 pub(crate) type ProgressSink = Arc<dyn Fn(u64, u64) + Send + Sync>;
+pub(crate) type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Result of a conditional GET request.
 pub(crate) enum Conditional {
@@ -24,6 +25,7 @@ pub(crate) struct HttpsUpdateTransport {
     agent: ureq::Agent,
     user_agent: String,
     progress: Option<ProgressSink>,
+    cancel: Option<CancelCheck>,
     test_feed: Option<String>,
 }
 
@@ -38,8 +40,19 @@ impl HttpsUpdateTransport {
             agent: https_agent(None),
             user_agent: format!("HikariSub/{version}"),
             progress,
+            cancel: None,
             test_feed,
         }
+    }
+
+    /// Sets a cancellation predicate polled before each request hop and response chunk.
+    pub(crate) fn with_cancel(mut self, cancel: CancelCheck) -> Self {
+        self.cancel = Some(cancel);
+        self
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|check| check())
     }
 
     /// Fetches `url` with an optional `If-None-Match` ETag, enforcing release-host redirects and size limits.
@@ -50,6 +63,9 @@ impl HttpsUpdateTransport {
         max_bytes: usize,
     ) -> Result<Conditional, FetchError> {
         if url.starts_with("file://") {
+            if self.is_cancelled() {
+                return Err(FetchError::Io("cancelled".to_owned()));
+            }
             if self.test_feed.is_some() {
                 let bytes = LocalFileTransport.fetch(url, max_bytes)?;
                 return Ok(Conditional::Body { bytes, etag: None });
@@ -81,6 +97,9 @@ impl HttpsUpdateTransport {
             }
             if let Some(etag) = etag.filter(|value| !value.is_empty()) {
                 request = request.header("If-None-Match", etag);
+            }
+            if self.is_cancelled() {
+                return Err(FetchError::Io("cancelled".to_owned()));
             }
             let response = request
                 .call()
@@ -122,6 +141,9 @@ impl HttpsUpdateTransport {
             let mut body = Vec::new();
             let mut chunk = vec![0u8; 64 * 1024];
             loop {
+                if self.is_cancelled() {
+                    return Err(FetchError::Io("cancelled".to_owned()));
+                }
                 if Instant::now() > deadline {
                     return Err(FetchError::Io("the download timed out".to_owned()));
                 }

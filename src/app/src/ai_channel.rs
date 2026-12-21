@@ -4,7 +4,9 @@ use hikari_ai::updater::{
 use hikari_minisign::PublicKey;
 use hikari_updates::{release_keys, release_signature_problem, signature_problem_text};
 
-use crate::update_transport::{Conditional, HttpsUpdateTransport, ProgressSink, origin_of};
+use crate::update_transport::{
+    CancelCheck, Conditional, HttpsUpdateTransport, ProgressSink, origin_of,
+};
 
 const GITHUB_DOWNLOAD_BASE: &str = "https://github.com/altqx/hikari/releases/download/";
 
@@ -55,20 +57,22 @@ pub(crate) struct AiChannelTransport {
 }
 
 impl AiChannelTransport {
-    /// Creates a channel transport backed by `source` and optional download progress reporting.
+    /// Creates a channel transport backed by `source` with optional progress and cancellation hooks.
     pub(crate) fn new(
         version: &str,
         progress: Option<ProgressSink>,
         source: &AiChannelSource,
+        cancel: Option<CancelCheck>,
     ) -> Self {
         let mut base = source.base.clone();
         if !base.ends_with('/') {
             base.push('/');
         }
-        Self {
-            https: HttpsUpdateTransport::new(version, progress, source.test_origin.clone()),
-            base,
+        let mut https = HttpsUpdateTransport::new(version, progress, source.test_origin.clone());
+        if let Some(cancel) = cancel {
+            https = https.with_cancel(cancel);
         }
+        Self { https, base }
     }
 }
 

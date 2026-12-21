@@ -11,7 +11,7 @@ use gpui::{
     IntoElement, ParentElement as _, PathBuilder, Pixels, Render, Rgba, SharedString, Styled as _,
     Subscription, Task, TextRun, WeakEntity, Window, canvas, div, point, px,
 };
-use hikari_ai::features::{AiFeatures, ComponentActivity, ComponentSnapshot};
+use hikari_ai::features::{AiFeatures, ComponentActivity, ComponentJob, ComponentSnapshot};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids as setting_ids};
 use hikari_shell::controls::{Button, CheckBox, format_date, short_date_pattern};
@@ -34,6 +34,13 @@ enum ActivityState {
     Idle,
     Checking,
     Downloading { received: u64, total: u64 },
+}
+
+struct InstallStatus<'a> {
+    active: bool,
+    received: u64,
+    size: u64,
+    error: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +75,7 @@ pub struct AiComponentSectionView {
 
 impl AiComponentSectionView {
     /// Creates the section body and subscribes to sidecar, locale, and settings changes.
-    pub fn new(features: AiFeatures, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(features: AiFeatures, cx: &mut Context<Self>) -> Self {
         let activity = features.component_activity();
         let snapshot = features.component_snapshot().unwrap_or_default();
 
@@ -163,7 +170,10 @@ impl AiComponentSectionView {
     }
 
     fn activity_state(&self) -> ActivityState {
-        if !self.activity.is_busy() {
+        if !matches!(
+            self.activity.job(),
+            Some(ComponentJob::Check | ComponentJob::Update)
+        ) {
             return ActivityState::Idle;
         }
         let (received, total) = self.activity.progress();
@@ -229,6 +239,16 @@ impl AiComponentSectionView {
         self.features.request_update();
         cx.notify();
     }
+
+    fn request_install(&mut self, cx: &mut Context<Self>) {
+        self.features.request_install();
+        cx.notify();
+    }
+
+    fn cancel_component(&mut self, cx: &mut Context<Self>) {
+        self.features.cancel_component();
+        cx.notify();
+    }
 }
 
 impl Render for AiComponentSectionView {
@@ -244,9 +264,35 @@ impl Render for AiComponentSectionView {
         let activity_state = self.activity_state();
         let error = self.activity.last_error_id();
         let checked_at = self.activity.last_checked();
-        let show_busy = self.snapshot.installed && activity_state != ActivityState::Idle;
-        let (tone, status_text) =
-            component_status(&self.snapshot, activity_state, error, checked_at, cx);
+        let installing = self.features.installing();
+        let install_error = self.activity.install_error_id();
+        let (install_received, install_total) =
+            if self.activity.job() == Some(ComponentJob::Install) {
+                self.activity.progress()
+            } else {
+                (0, 0)
+            };
+        let install_size = if install_total > 0 {
+            install_total
+        } else {
+            self.activity.install_size()
+        };
+        let install = InstallStatus {
+            active: installing,
+            received: install_received,
+            size: install_size,
+            error: install_error,
+        };
+        let show_busy =
+            (self.snapshot.installed && activity_state != ActivityState::Idle) || installing;
+        let (tone, status_text) = component_status(
+            &self.snapshot,
+            activity_state,
+            error,
+            checked_at,
+            install,
+            cx,
+        );
         let note_text = component_note(&self.snapshot, activity_state, error, checked_at, cx);
         let libraries_text = format_libraries(&self.snapshot);
         let policy_off = self.policy_off();
@@ -446,6 +492,33 @@ impl Render for AiComponentSectionView {
                         })),
                 );
             }
+        }
+        if !self.snapshot.installed && !installing {
+            let label = if install_error.is_some() {
+                tr_cx(cx, "options-retry")
+            } else {
+                tr_cx(cx, "options-install")
+            };
+            status_row =
+                status_row.child(Button::new("aiComponentInstall", label).primary().on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.request_install(cx);
+                    }),
+                ));
+        }
+        let show_cancel = if self.snapshot.installed {
+            matches!(activity_state, ActivityState::Downloading { .. })
+        } else {
+            installing
+        };
+        if show_cancel {
+            status_row = status_row.child(
+                Button::new("aiComponentCancel", tr_cx(cx, "options-cancel")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.cancel_component(cx);
+                    }),
+                ),
+            );
         }
         grid = grid.child(grid_row(
             dir,
@@ -673,9 +746,24 @@ fn component_status(
     state: ActivityState,
     error: Option<&str>,
     checked_at: Option<SystemTime>,
+    install: InstallStatus<'_>,
     cx: &App,
 ) -> (Tone, SharedString) {
     if !snapshot.installed {
+        if install.active {
+            let received_mb = format_tenths_mb(install.received);
+            let total_mb = format_tenths_mb(install.size);
+            let mut args = FluentArgs::new();
+            args.set("arg1", received_mb);
+            args.set("arg2", total_mb);
+            return (
+                Tone::Muted,
+                tr_fmt_cx(cx, "options-downloading-the-ai-component-of", &args),
+            );
+        }
+        if let Some(code) = install.error {
+            return (Tone::Bad, failure_text(code, cx));
+        }
         return (Tone::Muted, tr_cx(cx, "options-not-installed"));
     }
     match state {

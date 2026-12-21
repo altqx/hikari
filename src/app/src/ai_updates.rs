@@ -7,13 +7,13 @@ use futures::channel::mpsc;
 use futures::future::{Either, select};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AsyncApp};
-use hikari_ai::features::{AiFeaturePorts, AiFeatures};
+use hikari_ai::features::{AiFeaturePorts, AiFeatures, ComponentJob};
 use hikari_ai::sidecar_host::SIDECAR_PROTOCOL_VERSION;
 use hikari_ai::updater::{AiSidecarUpdater, SidecarCompat};
 use hikari_api::API_VERSION;
 
 use crate::ai_channel::{self, AiChannelTransport, AiChannelVerifier};
-use crate::update_transport::ProgressSink;
+use crate::update_transport::{CancelCheck, ProgressSink};
 
 /// Configures the AI sidecar updater port when a user folder is available and no local sidecar is set.
 pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePorts) -> bool {
@@ -27,9 +27,11 @@ pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePor
     let version = crate::app_version();
     let source = ai_channel::channel_source();
     let activity = Arc::clone(&ports.activity);
+    let activity_for_cancel = Arc::clone(&ports.activity);
     let sink: ProgressSink = Arc::new(move |received, total| {
         activity.set_progress(received, total);
     });
+    let cancel: CancelCheck = Arc::new(move || activity_for_cancel.cancel_requested());
     ports.sidecar_updater = Some(Arc::new(move || {
         AiSidecarUpdater::new(
             root.clone(),
@@ -41,6 +43,7 @@ pub(crate) fn updater_ports(user_folder: Option<&Path>, ports: &mut AiFeaturePor
                 &version,
                 Some(Arc::clone(&sink)),
                 &source,
+                Some(Arc::clone(&cancel)),
             )),
             Arc::new(AiChannelVerifier::new(source.keys.clone())),
         )
@@ -98,6 +101,37 @@ pub(crate) fn install(features: AiFeatures, cx: &mut App) {
                     .await;
             }
 
+            if features.take_install_request() {
+                if !activity.begin(ComponentJob::Install) {
+                    continue;
+                }
+                features.emit_components_changed();
+                let f = features.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { f.install_component() })
+                    .await;
+                activity.finish(&result);
+                features.emit_components_changed();
+                continue;
+            }
+            if features.take_describe_request() {
+                if !activity.begin(ComponentJob::Describe) {
+                    continue;
+                }
+                let f = features.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { f.describe_component() })
+                    .await;
+                if let Ok(bytes) = result {
+                    activity.set_install_size(bytes);
+                }
+                activity.finish(&result);
+                features.emit_components_changed();
+                continue;
+            }
+
             let update_requested = features.take_update_request();
             let check_requested = features.take_check_request();
             let now = Instant::now();
@@ -118,7 +152,11 @@ pub(crate) fn install(features: AiFeatures, cx: &mut App) {
             };
 
             if due {
-                if !activity.begin(update_requested) {
+                if !activity.begin(if update_requested {
+                    ComponentJob::Update
+                } else {
+                    ComponentJob::Check
+                }) {
                     continue;
                 }
                 features.emit_components_changed();

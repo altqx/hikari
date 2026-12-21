@@ -25,7 +25,7 @@ use hikari_settings::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -207,14 +207,53 @@ pub type SandboxCoverageFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 pub type ToolsChannelCheckFn = Arc<dyn Fn() -> String + Send + Sync>;
 pub type ProjectRootsFn = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 
-/// Non-blocking progress and recent outcome of background sidecar checks and updates.
+const JOB_NONE: u8 = 0;
+const JOB_CHECK: u8 = 1;
+const JOB_UPDATE: u8 = 2;
+const JOB_DESCRIBE: u8 = 3;
+const JOB_INSTALL: u8 = 4;
+
+/// Kind of background AI sidecar operation currently running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComponentJob {
+    Check,
+    Update,
+    Describe,
+    Install,
+}
+
+impl ComponentJob {
+    const fn to_u8(self) -> u8 {
+        match self {
+            Self::Check => JOB_CHECK,
+            Self::Update => JOB_UPDATE,
+            Self::Describe => JOB_DESCRIBE,
+            Self::Install => JOB_INSTALL,
+        }
+    }
+
+    const fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            JOB_CHECK => Some(Self::Check),
+            JOB_UPDATE => Some(Self::Update),
+            JOB_DESCRIBE => Some(Self::Describe),
+            JOB_INSTALL => Some(Self::Install),
+            _ => None,
+        }
+    }
+}
+
+/// Non-blocking progress and recent outcome of background sidecar checks, updates, and installs.
 #[derive(Debug, Default)]
 pub struct ComponentActivity {
     received: AtomicU64,
     total: AtomicU64,
     busy: AtomicBool,
-    update: AtomicBool,
+    job: AtomicU8,
+    cancel: AtomicBool,
+    install_size: AtomicU64,
     last_error: Mutex<Option<SidecarDownloadError>>,
+    install_error: Mutex<Option<SidecarDownloadError>>,
     last_checked: Mutex<Option<SystemTime>>,
 }
 
@@ -227,18 +266,21 @@ impl ComponentActivity {
         )
     }
 
-    /// Returns whether a background check or update is currently running.
+    /// Returns whether a background sidecar job is currently running.
     pub fn is_busy(&self) -> bool {
         self.busy.load(Ordering::Acquire)
     }
 
-    /// Returns whether the active background job is an explicit update rather than a check.
-    pub fn is_updating(&self) -> bool {
-        self.busy.load(Ordering::Acquire) && self.update.load(Ordering::Acquire)
+    /// Returns the active background job kind, or `None` when idle.
+    pub fn job(&self) -> Option<ComponentJob> {
+        if !self.busy.load(Ordering::Acquire) {
+            return None;
+        }
+        ComponentJob::from_u8(self.job.load(Ordering::Acquire))
     }
 
-    /// Claims the busy slot for a check (`update = false`) or update (`update = true`).
-    pub fn begin(&self, update: bool) -> bool {
+    /// Claims the busy slot for `job` and resets progress and cancellation state.
+    pub fn begin(&self, job: ComponentJob) -> bool {
         if self
             .busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -246,14 +288,35 @@ impl ComponentActivity {
         {
             return false;
         }
-        self.update.store(update, Ordering::Release);
+        self.cancel.store(false, Ordering::Release);
+        self.job.store(job.to_u8(), Ordering::Release);
         self.received.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
-        *self
-            .last_error
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+        match job {
+            ComponentJob::Check | ComponentJob::Update => {
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            ComponentJob::Install => {
+                self.clear_install_error();
+            }
+            ComponentJob::Describe => {}
+        }
         true
+    }
+
+    /// Requests cancellation of the active job; does nothing while idle.
+    pub fn request_cancel(&self) {
+        if self.is_busy() {
+            self.cancel.store(true, Ordering::Release);
+        }
+    }
+
+    /// Returns whether cancellation has been requested for the active job.
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
     }
 
     /// Updates the active download byte counts from the transport progress sink.
@@ -262,29 +325,44 @@ impl ComponentActivity {
         self.total.store(total, Ordering::Relaxed);
     }
 
-    /// Completes the active job, clearing busy and progress and recording the outcome.
-    pub fn finish(&self, result: &Result<Option<String>, SidecarDownloadError>) {
-        match result {
-            Ok(_) => {
-                *self
-                    .last_error
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = None;
-                *self
-                    .last_checked
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(SystemTime::now());
-            }
-            Err(err) => {
-                *self
-                    .last_error
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(*err);
-            }
+    /// Completes the active job, clearing busy, progress, cancel, and job state while recording the outcome.
+    pub fn finish<T>(&self, result: &Result<T, SidecarDownloadError>) {
+        let job = self.job();
+        let cancelled = self.cancel.load(Ordering::Acquire);
+        match job {
+            Some(ComponentJob::Check | ComponentJob::Update) => match result {
+                Ok(_) => {
+                    *self
+                        .last_error
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = None;
+                    *self
+                        .last_checked
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = Some(SystemTime::now());
+                }
+                Err(err) => {
+                    *self
+                        .last_error
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = (!cancelled).then_some(*err);
+                }
+            },
+            Some(ComponentJob::Install) => match result {
+                Ok(_) => self.clear_install_error(),
+                Err(err) => {
+                    *self
+                        .install_error
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = (!cancelled).then_some(*err);
+                }
+            },
+            Some(ComponentJob::Describe) | None => {}
         }
         self.received.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
-        self.update.store(false, Ordering::Release);
+        self.cancel.store(false, Ordering::Release);
+        self.job.store(JOB_NONE, Ordering::Release);
         self.busy.store(false, Ordering::Release);
     }
 
@@ -302,12 +380,43 @@ impl ComponentActivity {
             .map(crate::settings_controller::download_error_id)
     }
 
+    /// Returns the error from the most recent failed sidecar install, if any.
+    pub fn install_error(&self) -> Option<SidecarDownloadError> {
+        *self
+            .install_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the download error id for the most recent failed sidecar install, if any.
+    pub fn install_error_id(&self) -> Option<&'static str> {
+        self.install_error()
+            .map(crate::settings_controller::download_error_id)
+    }
+
+    /// Returns the last known sidecar install download size in bytes, or `0` if unknown.
+    pub fn install_size(&self) -> u64 {
+        self.install_size.load(Ordering::Relaxed)
+    }
+
+    /// Records the sidecar install download size in bytes from a describe lookup.
+    pub fn set_install_size(&self, bytes: u64) {
+        self.install_size.store(bytes, Ordering::Relaxed);
+    }
+
     /// Returns the wall-clock time of the most recent successful check or update.
     pub fn last_checked(&self) -> Option<SystemTime> {
         *self
             .last_checked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn clear_install_error(&self) {
+        *self
+            .install_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -492,6 +601,8 @@ struct FeaturesInner {
     live: Option<Live>,
     check_requested: bool,
     update_requested: bool,
+    install_requested: bool,
+    describe_requested: bool,
     pending_failures: Vec<(String, String)>,
     project_keys: Option<ProjectKeys>,
     plugin_mcp_servers: Vec<McpServerEntry>,
@@ -550,6 +661,8 @@ impl AiFeatures {
                     live: None,
                     check_requested: false,
                     update_requested: false,
+                    install_requested: false,
+                    describe_requested: false,
                     pending_failures: Vec::new(),
                     project_keys: None,
                     plugin_mcp_servers: Vec::new(),
@@ -1413,6 +1526,23 @@ impl AiFeatures {
         self.emit_components_changed();
     }
 
+    /// Requests a background sidecar install, clearing any prior install error.
+    pub fn request_install(&self) {
+        self.state.inner.lock().expect("features").install_requested = true;
+        self.state.ports.activity.clear_install_error();
+        self.emit_components_changed();
+    }
+
+    /// Requests a background sidecar download-size lookup and wakes the app's update driver.
+    pub fn request_describe(&self) {
+        self.state
+            .inner
+            .lock()
+            .expect("features")
+            .describe_requested = true;
+        self.emit_components_changed();
+    }
+
     /// Takes a pending update check request for the app's update driver to run off the main thread.
     pub fn take_check_request(&self) -> bool {
         let mut inner = self.state.inner.lock().expect("features");
@@ -1423,6 +1553,65 @@ impl AiFeatures {
     pub fn take_update_request(&self) -> bool {
         let mut inner = self.state.inner.lock().expect("features");
         std::mem::replace(&mut inner.update_requested, false)
+    }
+
+    /// Takes a pending sidecar install request for the app's update driver to run off the main thread.
+    pub fn take_install_request(&self) -> bool {
+        let mut inner = self.state.inner.lock().expect("features");
+        std::mem::replace(&mut inner.install_requested, false)
+    }
+
+    /// Takes a pending sidecar describe request for the app's update driver to run off the main thread.
+    pub fn take_describe_request(&self) -> bool {
+        let mut inner = self.state.inner.lock().expect("features");
+        std::mem::replace(&mut inner.describe_requested, false)
+    }
+
+    /// Returns whether a sidecar install is pending or currently running.
+    pub fn installing(&self) -> bool {
+        self.state.inner.lock().expect("features").install_requested
+            || self.state.ports.activity.job() == Some(ComponentJob::Install)
+    }
+
+    /// Cancels any pending or active sidecar install, describe, or update download.
+    pub fn cancel_component(&self) {
+        {
+            let mut inner = self.state.inner.lock().expect("features");
+            inner.install_requested = false;
+            inner.describe_requested = false;
+        }
+        self.state.ports.activity.request_cancel();
+        self.emit_components_changed();
+    }
+
+    /// Looks up the sidecar install download size in bytes from the release channel.
+    pub fn describe_component(&self) -> Result<u64, SidecarDownloadError> {
+        let Some(updater) = self.updater() else {
+            return Err(SidecarDownloadError::NoAsset);
+        };
+        updater.lock().expect("updater").describe()
+    }
+
+    /// Installs the sidecar component if absent, enabling periodic update checks on success.
+    pub fn install_component(&self) -> Result<SidecarInstall, SidecarDownloadError> {
+        let Some(updater) = self.updater() else {
+            return Err(SidecarDownloadError::NoAsset);
+        };
+        let result = {
+            let mut u = updater.lock().expect("updater");
+            if let Some(current) = u.current() {
+                Ok(current)
+            } else {
+                u.install()
+            }
+        };
+        if result.is_ok()
+            && let Some(ref mut live) = self.state.inner.lock().expect("features").live
+        {
+            live.check_timer_active = true;
+        }
+        self.emit_components_changed();
+        result
     }
 
     /// Takes pending sidecar failure reports for the app's update driver to report off the host threads.
@@ -2810,27 +2999,114 @@ mod tests {
         assert!(!features.take_update_request());
 
         let activity = features.component_activity();
-        assert!(activity.begin(true));
+        assert!(activity.begin(ComponentJob::Update));
         assert!(activity.is_busy());
-        assert!(activity.is_updating());
-        assert!(!activity.begin(false));
+        assert_eq!(activity.job(), Some(ComponentJob::Update));
+        assert!(!activity.begin(ComponentJob::Check));
         activity.set_progress(42, 100);
         assert_eq!(activity.progress(), (42, 100));
-        activity.finish(&Err(SidecarDownloadError::NoAsset));
+        activity.finish(&Err::<Option<String>, _>(SidecarDownloadError::NoAsset));
         assert!(!activity.is_busy());
-        assert!(!activity.is_updating());
+        assert_eq!(activity.job(), None);
         assert_eq!(activity.progress(), (0, 0));
         assert_eq!(activity.last_error(), Some(SidecarDownloadError::NoAsset));
         assert_eq!(activity.last_error_id(), Some("downloadManifest"));
         assert!(activity.last_checked().is_none());
 
-        assert!(activity.begin(false));
+        assert!(activity.begin(ComponentJob::Check));
         assert!(activity.last_error().is_none());
-        activity.finish(&Ok(None));
+        activity.finish(&Ok::<Option<String>, _>(None));
         assert!(!activity.is_busy());
         assert!(activity.last_error().is_none());
         assert!(activity.last_checked().is_some());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn component_activity_finish_semantics() {
+        struct Case {
+            label: &'static str,
+            job: ComponentJob,
+            cancel: bool,
+            outcome: Result<(), SidecarDownloadError>,
+            expected_last_error: Option<SidecarDownloadError>,
+            expected_install_error: Option<SidecarDownloadError>,
+        }
+        let cases = [
+            Case {
+                label: "failed install sets install_error only",
+                job: ComponentJob::Install,
+                cancel: false,
+                outcome: Err(SidecarDownloadError::Network),
+                expected_last_error: None,
+                expected_install_error: Some(SidecarDownloadError::Network),
+            },
+            Case {
+                label: "cancelled install leaves no error",
+                job: ComponentJob::Install,
+                cancel: true,
+                outcome: Err(SidecarDownloadError::Network),
+                expected_last_error: None,
+                expected_install_error: None,
+            },
+            Case {
+                label: "cancelled update leaves no last_error",
+                job: ComponentJob::Update,
+                cancel: true,
+                outcome: Err(SidecarDownloadError::Network),
+                expected_last_error: None,
+                expected_install_error: None,
+            },
+            Case {
+                label: "failed describe leaves no error",
+                job: ComponentJob::Describe,
+                cancel: false,
+                outcome: Err(SidecarDownloadError::NoAsset),
+                expected_last_error: None,
+                expected_install_error: None,
+            },
+            Case {
+                label: "cancelled staging check leaves no last_error",
+                job: ComponentJob::Check,
+                cancel: true,
+                outcome: Err(SidecarDownloadError::Network),
+                expected_last_error: None,
+                expected_install_error: None,
+            },
+        ];
+
+        for case in cases {
+            let activity = ComponentActivity::default();
+            assert!(activity.begin(case.job), "{}", case.label);
+            assert_eq!(activity.job(), Some(case.job), "{}", case.label);
+            if case.cancel {
+                activity.request_cancel();
+            }
+            assert_eq!(activity.cancel_requested(), case.cancel, "{}", case.label);
+            activity.finish(&case.outcome);
+            assert!(!activity.is_busy(), "{}", case.label);
+            assert_eq!(activity.job(), None, "{}", case.label);
+            assert!(!activity.cancel_requested(), "{}", case.label);
+            assert_eq!(
+                activity.last_error(),
+                case.expected_last_error,
+                "{}",
+                case.label
+            );
+            assert_eq!(
+                activity.install_error(),
+                case.expected_install_error,
+                "{}",
+                case.label
+            );
+            assert_eq!(
+                activity.install_error_id(),
+                case.expected_install_error
+                    .map(crate::settings_controller::download_error_id),
+                "{}",
+                case.label
+            );
+        }
     }
 }
