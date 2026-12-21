@@ -20,6 +20,7 @@ use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderError, RenderSnapshot, ScreenView,
 };
 use hikari_video::playback::VideoSession;
+use hikari_video::properties::MatrixInput;
 use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::LIBASS_PROVIDER;
 use hikari_video::subtitle_render::SubtitleRendererPort;
@@ -715,11 +716,28 @@ impl LiveState {
         true
     }
 
+    fn shown_color(
+        &self,
+        space: ColorSpace,
+        range: ColorRange,
+    ) -> (VideoColorMatrix, VideoColorRange) {
+        let (space, range) = self
+            .session
+            .player_colour()
+            .map_or((space, range), |input| {
+                (
+                    ColorSpace::from_ffms(input.color_space),
+                    ColorRange::from_ffms(input.color_range),
+                )
+            });
+        effective_color(space, range, self.matrix_override)
+    }
+
     fn refresh_meta(&mut self) {
         self.cached_meta = self.session.metadata().map(|meta| {
             let cs = ColorSpace::from_ffms(meta.color_space);
             let cr = ColorRange::from_ffms(meta.color_range);
-            let (matrix, range) = effective_color(cs, cr, self.matrix_override);
+            let (matrix, range) = self.shown_color(cs, cr);
             let fps = if meta.duration_ms > 0 && meta.frame_count > 0 {
                 (meta.frame_count as f64) * 1000.0 / (meta.duration_ms as f64)
             } else {
@@ -757,8 +775,7 @@ impl LiveState {
         let overlay_clone = presented.overlay.clone();
 
         if let Some(frame) = frame_clone {
-            let (matrix, range) =
-                effective_color(frame.color_space, frame.color_range, self.matrix_override);
+            let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
             let cpu_planes = match &frame.storage {
                 FrameStorage::Cpu(cpu) => Some(cpu.clone()),
                 FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
@@ -899,7 +916,8 @@ impl LiveVideoFrameSource {
         output.control.position_ms()
     }
 
-    fn active_subtitle_factory(&self) -> Arc<dyn SubtitleRendererFactory> {
+    /// The subtitle renderer the user picked.
+    pub fn active_subtitle_factory(&self) -> Arc<dyn SubtitleRendererFactory> {
         Arc::clone(
             &self
                 .subtitle_factory
@@ -1106,7 +1124,29 @@ impl LiveVideoFrameSource {
         Ok(generation)
     }
 
+    /// Shows the video in the script's `YCbCr Matrix`.
+    pub fn set_document_matrix(&self, matrix: &str) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.session.set_document_matrix(matrix).is_some() {
+            s.refresh_meta();
+            s.sync_cached_frames(true);
+        }
+    }
+
+    /// The colour space and range the video is read with, when they differ from the file's own.
     #[allow(dead_code)]
+    pub fn input_matrix(&self) -> Option<MatrixInput> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.player_colour()
+    }
+
+    /// The fonts the subtitles are drawn with besides the installed ones.
+    #[allow(dead_code)]
+    pub fn subtitle_fonts(&self) -> Vec<FontLease> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.fonts().to_vec()
+    }
+
     pub fn set_fonts(&self, fonts: Vec<FontLease>) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.ensure_renderer(&self.active_subtitle_factory());
@@ -1879,6 +1919,35 @@ mod tests {
         assert!(sub_pool.in_flight.is_empty());
         assert!(sub_pool.last_overlay.is_none());
         assert!(sub_pool.last_drawn_bounds.is_none());
+    }
+
+    #[test]
+    fn a_tv_601_script_changes_the_video_s_matrix_and_others_keep_its_own() {
+        let unspecified = ColorSpace::Unspecified.to_ffms();
+        let bt709 = ColorSpace::Bt709.to_ffms();
+        for (own, height, script, shown) in [
+            (bt709, 720, "", VideoColorMatrix::Bt709),
+            (bt709, 720, "TV.601", VideoColorMatrix::Bt601),
+            (unspecified, 480, "None", VideoColorMatrix::Bt601),
+            (unspecified, 720, "None", VideoColorMatrix::Bt709),
+            (unspecified, 480, "TV.709", VideoColorMatrix::Bt601),
+        ] {
+            let source = LiveVideoFrameSource::new(
+                Arc::new(UnusedDecoderFactory),
+                Arc::new(FakeSubtitleFactory {
+                    renders: Arc::new(AtomicUsize::new(0)),
+                }),
+            );
+            let mut decoder = FakeDecoder::new(4, false);
+            decoder.meta.color_space = own;
+            decoder.meta.height = height;
+            source
+                .open_decoder(Box::new(decoder), "sample.mkv", Instant::now())
+                .expect("open decoder");
+            source.set_document_matrix(script);
+            let matrix = source.metadata().map(|meta| meta.matrix);
+            assert_eq!(matrix, Some(shown), "{own} {height} {script}");
+        }
     }
 
     #[test]

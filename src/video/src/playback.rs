@@ -959,6 +959,11 @@ impl VideoSession {
         self.rerender_current_overlay();
     }
 
+    /// The fonts handed to the subtitle renderer besides the installed ones.
+    pub fn fonts(&self) -> &[FontLease] {
+        &self.fonts
+    }
+
     pub fn set_fonts(&mut self, fonts: Vec<FontLease>) {
         self.fonts = fonts;
         if !self.ass_bytes.is_empty() {

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, Selection, SessionDiff, SubtitleDocument};
 use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_video::{
     FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
     VideoFrameSourceHandle, VideoSourceMeta, active_video_panel, install_video_frame_source,
@@ -21,7 +23,10 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest,
     MediaSessionHandle, SettingsChanged, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
 };
+use hikari_subtitle::{AttachedFontsKey, attached_fonts, attached_fonts_key};
 use hikari_video::frame::VideoDecoderFactory;
+use hikari_video::overlay::FontLease;
+use hikari_video::properties::session_video_matrix;
 use hikari_video::selection::{ordered_providers, resolve_provider};
 use hikari_video::sources::is_video_extension;
 use hikari_video::timing::line_at_video_time;
@@ -49,6 +54,57 @@ impl Global for VideoSubtitleSyncGuard {}
 struct SyncDedupe {
     last_doc: Option<DocumentId>,
     last_revision: u64,
+    fonts: Option<FontsKey>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FontsKey {
+    document: Option<DocumentId>,
+    attached: AttachedFontsKey,
+    external: Vec<(String, usize)>,
+}
+
+// MUST KILL: leaves out the project folder's fonts until W29's projects land
+fn sync_fonts(
+    dedupe: &Mutex<SyncDedupe>,
+    source: &LiveVideoFrameSource,
+    document: Option<(DocumentId, &SubtitleDocument)>,
+    cx: &App,
+) {
+    let external = cx
+        .try_global::<FontCatalogsHandle>()
+        .map(|catalogs| catalogs.0.read(cx).external_font_leases())
+        .unwrap_or_default();
+    let key = FontsKey {
+        document: document.map(|(id, _)| id),
+        attached: document
+            .map(|(_, document)| attached_fonts_key(document.parts()))
+            .unwrap_or_default(),
+        external: external
+            .iter()
+            .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
+            .collect(),
+    };
+    let mut dedupe = dedupe.lock().unwrap_or_else(|e| e.into_inner());
+    if dedupe.fonts.as_ref() == Some(&key) {
+        return;
+    }
+    let attached = document
+        .map(|(_, document)| attached_fonts(document.parts()))
+        .unwrap_or_default();
+    let fonts = attached
+        .into_iter()
+        .map(|font| FontLease {
+            family: String::from_utf8_lossy(&font.name).into_owned(),
+            bytes: Arc::new(font.bytes),
+        })
+        .chain(external.iter().map(|font| FontLease {
+            family: font.name.clone(),
+            bytes: Arc::new(font.bytes.to_vec()),
+        }))
+        .collect();
+    source.set_fonts(fonts);
+    dedupe.fonts = Some(key);
 }
 
 fn read_bounded_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -99,6 +155,8 @@ fn sync_active_subtitles(
             d.last_revision = 0;
             let _ = source.set_subtitles(Vec::new());
         }
+        drop(d);
+        sync_fonts(dedupe, source, None, cx);
         return;
     };
     let Some(session) = ws.active_session(cx) else {
@@ -113,6 +171,8 @@ fn sync_active_subtitles(
         d.last_doc = Some(doc_id);
         d.last_revision = rev;
     }
+    source.set_document_matrix(&session_video_matrix(session));
+    sync_fonts(dedupe, source, Some((doc_id, session.document())), cx);
     let encoded = encode_ass(session.document().parts(), SaveOptions::default());
     let _ = source.set_subtitles(encoded);
 }
@@ -163,6 +223,19 @@ pub fn install_video_wiring(
             }),
         );
     }
+
+    let fonts_changed: Rc<RefCell<Option<Subscription>>> = Rc::default();
+    let (dedupe_fonts, source_fonts) = (Arc::clone(&dedupe), Arc::clone(&source));
+    subscriptions.push(cx.observe_global::<FontCatalogsHandle>(move |cx| {
+        let catalogs = cx.global::<FontCatalogsHandle>().0.clone();
+        let (dedupe, source) = (Arc::clone(&dedupe_fonts), Arc::clone(&source_fonts));
+        let subscription = cx.subscribe(&catalogs, move |_, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::FontsChanged(_)) {
+                sync_active_subtitles(&dedupe, &source, true, cx);
+            }
+        });
+        *fonts_changed.borrow_mut() = Some(subscription);
+    }));
 
     sync_active_subtitles(&dedupe, &source, false, cx);
     cx.set_global(VideoSubtitleSyncGuard { subscriptions });

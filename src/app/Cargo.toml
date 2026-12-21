@@ -48,6 +48,7 @@ hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
+hikari-subtitle.workspace = true
 hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
 hikari-libass = { path = "../libass" }
@@ -92,7 +93,6 @@ gpui_platform.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 hikari-editor-core = { path = "../editor-core" }
 hikari-panel-tabs = { path = "../panel-tabs" }
-hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
 hikari-visual-tools.workspace = true
 
