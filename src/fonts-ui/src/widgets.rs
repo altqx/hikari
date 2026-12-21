@@ -75,6 +75,7 @@ pub(crate) fn popup_frame(id: &'static str, cx: &App) -> Stateful<Div> {
     let c = ControlColours::active(cx);
     div()
         .id(id)
+        .occlude()
         .flex()
         .flex_col()
         .py(px(4.0))

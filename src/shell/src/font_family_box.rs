@@ -343,6 +343,7 @@ impl Render for FontFamilyBoxView {
         if popup_open {
             let mut list = div()
                 .id("font-family-box-popup")
+                .occlude()
                 .flex()
                 .flex_col()
                 .w(self.width.unwrap_or(self.drawn_width.get()))
