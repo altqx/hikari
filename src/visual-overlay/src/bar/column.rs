@@ -388,7 +388,7 @@ impl VisualSubBar {
                 let body = render_guide(family, &hint, cx);
                 root = root.child(popover(at, "visual-inspector-guide-popover", body, cx));
             }
-            Some(Popup::More { .. }) | None => {}
+            None => {}
         }
         root
     }

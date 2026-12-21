@@ -1568,7 +1568,8 @@ impl Render for VisualSubBar {
                 this.more = match this.more {
                     Some(_) => None,
                     None => {
-                        window.focus(&this.ensure_focus(window, cx), cx);
+                        let focus = this.ensure_focus(window, cx);
+                        window.focus(&focus, cx);
                         Some(below(more_cell.get()))
                     }
                 };
