@@ -760,12 +760,34 @@ fn caret(pal: &Pal) -> Div {
     div().w(px(1.0)).h(px(15.0)).bg(pal.text).flex_shrink_0()
 }
 
-/// A framed one-line text field around a [`TextInput`].
+/// A framed one-line text field around a [`TextInput`], drawn as qt-final's `FieldBackground`.
 pub fn text_field(
     id: impl Into<ElementId>,
     input: &TextInput,
     focused: bool,
     placeholder: &str,
+    pal: &Pal,
+) -> Stateful<Div> {
+    let hover = pal.text;
+    div()
+        .id(id)
+        .h(px(CONTROL_HEIGHT))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .rounded(px(RADIUS))
+        .bg(pal.field)
+        .border_1()
+        .border_color(if focused { pal.accent } else { pal.control })
+        .when(!focused, |d| d.hover(move |s| s.border_color(hover)))
+        .cursor_text()
+        .child(input.render(focused, placeholder, pal.text, pal))
+}
+
+/// The node card's rename field, with qt-final's own 2 px focus or problem border.
+pub fn card_rename_field(
+    id: impl Into<ElementId>,
+    input: &TextInput,
     problem: bool,
     pal: &Pal,
 ) -> Stateful<Div> {
@@ -775,18 +797,12 @@ pub fn text_field(
         .px(px(6.0))
         .flex()
         .items_center()
-        .rounded(px(RADIUS))
+        .rounded(px(2.0))
         .bg(pal.field)
-        .border_px(px(if problem || focused { 2.0 } else { 1.0 }))
-        .border_color(if problem {
-            pal.danger
-        } else if focused {
-            pal.focus
-        } else {
-            pal.control
-        })
+        .border_2()
+        .border_color(if problem { pal.danger } else { pal.focus })
         .cursor_text()
-        .child(input.render(focused, placeholder, pal.text, pal))
+        .child(input.render(true, "", pal.text, pal))
 }
 
 /// One row of a [`Menu`].

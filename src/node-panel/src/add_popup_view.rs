@@ -671,15 +671,7 @@ pub fn render(
                 .flex_col()
                 .gap(px(6.0))
                 .child(
-                    text_field(
-                        "node-add-search",
-                        &popup.search,
-                        true,
-                        &placeholder,
-                        false,
-                        pal,
-                    )
-                    .w_full(),
+                    text_field("node-add-search", &popup.search, true, &placeholder, pal).w_full(),
                 )
                 .child(chip_row),
         )

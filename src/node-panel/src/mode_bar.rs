@@ -976,7 +976,7 @@ impl Render for NodeModeBarView {
                 .child(label(tr(cx, "node-effects-seed"), pal.text))
                 .child(
                     div().w(px(80.0)).flex_shrink_0().child(
-                        text_field("node-seed", &self.seed, self.seed_focused, "", false, &pal)
+                        text_field("node-seed", &self.seed, self.seed_focused, "", &pal)
                             .w_full()
                             .when(editable, |d| {
                                 d.on_mouse_down(

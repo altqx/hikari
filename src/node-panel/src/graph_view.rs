@@ -2702,7 +2702,7 @@ impl NodeGraphView {
                             .top(s(2.0))
                             .w(s(r.width.max(128.0) - 8.0))
                             .child(
-                                text_field("node-frame-rename", input, true, "", false, pal)
+                                text_field("node-frame-rename", input, true, "", pal)
                                     .text_size(px(12.0)),
                             ),
                     );
@@ -3076,11 +3076,9 @@ impl NodeGraphView {
                 .flex()
                 .flex_col()
                 .child(
-                    text_field(
+                    crate::widgets::card_rename_field(
                         "node-rename-field",
                         input,
-                        true,
-                        "",
                         !problem.is_empty(),
                         pal,
                     )

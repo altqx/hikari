@@ -511,7 +511,6 @@ pub fn render_connect(
                 &popup.search,
                 true,
                 &placeholder,
-                false,
                 pal,
             )
             .w_full(),

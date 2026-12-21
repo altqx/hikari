@@ -1,15 +1,17 @@
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Size, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Size, TextRun,
+    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px,
 };
 
 use hikari_shell::{IntMargins, IntRect, IntSize, centred_dialog_rect};
-use hikari_theme::ui_font::{TypeRole, UiFontStyled as _};
+use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args};
-use crate::widgets::{Pal, TextInput, TextKey, button, icon, popup_frame, text_field, tool_button};
+use crate::widgets::{
+    CONTROL_HEIGHT, Pal, TextInput, TextKey, button, icon, popup_frame, text_field, tool_button,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
@@ -27,6 +29,9 @@ pub struct NodeLibraryDialog {
     asking_delete: bool,
 }
 
+const DIALOG_HEIGHT: f32 = 336.0;
+const PROBLEM_ROW_WIDTH: f32 = 360.0;
+
 /// Opens the Manage library dialog in its own window, placed over `opener` as qt-final places dialogs.
 pub fn open_library_dialog(opener: &Window, cx: &mut App) {
     let effects = NodeEffects::global(cx);
@@ -43,7 +48,7 @@ pub fn open_library_dialog(opener: &Window, cx: &mut App) {
     let screen = opener.display(cx).map_or(over, |d| d.bounds());
     let at = centred_dialog_rect(
         whole(over),
-        IntSize::new(408, 336),
+        IntSize::new(408, DIALOG_HEIGHT as i32),
         whole(screen),
         IntMargins::default(),
     );
@@ -85,6 +90,44 @@ impl NodeLibraryDialog {
         };
         this.current = (!this.rows(cx).is_empty()).then_some(0);
         this
+    }
+
+    fn problem_row_height(&self, problem: &str, window: &Window, cx: &App) -> f32 {
+        let ui = UiFont::current(cx);
+        let shape = |text: &str, wrap: Option<Pixels>| {
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font(ui.family.clone()),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window
+                .text_system()
+                .shape_text(
+                    SharedString::from(text.to_owned()),
+                    ui.size,
+                    &[run],
+                    wrap,
+                    None,
+                )
+                .map(|lines| {
+                    let rows: usize = lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum();
+                    let width = lines.iter().map(|l| l.width()).fold(px(0.0), Pixels::max);
+                    (rows, width)
+                })
+                .unwrap_or((1, px(0.0)))
+        };
+        let mut room = PROBLEM_ROW_WIDTH;
+        let mut tallest = 0.0_f32;
+        if !self.refusal.is_empty() && self.renaming.is_none() {
+            let (_, text) = shape(&tr(cx, "node-effects-rename-6e69cb43"), None);
+            room -= f32::from(text) + 24.0 + 8.0;
+            tallest = CONTROL_HEIGHT;
+        }
+        let (rows, _) = shape(problem, Some(px(room)));
+        tallest.max(rows as f32 * f32::from(ui.line_height))
     }
 
     fn rows(&self, cx: &App) -> Vec<Row> {
@@ -272,6 +315,16 @@ impl Focusable for NodeLibraryDialog {
 impl Render for NodeLibraryDialog {
     #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let problem = self.problem(cx);
+        let want = px(if problem.is_empty() {
+            DIALOG_HEIGHT
+        } else {
+            DIALOG_HEIGHT + 12.0 + self.problem_row_height(&problem, window, cx)
+        });
+        let now = window.viewport_size();
+        if (now.height - want).abs() >= px(1.0) {
+            window.resize(Size::new(now.width, want));
+        }
         let pal = Pal::of(cx);
         let rows = self.rows(cx);
         let headed = self.effects.read(cx).controller().has_project_library();
@@ -313,9 +366,8 @@ impl Render for NodeLibraryDialog {
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                // MUST KILL: qt-final's row buttons push a highlighted row's content 2 px down.
-                .when(lit && !editing, |d| d.pt(px(4.0)))
-                .when(lit, |d| d.bg(pal.select))
+                // MUST KILL: qt-final pins a highlighted row's 24 px buttons or field to the top padding, 2 px below centre.
+                .when(lit, |d| d.pt(px(4.0)).bg(pal.select))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -339,10 +391,10 @@ impl Render for NodeLibraryDialog {
             }
             if editing {
                 if let Some(input) = &self.renaming {
-                    let problem = !self.problem(cx).is_empty();
-                    row = row.child(div().flex_1().child(
-                        text_field("node-library-name", input, true, "", problem, &pal).w_full(),
-                    ));
+                    row =
+                        row.child(div().flex_1().child(
+                            text_field("node-library-name", input, true, "", &pal).w_full(),
+                        ));
                 }
             } else {
                 row = row.child(
@@ -413,9 +465,8 @@ impl Render for NodeLibraryDialog {
             }
             list = list.child(row);
         }
-        let problem = self.problem(cx);
         let mut body = div()
-            .flex_1()
+            .flex_shrink_0()
             .pt(px(24.0))
             .px(px(24.0))
             .flex()

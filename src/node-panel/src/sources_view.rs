@@ -686,7 +686,6 @@ impl NodeSourcesView {
                         &self.filter,
                         self.filter_focused,
                         &tr(cx, "node-effects-text-actor-or-time"),
-                        false,
                         pal,
                     )
                     .w_full()
