@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, BorrowAppContext as _, Bounds, Global, Pixels, SharedString, WindowBounds, point, px, size,
@@ -9,7 +10,9 @@ use gpui::{
 use hikari_ass::load_subtitle;
 use hikari_dock::ScreenRect;
 use hikari_document::{DocumentId, ReloadTarget, StagedOpen};
-use hikari_settings::{WindowId, ids};
+use hikari_settings::{
+    ParseFailure, WindowId, check_file_version, convert_once, ids, load_owned_file,
+};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
     LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
@@ -24,7 +27,9 @@ use super::dialog_window::{tr, tr_args, tr_count};
 use crate::windows::{self, WindowPlace};
 
 const LAST_SESSION: &str = "last-session.json";
+const LEGACY_LAST_SESSION: &str = "LastSession.txt";
 const FORMAT_VERSION: i64 = 1;
+const NOTICE_TTL: Duration = Duration::from_secs(8);
 
 fn is_false(value: &bool) -> bool {
     !*value
@@ -87,15 +92,137 @@ impl SessionJson {
     }
 }
 
+type Say<'a> = dyn Fn(&'static str, &[String]) -> String + 'a;
+type KeyCheck = (&'static str, fn(&Value) -> bool);
+
+fn say(cx: &App) -> impl Fn(&'static str, &[String]) -> String + '_ {
+    move |id, args| {
+        let named: Vec<_> = ["arg1", "arg2"]
+            .into_iter()
+            .zip(args.iter().cloned())
+            .collect();
+        tr_args(cx, id, &named).to_string()
+    }
+}
+
+fn is_int(value: &Value) -> bool {
+    value.as_i64().is_some_and(|v| i32::try_from(v).is_ok())
+}
+
+fn is_index(value: &Value) -> bool {
+    is_int(value) && value.as_u64().is_some()
+}
+
+const WINDOW_KEYS: [KeyCheck; 6] = [
+    ("x", is_int),
+    ("y", is_int),
+    ("width", is_int),
+    ("height", is_int),
+    ("maximized", Value::is_boolean),
+    ("project", Value::is_string),
+];
+
+const TAB_KEYS: [KeyCheck; 12] = [
+    ("subtitles", Value::is_string),
+    ("video", Value::is_string),
+    ("position", is_int),
+    ("audio", Value::is_string),
+    ("keyframes", Value::is_string),
+    ("timecodes", Value::is_string),
+    ("activeLine", is_int),
+    ("scroll", is_int),
+    ("layout", Value::is_object),
+    ("active", Value::is_boolean),
+    ("window", is_index),
+    ("current", Value::is_boolean),
+];
+
+fn whole_file(message: String) -> ParseFailure {
+    ParseFailure {
+        line: 0,
+        column: 0,
+        message,
+    }
+}
+
+fn check_records(
+    records: &[Value],
+    keys: &[KeyCheck],
+    not_an_object: &'static str,
+    wrong_type: &'static str,
+    say: &Say,
+) -> Result<(), ParseFailure> {
+    for (i, record) in records.iter().enumerate() {
+        let at = (i + 1).to_string();
+        if !record.is_object() {
+            return Err(whole_file(say(not_an_object, &[at])));
+        }
+        let wrong = keys
+            .iter()
+            .find(|(key, fits)| record.get(key).is_some_and(|value| !fits(value)));
+        if let Some((key, _)) = wrong {
+            return Err(whole_file(say(wrong_type, &[at, (*key).to_owned()])));
+        }
+    }
+    Ok(())
+}
+
+fn read_json_session(text: &[u8], say: &Say) -> Result<SessionJson, ParseFailure> {
+    let value: Value = serde_json::from_slice(text).map_err(|err| {
+        let (line, column) = (err.line(), err.column());
+        let why = err.to_string();
+        let place = format!(" at line {line} column {column}");
+        let why = why.strip_suffix(&place).unwrap_or(&why).to_owned();
+        ParseFailure {
+            line,
+            column,
+            message: say("session-it-is-not-valid-json", &[why]),
+        }
+    })?;
+    let fail = |id| Err(whole_file(say(id, &[])));
+    let version = value.get("version").and_then(Value::as_i64);
+    if let Some(failure) = check_file_version(version, FORMAT_VERSION) {
+        return Err(failure);
+    }
+    let Some(tabs) = value.get("tabs").and_then(Value::as_array) else {
+        return fail("session-tabs-is-not-a-list");
+    };
+    if value.get("closed").is_some_and(|v| !v.is_boolean()) {
+        return fail("session-closed-is-not-true-or");
+    }
+    if let Some(windows) = value.get("windows") {
+        let Some(windows) = windows.as_array() else {
+            return fail("session-windows-is-not-a-list");
+        };
+        check_records(
+            windows,
+            &WINDOW_KEYS,
+            "session-window-is-not-an-object",
+            "session-window-has-the-wrong-type",
+            say,
+        )?;
+    }
+    check_records(
+        tabs,
+        &TAB_KEYS,
+        "session-tab-is-not-an-object",
+        "session-tab-has-the-wrong-type",
+        say,
+    )?;
+    serde_json::from_value(value).or_else(|_| fail("session-it-is-not-a-session"))
+}
+
 /// Reads a JSON session, or a legacy `.kls` / `LastSession.txt` one whose last tab is the active one.
-fn read_session(bytes: &[u8]) -> Option<SessionJson> {
+fn read_session(bytes: &[u8], say: &Say) -> Result<SessionJson, ParseFailure> {
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
-        return serde_json::from_slice(text).ok();
+        return read_json_session(text, say);
     }
-    let legacy = parse_session(&decode_session_bytes(bytes)?)?;
+    let legacy = decode_session_bytes(bytes)
+        .and_then(|text| parse_session(&text))
+        .ok_or_else(|| whole_file(say("session-session-file-is-corrupt", &[])))?;
     let last = legacy.tabs.len().saturating_sub(1);
-    Some(SessionJson {
+    Ok(SessionJson {
         version: FORMAT_VERSION,
         program: legacy.header,
         closed: Some(legacy.closed),
@@ -119,8 +246,102 @@ fn read_session(bytes: &[u8]) -> Option<SessionJson> {
     })
 }
 
-fn read_session_at(path: &Path) -> Option<SessionJson> {
-    read_session(&std::fs::read(path).ok()?)
+fn read_session_at(path: &Path, cx: &App) -> Option<SessionJson> {
+    read_session(&std::fs::read(path).ok()?, &say(cx)).ok()
+}
+
+fn problem_text(path: &Path, failure: &ParseFailure, cx: &App) -> String {
+    let (file, why) = (file_name(path), failure.message.clone());
+    if failure.line > 0 {
+        let args = [
+            ("arg1", file),
+            ("arg2", failure.line.to_string()),
+            ("arg3", why),
+        ];
+        tr_args(cx, "session-line", &args).to_string()
+    } else {
+        tr_args(cx, "session-text", &[("arg1", file), ("arg2", why)]).to_string()
+    }
+}
+
+fn notice(level: ToastLevel, title: &str, text: &str, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let message = SharedString::from(format!("{}\n{text}", tr(cx, title)));
+    toasts.update(cx, |host, cx| {
+        host.push(level, message, Some(NOTICE_TTL), cx);
+    });
+}
+
+/// Qt's `convertLastSession`: a legacy `LastSession.txt` becomes last-session.json once.
+fn convert_last_session(target: &Path, cx: &mut App) {
+    let legacy = target.with_file_name(LEGACY_LAST_SESSION);
+    let mut unreadable = None;
+    convert_once(target, &legacy, || {
+        let Ok(bytes) = std::fs::read(&legacy) else {
+            return false;
+        };
+        match read_session(&bytes, &say(cx)) {
+            Ok(session) => write_session(target, &session),
+            Err(failure) => {
+                unreadable = Some(failure);
+                true
+            }
+        }
+    });
+    if let Some(failure) = unreadable {
+        let kept = [
+            ("arg1", problem_text(&legacy, &failure, cx)),
+            ("arg2", format!("{LEGACY_LAST_SESSION}.old")),
+        ];
+        let text = tr_args(cx, "session-it-was-kept-as", &kept);
+        notice(
+            ToastLevel::Warning,
+            "main-window-load-last-session",
+            &text,
+            cx,
+        );
+    }
+}
+
+struct LastSession {
+    session: Option<SessionJson>,
+    writable: bool,
+}
+
+/// Qt's `loadLastSession`: a file that can't be read is kept aside, or never written over.
+fn read_last_session(path: &Path, cx: &mut App) -> LastSession {
+    let mut session = None;
+    let load = load_owned_file(path, |text| {
+        session = Some(read_session(text.as_bytes(), &say(cx))?);
+        Ok(())
+    });
+    let Some(problem) = load.problem else {
+        return LastSession {
+            session,
+            writable: true,
+        };
+    };
+    let what = problem_text(&problem.file, &problem.failure, cx);
+    let text = match &problem.kept_as {
+        Some(kept) => tr_args(
+            cx,
+            "session-it-was-kept-as-no",
+            &[("arg1", what), ("arg2", file_name(kept))],
+        ),
+        None => tr_args(cx, "session-no-tabs-were-restored-and", &[("arg1", what)]),
+    };
+    notice(
+        ToastLevel::Error,
+        "main-window-load-last-session",
+        &text,
+        cx,
+    );
+    LastSession {
+        session: None,
+        writable: problem.kept_as.is_some(),
+    }
 }
 
 fn write_session(path: &Path, session: &SessionJson) -> bool {
@@ -137,6 +358,7 @@ fn write_session(path: &Path, session: &SessionJson) -> bool {
 
 struct SessionState {
     last_session: Option<PathBuf>,
+    writable: bool,
     program: String,
     start: Option<SessionJson>,
     started_with_paths: bool,
@@ -291,11 +513,11 @@ fn save_last_session(closing: bool, cx: &mut App) {
     let Some(state) = cx.try_global::<SessionState>() else {
         return;
     };
-    let Some(path) = state.last_session.clone() else {
+    let Some(path) = state.last_session.clone().filter(|_| state.writable) else {
         return;
     };
     let had_tabs = state.had_tabs || !session.tabs.is_empty();
-    if !had_tabs && let Some(stored) = read_session_at(&path).filter(|s| !s.tabs.is_empty()) {
+    if !had_tabs && let Some(stored) = read_session_at(&path, cx).filter(|s| !s.tabs.is_empty()) {
         session.tabs = stored.tabs;
         session.windows = keep_stored_windows(&session.windows, stored.windows);
     }
@@ -310,7 +532,7 @@ fn save_last_session(closing: bool, cx: &mut App) {
 pub(crate) fn last_session_names(cx: &App) -> Vec<String> {
     cx.try_global::<SessionState>()
         .and_then(|s| s.last_session.as_deref())
-        .and_then(read_session_at)
+        .and_then(|path| read_session_at(path, cx))
         .map(|s| s.names())
         .unwrap_or_default()
 }
@@ -476,10 +698,12 @@ fn restore_notice(text: SharedString, cx: &mut App) {
     }
 }
 
-fn file_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
+fn file_name(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Qt's `retryRestore`.
@@ -668,9 +892,9 @@ fn load_last_session(cx: &mut App) -> Result<Value, CommandError> {
         .try_global::<SessionState>()
         .and_then(|s| s.last_session.clone())
         .ok_or_else(|| CommandError::Execution("no user folder for the last session".into()))?;
-    let session = read_session_at(&path)
-        .ok_or_else(|| CommandError::Execution(tr(cx, "session-session-file-is-corrupt").into()))?;
-    Ok(load(session, cx))
+    let last = read_last_session(&path, cx);
+    cx.global_mut::<SessionState>().writable = last.writable;
+    Ok(last.session.map_or(Value::Null, |s| load(s, cx)))
 }
 
 fn session_folder(cx: &App) -> PathBuf {
@@ -688,6 +912,30 @@ fn remember_folder(path: &Path, cx: &mut App) {
         cx.update_global::<LastDirMemory, _>(|m, _| {
             m.remember_chosen(FileDialogRole::Session, path, false)
         });
+    }
+}
+
+fn load_session_file(path: &Path, cx: &mut App) {
+    let read = match std::fs::read(path) {
+        Ok(bytes) => read_session(&bytes, &say(cx)),
+        Err(_) if !path.exists() => return,
+        Err(_) => Err(whole_file(
+            tr(cx, "session-it-could-not-be-read").to_string(),
+        )),
+    };
+    match read {
+        Ok(session) => {
+            load(session, cx);
+        }
+        Err(failure) => {
+            let text = problem_text(path, &failure, cx);
+            notice(
+                ToastLevel::Error,
+                "main-window-load-session-from-file-1a6254a5",
+                &text,
+                cx,
+            );
+        }
     }
 }
 
@@ -718,9 +966,7 @@ fn load_session_from_file(cx: &mut App) -> Result<Value, CommandError> {
                 return;
             };
             remember_folder(&path, cx);
-            if let Some(session) = read_session_at(&path) {
-                load(session, cx);
-            }
+            load_session_file(&path, cx);
         }),
     );
     Ok(json!({ "picker": true }))
@@ -925,7 +1171,19 @@ pub(crate) fn install(
     cx: &mut App,
 ) {
     let last_session = user_folder.map(|f| f.join(LAST_SESSION));
-    let start = last_session.as_deref().and_then(read_session_at);
+    let LastSession {
+        session: start,
+        writable,
+    } = match last_session.as_deref() {
+        Some(path) => {
+            convert_last_session(path, cx);
+            read_last_session(path, cx)
+        }
+        None => LastSession {
+            session: None,
+            writable: false,
+        },
+    };
     let carried = start
         .iter()
         .flat_map(|s| &s.tabs)
@@ -938,6 +1196,7 @@ pub(crate) fn install(
         .unwrap_or_default();
     cx.set_global(SessionState {
         last_session,
+        writable,
         program: format!("HikariSub v{version}"),
         start,
         started_with_paths,
@@ -1048,6 +1307,63 @@ pub(crate) fn started(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+
+    fn ids_only(id: &'static str, args: &[String]) -> String {
+        format!("{id} {}", args.join(" "))
+    }
+
+    #[test]
+    fn a_session_with_a_wrong_value_is_refused_like_qt() {
+        for (json, line, message) in [
+            (
+                "{\"version\":1,\n\"tabs\":[",
+                2,
+                "session-it-is-not-valid-json",
+            ),
+            (r#"{"tabs":[]}"#, 0, "It has no version number."),
+            (r#"{"version":2,"tabs":[]}"#, 0, "It is version 2, newer"),
+            (r#"{"version":1}"#, 0, "session-tabs-is-not-a-list"),
+            (
+                r#"{"version":1,"tabs":[],"windows":[{"x":1.5}]}"#,
+                0,
+                "session-window-has-the-wrong-type 1 x",
+            ),
+            (
+                r#"{"version":1,"tabs":[{},{"window":-1}]}"#,
+                0,
+                "session-tab-has-the-wrong-type 2 window",
+            ),
+        ] {
+            let failure = read_session(json.as_bytes(), &ids_only).expect_err(json);
+            assert_eq!(failure.line, line, "{json}");
+            assert!(failure.message.starts_with(message), "{json}: {failure:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn an_unreadable_last_session_is_never_written_over(cx: &mut TestAppContext) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-last-session-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let file = folder.join(LAST_SESSION);
+        let newer = r#"{"version":99,"tabs":[{"subtitles":"/s/kept.ass"}]}"#;
+        std::fs::write(&file, newer).expect("newer session");
+        cx.update(|cx| {
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), "test", false, cx);
+            save_last_session(false, cx);
+            assert!(read_session_at(&file, cx).is_some());
+
+            cx.global_mut::<SessionState>().writable = false;
+            std::fs::write(&file, newer).expect("newer session");
+            save_last_session(false, cx);
+        });
+        let kept = std::fs::read_to_string(folder.join("last-session.json.broken"));
+        assert_eq!(kept.expect("kept aside"), newer);
+        assert_eq!(std::fs::read_to_string(&file).expect("untouched"), newer);
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
 
     #[test]
     fn window_records_keep_their_keys_and_merge_like_keep_stored_documents() {
@@ -1103,7 +1419,7 @@ mod tests {
           "layout": { "preset": "typesetting" } }
     ]
 }"#;
-        let session = read_session(qt).expect("qt json");
+        let session = read_session(qt, &ids_only).expect("qt json");
         assert_eq!(session.names(), ["one.ass", "two.ass"]);
         assert_eq!(session.tabs[0].active_line, 3);
         assert!(session.tabs[1].active);
@@ -1114,8 +1430,8 @@ mod tests {
         assert_eq!(written["tabs"][1]["layout"]["preset"], "typesetting");
         assert!(written["tabs"][0].get("active").is_none());
         assert_eq!(
-            read_session(&serde_json::to_vec(&session).expect("bytes")),
-            Some(session)
+            read_session(&serde_json::to_vec(&session).expect("bytes"), &ids_only),
+            Ok(session)
         );
 
         let legacy = hikari_workspace::write_legacy_session(
@@ -1126,7 +1442,7 @@ mod tests {
                 ..Default::default()
             }],
         );
-        let session = read_session(legacy.as_bytes()).expect("legacy");
+        let session = read_session(legacy.as_bytes(), &ids_only).expect("legacy");
         assert_eq!(session.closed, Some(false));
         assert_eq!(session.names(), ["a.ass"]);
         assert!(session.tabs[0].active);
