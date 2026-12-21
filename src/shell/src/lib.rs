@@ -6,6 +6,7 @@ pub mod adapters;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
+pub mod current_misspell;
 pub mod dialog_frame;
 pub mod dialog_window;
 pub mod editbox_selection;
@@ -52,6 +53,7 @@ pub use commands::{
     floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
+pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
     DialogFrameEvent, DialogFrameHost, DialogModality, IntMargins, IntPoint, IntRect, IntSize,

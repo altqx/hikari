@@ -18,9 +18,9 @@ use hikari_shell::controls::{
     rgba,
 };
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
+    CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SharedSessionHandle, panel_padding_px,
+    SharedSessionHandle, panel_padding_px, set_current_misspell,
 };
 use hikari_spelling::WordTier;
 use serde_json::json;
@@ -122,6 +122,7 @@ impl SpellCheckerPanel {
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
             cx.subscribe(&spelling, |_, _, _: &SpellingUiEvent, cx| cx.notify()),
             cx.subscribe(&grammar, |_, _, _: &GrammarUiEvent, cx| cx.notify()),
+            cx.on_release(|_, cx| set_current_misspell(None, cx)),
         ];
         Self {
             i18n,
@@ -157,6 +158,8 @@ impl SpellCheckerPanel {
         self.mode = mode;
         if mode == CheckPanelMode::Spelling {
             self.grammar.update(cx, |g, cx| g.clear_walk(cx));
+        } else {
+            set_current_misspell(None, cx);
         }
         cx.notify();
     }
@@ -274,6 +277,7 @@ impl SpellCheckerPanel {
             (shared.active_document(), shared.active_session())
         };
         let (Some(doc), Some(session)) = (doc, session) else {
+            set_current_misspell(None, cx);
             self.walk = Some(self.spelling.read(cx).walk_view_state(
                 None,
                 false,
@@ -308,18 +312,18 @@ impl SpellCheckerPanel {
                 self.i18n.read(cx).runtime(),
             )
         };
-        self.context = state
-            .current
-            .as_ref()
-            .and_then(|cur| {
-                let doc = session.read(cx).session().document();
-                let line = doc.line(cur.line)?;
-                let raw = String::from_utf8_lossy(&line.text).into_owned();
-                let before = raw.get(..cur.start).map(|t| project(t).text)?;
-                let after = raw.get(cur.end..).map(|t| project(t).text)?;
-                Some((before, after))
-            })
-            .unwrap_or_default();
+        let found = state.current.as_ref().and_then(|cur| {
+            let doc = session.read(cx).session().document();
+            let line = doc.line(cur.line)?;
+            let raw = String::from_utf8_lossy(&line.text).into_owned();
+            let before = raw.get(..cur.start).map(|t| project(t).text)?;
+            let after = raw.get(cur.end..).map(|t| project(t).text)?;
+            let mark = CurrentMisspell::from_utf8_range(cur.line, &raw, cur.start, cur.end);
+            Some(((before, after), mark))
+        });
+        let (context, mark) = found.unwrap_or_default();
+        self.context = context;
+        set_current_misspell(mark, cx);
         self.sync_replacement_from_walk(&state);
         self.pending_replacement = Some(self.replacement_text.clone());
         self.walk = Some(state);
