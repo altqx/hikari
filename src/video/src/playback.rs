@@ -886,6 +886,13 @@ impl VideoSession {
         self.replaced_timecodes.as_ref()
     }
 
+    /// The frame times in effect: replaced timecodes if any, else the video's own (first frame's PTS kept).
+    pub fn timecodes(&self) -> Option<&Timecodes> {
+        self.replaced_timecodes
+            .as_ref()
+            .or_else(|| self.decoder.as_ref().map(|d| d.timecodes()))
+    }
+
     fn timecode_ms_for(tc: &Timecodes, frame: i64) -> Option<i64> {
         if frame < 0 {
             return None;

@@ -157,6 +157,11 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         None
     }
 
+    /// The frame's start time in ms on the source's own timeline.
+    fn frame_time_ms(&self, _frame: i64) -> Option<i64> {
+        None
+    }
+
     fn on_seek_requested(&self, _frame: i64) {}
 
     fn on_play_pause_requested(&self) {}

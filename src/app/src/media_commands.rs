@@ -28,6 +28,13 @@ use hikari_video::timing::{
 };
 use serde_json::{Value, json};
 
+mod recent;
+mod timecodes;
+
+pub(crate) use recent::remember_recent;
+pub(crate) use timecodes::close_timecodes;
+pub use timecodes::timecodes_file;
+
 use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
 use crate::project_garbage::{MediaFile, media_dropped};
 use crate::video_wiring::{LiveVideoHandle, open_video_file};
@@ -56,6 +63,7 @@ type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, Comman
 pub fn register_media_commands(cx: &mut App) {
     cx.set_global(NextVideoFile::default());
     cx.set_global(KeyframesFile::default());
+    timecodes::init_timecodes_global(cx);
     crate::project_garbage::install_project_garbage(cx);
     crate::media_association::install_media_association(cx);
     if !cx.has_global::<CommandRegistry>() {
@@ -171,6 +179,15 @@ pub fn register_media_commands(cx: &mut App) {
                     .is_some_and(|k| k.0.is_some()),
             )
         });
+        reg.register_handler("GLOBAL_OPEN_TIMECODES", timecodes::open_timecodes_command);
+        reg.register_handler("GLOBAL_SAVE_TIMECODES", timecodes::save_timecodes_command);
+        reg.register_handler("GLOBAL_CLOSE_TIMECODES", timecodes::close_timecodes_command);
+        reg.set_availability("GLOBAL_SAVE_TIMECODES", |cx| {
+            enabled_if(video_loaded(cx) || timecodes::has_timecodes_file(cx))
+        });
+        reg.set_availability("GLOBAL_CLOSE_TIMECODES", |cx| {
+            enabled_if(timecodes::has_timecodes_file(cx))
+        });
     });
 }
 
@@ -257,12 +274,21 @@ fn save_selected_audio_to(path: &Path, cx: &mut App) {
 }
 
 // MUST KILL: title folded into the message until W16's titled toast lands.
-fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
+pub(super) fn post_notice(
+    level: ToastLevel,
+    title: SharedString,
+    message: SharedString,
+    cx: &mut App,
+) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         toasts.update(cx, |toasts, cx| {
-            toasts.push(ToastLevel::Error, format!("{title}: {message}"), None, cx);
+            toasts.push(level, format!("{title}: {message}"), None, cx);
         });
     }
+}
+
+pub(super) fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
+    post_notice(ToastLevel::Error, title, message, cx);
 }
 
 fn audio_dialog_folder(cx: &App) -> Option<PathBuf> {
@@ -278,11 +304,11 @@ fn keyframes_dialog_folder(cx: &App) -> Option<PathBuf> {
     folder_of(&video.or_else(|| first_recent(ids::RECENT_KEYFRAMES, cx))?)
 }
 
-fn first_recent(id: &str, cx: &App) -> Option<PathBuf> {
+pub(super) fn first_recent(id: &str, cx: &App) -> Option<PathBuf> {
     settings_list(id, cx)?.into_iter().next().map(PathBuf::from)
 }
 
-fn folder_of(file: &Path) -> Option<PathBuf> {
+pub(super) fn folder_of(file: &Path) -> Option<PathBuf> {
     std::path::absolute(file).ok()?.parent().map(PathBuf::from)
 }
 
@@ -314,13 +340,21 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
                 Some(translate("video-there-are-no-keyframes-to", cx))
             } else {
                 let frames: Vec<i64> = frames.into_iter().map(i64::from).collect();
-                atomic_write(&path, hikari_keyframes::format(&frames).as_bytes(), None)
-                    .err()
-                    .map(|_| {
+                match atomic_write(&path, hikari_keyframes::format(&frames).as_bytes(), None) {
+                    Ok(_) => {
+                        remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
+                        None
+                    }
+                    Err(_) => {
                         let mut args = FluentArgs::new();
                         args.set("arg1", path.display().to_string());
-                        translate_args("video-could-not-save-the-keyframes", &args, cx)
-                    })
+                        Some(translate_args(
+                            "video-could-not-save-the-keyframes",
+                            &args,
+                            cx,
+                        ))
+                    }
+                }
             };
             if let Some(problem) = problem {
                 post_error_notice(translate("video-save-keyframes-file", cx), problem, cx);
@@ -329,7 +363,7 @@ fn save_keyframes_command(cx: &mut App) -> Result<Value, CommandError> {
     )
 }
 
-fn pick_save_file(
+pub(super) fn pick_save_file(
     request: SaveFileRequest,
     start: Option<PathBuf>,
     cx: &mut App,
@@ -358,7 +392,7 @@ fn pick_save_file(
     Ok(json!({ "picker": true }))
 }
 
-fn settings_list(id: &str, cx: &App) -> Option<Vec<String>> {
+pub(super) fn settings_list(id: &str, cx: &App) -> Option<Vec<String>> {
     let settings = cx.try_global::<SettingsHandle>()?;
     Some(settings.0.read(cx).list(id, WindowId(0)))
 }
@@ -380,13 +414,13 @@ fn remember_picker_folder(kind: &str, file: &Path, cx: &mut App) {
     });
 }
 
-fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
+pub(super) fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
     cx.try_global::<I18nHandle>()
         .map(|h| SharedString::from(h.0.read(cx).runtime().format(ftl, args)))
         .unwrap_or_default()
 }
 
-fn translate(ftl: &str, cx: &App) -> SharedString {
+pub(super) fn translate(ftl: &str, cx: &App) -> SharedString {
     cx.try_global::<I18nHandle>()
         .map(|h| SharedString::from(h.0.read(cx).get(ftl).into_owned()))
         .unwrap_or_default()
@@ -507,11 +541,11 @@ fn step_active_line(session: &mut DocumentSession, forward: bool) -> bool {
     true
 }
 
-fn live_video(cx: &App) -> Option<Arc<crate::video_source::LiveVideoFrameSource>> {
+pub(super) fn live_video(cx: &App) -> Option<Arc<crate::video_source::LiveVideoFrameSource>> {
     cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
 }
 
-fn current_video_path(cx: &App) -> Option<PathBuf> {
+pub(super) fn current_video_path(cx: &App) -> Option<PathBuf> {
     live_video(cx)?.path()
 }
 
@@ -543,15 +577,29 @@ fn pick_file(
     cx: &mut App,
     on_pick: impl FnOnce(PathBuf, &mut App) + 'static,
 ) -> Result<Value, CommandError> {
+    pick_file_from(role, prompt_ftl, filters, None, cx, on_pick)
+}
+
+pub(super) fn pick_file_from(
+    role: FileDialogRole,
+    prompt_ftl: &'static str,
+    filters: Vec<FileFilter>,
+    start: Option<PathBuf>,
+    cx: &mut App,
+    on_pick: impl FnOnce(PathBuf, &mut App) + 'static,
+) -> Result<Value, CommandError> {
     let backend = cx
         .try_global::<FileDialogService>()
         .map(|s| Arc::clone(s.backend()))
         .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))?;
-    let initial_dir = cx
-        .try_global::<LastDirMemory>()
-        .and_then(|mem| mem.directory_for(role))
-        .map(PathBuf::from)
+    let initial_dir = start
+        .or_else(|| {
+            cx.try_global::<LastDirMemory>()
+                .and_then(|mem| mem.directory_for(role))
+                .map(PathBuf::from)
+        })
         .unwrap_or_default();
+    let kind = role.key();
     let prompt = translate(prompt_ftl, cx);
     let request = OpenFileRequest {
         role,
@@ -575,6 +623,7 @@ fn pick_file(
                         mem.remember_chosen(role, &path, false);
                     });
                 }
+                remember_picker_folder(kind, &path, cx);
                 on_pick(path, cx);
             }
         }),
@@ -750,12 +799,15 @@ fn open_keyframes_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let load = |path: PathBuf, cx: &mut App| match hikari_keyframes::parse_file(&path) {
-        Ok(keyframes) => {
-            apply_keyframes(keyframes, cx);
-            cx.set_global(KeyframesFile(Some(path)));
+    let load = |path: PathBuf, cx: &mut App| {
+        match hikari_keyframes::parse_file(&path) {
+            Ok(keyframes) => {
+                apply_keyframes(keyframes, cx);
+                cx.set_global(KeyframesFile(Some(path.clone())));
+            }
+            Err(err) => eprintln!("keyframes open skipped: {}: {err}", path.display()),
         }
-        Err(err) => eprintln!("keyframes open skipped: {}: {err}", path.display()),
+        remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
     };
     if let Some(file) = args
         .get("file")

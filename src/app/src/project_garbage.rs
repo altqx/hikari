@@ -10,7 +10,7 @@ use hikari_shell::WorkspaceHandle;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY, is_dummy_video};
 
 use crate::audio_wiring::AppAudioHandle;
-use crate::media_commands::keyframes_file;
+use crate::media_commands::{keyframes_file, timecodes_file};
 use crate::video_wiring::LiveVideoHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ fn open_media_path(kind: MediaFile, cx: &App) -> Option<String> {
         MediaFile::Audio => cx.try_global::<AppAudioHandle>()?.path.clone()?,
         MediaFile::Video => cx.try_global::<LiveVideoHandle>()?.0.path()?,
         MediaFile::Keyframes => keyframes_file(cx)?,
-        MediaFile::Timecodes => return None,
+        MediaFile::Timecodes => timecodes_file(cx)?,
     };
     let text = path.to_string_lossy().into_owned();
     if is_dummy(&text) {

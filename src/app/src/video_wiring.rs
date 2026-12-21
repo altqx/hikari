@@ -288,6 +288,7 @@ pub fn open_video_file(
         .try_global::<LiveVideoHandle>()
         .map(|h| Arc::clone(&h.0))
         .ok_or_else(|| "LiveVideoHandle is not installed".to_owned())?;
+    crate::media_commands::close_timecodes(cx);
     live.open_path(path, Instant::now())
         .map_err(|e| format!("failed to open video {}: {e}", path.display()))?;
     sync_media_timeline(&live, cx);
@@ -305,6 +306,7 @@ pub fn open_video_file(
         });
     }
     crate::media_commands::forget_keyframes_file(cx);
+    crate::media_commands::remember_recent(ids::RECENT_VIDEO, &path.to_string_lossy(), cx);
     crate::audio_wiring::open_audio_file_in_background(path.to_path_buf(), cx);
     live.metadata()
         .ok_or_else(|| format!("opened video {} has no metadata", path.display()))

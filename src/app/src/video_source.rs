@@ -11,6 +11,7 @@ use hikari_seams::{
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata, VideoViewport,
 };
+use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
     ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, PixelFormat, VideoDecodeError,
     VideoDecoder, VideoDecoderFactory, VideoFrame,
@@ -1021,22 +1022,57 @@ impl LiveVideoFrameSource {
         ))
     }
 
+    pub fn set_replaced_timecodes(&self, timecodes: Option<Timecodes>) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.set_replaced_timecodes(timecodes);
+        s.sync_cached_frames(false);
+    }
+
+    pub fn frame_times(&self) -> Option<AegisubFrameTimes> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tc) = s.session.replaced_timecodes() {
+            let starts = match tc {
+                Timecodes::Vfr { pts_ms, .. } => pts_ms.clone(),
+                Timecodes::Cfr { frame_count, .. } => (0..*frame_count)
+                    .filter_map(|frame| tc.ms_at_frame(frame))
+                    .collect(),
+                Timecodes::None => Vec::new(),
+            };
+            return AegisubFrameTimes::from_frame_starts(starts);
+        }
+        s.session.metadata()?;
+        let starts = s
+            .session
+            .legacy_timebase_parts()
+            .0
+            .into_iter()
+            .map(i64::from)
+            .collect();
+        AegisubFrameTimes::from_frame_starts(starts)
+    }
+
     pub fn timeline_snapshot(
         &self,
     ) -> Option<(Option<PathBuf>, VideoMetadata, Timecodes, Vec<i32>)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let meta = s.session.metadata()?;
-        let fps_num = if meta.duration_ms > 0 && meta.frame_count > 0 {
-            (meta.frame_count as f64 * 1_000_000.0 / meta.duration_ms as f64).round() as i64
-        } else {
-            24_000
-        };
-        let fps_den = if meta.duration_ms > 0 && meta.frame_count > 0 {
-            1_000
-        } else {
-            1_001
-        };
-        let timecodes = Timecodes::cfr(fps_num.max(1), fps_den, meta.frame_count);
+        let own = s
+            .session
+            .timecodes()
+            .filter(|tc| !matches!(tc, Timecodes::None));
+        let timecodes = own.cloned().unwrap_or_else(|| {
+            let fps_num = if meta.duration_ms > 0 && meta.frame_count > 0 {
+                (meta.frame_count as f64 * 1_000_000.0 / meta.duration_ms as f64).round() as i64
+            } else {
+                24_000
+            };
+            let fps_den = if meta.duration_ms > 0 && meta.frame_count > 0 {
+                1_000
+            } else {
+                1_001
+            };
+            Timecodes::cfr(fps_num.max(1), fps_den, meta.frame_count)
+        });
         let keyframes = s
             .session
             .keyframes()
@@ -1212,6 +1248,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
     fn presented_frame(&self) -> Option<i64> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.metadata().map(|_| s.session.current_frame())
+    }
+
+    fn frame_time_ms(&self, frame: i64) -> Option<i64> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.frame_start_us(frame).map(|us| us / 1_000)
     }
 
     fn on_seek_requested(&self, frame: i64) {
@@ -1838,5 +1879,49 @@ mod tests {
         assert!(sub_pool.in_flight.is_empty());
         assert!(sub_pool.last_overlay.is_none());
         assert!(sub_pool.last_drawn_bounds.is_none());
+    }
+
+    #[test]
+    fn timeline_keeps_the_video_s_own_frame_times() {
+        let cases = [
+            (
+                Timecodes::vfr(vec![20, 62, 103, 145], 1000.0 / 24.0),
+                [(0, 20), (1, 62), (3, 145)],
+            ),
+            (
+                Timecodes::vfr(vec![0, 40, 100, 120], 40.0),
+                [(0, 0), (2, 100), (3, 120)],
+            ),
+            (Timecodes::None, [(0, 0), (2, 80), (3, 120)]),
+        ];
+        for (own, frames) in cases {
+            let source = LiveVideoFrameSource::new(
+                Arc::new(UnusedDecoderFactory),
+                Arc::new(FakeSubtitleFactory {
+                    renders: Arc::new(AtomicUsize::new(0)),
+                }),
+            );
+            let mut decoder = FakeDecoder::new(4, false);
+            decoder.timecodes = own.clone();
+            source
+                .open_decoder(Box::new(decoder), "sample.mkv", Instant::now())
+                .expect("open decoder");
+            let (_, _, timeline, _) = source.timeline_snapshot().expect("timeline");
+            for (frame, ms) in frames {
+                assert_eq!(
+                    timeline.ms_at_frame(frame),
+                    Some(ms),
+                    "{own:?} frame {frame}"
+                );
+                assert_eq!(timeline.frame_at_ms(ms), Some(frame), "{own:?} at {ms} ms");
+                if !matches!(own, Timecodes::None) {
+                    assert_eq!(
+                        source.frame_time_ms(frame),
+                        Some(ms),
+                        "{own:?} source {frame}"
+                    );
+                }
+            }
+        }
     }
 }
