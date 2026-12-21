@@ -666,7 +666,6 @@ impl AutosavesWindow {
         );
         let (entries, notice) = all_rows(cx);
         let smallest_width = help_width(cx);
-        let smallest_height = if entries.is_empty() { 240.0 } else { 432.0 };
         open_hosted(DIALOG, cx, move |window, cx| {
             let placeholder = tr(cx, "session-search-autosaves");
             let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -714,7 +713,6 @@ impl AutosavesWindow {
             let mut spec = DialogWindowSpec::new(DIALOG, title);
             spec.resizable = true;
             spec.smallest_width = Some(px(smallest_width));
-            spec.smallest_height = Some(px(smallest_height));
             spec.initial_focus = Some(initial);
             spec.default_button = Some(default);
             spec.on_enter = Some(Rc::new(|_, cx| close(DIALOG, cx)));
@@ -996,9 +994,16 @@ impl AutosavesWindow {
         for (index, row) in shown.iter().enumerate() {
             list = list.child(self.row(index, row, cx));
         }
+        let (preferred, minimum) = if self.entries.is_empty() {
+            (76.0, 76.0)
+        } else {
+            (268.0, 160.0)
+        };
         field_box(cx)
-            .flex_1()
-            .min_h(px(if self.entries.is_empty() { 76.0 } else { 268.0 }))
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis(px(preferred))
+            .min_h(px(minimum))
             .flex()
             .flex_col()
             .child(header)

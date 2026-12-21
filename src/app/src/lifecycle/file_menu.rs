@@ -674,8 +674,10 @@ impl Render for CloseReview {
             .child(
                 field_box(cx)
                     .id("close-review-rows")
-                    .flex_1()
-                    .min_h(px(list_height))
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .flex_basis(px(list_height))
+                    .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0))
                     .overflow_y_scroll()
                     .children(rows),
             )
