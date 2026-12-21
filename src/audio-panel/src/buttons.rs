@@ -1,9 +1,13 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit, canvas, div, point, px, size,
 };
 use hikari_a11y::ControlA11yExt as _;
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{
+    active_theme, colour_to_rgba,
+    controls::{paint_chevron, with_tooltip},
+};
 use hikari_theme::{Colour, IconBridge};
 
 pub const BUTTON_SIZE: f32 = 24.0;
@@ -15,29 +19,32 @@ pub const ROW_SPACING: f32 = 2.0;
 #[derive(Clone, Copy)]
 pub struct Ink {
     pub text: Colour,
+    pub disabled: Colour,
     pub accent: Colour,
     pub hover: Rgba,
     pub pressed: Rgba,
     pub select: Rgba,
     pub line: Rgba,
     pub field: Rgba,
-    pub raised: Rgba,
     pub on_accent: Rgba,
+    pub high_contrast: bool,
 }
 
 impl Ink {
     pub fn from_app(cx: &App) -> Self {
-        let roles = active_theme(cx).roles;
+        let theme = active_theme(cx);
+        let roles = theme.roles;
         Self {
             text: roles.text(),
+            disabled: roles.disabled(),
             accent: roles.accent(),
             hover: colour_to_rgba(roles.hover()),
             pressed: colour_to_rgba(roles.pressed()),
             select: colour_to_rgba(roles.select()),
             line: colour_to_rgba(roles.line()),
             field: colour_to_rgba(roles.field()),
-            raised: colour_to_rgba(roles.raised()),
             on_accent: colour_to_rgba(roles.on_accent()),
+            high_contrast: theme.theme_type.is_high_contrast(),
         }
     }
 }
@@ -54,88 +61,131 @@ pub fn icon(
         .map(IntoElement::into_any_element)
 }
 
-/// Qt `AudioButton`: 24 px tool button with a 16 px icon; `select` fill when checked.
+fn state_overlay(id: &'static str, group: SharedString, down: bool, ink: &Ink) -> Stateful<Div> {
+    let (hover, pressed) = (ink.hover, ink.pressed);
+    let mut layer = div()
+        .id((ElementId::from(id), "overlay"))
+        .absolute()
+        .inset_0()
+        .rounded(px(4.0));
+    if down {
+        layer = layer.bg(pressed);
+    } else {
+        layer = layer
+            .group_hover(group.clone(), move |s| s.bg(hover))
+            .group_active(group, move |s| s.bg(pressed));
+    }
+    layer
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn button(
-    id: impl Into<ElementId>,
+    id: &'static str,
     role: &str,
+    a11y_name: SharedString,
     tip: SharedString,
     checked: bool,
     ink: &Ink,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let (hover, pressed) = (ink.hover, ink.pressed);
+    let group = SharedString::from(id);
     let mut el = div()
         .id(id)
+        .group(group.clone())
+        .relative()
         .flex_shrink_0()
         .size(px(BUTTON_SIZE))
         .rounded(px(4.0))
         .flex()
         .items_center()
-        .justify_center()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .children(icon(role, ink.text, ink.accent, window, cx));
+        .justify_center();
     if checked {
         el = el.bg(ink.select);
     }
-    el.a11y_button(tip)
+    if ink.high_contrast {
+        if checked {
+            el = el.border_1().border_color(colour_to_rgba(ink.accent));
+        } else {
+            let line = ink.line;
+            el = el.hover(move |s| s.border_1().border_color(line));
+        }
+    }
+    el = el
+        .child(state_overlay(id, group, false, ink))
+        .children(icon(role, ink.text, ink.accent, window, cx))
+        .a11y_button(a11y_name);
+    with_tooltip(el, Some(tip))
 }
 
-/// The narrow chevron half of a Qt `AudioSplitButton`.
 pub fn chevron(
-    id: impl Into<ElementId>,
+    id: &'static str,
     tip: SharedString,
+    open: bool,
+    enabled: bool,
     ink: &Ink,
-    window: &Window,
-    cx: &App,
 ) -> Stateful<Div> {
-    let (hover, pressed) = (ink.hover, ink.pressed);
-    div()
+    let group = SharedString::from(id);
+    let colour = colour_to_rgba(if enabled { ink.text } else { ink.disabled });
+    let mut el = div()
         .id(id)
+        .group(group.clone())
+        .relative()
         .flex_shrink_0()
         .w(px(CHEVRON_WIDTH))
         .h(px(BUTTON_SIZE))
+        .p_0()
         .rounded(px(4.0))
         .flex()
         .items_center()
-        .justify_center()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .children(
-            IconBridge::try_global(cx)
-                .and_then(|b| {
-                    b.icon_element(
-                        "chevron-down",
-                        px(10.0),
-                        ink.text,
-                        ink.accent,
-                        false,
-                        window,
-                    )
-                })
-                .map(IntoElement::into_any_element),
+        .justify_center();
+    if enabled && ink.high_contrast {
+        let line = ink.line;
+        el = el.hover(move |s| s.border_1().border_color(line));
+    }
+    if enabled {
+        el = el.child(state_overlay(id, group, open, ink));
+    }
+    el = el
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let chevron_size = size(px(10.0), px(6.0));
+                    let origin = point(
+                        bounds.origin.x + (bounds.size.width - chevron_size.width) / 2.0,
+                        bounds.origin.y + (bounds.size.height - chevron_size.height) / 2.0,
+                    );
+                    paint_chevron(window, Bounds::new(origin, chevron_size), false, colour);
+                },
+            )
+            .size_full(),
         )
-        .a11y_button(tip)
+        .a11y_button(tip.clone())
+        .aria_expanded(open)
+        .a11y_synthetic_children(|builder| {
+            builder
+                .parent_node()
+                .set_has_popup(accesskit::HasPopup::Menu);
+        });
+    with_tooltip(el, Some(tip))
 }
 
-/// Qt `AudioSwitch`: a 1 px `line` frame around flush segments.
 pub fn switch_frame(ink: &Ink) -> Div {
     div()
         .flex_shrink_0()
+        .h(px(BUTTON_SIZE + 2.0))
         .flex()
         .flex_row()
-        .p(px(1.0))
         .rounded(px(4.0))
         .border_1()
         .border_color(ink.line)
         .overflow_hidden()
 }
 
-/// Qt `AudioSegment`: a square segment, `select` fill when checked, 1 px divider on its left.
 #[allow(clippy::too_many_arguments)]
 pub fn segment(
-    id: impl Into<ElementId>,
+    id: &'static str,
     role: &str,
     tip: SharedString,
     checked: bool,
@@ -147,90 +197,42 @@ pub fn segment(
     let hover = ink.hover;
     let mut el = div()
         .id(id)
+        .relative()
         .flex_shrink_0()
-        .size(px(BUTTON_SIZE - 2.0))
+        .size(px(BUTTON_SIZE))
         .flex()
         .items_center()
-        .justify_center()
-        .children(icon(role, ink.text, ink.accent, window, cx));
+        .justify_center();
     if checked {
         el = el.bg(ink.select);
     } else {
         el = el.hover(move |s| s.bg(hover));
     }
     if divider {
-        el = el.border_l_1().border_color(ink.line);
+        el = el.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(1.0))
+                .bg(ink.line),
+        );
     }
-    el.a11y_checkbox(tip, checked)
+    el = el
+        .children(icon(role, ink.text, ink.accent, window, cx))
+        .role(accesskit::Role::RadioButton)
+        .aria_label(tip.clone())
+        .aria_toggled(if checked {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        });
+    with_tooltip(el, Some(tip))
 }
 
 pub fn gap() -> Div {
     div().flex_shrink_0().w(px(GROUP_GAP))
-}
-
-pub fn menu_frame(id: impl Into<ElementId>, ink: &Ink) -> Stateful<Div> {
-    div()
-        .id(id)
-        .occlude()
-        .flex()
-        .flex_col()
-        .min_w(px(220.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .bg(ink.raised)
-        .border_1()
-        .border_color(ink.line)
-        .shadow_md()
-}
-
-pub fn menu_row(
-    id: impl Into<ElementId>,
-    icon_role: Option<&str>,
-    label: SharedString,
-    checked: bool,
-    ink: &Ink,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    let hover = ink.hover;
-    let text = if checked {
-        SharedString::from(format!("\u{2713} {label}"))
-    } else {
-        label.clone()
-    };
-    div()
-        .id(id)
-        .h(px(BUTTON_SIZE))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .whitespace_nowrap()
-        .hover(move |s| s.bg(hover))
-        .child(
-            div()
-                .flex_shrink_0()
-                .size(px(16.0))
-                .children(icon_role.and_then(|role| icon(role, ink.text, ink.accent, window, cx))),
-        )
-        .child(text)
-        .a11y_menu_item(label, None, Some(checked), false)
-}
-
-pub fn menu_separator(ink: &Ink) -> Div {
-    div().my(px(4.0)).h(px(1.0)).w_full().bg(ink.line)
-}
-
-pub fn popup_below(menu: impl IntoElement) -> Div {
-    div().absolute().top_0().left_0().child(
-        gpui::deferred(
-            gpui::anchored()
-                .anchor(gpui::Anchor::TopLeft)
-                .snap_to_window_with_margin(px(8.0))
-                .child(div().mt(px(BUTTON_SIZE)).child(menu)),
-        )
-        .with_priority(1),
-    )
 }
 
 pub fn commit_mark(glyph: &'static str, ink: &Ink) -> Div {
