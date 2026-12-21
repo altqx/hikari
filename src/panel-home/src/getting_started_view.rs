@@ -8,10 +8,10 @@ use std::sync::{Arc, Weak};
 
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent, Context,
-    FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _,
-    Styled as _, StyledText, UnderlineStyle, Window, WindowBounds, WindowKind, WindowOptions,
-    canvas, div, img, prelude::FluentBuilder as _, px, size,
+    FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    KeystrokeEvent, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Subscription, UnderlineStyle, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::{FluentArgs, native_name};
 use hikari_onboarding::{
@@ -25,20 +25,21 @@ use hikari_settings::{
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
-    CommandRegistry, I18nHandle, IntMargins, IntRect, IntSize, LayoutDirection,
-    LocaleDirectionExt as _, PopupDropdownOutcome, PopupDropdownSpec, PushButtonKind,
-    SettingsHandle, active_theme, centred_dialog_rect, check_box, colour_to_rgba, icon_text_button,
-    link_button, open_popup_dropdown, push_button, set_active_theme, text_tooltip, type_role_size,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
+    LayoutDirection, LocaleDirectionExt as _, Modality, PopupDropdownOutcome, PopupDropdownSpec,
+    PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba, icon_text_button,
+    link_button, open_dialog_window, open_popup_dropdown, push_button, set_active_theme,
+    text_tooltip, type_role_size,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, UiFontStyled as _, accent_choice_for,
-    builtin_file, builtin_resolved, open_hikari_window, picks_from_settings,
+    builtin_file, builtin_resolved, picks_from_settings,
 };
 
 mod bring_over;
 
 use bring_over::{BringOver, INTERPRETATION};
-use hikari_shell::controls::{Button, control_scope, focus_as_tab};
+use hikari_shell::controls::{Button, FooterRole, footer_order};
 
 use crate::home_view::direction;
 
@@ -56,9 +57,8 @@ fn padding_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
     }
 }
 
-pub const GETTING_STARTED_WIDTH: f32 = 860.0;
-pub const GETTING_STARTED_HEIGHT: f32 = 600.0;
-const FOOTER_HEIGHT: f32 = 65.0;
+const BODY_WIDTH: f32 = 860.0;
+const BODY_HEIGHT: f32 = 535.0;
 const STEPS_WIDTH: f32 = 210.0;
 pub const SAMPLE_FRAME_WIDTH: f32 = 420.0;
 pub const SAMPLE_FRAME_HEIGHT: f32 = 118.0;
@@ -203,8 +203,6 @@ pub enum GettingStartedOutcome {
     Skipped { due: bool },
 }
 
-type OnOutcome = Box<dyn FnOnce(GettingStartedOutcome, &mut App)>;
-
 /// What the host passes in when opening Getting started.
 pub struct GettingStartedSetup {
     pub due: bool,
@@ -221,75 +219,49 @@ pub struct GettingStartedSetup {
 /// Misspelt byte ranges of a sample line checked with one dictionary symbol.
 pub type SampleSpellingMarks = Box<dyn FnMut(&str, &str) -> Vec<Range<usize>>>;
 
-fn int_rect(bounds: Bounds<Pixels>) -> IntRect {
-    let at = |value: Pixels| (value / px(1.0)).round() as i32;
-    IntRect::new(
-        at(bounds.origin.x),
-        at(bounds.origin.y),
-        at(bounds.size.width),
-        at(bounds.size.height),
-    )
-}
-
-/// Opens Qt's `GettingStartedDialog` as a modal 860×600 window placed like qt-final's
-/// `DialogPlacement::place`: centred on `parent`, 20 px lower, kept inside the screen.
+/// Opens Qt's `GettingStartedDialog` over `window`; `on_outcome` runs in `window` once it closes.
 pub fn open_getting_started(
     setup: GettingStartedSetup,
-    parent: Bounds<Pixels>,
-    on_outcome: impl FnOnce(GettingStartedOutcome, &mut App) + 'static,
+    on_outcome: impl Fn(GettingStartedOutcome, &mut Window, &mut App) + 'static,
+    window: &mut Window,
     cx: &mut App,
 ) {
-    let available = cx
-        .displays()
-        .into_iter()
-        .find(|d| d.bounds().contains(&parent.center()))
-        .or_else(|| cx.primary_display())
-        .map_or(parent, |d| d.visible_bounds());
-    let placed = centred_dialog_rect(
-        int_rect(parent),
-        IntSize::new(GETTING_STARTED_WIDTH as i32, GETTING_STARTED_HEIGHT as i32),
-        int_rect(available),
-        IntMargins::default(),
-    );
-    let origin = Point::new(px(placed.x as f32), px(placed.y as f32));
-    let dialog_size = size(px(placed.width as f32), px(placed.height as f32));
-    let title = cx
-        .global::<I18nHandle>()
-        .0
-        .read(cx)
-        .get("getting-started-getting-started")
-        .into_owned();
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin,
-            size: dialog_size,
-        })),
-        titlebar: Some(gpui::TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
-        kind: WindowKind::Dialog,
-        focus: true,
-        show: true,
-        is_resizable: true,
-        window_min_size: Some(size(px(760.0), px(560.0))),
-        ..Default::default()
-    };
-    let on_outcome: OnOutcome = Box::new(on_outcome);
-    let opening = open_hikari_window(cx, options, move |window, cx| {
-        cx.new(|cx| GettingStartedView::new(setup, on_outcome, window, cx))
+    let view = cx.new(|cx| GettingStartedView::new(setup, cx));
+    let next_focus = view.read(cx).next_focus.clone();
+    let next = view.clone();
+    let closed = view.clone();
+    let on_closed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+        let outcome = closed.update(cx, |this, cx| this.outcome(cx));
+        on_outcome(outcome, window, cx);
     });
-    cx.spawn(async move |_| {
-        if let Err(err) = opening.await {
-            eprintln!("getting started: {err:#}");
-        }
-    })
-    .detach();
+    let spec = DialogWindowSpec {
+        modality: Modality::Window,
+        resizable: true,
+        flush: true,
+        footer_rule: true,
+        smallest_width: Some(px(760.0)),
+        smallest_height: Some(px(560.0)),
+        default_button: Some(next_focus),
+        on_enter: Some(Rc::new(move |_, cx| {
+            next.update(cx, |this, cx| this.next(cx));
+        })),
+        on_accept: Some(on_closed.clone()),
+        on_reject: Some(on_closed),
+        ..DialogWindowSpec::new("gettingStarted", tr("getting-started-getting-started", cx))
+    };
+    let Some(dialog) = open_dialog_window(window, cx, view.clone(), spec) else {
+        eprintln!("getting started: the window has no dialog host");
+        return;
+    };
+    view.update(cx, |this, _| this.dialog = Some(dialog));
 }
 
 pub struct GettingStartedView {
-    focus_handle: FocusHandle,
+    dialog: Option<DialogWindowHandle>,
     next_focus: FocusHandle,
+    steps_focus: FocusHandle,
+    languages_focus: FocusHandle,
+    _shortcuts: Subscription,
     pages: Vec<Page>,
     page: usize,
     visited: BTreeSet<Page>,
@@ -312,9 +284,8 @@ pub struct GettingStartedView {
     start_language: String,
     start_theme: Option<(String, ResolvedTheme)>,
     user_folder: PathBuf,
-    on_outcome: Option<OnOutcome>,
+    finished: Option<GettingStartedOutcome>,
     due: bool,
-    handle: gpui::AnyWindowHandle,
     anchors: Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>,
 }
 
@@ -348,21 +319,7 @@ fn accent_name(title: &str, cx: &App) -> String {
 }
 
 impl GettingStartedView {
-    fn new(
-        setup: GettingStartedSetup,
-        on_outcome: OnOutcome,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let focus_handle = cx.focus_handle();
-        let next_focus = cx.focus_handle();
-        focus_as_tab(&next_focus, window, cx);
-        let weak = cx.weak_entity();
-        window.on_window_should_close(cx, move |_window, cx| {
-            let _ = weak.update(cx, |this, cx| this.skip(cx));
-            true
-        });
-
+    fn new(setup: GettingStartedSetup, cx: &mut Context<Self>) -> Self {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
         let start_language = i18n.language().to_owned();
         let mut language_tags = vec![String::new()];
@@ -405,8 +362,11 @@ impl GettingStartedView {
         ]);
         let start_theme = HikariTheme::try_global(cx).map(|t| (t.id.clone(), t.resolved));
         Self {
-            focus_handle,
-            next_focus,
+            dialog: None,
+            next_focus: cx.focus_handle(),
+            steps_focus: cx.focus_handle().tab_stop(true),
+            languages_focus: cx.focus_handle().tab_stop(true),
+            _shortcuts: cx.observe_keystrokes(Self::on_shortcut),
             pages,
             page: 0,
             visited: BTreeSet::from([Page::Language]),
@@ -429,9 +389,8 @@ impl GettingStartedView {
             start_language,
             start_theme,
             user_folder,
-            on_outcome: Some(on_outcome),
+            finished: None,
             due: setup.due,
-            handle: window.window_handle(),
             anchors: Rc::default(),
         }
     }
@@ -619,7 +578,7 @@ impl GettingStartedView {
         if self.page_id() == Page::Import {
             self.fill_from_import(cx);
         }
-        if self.on_outcome.is_none() {
+        if self.finished.is_some() {
             return;
         }
         if self.importing
@@ -632,14 +591,11 @@ impl GettingStartedView {
             cx.notify();
             return;
         }
-        let Some(on_outcome) = self.on_outcome.take() else {
-            return;
-        };
-        let outcome = GettingStartedOutcome::Finished {
+        self.finished = Some(GettingStartedOutcome::Finished {
             layout: GETTING_STARTED_LAYOUTS[self.layout],
             ai_on: self.turns_ai_on(),
             setting_shown,
-        };
+        });
         self.commit(cx);
         self.end_preview(cx);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
@@ -647,34 +603,28 @@ impl GettingStartedView {
                 let _ = s.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE, cx);
             });
         }
-        self.close(on_outcome, outcome, cx);
+        if let Some(dialog) = &self.dialog {
+            dialog.accept(cx);
+        }
     }
 
     fn skip(&mut self, cx: &mut Context<Self>) {
-        let Some(on_outcome) = self.on_outcome.take() else {
-            return;
-        };
+        if let Some(dialog) = &self.dialog {
+            dialog.reject(cx);
+        }
+    }
+
+    fn outcome(&mut self, cx: &mut Context<Self>) -> GettingStartedOutcome {
+        if let Some(finished) = self.finished.take() {
+            return finished;
+        }
         self.end_preview(cx);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) {
             settings.update(cx, |s, cx| {
                 let _ = s.set(ids::WORKSPACE_GETTING_STARTED, GETTING_STARTED_DONE, cx);
             });
         }
-        let due = self.due;
-        self.close(on_outcome, GettingStartedOutcome::Skipped { due }, cx);
-    }
-
-    fn close(
-        &mut self,
-        on_outcome: OnOutcome,
-        outcome: GettingStartedOutcome,
-        cx: &mut Context<Self>,
-    ) {
-        let handle = self.handle;
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
-            on_outcome(outcome, cx);
-        });
+        GettingStartedOutcome::Skipped { due: self.due }
     }
 
     fn commit(&self, cx: &mut App) {
@@ -748,24 +698,39 @@ impl GettingStartedView {
         task.detach();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let keys = &event.keystroke;
-        let ctrl = keys.modifiers.control;
-        match keys.key.as_str() {
-            "pagedown" if ctrl => self.go_to(self.page + 1, cx),
-            "pageup" if ctrl && self.page > 0 => self.go_to(self.page - 1, cx),
-            "left" if keys.modifiers.alt => self.back(cx),
-            "enter" if !ctrl => self.next(cx),
-            "escape" => self.skip(cx),
-            "up" | "down" if self.page_id() == Page::Language => {
-                let count = self.lists.language_names.len() as i64;
-                let step = if keys.key == "up" { -1 } else { 1 };
-                let index = (self.int("program.language").max(0) + step).clamp(0, count - 1);
-                if index != self.int("program.language") {
-                    self.put("program.language", SettingValue::Int(index), cx);
-                }
-            }
+    fn on_shortcut(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let own_window = self.dialog.as_ref().and_then(|dialog| dialog.window(cx));
+        if own_window != Some(window.window_handle()) {
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "pagedown" if modifiers.control => self.go_to(self.page + 1, cx),
+            "pageup" if modifiers.control => self.back(cx),
+            "left" if modifiers.alt => self.back(cx),
+            _ => {}
+        }
+    }
+
+    fn on_steps_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "up" => self.back(cx),
+            "down" => self.go_to(self.page + 1, cx),
             _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn on_languages_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let step = match event.keystroke.key.as_str() {
+            "up" => -1,
+            "down" => 1,
+            _ => return,
+        };
+        let last = self.lists.language_names.len() as i64 - 1;
+        let index = (self.int("program.language").max(0) + step).clamp(0, last);
+        if index != self.int("program.language") {
+            self.put("program.language", SettingValue::Int(index), cx);
         }
         cx.stop_propagation();
     }
@@ -823,12 +788,6 @@ fn preview_language(tag: &str, cx: &mut App) {
         i18n.update(cx, |i18n, cx| {
             i18n.set_language(tag, cx);
         });
-    }
-}
-
-impl Focusable for GettingStartedView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
     }
 }
 
@@ -943,7 +902,16 @@ impl GettingStartedView {
             .border_color(colour_to_rgba(roles.line()))
             .px(px(14.0))
             .py(px(10.0))
-            .child(div().flex().flex_col().flex_1().children(rows))
+            .child(
+                div()
+                    .id("getting-started-steps")
+                    .track_focus(&self.steps_focus)
+                    .on_key_down(cx.listener(Self::on_steps_key))
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .children(rows),
+            )
             .child(muted_text(
                 tr("getting-started-skip-setup-keeps-hikarisub-s", cx),
                 11.0,
@@ -1515,6 +1483,8 @@ impl GettingStartedView {
         vec![
             div()
                 .id("languages")
+                .track_focus(&self.languages_focus)
+                .on_key_down(cx.listener(Self::on_languages_key))
                 .w(px(380.0))
                 .when(direction(cx).is_rtl(), |d| d.self_end())
                 .h(px(visible * 30.0 + 2.0))
@@ -2323,46 +2293,43 @@ impl GettingStartedView {
         };
         tr_with(id, &args, cx)
     }
+}
 
-    fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let next_label = tr(
-            if self.last_page() {
-                "getting-started-finish"
-            } else {
-                "getting-started-next"
-            },
-            cx,
-        );
-        div()
-            .flex()
-            .flex_row_for(direction(cx))
-            .flex_none()
-            .items_center()
-            .h(px(FOOTER_HEIGHT))
-            .px(px(24.0))
-            .gap(px(8.0))
-            .border_t_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .when(self.page > 0, |d| {
-                d.child(
-                    Button::new("back", tr("getting-started-back", cx))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx))),
-                )
+impl DialogContent for GettingStartedView {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.page == 0 {
+            return Vec::new();
+        }
+        vec![
+            Button::new("back", tr("getting-started-back", cx))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx)))
+                .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let next_label = if self.last_page() {
+            "getting-started-finish"
+        } else {
+            "getting-started-next"
+        };
+        footer_order(&[FooterRole::Accept, FooterRole::Reject])
+            .into_iter()
+            .map(|index| {
+                if index == 0 {
+                    Button::new("next", tr(next_label, cx))
+                        .primary()
+                        .track_focus(&self.next_focus)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.next(cx)))
+                        .into_any_element()
+                } else {
+                    Button::new("skip", tr("getting-started-skip-setup", cx))
+                        .flat()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx)))
+                        .into_any_element()
+                }
             })
-            .child(div().flex_1())
-            .child(
-                Button::new("next", next_label)
-                    .primary()
-                    .track_focus(&self.next_focus)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.next(cx))),
-            )
-            .child(
-                Button::new("skip", tr("getting-started-skip-setup", cx))
-                    .flat()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx))),
-            )
-            .into_any_element()
+            .collect()
     }
 }
 
@@ -2558,68 +2525,62 @@ impl Render for GettingStartedView {
             ),
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
         });
-        control_scope(div().id("getting-started"))
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .size_full()
+        div()
+            .id("getting-started")
+            .w(px(BODY_WIDTH))
+            .min_w_full()
+            .max_w_full()
+            .h(px(BODY_HEIGHT))
+            .flex_grow_1()
+            .min_h_0()
             .flex()
-            .flex_col()
-            .bg(colour_to_rgba(roles.panel()))
-            .text_color(colour_to_rgba(roles.text()))
+            .flex_row_for(direction(cx))
             .text_size(type_role_size(13.0))
             .text_align_for(direction(cx))
             .line_height(gpui::relative(1.15))
+            .child(self.render_steps(cx))
             .child(
                 div()
                     .flex()
-                    .flex_row_for(direction(cx))
+                    .flex_col()
                     .flex_1()
-                    .min_h_0()
-                    .child(self.render_steps(cx))
+                    .min_w_0()
+                    .pl(px(26.0))
+                    .pr(px(26.0))
+                    .pt(px(22.0))
+                    .pb(px(14.0))
                     .child(
                         div()
+                            .text_size(type_role_size(19.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .mt(px(4.0))
+                            .mb(px(16.0))
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(explanation),
+                    )
+                    .child(
+                        div()
+                            .id("getting-started-page")
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .min_w_0()
-                            .pl(px(26.0))
-                            .pr(px(26.0))
-                            .pt(px(22.0))
-                            .pb(px(14.0))
-                            .child(
-                                div()
-                                    .text_size(type_role_size(19.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(4.0))
-                                    .mb(px(16.0))
-                                    .text_color(colour_to_rgba(roles.muted()))
-                                    .child(explanation),
-                            )
-                            .child(
-                                div()
-                                    .id("getting-started-page")
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .gap(px(14.0))
-                                    .overflow_y_scroll()
-                                    .children(body),
-                            )
-                            .children(later.map(|l| {
-                                div()
-                                    .mt(px(8.0))
-                                    .flex()
-                                    .flex_row_for(direction(cx))
-                                    .child(l)
-                            })),
-                    ),
+                            .min_h_0()
+                            .gap(px(14.0))
+                            .overflow_y_scroll()
+                            .children(body),
+                    )
+                    .children(later.map(|l| {
+                        div()
+                            .mt(px(8.0))
+                            .flex()
+                            .flex_row_for(direction(cx))
+                            .child(l)
+                    })),
             )
-            .child(self.render_footer(cx))
     }
 }
 
