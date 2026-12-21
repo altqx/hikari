@@ -36,10 +36,10 @@ impl Global for OpenShapesEditor {}
 
 fn current_edition(cx: &mut App) -> Option<ShapesEdition> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
-    let (presets, choice) = tools
-        .0
-        .update(cx, |c, cx| (c.shape_presets(), c.shape_choice(cx)));
-    Some(ShapesEdition::new(presets, choice - 1))
+    Some(tools.0.update(cx, |c, cx| {
+        let row = c.shape_editor_row(cx);
+        ShapesEdition::new(c.shape_presets().to_vec(), row)
+    }))
 }
 
 pub(crate) fn new_inspector_shapes(
@@ -821,7 +821,7 @@ impl ShapesWindow {
         if let Some(tools) = cx.try_global::<VisualToolsHandle>().cloned() {
             tools
                 .0
-                .update(cx, |c, cx| c.apply_shape_edition(&presets, &renamed, cx));
+                .update(cx, |c, cx| c.apply_shape_edition(presets, &renamed, cx));
         }
     }
 

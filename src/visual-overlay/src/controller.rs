@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui::{
@@ -15,11 +15,11 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
-    PointerKind, PointerShape, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
+    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
     ToolValue, ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool,
-    default_all_tags, default_shape_presets, family_info, keys, line_warning, make_visual_tool,
-    rail_order,
+    default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
 };
+use hikari_workspace::list_files::ListFile;
 use serde_json::Value;
 
 use crate::host::{
@@ -60,10 +60,48 @@ pub struct VisualToolsHandle(pub Entity<VisualToolsController>);
 
 impl Global for VisualToolsHandle {}
 
+/// Tools that are not active, kept so each still has its options when it is chosen again.
+#[derive(Default)]
+struct ToolShelf(BTreeMap<Family, Box<dyn LogicVisualTool>>);
+
+impl ToolShelf {
+    fn take(&mut self, family: Family) -> Option<Box<dyn LogicVisualTool>> {
+        self.0.remove(&family).or_else(|| make_visual_tool(family))
+    }
+
+    fn find_mut<'a>(
+        &'a mut self,
+        wanted: Family,
+        active: Family,
+        tool: &'a mut Box<dyn LogicVisualTool>,
+    ) -> Option<&'a mut Box<dyn LogicVisualTool>> {
+        if wanted == active {
+            Some(tool)
+        } else {
+            self.0.get_mut(&wanted)
+        }
+    }
+}
+
+fn shape_row(drawing: &dyn LogicVisualTool, bridge: &VisualHostBridge<'_>) -> i32 {
+    drawing
+        .options(bridge)
+        .iter()
+        .find(|o| o.name == "shape")
+        .map_or(0, |o| o.index.max(0))
+}
+
+fn new_name(name: &str, renamed: &[Renamed]) -> String {
+    renamed.iter().fold(name.to_owned(), |name, r| {
+        if name == r.from { r.to.clone() } else { name }
+    })
+}
+
 /// Stateful GPUI controller bridging `hikari-visual-tools` to `hikari-shell` and the video canvas.
 pub struct VisualToolsController {
     family: Family,
     tool: Box<dyn LogicVisualTool>,
+    shelf: ToolShelf,
     host: VisualHostState,
     viewport_generation: u64,
     viewport_valid: bool,
@@ -90,6 +128,7 @@ impl VisualToolsController {
         Self {
             family,
             tool,
+            shelf: ToolShelf::default(),
             host: VisualHostState::default(),
             viewport_generation: 0,
             viewport_valid: false,
@@ -363,18 +402,45 @@ impl VisualToolsController {
         self.host.freehand_smoothing.insert(family, smoothing);
     }
 
-    pub fn shape_presets(&self) -> Vec<ShapePreset> {
-        self.host
-            .shape_presets
-            .clone()
-            .unwrap_or_else(default_shape_presets)
+    /// Every shape preset, including the user's own that a project preset of the same name hides.
+    pub fn shape_presets(&self) -> &[ShapePreset] {
+        self.host.shape_presets.tiered()
     }
 
-    pub fn set_shape_presets(&mut self, presets: Vec<ShapePreset>, cx: &mut Context<Self>) {
-        self.host.shape_presets = Some(presets);
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.reset(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
+    /// Every tag definition, including the user's own that a project tag of the same name hides.
+    pub fn all_tags_settings(&self) -> &[AllTagsSetting] {
+        self.host.all_tags_settings.tiered()
+    }
+
+    pub fn set_shapes_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
+        self.host.shape_presets.set_user_file(file);
+        self.options_changed(cx);
+    }
+
+    pub fn set_all_tags_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
+        self.host.all_tags_settings.set_user_file(file);
+        self.options_changed(cx);
+    }
+
+    /// Sets the open project's list files, or clears them when no project is open.
+    pub fn set_project_list_files(
+        &mut self,
+        shapes: Option<Arc<ListFile>>,
+        tags: Option<Arc<ListFile>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.shape_presets.set_project_file(shapes);
+        self.host.all_tags_settings.set_project_file(tags);
+        self.options_changed(cx);
+    }
+
+    /// Writes list changes that are still waiting for their file.
+    pub fn flush_list_files(&self) {
+        self.host.shape_presets.flush();
+        self.host.all_tags_settings.flush();
+    }
+
+    fn options_changed(&mut self, cx: &mut Context<Self>) {
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -393,61 +459,112 @@ impl VisualToolsController {
             .map_or(0, |o| o.index.max(0))
     }
 
-    /// Publishes a Shapes editor change, keeping the Drawing tool's chosen shape across renames.
+    /// The row of the Shapes editor that shows the Drawing tool's chosen shape.
+    pub(crate) fn shape_editor_row(&mut self, cx: &mut Context<Self>) -> i32 {
+        match usize::try_from(self.shape_choice(cx) - 1) {
+            Ok(shown) => self.host.shape_presets.tiered_index(shown) as i32,
+            Err(_) => -1,
+        }
+    }
+
+    /// The row of the Tags editor that shows the All tags tool's chosen tag.
+    pub(crate) fn tags_editor_row(&mut self, cx: &mut Context<Self>) -> i32 {
+        let shown = self
+            .options(cx)
+            .iter()
+            .find(|o| o.name == "tag")
+            .and_then(|o| usize::try_from(o.index).ok())
+            .unwrap_or(0);
+        self.host.all_tags_settings.tiered_index(shown) as i32
+    }
+
+    /// Saves a Shapes editor change, keeping the Drawing tool's chosen shape across renames.
     pub fn apply_shape_edition(
         &mut self,
-        presets: &[ShapePreset],
-        renamed: &[hikari_visual_tools::Renamed],
+        presets: Vec<ShapePreset>,
+        renamed: &[Renamed],
         cx: &mut Context<Self>,
     ) {
-        let old = self.shape_presets();
-        let mut selection = self.shape_choice(cx);
-        let visible = hikari_visual_tools::visible_items(presets);
-        if selection > 0 && (selection as usize) <= old.len() {
-            let mut chosen = old[selection as usize - 1].name.clone();
-            for r in renamed {
-                if chosen == r.from {
-                    chosen.clone_from(&r.to);
-                }
-            }
-            if let Some(at) = visible.iter().position(|p| p.name == chosen) {
-                selection = at as i32 + 1;
-            }
+        let shown = self.family == Family::Drawing;
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        let drawing = self
+            .shelf
+            .find_mut(Family::Drawing, self.family, &mut self.tool);
+        let mut selection = drawing
+            .as_deref()
+            .map_or(0, |tool| shape_row(tool.as_ref(), &bridge));
+        let chosen = usize::try_from(selection - 1)
+            .ok()
+            .and_then(|at| bridge.state.shape_presets.visible().get(at))
+            .map(|preset| new_name(&preset.name, renamed));
+        bridge.state.shape_presets.replace(presets);
+        let visible = bridge.state.shape_presets.visible();
+        if let Some(at) = chosen.and_then(|name| visible.iter().position(|p| p.name == name)) {
+            selection = at as i32 + 1;
         }
         selection = selection.min(visible.len() as i32);
-        self.host.shape_presets = Some(visible);
-        {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            if self.family == Family::Drawing && selection > 0 {
-                self.tool.set_option("shape", 0, &mut bridge);
-                self.tool.set_option("shape", selection, &mut bridge);
-            }
-            bridge.flush_preview(Some(self.tool.as_ref()));
+        if let Some(tool) = drawing {
+            tool.presets_changed(selection, &mut bridge, shown);
         }
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
-    }
-
-    pub fn all_tags_settings(&self) -> Vec<AllTagsSetting> {
-        self.host
-            .all_tags_settings
-            .clone()
-            .unwrap_or_else(default_all_tags)
-    }
-
-    pub fn set_all_tags_settings(&mut self, settings: Vec<AllTagsSetting>, cx: &mut Context<Self>) {
-        self.host.all_tags_settings = Some(settings);
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.reset(&mut bridge);
         bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+        self.options_changed(cx);
+    }
+
+    /// Saves a Tags editor change, keeping the All tags tool's chosen tag across renames.
+    pub fn apply_tags_edition(
+        &mut self,
+        mut tags: Vec<AllTagsSetting>,
+        renamed: &[Renamed],
+        cx: &mut Context<Self>,
+    ) {
+        if tags.is_empty() {
+            tags = default_all_tags();
+        }
+        let old_names: Vec<String> = self
+            .host
+            .all_tags_settings
+            .visible()
+            .iter()
+            .map(|tag| new_name(&tag.name, renamed))
+            .collect();
+        self.host.all_tags_settings.replace(tags);
+        let shown = self.family == Family::Hydra;
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        if let Some(tool) = self
+            .shelf
+            .find_mut(Family::Hydra, self.family, &mut self.tool)
+        {
+            tool.definitions_changed(&old_names, &mut bridge, shown);
+        }
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.options_changed(cx);
+    }
+
+    fn save_placing(&mut self, placing: i32, cx: &mut Context<Self>) {
+        let Some(tag) = self.tool.placing_tag() else {
+            return;
+        };
+        if !(0..=2).contains(&placing) {
+            return;
+        }
+        let Some(name) = self
+            .host
+            .all_tags_settings
+            .visible()
+            .get(tag)
+            .map(|shown| shown.name.clone())
+        else {
+            return;
+        };
+        if let Some(editor) = crate::all_tags_window::open_editor(cx) {
+            cx.defer(move |cx| {
+                editor.update(cx, |editor, cx| editor.set_placing_of(&name, placing, cx));
+            });
+        } else {
+            self.host
+                .all_tags_settings
+                .edit_visible(tag, |shown| shown.mode = placing as u8);
+        }
     }
 
     pub(crate) fn hidden_lines(&self) -> Option<&BTreeSet<LineId>> {
@@ -523,14 +640,7 @@ impl VisualToolsController {
     /// Synchronizes controller state with active session format, selection, and video time.
     pub fn sync_session(&mut self, cx: &mut Context<Self>) {
         if !self.rail_enabled(cx) && self.family != Family::Crosshair {
-            {
-                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-                bridge.cancel_gesture();
-                bridge.flush_preview(None);
-            }
-            if let Some(crosshair) = make_visual_tool(Family::Crosshair) {
-                self.family = Family::Crosshair;
-                self.tool = crosshair;
+            if self.switch_tool(Family::Crosshair, cx) {
                 self.host.pointer_shape = PointerShape::Arrow;
                 self.host.dirty_overlay = true;
                 self.cached_overlay = Overlay::default();
@@ -591,6 +701,22 @@ impl VisualToolsController {
         }
     }
 
+    fn switch_tool(&mut self, family: Family, cx: &mut Context<Self>) -> bool {
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        bridge.cancel_gesture();
+        if self.tool.has_pending() {
+            self.tool.cancel_pending(&mut bridge);
+        }
+        bridge.flush_preview(None);
+        let Some(next) = self.shelf.take(family) else {
+            return false;
+        };
+        let left = std::mem::replace(&mut self.tool, next);
+        self.shelf.0.insert(self.family, left);
+        self.family = family;
+        true
+    }
+
     pub fn select_family(&mut self, family: Family, cx: &mut Context<Self>) {
         if family != Family::Crosshair && !self.rail_enabled(cx) {
             self.sync_session(cx);
@@ -610,14 +736,7 @@ impl VisualToolsController {
             cx.notify();
             return;
         }
-        {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            bridge.cancel_gesture();
-            bridge.flush_preview(None);
-        }
-        if let Some(next) = make_visual_tool(family) {
-            self.family = family;
-            self.tool = next;
+        if self.switch_tool(family, cx) {
             self.host.pointer_shape = PointerShape::Arrow;
             self.was_blocked = false;
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
@@ -720,7 +839,7 @@ impl VisualToolsController {
         self.sync_session(cx);
         if self.family == Family::Drawing
             && name == "shape"
-            && value > self.shape_presets().len() as i32
+            && value > self.host.shape_presets.visible().len() as i32
         {
             if let Some(window) = window {
                 window.defer(cx, |window, cx| {
@@ -754,6 +873,9 @@ impl VisualToolsController {
                 });
             }
             return true;
+        }
+        if name == "variant" {
+            self.save_placing(value, cx);
         }
         let changed = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
@@ -1461,18 +1583,24 @@ pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx:
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use gpui::AppContext as _;
     use hikari_ass::load_ass;
-    use hikari_document::{Selection, StagedOpen};
+    use hikari_document::{Selection, StagedOpen, SubtitleDocument};
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
         VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
     };
-    use hikari_visual_tools::{Family, ValueEdit};
+    use hikari_visual_tools::{
+        AllTagsSetting, Family, Renamed, ShapePreset, Tier, TierMark, ValueEdit,
+    };
+    use hikari_workspace::list_files::{
+        ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT,
+    };
 
-    use super::{VisualToolsHandle, activate_family};
+    use super::{VisualToolsController, VisualToolsHandle, activate_family};
 
     const TL_SCRIPT: &str = "\
 [Script Info]
@@ -1721,5 +1849,125 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
             Ok(())
         })
         .expect("headless visual overlay settings test");
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("hikari-preset-lists-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create folder");
+            Self(path)
+        }
+
+        fn file(&self, name: &str, format: &'static ListFormat) -> Arc<ListFile> {
+            ListFile::new(self.0.join(name), None, format, None, ListReport::default())
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn preset_lists_reload_whole_and_keep_user_items_hidden_by_the_project() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let folder = Folder::new();
+                let open = |cx: &mut gpui::App| {
+                    cx.new(|cx| {
+                        let mut tools = VisualToolsController::new();
+                        tools.set_shapes_file(folder.file("shapes.toml", &SHAPES_FORMAT), cx);
+                        tools.set_all_tags_file(folder.file("tags.toml", &TAGS_FORMAT), cx);
+                        tools.set_project_list_files(
+                            Some(folder.file("project-shapes.toml", &SHAPES_FORMAT)),
+                            Some(folder.file("project-tags.toml", &TAGS_FORMAT)),
+                            cx,
+                        );
+                        tools
+                    })
+                };
+                let shape = |name: &str, shape: &str, tier, hidden| ShapePreset {
+                    name: name.to_owned(),
+                    shape: shape.to_owned(),
+                    mode: ShapePreset::ONLY_SCALE_X,
+                    scaling_mode: ShapePreset::CHANGE_SCALE,
+                    mark: TierMark { tier, hidden },
+                };
+                let shapes = vec![
+                    shape("Star", "m 0 0 l 9 0 9 9", Tier::Project, false),
+                    shape("star", "m 0 0 l 5 0 5 5", Tier::Mine, true),
+                    shape("Kwadrat ąę", "m 0 0 l 1 0 1 1", Tier::Mine, false),
+                ];
+                let tags = vec![AllTagsSetting {
+                    name: "fade".to_owned(),
+                    tag: "fad".to_owned(),
+                    range_min: -0.1,
+                    range_max: 2000.5,
+                    step: 0.05,
+                    values: [1.25, 300.0, 0.0, 0.0],
+                    mode: 2,
+                    digits_after_dot: 3,
+                    num_of_values: 2,
+                    tag_mode: 6,
+                    mark: TierMark::default(),
+                }];
+
+                let tools = open(cx);
+                tools.update(cx, |tools, cx| {
+                    tools.apply_shape_edition(shapes.clone(), &[], cx);
+                    tools.apply_tags_edition(tags.clone(), &[], cx);
+                    tools.flush_list_files();
+                });
+                assert!(!folder.0.join("project-tags.toml").exists());
+
+                let reopened = open(cx);
+                assert_eq!(reopened.read(cx).shape_presets(), shapes);
+                assert_eq!(reopened.read(cx).all_tags_settings(), tags);
+                assert_eq!(
+                    reopened.read(cx).host.shape_presets.visible(),
+                    [shapes[0].clone(), shapes[2].clone()]
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn drawing_tool_keeps_its_shape_while_another_tool_is_active() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                crate::register(cx);
+                let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
+                workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+
+                let tools = cx.global::<VisualToolsHandle>().0.clone();
+                tools.update(cx, |tools, cx| {
+                    tools.select_family(Family::Drawing, cx);
+                    tools.set_option("shape", 2, cx);
+                    tools.select_family(Family::Position, cx);
+
+                    let mut presets = tools.shape_presets().to_vec();
+                    presets.swap(0, 1);
+                    presets[0].name = "ring".to_owned();
+                    let renamed = Renamed {
+                        from: "circle".to_owned(),
+                        to: "ring".to_owned(),
+                    };
+                    tools.apply_shape_edition(presets, &[renamed], cx);
+
+                    tools.select_family(Family::Drawing, cx);
+                    assert_eq!(tools.shape_choice(cx), 1);
+                });
+            });
+        });
     }
 }

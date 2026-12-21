@@ -16,6 +16,7 @@ mod interpolate_window;
 mod motion_window;
 pub mod overlay;
 pub mod paint;
+mod preset_lists;
 mod rail;
 mod shapes_window;
 mod tracking_window;

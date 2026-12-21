@@ -106,7 +106,6 @@ fn format_number(v: f64) -> String {
 enum Popup {
     Choice { name: String, at: Point<Pixels> },
     Tags(TagPicker),
-    More { at: Point<Pixels> },
     Guide { at: Point<Pixels> },
 }
 
@@ -149,6 +148,7 @@ pub struct VisualSubBar {
     widths: Vec<BoundsCell>,
     anchors: HashMap<String, BoundsCell>,
     popup: Option<Popup>,
+    more: Option<Point<Pixels>>,
     edit: Option<Edit>,
     scrub: Option<Scrub>,
     hint: SharedHint,
@@ -182,6 +182,7 @@ impl VisualSubBar {
             widths: Vec::new(),
             anchors: HashMap::new(),
             popup: None,
+            more: None,
             edit: None,
             scrub: None,
             hint,
@@ -311,15 +312,27 @@ impl VisualSubBar {
         cx.notify();
     }
 
+    fn press_outside_popover(&mut self) {
+        let list_open = matches!(self.popup, Some(Popup::Choice { .. } | Popup::Tags(_)));
+        if !list_open {
+            self.popup = None;
+            self.more = None;
+        }
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape"
-            && matches!(
-                self.popup,
-                Some(Popup::Choice { .. } | Popup::More { .. } | Popup::Guide { .. })
-            )
-        {
-            self.close_popup(cx);
-            return;
+        if ev.keystroke.key == "escape" && self.edit.is_none() {
+            match self.popup {
+                Some(Popup::Choice { .. } | Popup::Guide { .. }) => {
+                    self.close_popup(cx);
+                    return;
+                }
+                None if self.more.take().is_some() => {
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
         }
         if let Some(Popup::Tags(picker)) = self.popup.as_mut() {
             let ks = &ev.keystroke;
@@ -1403,6 +1416,7 @@ impl Render for VisualSubBar {
         if family != self.family {
             self.family = family;
             self.popup = None;
+            self.more = None;
             self.edit = None;
             self.scrub = None;
         }
@@ -1481,8 +1495,8 @@ impl Render for VisualSubBar {
         } else {
             SharedString::default()
         };
-        if !folded && matches!(self.popup, Some(Popup::More { .. })) {
-            self.popup = None;
+        if !folded {
+            self.more = None;
         }
 
         let entity = cx.entity_id();
@@ -1535,7 +1549,7 @@ impl Render for VisualSubBar {
         }
         if folded {
             let more_cell = self.anchor("__more");
-            let open = matches!(self.popup, Some(Popup::More { .. }));
+            let open = self.more.is_some();
             let more_text = translate(cx, "visual-tools-more-options");
             let mut b = tool_button(
                 "visual-tool-more",
@@ -1549,13 +1563,14 @@ impl Render for VisualSubBar {
             .relative()
             .a11y_button(more_text.clone())
             .child(bounds_probe(more_cell.clone(), None))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.popup = if matches!(this.popup, Some(Popup::More { .. })) {
-                    None
-                } else {
-                    Some(Popup::More {
-                        at: below(more_cell.get()),
-                    })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.popup = None;
+                this.more = match this.more {
+                    Some(_) => None,
+                    None => {
+                        window.focus(&this.ensure_focus(window, cx), cx);
+                        Some(below(more_cell.get()))
+                    }
                 };
                 cx.notify();
             }));
@@ -1657,6 +1672,50 @@ impl Render for VisualSubBar {
 
         bar = bar.children(self.scrub_tracker(cx));
 
+        if let Some(at) = self.more {
+            let mut body = div().flex().flex_col().gap(px(6.0)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(translate(cx, "visual-tools-more-options")),
+                    )
+                    .when(!hint.is_empty(), |row| {
+                        let more_cell = self.anchors.get("__more").cloned();
+                        row.child(
+                            tool_button(
+                                "visual-tool-more-guide",
+                                "help",
+                                BUTTON,
+                                false,
+                                true,
+                                window,
+                                cx,
+                            )
+                            .a11y_button(translate(cx, "visual-tools-how-this-tool-works"))
+                            .tooltip(tip_builder(hint.clone()))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    let at =
+                                        more_cell.as_ref().map_or_else(|| at, |c| beside(c.get()));
+                                    this.more = None;
+                                    this.popup = Some(Popup::Guide { at });
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    }),
+            );
+            for (i, seg) in segments.iter().enumerate().skip(fit) {
+                body = body.child(self.render_segment(seg, i, true, true, enabled, window, cx));
+            }
+            bar = bar.child(popover(at, "visual-tool-more-popover", body, cx));
+        }
         match self.popup.clone() {
             Some(Popup::Choice { name, at }) => {
                 if let Some(opt) = options.iter().find(|o| o.name == name) {
@@ -1669,50 +1728,6 @@ impl Render for VisualSubBar {
                     window.focus(&focus, cx);
                     bar = bar.child(self.render_tag_picker(opt, &picker, window, cx));
                 }
-            }
-            Some(Popup::More { at }) => {
-                let mut body = div().flex().flex_col().gap(px(6.0)).child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(translate(cx, "visual-tools-more-options")),
-                        )
-                        .when(!hint.is_empty(), |row| {
-                            let more_cell = self.anchors.get("__more").cloned();
-                            row.child(
-                                tool_button(
-                                    "visual-tool-more-guide",
-                                    "help",
-                                    BUTTON,
-                                    false,
-                                    true,
-                                    window,
-                                    cx,
-                                )
-                                .a11y_button(translate(cx, "visual-tools-how-this-tool-works"))
-                                .tooltip(tip_builder(hint.clone()))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let at = more_cell
-                                            .as_ref()
-                                            .map_or_else(|| at, |c| beside(c.get()));
-                                        this.popup = Some(Popup::Guide { at });
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        }),
-                );
-                for (i, seg) in segments.iter().enumerate().skip(fit) {
-                    body = body.child(self.render_segment(seg, i, true, true, enabled, window, cx));
-                }
-                bar = bar.child(popover(at, "visual-tool-more-popover", body, cx));
             }
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, &hint, cx);
@@ -1750,7 +1765,7 @@ fn popover(
                     .text_size(px(13.0))
                     .on_mouse_down_out(move |_, _, cx| {
                         let _ = this.update(cx, |bar, cx| {
-                            bar.popup = None;
+                            bar.press_outside_popover();
                             cx.notify();
                         });
                     })

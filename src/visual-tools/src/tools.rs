@@ -1155,6 +1155,21 @@ pub trait VisualTool {
         false
     }
     fn targets_changed(&mut self, _host: &mut dyn VisualHost) {}
+    /// The host's shape presets changed. `selection` is the row to keep; `shown` is false for a
+    /// tool that is not the active one.
+    fn presets_changed(&mut self, _selection: i32, _host: &mut dyn VisualHost, _shown: bool) {}
+    /// The host's tag definitions changed. `old_names` are the names before, with renames applied.
+    fn definitions_changed(
+        &mut self,
+        _old_names: &[String],
+        _host: &mut dyn VisualHost,
+        _shown: bool,
+    ) {
+    }
+    /// The visible tag whose stored placing the `variant` option sets.
+    fn placing_tag(&self) -> Option<usize> {
+        None
+    }
     fn last_change(&self, _host: &dyn VisualHost) -> Option<LastChange> {
         None
     }

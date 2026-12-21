@@ -1,3 +1,5 @@
+mod list_files;
+
 use gpui::{App, BorrowAppContext as _};
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
@@ -79,6 +81,7 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
 }
 
 pub(crate) fn install(cx: &mut App) {
+    cx.defer(list_files::install);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }

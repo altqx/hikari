@@ -27,6 +27,7 @@ hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-video = { path = "../video" }
 hikari-visual-tools.workspace = true
+hikari-workspace = { path = "../workspace" }
 image.workspace = true
 serde_json.workspace = true
 

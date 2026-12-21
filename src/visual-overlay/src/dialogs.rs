@@ -266,7 +266,7 @@ impl ShapesEditorState {
     pub fn open(cx: &App) -> Self {
         let presets = cx
             .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).shape_presets())
+            .map(|h| h.0.read(cx).shape_presets().to_vec())
             .unwrap_or_else(hikari_visual_tools::default_shape_presets);
         Self {
             edition: ShapesEdition::new(presets, 0),
@@ -314,7 +314,7 @@ impl ShapesEditorState {
         if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
             let presets = self.edition.presets().to_vec();
             handle.0.update(cx, |ctrl, ccx| {
-                ctrl.set_shape_presets(presets, ccx);
+                ctrl.apply_shape_edition(presets, self.edition.renamed(), ccx);
             });
         }
     }
@@ -329,7 +329,7 @@ impl AllTagsEditorState {
     pub fn open(cx: &App) -> Self {
         let settings = cx
             .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).all_tags_settings())
+            .map(|h| h.0.read(cx).all_tags_settings().to_vec())
             .unwrap_or_else(hikari_visual_tools::default_all_tags);
         Self {
             edition: AllTagsEdition::new(settings, 0),
@@ -377,7 +377,7 @@ impl AllTagsEditorState {
         if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
             let settings = self.edition.usable();
             handle.0.update(cx, |ctrl, ccx| {
-                ctrl.set_all_tags_settings(settings, ccx);
+                ctrl.apply_tags_edition(settings, self.edition.renamed(), ccx);
             });
         }
     }

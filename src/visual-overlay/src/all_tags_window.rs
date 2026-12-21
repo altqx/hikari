@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, CursorStyle, Div, Entity, EntityId, FocusHandle,
     Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels,
-    Point, Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Window, div,
-    prelude::*, px,
+    Point, Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, WeakEntity,
+    Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
@@ -34,16 +34,25 @@ struct OpenAllTagsEditor(DialogWindowHandle);
 
 impl Global for OpenAllTagsEditor {}
 
+struct LiveEditor(WeakEntity<AllTagsWindow>);
+
+impl Global for LiveEditor {}
+
+pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
+    let editor = cx.try_global::<LiveEditor>()?.0.upgrade()?;
+    let view = editor.read(cx);
+    let open = match view.host {
+        Host::Window => view.handle.borrow().as_ref().is_some_and(|h| h.is_open(cx)),
+        Host::Inspector => true,
+    };
+    open.then_some(editor)
+}
+
 fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
-    let shown = tools
-        .0
-        .update(cx, |ctrl, cx| ctrl.options(cx))
-        .into_iter()
-        .find(|o| o.name == "tag")
-        .map_or(0, |o| o.index.max(0));
+    let row = tools.0.update(cx, |ctrl, cx| ctrl.tags_editor_row(cx));
     let mut state = AllTagsEditorState::open(cx);
-    state.edition_mut().select(shown);
+    state.edition_mut().select(row);
     Some(state)
 }
 
@@ -326,7 +335,21 @@ impl AllTagsWindow {
             _subs: subs,
         };
         this.open_more_for_selection();
+        cx.set_global(LiveEditor(cx.weak_entity()));
         this
+    }
+
+    pub(crate) fn set_placing_of(&mut self, name: &str, placing: i32, cx: &mut Context<Self>) {
+        let Some(at) = self.edition().tags().iter().position(|t| t.name == name) else {
+            return;
+        };
+        let was = self.edition().selection();
+        self.mutate(cx, |edition| {
+            edition.select(at as i32);
+            edition.set_placing(placing);
+            edition.select(was);
+        });
+        cx.notify();
     }
 
     pub(crate) fn first_focus(&self) -> FocusHandle {
