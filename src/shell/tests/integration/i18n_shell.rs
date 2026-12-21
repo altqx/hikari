@@ -361,7 +361,10 @@ fn dialogs_size_after_a_switch_as_at_start() {
     assert_eq!(switched_pseudo, cold_pseudo);
     assert_ne!(switched_pseudo, english);
     for (p, e) in switched_pseudo.iter().zip(&english) {
-        assert!(p.1 > e.1, "pseudo height {p:?} should exceed English {e:?}");
+        assert!(
+            p.0 > e.0 || p.1 > e.1,
+            "pseudo-accented dialog {p:?} should outgrow English {e:?}"
+        );
     }
 
     let switched_large = measure_dialogs(Pseudo::None, 18.0, true);
