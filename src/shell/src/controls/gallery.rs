@@ -731,6 +731,7 @@ type SampleHandle = Rc<std::cell::RefCell<Option<DialogWindowHandle>>>;
 
 struct SampleWindow {
     label: SharedString,
+    spin: Entity<SpinBox>,
     field: Entity<InputState>,
     ok: SharedString,
     cancel: SharedString,
@@ -738,11 +739,19 @@ struct SampleWindow {
 }
 
 impl Render for SampleWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.spin.clone())
+                    .child(self.spin.read(cx).value().to_string()),
+            )
             .child(self.label.clone())
             .child(TextField::new("g-window-field", &self.field))
     }
@@ -781,8 +790,10 @@ fn open_sample_window(
 ) {
     let handle: SampleHandle = Rc::default();
     let field = cx.new(|cx| InputState::new(window, cx));
+    let spin = cx.new(|cx| SpinBox::new(12, 0, 999, window, cx));
     let view = cx.new(|_| SampleWindow {
         label,
+        spin,
         field,
         ok,
         cancel,
