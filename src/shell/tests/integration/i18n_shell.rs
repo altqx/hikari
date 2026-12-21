@@ -362,8 +362,8 @@ fn dialogs_size_after_a_switch_as_at_start() {
     assert_ne!(switched_pseudo, english);
     for (p, e) in switched_pseudo.iter().zip(&english) {
         assert!(
-            p.0 > e.0 || p.1 > e.1,
-            "pseudo-accented dialog {p:?} should outgrow English {e:?}"
+            p.0 >= e.0 && p.1 >= e.1,
+            "pseudo-accented dialog {p:?} should not be smaller than English {e:?}"
         );
     }
 
