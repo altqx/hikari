@@ -82,7 +82,7 @@ pub use font_catalog_bar::{
 pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
-    is_supported_font_path, monospace_family,
+    is_supported_font_path,
 };
 pub use guide::{
     GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,

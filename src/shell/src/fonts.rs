@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Global};
 
 /// Static font payload embedded in the binary or a panel crate.
 #[derive(Debug, Clone, Copy)]
@@ -166,40 +166,4 @@ pub fn is_supported_font_path(path: &Path) -> bool {
                 || ext.eq_ignore_ascii_case("otf")
                 || ext.eq_ignore_ascii_case("ttc")
         })
-}
-
-const MONOSPACE_FAMILIES: [&str; 7] = [
-    "DejaVu Sans Mono",
-    "Liberation Mono",
-    "Noto Sans Mono",
-    "Cascadia Mono",
-    "Consolas",
-    "Menlo",
-    "Courier New",
-];
-
-struct MonospaceFamily(SharedString);
-
-impl Global for MonospaceFamily {}
-
-/// The app's fixed-width family ([`crate::FontRegistry::mono_family`]), else the first installed common one.
-pub fn monospace_family(cx: &mut App) -> SharedString {
-    if let Some(family) = cx
-        .try_global::<FontRegistry>()
-        .and_then(|r| r.mono_family())
-    {
-        return SharedString::from(family.to_owned());
-    }
-    if let Some(found) = cx.try_global::<MonospaceFamily>() {
-        return found.0.clone();
-    }
-    let installed = cx.text_system().all_font_names();
-    let family = MONOSPACE_FAMILIES
-        .iter()
-        .find(|f| installed.iter().any(|name| name == *f))
-        .map_or(SharedString::new_static("monospace"), |f| {
-            SharedString::new_static(f)
-        });
-    cx.set_global(MonospaceFamily(family.clone()));
-    family
 }

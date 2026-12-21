@@ -297,7 +297,7 @@ impl FontCollectorView {
     }
 
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let mono = hikari_shell::monospace_family(cx);
+        let mono = hikari_theme::UiFont::mono_family(cx);
         let c = ControlColours::active(cx);
         let rows = self.controller.read(cx).rows().to_vec();
         let log = self.controller.read(cx).log_text().trim().to_owned();
@@ -538,7 +538,7 @@ impl Focusable for FontCollectorView {
 
 impl Render for FontCollectorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mono = hikari_shell::monospace_family(cx);
+        let mono = hikari_theme::UiFont::mono_family(cx);
         let c = ControlColours::active(cx);
         let theme = gpui_component::Theme::global(cx);
         let (font, font_size) = (theme.font_family.clone(), px(BODY_TEXT_PX));
