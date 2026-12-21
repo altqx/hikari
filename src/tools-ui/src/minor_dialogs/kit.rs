@@ -55,7 +55,6 @@ pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, hikari_i18n::FluentValu
 
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
-    pub panel: Hsla,
     pub raised: Hsla,
     pub field: Hsla,
     pub text: Hsla,
@@ -74,7 +73,6 @@ impl Palette {
         let roles = active_theme(cx).roles;
         let c = |v| Hsla::from(colour_to_rgba(v));
         Self {
-            panel: c(roles.panel()),
             raised: c(roles.raised()),
             field: c(roles.field()),
             text: c(roles.text()),
