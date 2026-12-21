@@ -2,10 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AbsoluteLength, App, Bounds, Context, DefiniteLength, Entity, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Rgba, SharedString,
-    Subscription, TextAlign, TextRun, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowKind, WindowOptions, accesskit, canvas, div, fill, point, prelude::*, px, size,
+    App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent,
+    PathBuilder, Pixels, Render, Rgba, SharedString, Subscription, TextAlign, TextRun,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, accesskit,
+    canvas, div, fill, point, prelude::*, px, size,
 };
 use hikari_audio_core::{
     CALIBRATION_BEATS, CALIBRATION_PRACTICE, TapCalibrationController, calibration_beeps,
@@ -14,8 +14,9 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, ids};
 use hikari_shell::controls::{Button, FooterRole, SpinBox, SpinBoxEvent, footer_order};
 use hikari_shell::{I18nEntity, LocaleChanged, SettingsHandle};
+use hikari_theme::{TypeRole, UiFont, UiFontStyled};
 
-use super::tap::{TapPalette, TapState, note_text, render_keycap};
+use super::tap::{TapPalette, TapState, render_keycap};
 use super::{AudioPanelPlayer, AudioPanelView};
 
 const MIN_TAP_LATENCY_MS: i32 = -200;
@@ -32,15 +33,8 @@ const PLOT_LEFT: f32 = 10.0;
 const PLOT_WIDTH: f32 = 300.0;
 const PLOT_MAX_MS: f64 = 200.0;
 const PLOT_TICKS: [i32; 5] = [0, 50, 100, 150, 200];
-const CIRCLE_KAPPA: f32 = 0.552_284_75;
+const CIRCLE_KAPPA: f32 = 0.552_284_8;
 const KEYCAP_SENTINEL: &str = "\u{001f}";
-
-#[derive(Clone)]
-struct OpenerText {
-    family: SharedString,
-    size: AbsoluteLength,
-    line_height: DefiniteLength,
-}
 
 fn tr(i18n: &Entity<I18nEntity>, id: &str, cx: &App) -> SharedString {
     SharedString::from(i18n.read(cx).get(id).into_owned())
@@ -133,7 +127,7 @@ fn render_keycap_sentence(
     sentence: &str,
     key_label: SharedString,
     pal: &TapPalette,
-    window: &Window,
+    cx: &App,
 ) -> impl IntoElement {
     let mut row = div().flex().flex_row().items_center().gap(px(5.0));
     let mut parts = sentence.split(KEYCAP_SENTINEL).peekable();
@@ -151,7 +145,7 @@ fn render_keycap_sentence(
                 "tap-calibration-space-key",
                 key_label.clone(),
                 pal,
-                window,
+                cx,
             ));
         }
     }
@@ -301,12 +295,6 @@ impl AudioPanelView {
             opener.origin.y + (opener.size.height - win_size.height) * 0.5,
         );
         let title = tr(&self.i18n, "audio-calibrate-tap-latency", cx);
-        let style = window.text_style();
-        let opener_text = OpenerText {
-            family: style.font_family,
-            size: style.font_size,
-            line_height: style.line_height,
-        };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, win_size))),
             titlebar: Some(TitlebarOptions {
@@ -346,15 +334,7 @@ impl AudioPanelView {
                 }
             });
             let view = cx.new(|cx| {
-                TapCalibrationWindow::new(
-                    panel_entity,
-                    i18n,
-                    current_latency,
-                    opener_text,
-                    closed_sub,
-                    win,
-                    cx,
-                )
+                TapCalibrationWindow::new(panel_entity, i18n, current_latency, closed_sub, win, cx)
             });
             let focus = view.read(cx).focus_handle(cx);
             win.focus(&focus, cx);
@@ -392,7 +372,6 @@ pub(crate) struct TapCalibrationWindow {
     last_disabled: Option<bool>,
     last_synced_latency: Option<i32>,
     focus: FocusHandle,
-    opener_text: OpenerText,
     _subs: Vec<Subscription>,
 }
 
@@ -407,7 +386,6 @@ impl TapCalibrationWindow {
         panel: Entity<AudioPanelView>,
         i18n: Entity<I18nEntity>,
         initial_latency: i32,
-        opener_text: OpenerText,
         closed_sub: Subscription,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -449,7 +427,6 @@ impl TapCalibrationWindow {
             last_disabled: None,
             last_synced_latency: None,
             focus: cx.focus_handle(),
-            opener_text,
             _subs: vec![closed_sub, panel_obs, spin_sub, i18n_sub],
         }
     }
@@ -665,7 +642,9 @@ impl Render for TapCalibrationWindow {
                     plot_line_colour,
                 ));
 
-                let tick_font_px = (f32::from(window.rem_size()) * 0.75).round();
+                let tick_font_px = f32::from(
+                    UiFont::current(cx).role_size(TypeRole::pixel_factor(0.75, FontWeight::NORMAL)),
+                );
                 let font = window.text_style().font();
                 let resolved = window.text_system().resolve_font(&font);
                 let ascent = f32::from(window.text_system().ascent(resolved, px(tick_font_px)));
@@ -781,9 +760,7 @@ impl Render for TapCalibrationWindow {
             .track_focus(&self.focus)
             .size_full()
             .bg(pal.panel)
-            .font_family(self.opener_text.family.clone())
-            .text_size(self.opener_text.size)
-            .line_height(self.opener_text.line_height)
+            .ui_font(cx)
             .text_color(pal.text)
             .capture_key_down(cx.listener(Self::on_capture_key_down))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -802,7 +779,7 @@ impl Render for TapCalibrationWindow {
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
-                            .child(render_keycap_sentence(&sentence, space_label, &pal, window))
+                            .child(render_keycap_sentence(&sentence, space_label, &pal, cx))
                             .child(div().w_full().text_color(pal.text).child(beeps_desc)),
                     )
                     .child(beat_row)
@@ -812,7 +789,10 @@ impl Render for TapCalibrationWindow {
                             .flex_col()
                             .gap(px(2.0))
                             .child(
-                                note_text(div().text_color(pal.muted), window).child(plot_caption),
+                                div()
+                                    .type_role(TypeRole::NOTE, cx)
+                                    .text_color(pal.muted)
+                                    .child(plot_caption),
                             )
                             .child(
                                 div()
@@ -844,15 +824,13 @@ impl Render for TapCalibrationWindow {
                                     .child(self.latency.clone()),
                             )
                             .child(
-                                note_text(
-                                    div()
-                                        .id("tap-calibration-result")
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_color(pal.muted),
-                                    window,
-                                )
-                                .child(result_text),
+                                div()
+                                    .id("tap-calibration-result")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .type_role(TypeRole::NOTE, cx)
+                                    .text_color(pal.muted)
+                                    .child(result_text),
                             ),
                     )
                     .child(
