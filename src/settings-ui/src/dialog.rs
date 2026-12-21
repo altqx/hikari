@@ -84,9 +84,9 @@ impl Render for SettingsDialogView {
             .id("settings-dialog")
             .flex()
             .flex_col()
-            .h(px(644.0 - 49.0))
+            .h(px(596.0))
             .flex_grow_1()
-            .min_h(px(452.0 - 49.0))
+            .min_h(px(360.0))
             .text_color(rgba(c.text))
             .font_family(font)
             .text_size(font_size)
@@ -226,8 +226,6 @@ fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
     spec.resizable = true;
     spec.flush = true;
     spec.footer_margin = Some(12.0);
-    spec.smallest_width = Some(px(720.0));
-    spec.smallest_height = Some(px(452.0));
     show_dialog_window(
         spec,
         move |window, cx| {
