@@ -640,6 +640,8 @@ fn open_into_active(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::{Empty, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_shell::{I18nEntity, WorkspaceEntity};
 
     #[gpui::test]
     async fn launches_and_restored_places_share_the_one_window(cx: &mut TestAppContext) {
@@ -670,6 +672,60 @@ mod tests {
             ["/subs/beta.ass"],
             "the file waits for the open window"
         );
+    }
+
+    fn shell_window(cx: &mut TestAppContext) -> AnyWindowHandle {
+        let handle: AnyWindowHandle = cx.add_window(|_, _| Empty).into();
+        cx.update(|cx| {
+            with_windows(cx, |windows| {
+                windows.open.push(OpenShellWindow {
+                    id: handle.window_id(),
+                    handle,
+                    place: WindowPlace::default(),
+                    placing: None,
+                    settling: false,
+                });
+            })
+        });
+        handle
+    }
+
+    fn run_close_window(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            CommandRegistry::dispatch_global("GLOBAL_CLOSE_WINDOW", &Value::Null, None, cx)
+        })
+        .expect("close window");
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn only_closing_the_last_window_with_unsaved_edits_waits(cx: &mut TestAppContext) {
+        let (workspace, edited) = cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(cx);
+            let document = load_ass(b"[Script Info]\nTitle: Edited\n").document;
+            let edited = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+            (workspace, edited)
+        });
+        let first = shell_window(cx);
+        shell_window(cx);
+
+        run_close_window(cx);
+        assert_eq!(cx.windows(), [first], "another window keeps the documents");
+
+        run_close_window(cx);
+        assert!(
+            cx.windows().contains(&first),
+            "the edits wait for an answer"
+        );
+
+        workspace.update(cx, |ws, cx| ws.close(edited, cx));
+        run_close_window(cx);
+        assert!(!cx.windows().contains(&first), "nothing is unsaved");
     }
 
     #[test]
