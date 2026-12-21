@@ -23,7 +23,7 @@ pub use fields::{
     margin_hint_text, pending_field_text,
 };
 pub use hikari_shell::colour_popover::{
-    self, ColourMode, ColourPopover, ColourPopoverEvent, ColourPopoverField,
+    self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent, ColourPopoverField,
     FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 pub use panel::{

@@ -1,7 +1,8 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use hikari_editor_core::{
-    PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, ScreenSamplerBackend, TagColour,
+    PointerSample, PortalPickResult, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect,
+    ScreenSamplerBackend, TagColour,
 };
 
 /// Result delivered asynchronously by a user-initiated xdg-desktop-portal `PickColor` call.
@@ -218,6 +219,21 @@ impl ScreenSamplerBackend for NativeScreenSampler {
             PortalPickOutcome::TransportError(msg) => PortalPickResult::TransportError(msg),
         })
     }
+
+    fn poll_pointer(&mut self) -> Option<PointerSample> {
+        #[cfg(target_os = "linux")]
+        {
+            self.ensure_x11()?.poll_pointer()
+        }
+        #[cfg(windows)]
+        {
+            Some(win32::poll_pointer())
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            None
+        }
+    }
 }
 
 fn empty_patch() -> [[TagColour; SAMPLE_GRID_SIZE]; SAMPLE_GRID_SIZE] {
@@ -379,10 +395,11 @@ mod linux {
 
     use ashpd::desktop::screenshot::ScreenshotProxy;
     use ashpd::desktop::{Color, ResponseError};
-    use hikari_editor_core::{SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
+    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
     use x11rb::connection::Connection as _;
     use x11rb::protocol::xproto::{
-        ConnectionExt as _, EventMask, GrabMode, GrabStatus, ImageFormat, ImageOrder, Visualid,
+        ConnectionExt as _, EventMask, GrabMode, GrabStatus, ImageFormat, ImageOrder, KeyButMask,
+        Visualid,
     };
     use x11rb::rust_connection::RustConnection;
 
@@ -453,6 +470,17 @@ mod linux {
                 return ScreenPoint::default();
             };
             ScreenPoint::new(i32::from(reply.root_x), i32::from(reply.root_y))
+        }
+
+        pub fn poll_pointer(&self) -> Option<PointerSample> {
+            while let Ok(Some(_)) = self.conn.poll_for_event() {}
+            let (root, _, _, _) = self.root()?;
+            let reply = self.conn.query_pointer(root).ok()?.reply().ok()?;
+            Some(PointerSample {
+                position: ScreenPoint::new(i32::from(reply.root_x), i32::from(reply.root_y)),
+                left: reply.mask.contains(KeyButMask::BUTTON1),
+                right: reply.mask.contains(KeyButMask::BUTTON3),
+            })
         }
 
         pub fn set_pointer_grab(&self, grab: bool) -> bool {
@@ -584,7 +612,7 @@ mod win32 {
     use std::mem::size_of;
     use std::ptr;
 
-    use hikari_editor_core::{SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
+    use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
@@ -592,7 +620,12 @@ mod win32 {
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, ReleaseDC,
         SRCCOPY, SelectObject,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON,
+    };
 
     use super::{decode_bgra_patch, empty_patch};
 
@@ -604,6 +637,26 @@ mod win32 {
             ScreenPoint::new(pt.x, pt.y)
         } else {
             ScreenPoint::default()
+        }
+    }
+
+    fn held(button: VIRTUAL_KEY) -> bool {
+        // SAFETY: `GetAsyncKeyState` takes a key code by value and only reads input state.
+        unsafe { GetAsyncKeyState(i32::from(button)) < 0 }
+    }
+
+    pub fn poll_pointer() -> PointerSample {
+        // SAFETY: `GetSystemMetrics` takes an index by value and only reads a system setting.
+        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+        let (left, right) = if swapped {
+            (VK_RBUTTON, VK_LBUTTON)
+        } else {
+            (VK_LBUTTON, VK_RBUTTON)
+        };
+        PointerSample {
+            position: cursor_position(),
+            left: held(left),
+            right: held(right),
         }
     }
 

@@ -31,9 +31,7 @@ use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
 
 use crate::ass_input::{AssTextInput, AssTextInputEvent};
-use crate::colour_popover::{
-    ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
-};
+use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
     MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
@@ -195,18 +193,8 @@ impl EditorPanel {
         let original_input = cx.new(|cx| AssTextInput::new(original_label, "", cx));
         let translation_input = cx.new(|cx| AssTextInput::new(translation_label, "", cx));
         let tag_button_popover = cx.new(|_| TagButtonEditorPopover::new(i18n.clone()));
-        let sampler_backend = cx
-            .try_global::<ScreenSamplerFactoryGlobal>()
-            .map(|factory| (factory.0)())
-            .unwrap_or_else(|| Box::new(FallbackScreenSamplerBackend::from_env()));
         let colour_popover = cx.new(|cx| {
-            ColourPopover::new_with_backend(
-                i18n.clone(),
-                settings.clone(),
-                settings_window,
-                sampler_backend,
-                cx,
-            )
+            ColourPopover::installed(i18n.clone(), settings.clone(), settings_window, cx)
         });
         let tag_list_popup = cx.new(|_| TagListPopup::new());
 
@@ -376,7 +364,7 @@ impl EditorPanel {
                             .update(cx, |view, cx| view.focus(window, cx));
                     }
                 }
-                ColourPopoverEvent::StartScreenSample => {}
+                ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
             },
         );
         let sub_tag_list = cx.subscribe_in(
@@ -1327,6 +1315,16 @@ impl EditorPanel {
         ok
     }
 
+    fn colour_title(&self, slot: i32, cx: &gpui::App) -> SharedString {
+        let key = match slot {
+            1 => "editor-primary-colour",
+            2 => "editor-secondary-colour-for-karaoke",
+            3 => "editor-border-colour",
+            _ => "editor-shadow-colour",
+        };
+        self.i18n.read(cx).get(key).into_owned().into()
+    }
+
     pub fn open_colour_dialog(&mut self, slot: i32, cx: &mut Context<Self>) -> bool {
         self.open_colour_dialog_with_click(slot, false, cx)
     }
@@ -1338,8 +1336,12 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.colour_popover.read(cx).is_open() {
-            self.colour_popover
+            let unreported = self
+                .colour_popover
                 .update(cx, |pop, cx| pop.accept_for_reopen(cx));
+            if let Some(colour) = unreported {
+                self.preview_colour(colour, cx);
+            }
             self.end_dialog(true, cx);
         }
         let role = self.active_role;
@@ -1357,10 +1359,14 @@ impl EditorPanel {
                 .settings
                 .read(cx)
                 .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.settings_window);
-            let start_dropper = right_click != switch_clicks;
-            self.colour_popover.update(cx, |pop, cx| {
-                pop.open_for_with_dropper(slot, colour, start_dropper, cx)
-            });
+            let options = ColourPickerOptions {
+                slot,
+                title: self.colour_title(slot, cx),
+                start_dropper: right_click != switch_clicks,
+                ..ColourPickerOptions::default()
+            };
+            self.colour_popover
+                .update(cx, |pop, cx| pop.open_with(colour, options, cx));
             cx.notify();
             true
         } else {

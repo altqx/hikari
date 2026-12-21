@@ -1,22 +1,28 @@
-use crate::{
-    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsEntity, active_theme,
-    colour_to_rgba,
-};
+use std::time::Duration;
+
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, IntoElement,
+    Pixels, Render, RenderOnce, SharedString, Size, Subscription, Task, WeakEntity, Window, div,
+    prelude::*, px, size,
 };
-use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
-    COMPACT_RECENT_COLOURS, Channels, ColourPickerState, PALETTE_COLOURS, PALETTE_SIZE,
-    PointerButton, PointerButtons, PointerEventKind, PortalEvent, PortalFailure, PortalPickResult,
+    COMPACT_RECENT_COLOURS, Channels, ColourPickerState, PALETTE_COLOURS, PointerButton,
+    PointerButtons, PointerEventKind, PointerSample, PortalEvent, PortalFailure, PortalPickResult,
     SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute,
     ScreenSamplerState, ScreenSamplerUnavailableReason, TagColour, ass_colour_text, colour_to_html,
     hsl_to_hsv, hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour, parse_ass_colour,
-    parse_hex_or_ass_colour, rgb_to_hsl, rgb_to_hsv, route_for,
+    parse_hex_or_ass_colour, rgb_to_hsl, rgb_to_hsv,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId, ids};
+
+use crate::colour_picker_content::ColourPickerContent;
+use crate::controls::Popover;
+use crate::{I18nEntity, LocaleChanged, SettingsEntity};
+
+const PREVIEW_DELAY: Duration = Duration::from_millis(50);
+const SAMPLER_POLL: Duration = Duration::from_millis(16);
+const POLLS_PER_REGRAB: u32 = 3;
 
 /// App-wide factory installed by `hikari-app` (L4) to inject `NativeScreenSampler` without L3->L1 deps.
 pub struct ScreenSamplerFactoryGlobal(pub Box<dyn Fn() -> Box<dyn ScreenSamplerBackend>>);
@@ -105,38 +111,53 @@ pub enum ColourMode {
     Hsv,
 }
 
-/// Interactive focus target inside [`ColourPopover`].
+/// A text field of [`ColourPopover`] whose edit waits for Enter or focus loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColourPopoverField {
     Hex,
     Ass,
     Html,
-    Red,
-    Green,
-    Blue,
-    HslHue,
-    HslSaturation,
-    Lightness,
-    HsvHue,
-    HsvSaturation,
-    HsvValue,
-    Alpha,
-    Spectrum,
-    HueStrip,
-    Palette,
-    Eyedropper,
 }
 
-/// Events emitted by [`ColourPopover`] during live preview, accept, cancel, or eyedropper triggers.
+/// How [`ColourPopover::open_with`] opens.
+#[derive(Debug, Clone)]
+pub struct ColourPickerOptions {
+    /// The caller's own tag for what it is colouring, read back with [`ColourPopover::slot`].
+    pub slot: i32,
+    /// The popover's accessible name.
+    pub title: SharedString,
+    pub has_alpha: bool,
+    /// Shows the "No colour" button, which reports [`ColourPopoverEvent::Clear`].
+    pub can_clear: bool,
+    pub start_dropper: bool,
+    /// The opening control's bounds in window coordinates; `None` centres the popover.
+    pub anchor: Option<Bounds<Pixels>>,
+}
+
+impl Default for ColourPickerOptions {
+    fn default() -> Self {
+        Self {
+            slot: 0,
+            title: SharedString::default(),
+            has_alpha: true,
+            can_clear: false,
+            start_dropper: false,
+            anchor: None,
+        }
+    }
+}
+
+/// What [`ColourPopover`] tells its caller. Every change arrives as `Preview` first, so `Accept`
+/// only ends the edit and `Cancel` puts back the colour from before opening.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColourPopoverEvent {
     Preview(TagColour),
     Accept(TagColour),
+    /// "No colour" was pressed; follows `Accept`.
+    Clear,
     Cancel,
     StartScreenSample,
 }
-
-const PALETTE_COLUMNS: usize = 8;
 
 fn format_unavailable_reason(i18n: &I18nEntity, reason: ScreenSamplerUnavailableReason) -> String {
     match reason {
@@ -179,7 +200,8 @@ fn palette_label(i18n: &I18nEntity, index: usize) -> String {
     }
 }
 
-/// Live-preview ASS colour picker popover with RGB/HSL/HSV, palette, recents, and screen eyedropper.
+/// The colour being edited, its options and the screen eyedropper. Rendering it shows a popover
+/// over its window; [`ColourPickerContent`] draws the inside.
 pub struct ColourPopover {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
@@ -196,18 +218,22 @@ pub struct ColourPopover {
     open: bool,
     expanded: bool,
     mode: ColourMode,
-    colour_slot: i32,
+    options: ColourPickerOptions,
+    generation: u64,
+    full_size: Size<Pixels>,
+    preview: Option<Task<()>>,
+    content: Option<WeakEntity<ColourPickerContent>>,
     hex_text: String,
     ass_text: String,
     html_text: String,
-    palette_current: usize,
-    focused_field: Option<ColourPopoverField>,
     pending_field_text: Option<(ColourPopoverField, String)>,
     dropper_cells: Vec<TagColour>,
     dropping: bool,
+    pointer: PointerSample,
+    sampler_polls: u32,
+    sampler_watch: Option<Task<()>>,
     portal_asked: bool,
     portal_note: String,
-    window_geometry: ScreenRect,
     _i18n_sub: Subscription,
 }
 
@@ -220,6 +246,20 @@ impl Focusable for ColourPopover {
 }
 
 impl ColourPopover {
+    /// A picker using the screen sampler the app installed in [`ScreenSamplerFactoryGlobal`].
+    pub fn installed(
+        i18n: Entity<I18nEntity>,
+        settings: Entity<SettingsEntity>,
+        window_id: WindowId,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let backend = cx
+            .try_global::<ScreenSamplerFactoryGlobal>()
+            .map(|factory| (factory.0)())
+            .unwrap_or_else(|| Box::new(FallbackScreenSamplerBackend::from_env()));
+        Self::new_with_backend(i18n, settings, window_id, backend, cx)
+    }
+
     pub fn new(
         i18n: Entity<I18nEntity>,
         settings: Entity<SettingsEntity>,
@@ -284,18 +324,22 @@ impl ColourPopover {
             open: false,
             expanded: false,
             mode: ColourMode::Rgb,
-            colour_slot: 1,
+            options: ColourPickerOptions::default(),
+            generation: 0,
+            full_size: size(px(560.0), px(540.0)),
+            preview: None,
+            content: None,
             hex_text: html.clone(),
             ass_text: ass_colour_text(initial, false, false),
             html_text: html,
-            palette_current: 0,
-            focused_field: None,
             pending_field_text: None,
-            dropper_cells: vec![TagColour::rgb(0, 0, 0); SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE],
+            dropper_cells: vec![TagColour::rgb(255, 255, 255); SAMPLE_GRID_SIZE * SAMPLE_GRID_SIZE],
             dropping: false,
+            pointer: PointerSample::default(),
+            sampler_polls: 0,
+            sampler_watch: None,
             portal_asked: false,
             portal_note: String::new(),
-            window_geometry: ScreenRect::new(0, 0, 1024, 768),
             _i18n_sub,
         }
     }
@@ -316,10 +360,6 @@ impl ColourPopover {
     pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
         self.expanded = !self.expanded;
         cx.notify();
-    }
-
-    pub fn full_picker_visible(&self) -> bool {
-        self.expanded
     }
 
     pub fn screen_dropper_visible(&self) -> bool {
@@ -363,23 +403,60 @@ impl ColourPopover {
         &self.html_text
     }
 
-    pub fn colour_slot(&self) -> i32 {
-        self.colour_slot
+    pub fn slot(&self) -> i32 {
+        self.options.slot
+    }
+
+    pub fn title(&self) -> &SharedString {
+        &self.options.title
+    }
+
+    pub fn has_alpha(&self) -> bool {
+        self.options.has_alpha
+    }
+
+    pub fn can_clear(&self) -> bool {
+        self.options.can_clear
+    }
+
+    pub fn anchor(&self) -> Option<Bounds<Pixels>> {
+        self.options.anchor
+    }
+
+    /// Room the expanded picker takes with its margins, as last drawn.
+    pub fn full_size(&self) -> Size<Pixels> {
+        self.full_size
+    }
+
+    pub(crate) fn set_content(&mut self, content: WeakEntity<ColourPickerContent>) {
+        self.content = Some(content);
+    }
+
+    /// Enter and a click outside: takes half-typed fields too, then accepts. `window` is the one
+    /// showing the picker.
+    pub fn keep(picker: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let content = picker
+            .read(cx)
+            .content
+            .as_ref()
+            .and_then(WeakEntity::upgrade);
+        match content {
+            Some(content) => content.update(cx, |content, cx| content.accept(window, cx)),
+            None => picker.update(cx, |picker, cx| picker.accept(cx)),
+        }
+    }
+
+    pub(crate) fn set_full_size(&mut self, full_size: Size<Pixels>) {
+        self.full_size = full_size;
+    }
+
+    /// Whether a host window of size `host` is too small to show the picker inside it.
+    pub fn needs_own_window(&self, host: Size<Pixels>) -> bool {
+        host.width < self.full_size.width || host.height < self.full_size.height
     }
 
     pub fn palette_colours(&self) -> &'static [TagColour] {
         &PALETTE_COLOURS
-    }
-
-    pub fn palette_current(&self) -> usize {
-        self.palette_current
-    }
-
-    pub fn set_palette_current(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < PALETTE_SIZE {
-            self.palette_current = index;
-            cx.notify();
-        }
     }
 
     pub fn palette_accessible_name(&self, index: usize, cx: &gpui::App) -> String {
@@ -438,17 +515,6 @@ impl ColourPopover {
         self.i18n.read(cx).format("colours-new-colour", &args)
     }
 
-    pub fn accessible_title(&self, cx: &gpui::App) -> String {
-        let i18n = self.i18n.read(cx);
-        match self.colour_slot {
-            1 => i18n.get("editor-primary-colour").into_owned(),
-            2 => i18n.get("editor-secondary-colour-for-karaoke").into_owned(),
-            3 => i18n.get("editor-border-colour").into_owned(),
-            4 => i18n.get("editor-shadow-colour").into_owned(),
-            _ => String::new(),
-        }
-    }
-
     pub fn switch_clicks(&self) -> bool {
         self.switch_clicks
     }
@@ -476,10 +542,6 @@ impl ColourPopover {
         self.stop_dropper(cx);
         self.sampler.set_route(route);
         cx.notify();
-    }
-
-    pub fn set_window_geometry(&mut self, rect: ScreenRect) {
-        self.window_geometry = rect;
     }
 
     pub fn sampler_route(&mut self) -> ScreenSamplerRoute {
@@ -538,32 +600,27 @@ impl ColourPopover {
         !text.is_empty() && (self.expanded || !self.portal_note.is_empty())
     }
 
-    pub fn open_for(&mut self, slot: i32, initial: TagColour, cx: &mut Context<Self>) {
-        self.open_for_with_dropper(slot, initial, false, cx);
-    }
-
-    pub fn open_for_with_dropper(
+    pub fn open_with(
         &mut self,
-        slot: i32,
         initial: TagColour,
-        start_dropper: bool,
+        options: ColourPickerOptions,
         cx: &mut Context<Self>,
     ) {
-        self.colour_slot = slot;
-        let recent = self
-            .settings
-            .read(cx)
-            .text(ids::COLOUR_PICKER_RECENT_COLOURS, self.window_id);
+        let settings = self.settings.read(cx);
+        let recent = settings.text(ids::COLOUR_PICKER_RECENT_COLOURS, self.window_id);
+        self.switch_clicks = settings.boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.window_id);
         self.picker.load_from_string(&recent);
-        self.switch_clicks = self
-            .settings
-            .read(cx)
-            .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.window_id);
-        self.original = initial;
-        self.colour = initial;
+        let start_dropper = options.start_dropper;
+        self.original = TagColour {
+            a: if options.has_alpha { initial.a } else { 0 },
+            ..initial
+        };
+        self.colour = self.original;
+        self.options = options;
+        self.generation += 1;
+        self.preview = None;
         self.sync_models_from_rgb();
         self.sync_texts();
-        self.focused_field = None;
         self.pending_field_text = None;
         self.portal_note.clear();
         self.portal_asked = false;
@@ -578,7 +635,7 @@ impl ColourPopover {
         self.colour = colour;
         self.sync_models_from_rgb();
         self.sync_texts();
-        self.emit_preview(cx);
+        self.queue_preview(cx);
         cx.notify();
     }
 
@@ -588,7 +645,7 @@ impl ColourPopover {
         self.colour.b = b;
         self.sync_models_from_rgb();
         self.sync_texts();
-        self.emit_preview(cx);
+        self.queue_preview(cx);
         cx.notify();
     }
 
@@ -600,7 +657,7 @@ impl ColourPopover {
         self.colour.g = rgb.b;
         self.colour.b = rgb.c;
         self.sync_texts();
-        self.emit_preview(cx);
+        self.queue_preview(cx);
         cx.notify();
     }
 
@@ -612,13 +669,16 @@ impl ColourPopover {
         self.colour.g = rgb.b;
         self.colour.b = rgb.c;
         self.sync_texts();
-        self.emit_preview(cx);
+        self.queue_preview(cx);
         cx.notify();
     }
 
     pub fn set_alpha(&mut self, alpha: u8, cx: &mut Context<Self>) {
+        if !self.options.has_alpha {
+            return;
+        }
         self.colour.a = alpha;
-        self.emit_preview(cx);
+        self.queue_preview(cx);
         cx.notify();
     }
 
@@ -629,7 +689,6 @@ impl ColourPopover {
 
     pub fn pick_palette(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(&colour) = PALETTE_COLOURS.get(index) {
-            self.palette_current = index;
             self.pick_colour(colour, cx);
         }
     }
@@ -668,16 +727,6 @@ impl ColourPopover {
         self.set_rgb(parsed.r, parsed.g, parsed.b, cx);
     }
 
-    pub fn focus_field(&mut self, field: ColourPopoverField, cx: &mut Context<Self>) {
-        self.commit_pending_field(cx);
-        self.focused_field = Some(field);
-        cx.notify();
-    }
-
-    pub fn focused_field(&self) -> Option<ColourPopoverField> {
-        self.focused_field
-    }
-
     pub fn set_field_text(
         &mut self,
         field: ColourPopoverField,
@@ -685,12 +734,10 @@ impl ColourPopover {
         cx: &mut Context<Self>,
     ) {
         let value = text.into();
-        self.focused_field = Some(field);
         match field {
             ColourPopoverField::Hex => self.hex_text = value.clone(),
             ColourPopoverField::Ass => self.ass_text = value.clone(),
             ColourPopoverField::Html => self.html_text = value.clone(),
-            _ => {}
         }
         self.pending_field_text = Some((field, value));
         cx.notify();
@@ -700,171 +747,12 @@ impl ColourPopover {
         let Some((field, text)) = self.pending_field_text.take() else {
             return;
         };
-        let parse_u8 = |s: &str| s.trim().parse::<i32>().ok().map(|v| v.clamp(0, 255) as u8);
         match field {
             ColourPopoverField::Hex => {
-                let _ = self.set_hex_text(&text, cx);
+                self.set_hex_text(&text, cx);
             }
             ColourPopoverField::Ass => self.set_ass_text(&text, cx),
             ColourPopoverField::Html => self.set_html_text(&text, cx),
-            ColourPopoverField::Red => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_rgb(v, self.colour.g, self.colour.b, cx);
-                }
-            }
-            ColourPopoverField::Green => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_rgb(self.colour.r, v, self.colour.b, cx);
-                }
-            }
-            ColourPopoverField::Blue => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_rgb(self.colour.r, self.colour.g, v, cx);
-                }
-            }
-            ColourPopoverField::HslHue => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsl(v, self.hsl.b, self.hsl.c, cx);
-                }
-            }
-            ColourPopoverField::HslSaturation => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsl(self.hsl.a, v, self.hsl.c, cx);
-                }
-            }
-            ColourPopoverField::Lightness => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsl(self.hsl.a, self.hsl.b, v, cx);
-                }
-            }
-            ColourPopoverField::HsvHue => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsv(v, self.hsv.b, self.hsv.c, cx);
-                }
-            }
-            ColourPopoverField::HsvSaturation => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsv(self.hsv.a, v, self.hsv.c, cx);
-                }
-            }
-            ColourPopoverField::HsvValue => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_hsv(self.hsv.a, self.hsv.b, v, cx);
-                }
-            }
-            ColourPopoverField::Alpha => {
-                if let Some(v) = parse_u8(&text) {
-                    self.set_alpha(v, cx);
-                }
-            }
-            ColourPopoverField::Spectrum
-            | ColourPopoverField::HueStrip
-            | ColourPopoverField::Palette
-            | ColourPopoverField::Eyedropper => {}
-        }
-    }
-
-    pub fn handle_key(&mut self, key: &str, shift: bool, cx: &mut Context<Self>) -> bool {
-        if !self.open {
-            return false;
-        }
-        let step: i32 = if shift { 16 } else { 1 };
-        match key {
-            "escape" => {
-                self.cancel(cx);
-                true
-            }
-            "enter" | "return" => {
-                if self.focused_field == Some(ColourPopoverField::Palette) {
-                    self.pick_palette(self.palette_current, cx);
-                } else {
-                    self.commit_pending_field(cx);
-                }
-                self.accept(cx);
-                true
-            }
-            "space" | " " => match self.focused_field {
-                Some(ColourPopoverField::Palette) => {
-                    self.pick_palette(self.palette_current, cx);
-                    true
-                }
-                Some(ColourPopoverField::Eyedropper) => {
-                    self.start_dropper(cx);
-                    true
-                }
-                _ => false,
-            },
-            "left" => match self.focused_field {
-                Some(ColourPopoverField::Spectrum) => {
-                    let s = (i32::from(self.hsv.b) - step).clamp(0, 255) as u8;
-                    self.set_hsv(self.hsv.a, s, self.hsv.c, cx);
-                    true
-                }
-                Some(ColourPopoverField::Palette) => {
-                    if self.palette_current > 0 {
-                        self.palette_current -= 1;
-                        cx.notify();
-                    }
-                    true
-                }
-                _ => false,
-            },
-            "right" => match self.focused_field {
-                Some(ColourPopoverField::Spectrum) => {
-                    let s = (i32::from(self.hsv.b) + step).clamp(0, 255) as u8;
-                    self.set_hsv(self.hsv.a, s, self.hsv.c, cx);
-                    true
-                }
-                Some(ColourPopoverField::Palette) => {
-                    if self.palette_current + 1 < PALETTE_SIZE {
-                        self.palette_current += 1;
-                        cx.notify();
-                    }
-                    true
-                }
-                _ => false,
-            },
-            "up" => match self.focused_field {
-                Some(ColourPopoverField::Spectrum) => {
-                    let v = (i32::from(self.hsv.c) - step).clamp(0, 255) as u8;
-                    self.set_hsv(self.hsv.a, self.hsv.b, v, cx);
-                    true
-                }
-                Some(ColourPopoverField::HueStrip) => {
-                    let h = (i32::from(self.hsv.a) - step).clamp(0, 255) as u8;
-                    self.set_hsv(h, self.hsv.b, self.hsv.c, cx);
-                    true
-                }
-                Some(ColourPopoverField::Palette) => {
-                    if self.palette_current >= PALETTE_COLUMNS {
-                        self.palette_current -= PALETTE_COLUMNS;
-                        cx.notify();
-                    }
-                    true
-                }
-                _ => false,
-            },
-            "down" => match self.focused_field {
-                Some(ColourPopoverField::Spectrum) => {
-                    let v = (i32::from(self.hsv.c) + step).clamp(0, 255) as u8;
-                    self.set_hsv(self.hsv.a, self.hsv.b, v, cx);
-                    true
-                }
-                Some(ColourPopoverField::HueStrip) => {
-                    let h = (i32::from(self.hsv.a) + step).clamp(0, 255) as u8;
-                    self.set_hsv(h, self.hsv.b, self.hsv.c, cx);
-                    true
-                }
-                Some(ColourPopoverField::Palette) => {
-                    if self.palette_current + PALETTE_COLUMNS < PALETTE_SIZE {
-                        self.palette_current += PALETTE_COLUMNS;
-                        cx.notify();
-                    }
-                    true
-                }
-                _ => false,
-            },
-            _ => false,
         }
     }
 
@@ -880,6 +768,7 @@ impl ColourPopover {
                 self.sampler
                     .pick_from_portal(self.backend.as_mut(), |ev| events.push(ev));
                 self.apply_portal_events(events, cx);
+                self.watch_sampler(cx);
                 cx.emit(ColourPopoverEvent::StartScreenSample);
                 cx.notify();
             }
@@ -890,10 +779,11 @@ impl ColourPopover {
                 self.dropping = true;
                 self.sampler.start_tracking(
                     self.backend.as_mut(),
-                    self.window_geometry,
+                    ScreenRect::default(),
                     true,
                     false,
                 );
+                self.watch_sampler(cx);
                 cx.emit(ColourPopoverEvent::StartScreenSample);
                 cx.notify();
             }
@@ -901,6 +791,38 @@ impl ColourPopover {
                 cx.notify();
             }
         }
+    }
+
+    fn watch_sampler(&mut self, cx: &mut Context<Self>) {
+        self.pointer = self.backend.poll_pointer().unwrap_or_default();
+        self.sampler_polls = 0;
+        self.sampler_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SAMPLER_POLL).await;
+                if !matches!(this.update(cx, |this, cx| this.poll_sampler(cx)), Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn poll_sampler(&mut self, cx: &mut Context<Self>) -> bool {
+        self.sampler_polls += 1;
+        if self.sampler_polls.is_multiple_of(POLLS_PER_REGRAB) {
+            self.sampler.on_regrab_tick(self.backend.as_mut());
+        }
+        if self.dropping
+            && let Some(now) = self.backend.poll_pointer()
+        {
+            let before = std::mem::replace(&mut self.pointer, now);
+            for (kind, button) in now.changes_since(before) {
+                self.handle_sampler_pointer(kind, now.position, button, now.buttons(), cx);
+            }
+        }
+        if self.sampler.portal_busy() {
+            self.poll_portal(cx);
+        }
+        self.dropping || self.sampler.portal_busy()
     }
 
     pub fn stop_dropper(&mut self, cx: &mut Context<Self>) {
@@ -1017,41 +939,42 @@ impl ColourPopover {
         cx.notify();
     }
 
-    /// Commits any pending inline field edit and accepts the popover (matching click-outside behaviour).
-    pub fn dismiss_outside(&mut self, cx: &mut Context<Self>) {
+    /// Keeps the colour, as Enter and a click outside do.
+    pub fn accept(&mut self, cx: &mut Context<Self>) {
         if !self.open {
             return;
         }
-        self.commit_pending_field(cx);
-        self.accept(cx);
-    }
-
-    pub fn accept(&mut self, cx: &mut Context<Self>) {
-        if let Some(colour) = self.accept_inner(cx) {
-            cx.emit(ColourPopoverEvent::Accept(colour));
+        if let Some(colour) = self.accept_for_reopen(cx) {
+            cx.emit(ColourPopoverEvent::Preview(colour));
         }
+        cx.emit(ColourPopoverEvent::Accept(self.colour));
     }
 
-    /// Commits pending edits and records recent colour without emitting [`ColourPopoverEvent::Accept`].
-    pub fn accept_for_reopen(&mut self, cx: &mut Context<Self>) {
-        let _ = self.accept_inner(cx);
-    }
-
-    fn accept_inner(&mut self, cx: &mut Context<Self>) -> Option<TagColour> {
+    /// Keeps the colour without an event, for a caller about to open the picker again; returns a
+    /// last change it has not reported as [`ColourPopoverEvent::Preview`] yet.
+    #[must_use]
+    pub fn accept_for_reopen(&mut self, cx: &mut Context<Self>) -> Option<TagColour> {
         if !self.open {
             return None;
         }
         self.commit_pending_field(cx);
         self.stop_dropper(cx);
         self.portal_asked = false;
-        let colour = self.colour;
-        let serialized = self.picker.record_recent(colour);
+        let serialized = self.picker.record_recent(self.colour);
         let _ = self.settings.update(cx, |s, cx| {
             s.set(ids::COLOUR_PICKER_RECENT_COLOURS, serialized, cx)
         });
         self.open = false;
         cx.notify();
-        Some(colour)
+        self.preview.take().map(|_| self.colour)
+    }
+
+    /// The "No colour" button.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.open && self.options.can_clear {
+            self.accept(cx);
+            cx.emit(ColourPopoverEvent::Clear);
+        }
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -1059,6 +982,7 @@ impl ColourPopover {
             return;
         }
         self.pending_field_text = None;
+        self.preview = None;
         self.stop_dropper(cx);
         self.portal_asked = false;
         self.open = false;
@@ -1066,10 +990,18 @@ impl ColourPopover {
         cx.notify();
     }
 
-    fn emit_preview(&self, cx: &mut Context<Self>) {
-        if self.open {
-            cx.emit(ColourPopoverEvent::Preview(self.colour));
+    fn queue_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
         }
+        self.preview = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PREVIEW_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.preview.take().is_some() {
+                    cx.emit(ColourPopoverEvent::Preview(this.colour));
+                }
+            });
+        }));
     }
 
     fn sync_models_from_rgb(&mut self) {
@@ -1093,410 +1025,44 @@ impl ColourPopover {
     }
 }
 
-pub fn default_sampler_route() -> ScreenSamplerRoute {
-    let wayland_env = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let platform = if cfg!(target_os = "windows") {
-        "windows"
-    } else if wayland_env {
-        "wayland"
-    } else {
-        "xcb"
-    };
-    route_for(platform, wayland_env, wayland_env)
+impl Render for ColourPopover {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().when(self.open, |host| {
+            host.child(ColourPickerHost {
+                picker: cx.entity(),
+            })
+        })
+    }
 }
 
-impl Render for ColourPopover {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().id("colour-popover-closed");
-        }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let orig = self.original;
-        let c = self.colour;
-        let orig_rgba = gpui::rgba(
-            ((u32::from(orig.r)) << 24)
-                | ((u32::from(orig.g)) << 16)
-                | ((u32::from(orig.b)) << 8)
-                | 0xff,
-        );
-        let preview_rgba = gpui::rgba(
-            ((u32::from(c.r)) << 24)
-                | ((u32::from(c.g)) << 16)
-                | ((u32::from(c.b)) << 8)
-                | u32::from(255u8.saturating_sub(c.a)),
-        );
+#[derive(IntoElement)]
+struct ColourPickerHost {
+    picker: Entity<ColourPopover>,
+}
 
-        let before_name = SharedString::from(self.before_accessible_name(cx));
-        let after_name = SharedString::from(self.after_accessible_name(cx));
-        let eyedropper_enabled = self.eyedropper_enabled();
-        let note_text = self.dropper_note_text(cx);
-        let note_visible = self.dropper_note_visible(cx);
-        let show_dropper = self.screen_dropper_visible();
-
-        let (
-            dir,
-            eyedropper_label,
-            more_label,
-            ok_label,
-            cancel_label,
-            switch_label,
-            rgb_label,
-            hsl_label,
-            hsv_label,
-        ) = {
-            let i18n = self.i18n.read(cx);
+impl RenderOnce for ColourPickerHost {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let picker = self.picker;
+        let (generation, anchor, title) = {
+            let state = picker.read(cx);
             (
-                i18n.direction(),
-                SharedString::from(i18n.get("colours-pick-a-colour-from-the").into_owned()),
-                SharedString::from(
-                    if self.expanded {
-                        i18n.get("colours-less")
-                    } else {
-                        i18n.get("colours-more")
-                    }
-                    .into_owned(),
-                ),
-                SharedString::from(i18n.get("main-window-ok").into_owned()),
-                SharedString::from(i18n.get("editor-cancel").into_owned()),
-                SharedString::from(
-                    i18n.get("colours-click-opens-the-picker-right")
-                        .into_owned(),
-                ),
-                SharedString::from(i18n.get("colours-rgb").into_owned()),
-                SharedString::from(i18n.get("colours-hsl").into_owned()),
-                SharedString::from(i18n.get("colours-hsv").into_owned()),
+                state.generation,
+                state.options.anchor,
+                state.options.title.clone(),
             )
         };
-
-        let mut palette_row = div().flex().flex_wrap().gap_1();
-        for (idx, &swatch) in PALETTE_COLOURS.iter().enumerate() {
-            let rgba = gpui::rgba(
-                ((u32::from(swatch.r)) << 24)
-                    | ((u32::from(swatch.g)) << 16)
-                    | ((u32::from(swatch.b)) << 8)
-                    | 0xff,
-            );
-            let label = SharedString::from(self.palette_accessible_name(idx, cx));
-            palette_row = palette_row.child(
-                div()
-                    .id(("colour-palette", idx))
-                    .w(px(18.0))
-                    .h(px(18.0))
-                    .rounded(px(3.0))
-                    .bg(rgba)
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .a11y_button(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.pick_palette(idx, cx);
-                        }),
-                    ),
-            );
-        }
-
-        let visible_recent: Vec<TagColour> = self.visible_recent_colours().to_vec();
-        let mut recent_row = div().flex().flex_wrap().gap_1();
-        for (idx, swatch) in visible_recent.into_iter().enumerate() {
-            let rgba = gpui::rgba(
-                ((u32::from(swatch.r)) << 24)
-                    | ((u32::from(swatch.g)) << 16)
-                    | ((u32::from(swatch.b)) << 8)
-                    | 0xff,
-            );
-            let label = SharedString::from(ass_colour_text(swatch, true, false));
-            recent_row = recent_row.child(
-                div()
-                    .id(("colour-recent", idx))
-                    .w(px(18.0))
-                    .h(px(18.0))
-                    .rounded(px(3.0))
-                    .bg(rgba)
-                    .border_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .a11y_button(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.pick_recent(idx, cx);
-                        }),
-                    ),
-            );
-        }
-
-        div()
-            .id("colour-popover")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let _ = this.handle_key(
-                    event.keystroke.key.as_str(),
-                    event.keystroke.modifiers.shift,
-                    cx,
-                );
-            }))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded(px(6.0))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("colour-before")
-                            .w(px(28.0))
-                            .h(px(24.0))
-                            .rounded(px(3.0))
-                            .bg(orig_rgba)
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.line()))
-                            .aria_label(before_name),
-                    )
-                    .child(
-                        div()
-                            .id("colour-after")
-                            .w(px(28.0))
-                            .h(px(24.0))
-                            .rounded(px(3.0))
-                            .bg(preview_rgba)
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.line()))
-                            .aria_label(after_name),
-                    )
-                    .child(
-                        div()
-                            .id("colour-hex")
-                            .text_xs()
-                            .child(SharedString::from(self.hex_text.clone())),
-                    )
-                    .child(
-                        div()
-                            .id("colour-eyedropper")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(if self.dropping {
-                                roles.accent()
-                            } else {
-                                roles.control()
-                            }))
-                            .a11y_button(eyedropper_label.clone())
-                            .when(eyedropper_enabled, |el| {
-                                el.on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.start_dropper(cx);
-                                    }),
-                                )
-                            })
-                            .child(eyedropper_label),
-                    ),
+        let content = {
+            let picker = picker.clone();
+            window.use_keyed_state(
+                ("colour-picker-content", generation),
+                cx,
+                move |window, cx| ColourPickerContent::new(picker, window, cx),
             )
-            .when(show_dropper, |el| {
-                let mut grid = div()
-                    .id("colour-screen-dropper")
-                    .flex()
-                    .flex_wrap()
-                    .w(px(70.0));
-                for (idx, &cell) in self.dropper_cells.iter().enumerate() {
-                    let rgba = gpui::rgba(
-                        ((u32::from(cell.r)) << 24)
-                            | ((u32::from(cell.g)) << 16)
-                            | ((u32::from(cell.b)) << 8)
-                            | 0xff,
-                    );
-                    grid = grid.child(
-                        div()
-                            .id(("colour-dropper-cell", idx))
-                            .w(px(10.0))
-                            .h(px(10.0))
-                            .bg(rgba)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.pick_dropper_cell(idx, cx);
-                                }),
-                            ),
-                    );
-                }
-                el.child(grid)
-            })
-            .when(note_visible, |el| {
-                el.child(
-                    div()
-                        .id("colour-dropper-note")
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(SharedString::from(note_text)),
-                )
-            })
-            .child(palette_row)
-            .child(recent_row)
-            .when(self.expanded, |el| {
-                el.child(
-                    div()
-                        .id("colour-full")
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("colour-mode-rgb")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(px(4.0))
-                                        .bg(colour_to_rgba(if self.mode == ColourMode::Rgb {
-                                            roles.accent()
-                                        } else {
-                                            roles.control()
-                                        }))
-                                        .a11y_button(rgb_label.clone())
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.set_mode(ColourMode::Rgb, cx);
-                                            }),
-                                        )
-                                        .child(rgb_label),
-                                )
-                                .child(
-                                    div()
-                                        .id("colour-mode-hsl")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(px(4.0))
-                                        .bg(colour_to_rgba(if self.mode == ColourMode::Hsl {
-                                            roles.accent()
-                                        } else {
-                                            roles.control()
-                                        }))
-                                        .a11y_button(hsl_label.clone())
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.set_mode(ColourMode::Hsl, cx);
-                                            }),
-                                        )
-                                        .child(hsl_label),
-                                )
-                                .child(
-                                    div()
-                                        .id("colour-mode-hsv")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(px(4.0))
-                                        .bg(colour_to_rgba(if self.mode == ColourMode::Hsv {
-                                            roles.accent()
-                                        } else {
-                                            roles.control()
-                                        }))
-                                        .a11y_button(hsv_label.clone())
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.set_mode(ColourMode::Hsv, cx);
-                                            }),
-                                        )
-                                        .child(hsv_label),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .text_xs()
-                                .child(SharedString::from(self.ass_text.clone()))
-                                .child(SharedString::from(self.html_text.clone())),
-                        )
-                        .child(
-                            div()
-                                .id("colour-switch-clicks")
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.0))
-                                .bg(colour_to_rgba(if self.switch_clicks {
-                                    roles.accent()
-                                } else {
-                                    roles.control()
-                                }))
-                                .a11y_checkbox(switch_label.clone(), self.switch_clicks)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.set_switch_clicks(!this.switch_clicks, cx);
-                                    }),
-                                )
-                                .child(switch_label),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("colour-more")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(roles.control()))
-                            .a11y_button(more_label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.toggle_expanded(cx);
-                                }),
-                            )
-                            .child(more_label),
-                    )
-                    .child(
-                        div()
-                            .id("colour-accept")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(roles.accent()))
-                            .a11y_button(ok_label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.accept(cx);
-                                }),
-                            )
-                            .child(ok_label),
-                    )
-                    .child(
-                        div()
-                            .id("colour-cancel")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(roles.control()))
-                            .a11y_button(cancel_label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.cancel(cx);
-                                }),
-                            )
-                            .child(cancel_label),
-                    ),
-            )
+        };
+        let kept = picker.clone();
+        Popover::new(("colour-popover", generation), anchor, title)
+            .on_keep(move |window, cx| ColourPopover::keep(&kept, window, cx))
+            .on_revert(move |_, cx| picker.update(cx, |picker, cx| picker.cancel(cx)))
+            .child(content)
     }
 }

@@ -146,6 +146,41 @@ impl PointerButtons {
     pub const MIDDLE: Self = Self(4);
 }
 
+/// The pointer as read from the system, for platforms where a grab reports no events.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PointerSample {
+    pub position: ScreenPoint,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl PointerSample {
+    pub fn buttons(self) -> PointerButtons {
+        let held = |down, bit: PointerButtons| if down { bit.0 } else { 0 };
+        PointerButtons(
+            held(self.left, PointerButtons::LEFT) | held(self.right, PointerButtons::RIGHT),
+        )
+    }
+
+    pub fn changes_since(self, before: Self) -> Vec<(PointerEventKind, PointerButton)> {
+        let mut changes = Vec::new();
+        if self.position != before.position {
+            changes.push((PointerEventKind::Move, PointerButton::None));
+        }
+        for (now, then, button) in [
+            (self.left, before.left, PointerButton::Left),
+            (self.right, before.right, PointerButton::Right),
+        ] {
+            match (then, now) {
+                (false, true) => changes.push((PointerEventKind::Press, button)),
+                (true, false) => changes.push((PointerEventKind::Release, button)),
+                _ => {}
+            }
+        }
+        changes
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PointerEvent {
     pub kind: PointerEventKind,
@@ -198,6 +233,10 @@ pub trait ScreenSamplerBackend {
     fn set_pointer_grab(&mut self, grab: bool) -> bool;
     fn start_portal_pick(&mut self) -> Result<(), String>;
     fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
+        None
+    }
+    /// Where the pointer is and which buttons are down; `None` when the platform cannot tell.
+    fn poll_pointer(&mut self) -> Option<PointerSample> {
         None
     }
 }
