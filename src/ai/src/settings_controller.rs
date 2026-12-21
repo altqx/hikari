@@ -837,21 +837,8 @@ impl AiSettingsController {
             st.component_state = "checking".to_owned();
             st.component_error.clear();
         }
-        match self.features.check_now() {
-            Ok(v) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.component_state.clear();
-                st.component_error.clear();
-                Ok(v)
-            }
-            Err(err) => {
-                let code = download_error_id(err).to_owned();
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.component_state = "failed".to_owned();
-                st.component_error = code.clone();
-                Err(code)
-            }
-        }
+        self.features.request_check();
+        Ok(None)
     }
 
     pub fn update_components(&self) -> Result<Option<String>, String> {
@@ -860,27 +847,12 @@ impl AiSettingsController {
             st.component_state = "updating".to_owned();
             st.component_error.clear();
         }
-        match self.features.update_now() {
-            Ok(v) => {
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.component_state.clear();
-                st.component_error.clear();
-                Ok(v)
-            }
-            Err(err) => {
-                let code = download_error_id(err).to_owned();
-                let mut st = self.inner.lock().expect("settings ctrl");
-                st.component_state = "failed".to_owned();
-                st.component_error = code.clone();
-                Err(code)
-            }
-        }
+        self.features.request_update();
+        Ok(None)
     }
 
     pub fn dismiss_component_notice(&self) {
-        if let Some(updater) = self.features.updater() {
-            updater.lock().expect("updater").set_rollback(None);
-        }
+        let _ = self.features.dismiss_rollback();
     }
 
     pub fn codex(&self) -> CodexState {

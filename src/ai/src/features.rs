@@ -24,9 +24,9 @@ use hikari_settings::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
 pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
@@ -205,6 +205,128 @@ pub type SandboxCoverageFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 pub type ToolsChannelCheckFn = Arc<dyn Fn() -> String + Send + Sync>;
 pub type ProjectRootsFn = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 
+/// Non-blocking progress, busy, and outcome state for background AI sidecar checks and updates.
+#[derive(Debug, Default)]
+pub struct ComponentActivity {
+    received: AtomicU64,
+    total: AtomicU64,
+    busy: AtomicBool,
+    update: AtomicBool,
+    last_error: Mutex<Option<SidecarDownloadError>>,
+    last_checked: Mutex<Option<SystemTime>>,
+}
+
+impl ComponentActivity {
+    /// Current download byte progress as `(received, total)`.
+    pub fn progress(&self) -> (u64, u64) {
+        (
+            self.received.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Whether a background check or update job is currently running.
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
+    /// Whether the active job is an explicit update rather than a check.
+    pub fn is_update(&self) -> bool {
+        self.update.load(Ordering::Acquire)
+    }
+
+    /// Marks a background check or update as running; returns `false` if already busy.
+    pub fn begin(&self, update: bool) -> bool {
+        if self
+            .busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.update.store(update, Ordering::Release);
+        self.received.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        true
+    }
+
+    /// Updates the in-flight download byte counts.
+    pub fn set_progress(&self, received: u64, total: u64) {
+        self.received.store(received, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+    }
+
+    /// Records job completion, clears progress and busy state, and updates error/check timestamp.
+    pub fn finish(&self, result: &Result<Option<String>, SidecarDownloadError>) {
+        match result {
+            Ok(_) => {
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+                *self
+                    .last_checked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(SystemTime::now());
+            }
+            Err(err) => {
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(*err);
+            }
+        }
+        self.received.store(0, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+        self.update.store(false, Ordering::Release);
+        self.busy.store(false, Ordering::Release);
+    }
+
+    /// Last download error recorded by [`Self::finish`], if the most recent job failed.
+    pub fn last_error(&self) -> Option<SidecarDownloadError> {
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Settings UI error id for [`Self::last_error`], if any.
+    pub fn last_error_id(&self) -> Option<&'static str> {
+        self.last_error()
+            .map(crate::settings_controller::download_error_id)
+    }
+
+    /// Timestamp of the most recent successful check or update.
+    pub fn last_checked(&self) -> Option<SystemTime> {
+        *self
+            .last_checked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Non-blocking snapshot of the AI sidecar component's installed, available, and rollback state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComponentSnapshot {
+    pub present: bool,
+    pub installed: bool,
+    pub version: String,
+    pub runtime: String,
+    pub anthropic: String,
+    pub openai: String,
+    pub google: String,
+    pub available: String,
+    pub available_bytes: u64,
+    pub staged: String,
+    pub newer_needs_app: bool,
+    pub rollback: Option<SidecarRollback>,
+    pub policy_off: bool,
+}
+
 #[derive(Default)]
 pub struct AiFeaturePorts {
     pub key_store: Option<KeyStoreFactory>,
@@ -230,6 +352,7 @@ pub struct AiFeaturePorts {
     pub working_dir: Option<PathBuf>,
     pub use_catalog: bool,
     pub timing: AiTiming,
+    pub activity: Arc<ComponentActivity>,
 }
 
 /// Parses `ai.mcp.pluginServers` JSON rows into [`McpServerEntry`] choice records.
@@ -365,6 +488,7 @@ pub type RolledBackCb = Arc<dyn Fn(&str, &str) + Send + Sync>;
 struct FeaturesInner {
     live: Option<Live>,
     check_requested: bool,
+    update_requested: bool,
     pending_failures: Vec<(String, String)>,
     project_keys: Option<ProjectKeys>,
     plugin_mcp_servers: Vec<McpServerEntry>,
@@ -422,6 +546,7 @@ impl AiFeatures {
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
+                    update_requested: false,
                     pending_failures: Vec::new(),
                     project_keys: None,
                     plugin_mcp_servers: Vec::new(),
@@ -444,6 +569,11 @@ impl AiFeatures {
 
     pub fn ports(&self) -> &AiFeaturePorts {
         &self.state.ports
+    }
+
+    /// Shared non-blocking check/update progress and outcome state for the AI sidecar component.
+    pub fn component_activity(&self) -> Arc<ComponentActivity> {
+        Arc::clone(&self.state.ports.activity)
     }
 
     pub fn settings(&self) -> &Arc<Mutex<AiSettingsStore>> {
@@ -1162,10 +1292,115 @@ impl AiFeatures {
             .is_some_and(|l| l.check_timer_active)
     }
 
+    /// Queues an asynchronous sidecar update check and wakes listeners.
+    pub fn request_check(&self) {
+        self.state.inner.lock().expect("features").check_requested = true;
+        self.emit_components_changed();
+    }
+
+    /// Queues an asynchronous sidecar update download and wakes listeners.
+    pub fn request_update(&self) {
+        self.state.inner.lock().expect("features").update_requested = true;
+        self.emit_components_changed();
+    }
+
     /// Takes a pending update check request for the app's update driver to run off the main thread.
     pub fn take_check_request(&self) -> bool {
         let mut inner = self.state.inner.lock().expect("features");
         std::mem::replace(&mut inner.check_requested, false)
+    }
+
+    /// Takes a pending sidecar update request for the app's update driver to run off the main thread.
+    pub fn take_update_request(&self) -> bool {
+        let mut inner = self.state.inner.lock().expect("features");
+        std::mem::replace(&mut inner.update_requested, false)
+    }
+
+    /// Reads the AI sidecar component state without blocking; returns `None` while the updater lock is held.
+    pub fn component_snapshot(&self) -> Option<ComponentSnapshot> {
+        let policy_off = self.auto_update_off_by_policy();
+        let (updater, host_version) = {
+            let inner = self.state.inner.lock().expect("features");
+            let Some(ref live) = inner.live else {
+                return Some(ComponentSnapshot {
+                    present: false,
+                    policy_off,
+                    ..ComponentSnapshot::default()
+                });
+            };
+            let host_ver = live
+                .host
+                .as_ref()
+                .filter(|_| live.host_ready)
+                .map(|h| h.info().version)
+                .filter(|v| !v.is_empty());
+            (live.updater.clone(), host_ver)
+        };
+        let Some(updater) = updater else {
+            return Some(ComponentSnapshot {
+                present: false,
+                policy_off,
+                ..ComponentSnapshot::default()
+            });
+        };
+        let u = match updater.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        };
+        let current = u.current();
+        let installed = current.is_some();
+        let runnable = self.state.ports.local_sidecar.as_ref().or(current.as_ref());
+        let (version, runtime, anthropic, openai, google) = if let Some(install) = runnable {
+            let pkg = |name: &str| install.packages.get(name).cloned().unwrap_or_default();
+            (
+                host_version.unwrap_or_else(|| install.version.clone()),
+                pkg("bun"),
+                pkg("@anthropic-ai/sdk"),
+                pkg("openai"),
+                pkg("@google/genai"),
+            )
+        } else {
+            (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+        };
+        Some(ComponentSnapshot {
+            present: true,
+            installed,
+            version,
+            runtime,
+            anthropic,
+            openai,
+            google,
+            available: u.available().to_owned(),
+            available_bytes: u.available_bytes(),
+            staged: u.staged().map(|s| s.version).unwrap_or_default(),
+            newer_needs_app: u.newer_needs_app(),
+            rollback: u.rollback().cloned(),
+            policy_off,
+        })
+    }
+
+    /// Clears the recorded rollback notice without blocking; returns `false` if busy or absent.
+    pub fn dismiss_rollback(&self) -> bool {
+        let Some(updater) = self.updater() else {
+            return false;
+        };
+        {
+            let mut u = match updater.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::WouldBlock) => return false,
+                Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            };
+            u.set_rollback(None);
+        }
+        self.emit_components_changed();
+        true
     }
 
     /// Takes pending sidecar failure reports for the app's update driver to report off the host threads.
@@ -1639,7 +1874,8 @@ impl AiFeatures {
         }
     }
 
-    fn emit_components_changed(&self) {
+    /// Notifies `on_components_changed` listeners (used by the app update driver after state changes).
+    pub fn emit_components_changed(&self) {
         let cbs = self
             .state
             .inner
@@ -2422,5 +2658,127 @@ mod tests {
                 assert_eq!(crashes.back(), Some(&now), "{label}: latest crash recorded");
             }
         }
+    }
+
+    #[test]
+    fn component_snapshot_and_dismiss_return_nonblocking_when_updater_locked() {
+        use crate::updater::{ChannelTransport, ChannelVerifier, FetchOutcome, SidecarCompat};
+        use std::sync::atomic::AtomicUsize;
+
+        struct NoopTransport;
+        impl ChannelTransport for NoopTransport {
+            fn fetch(&self, _: &str, _: Option<&str>, _: u64) -> Result<FetchOutcome, String> {
+                Err("unused".to_owned())
+            }
+        }
+        struct NoopVerifier;
+        impl ChannelVerifier for NoopVerifier {
+            fn verify_manifest(&self, _: &[u8], _: &[u8], _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("hikari-ai-snapshot-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let settings = Arc::new(Mutex::new(AiSettingsStore::new(MemoryStorage::default())));
+        settings
+            .lock()
+            .unwrap()
+            .set(setting_ids::AI_OFF, false)
+            .unwrap();
+
+        let no_updater = AiFeatures::new(Arc::clone(&settings), AiFeaturePorts::default());
+        assert_eq!(
+            no_updater.component_snapshot(),
+            Some(ComponentSnapshot::default())
+        );
+        assert!(!no_updater.dismiss_rollback());
+
+        let root = dir.clone();
+        let ports = AiFeaturePorts {
+            sidecar_updater: Some(Arc::new(move || {
+                AiSidecarUpdater::new(
+                    root.clone(),
+                    SidecarCompat {
+                        protocol: 1,
+                        api_version: 1,
+                    },
+                    Arc::new(NoopTransport),
+                    Arc::new(NoopVerifier),
+                )
+            })),
+            auto_update_off_by_policy: Some(Arc::new(|| true)),
+            ..AiFeaturePorts::default()
+        };
+        let features = AiFeatures::new(Arc::clone(&settings), ports);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let w = Arc::clone(&wakes);
+        features.on_components_changed(Arc::new(move || {
+            w.fetch_add(1, Ordering::Relaxed);
+        }));
+
+        let updater = features.updater().expect("updater");
+        let rollback = SidecarRollback {
+            version: "2.0.0".to_owned(),
+            to: "1.0.0".to_owned(),
+            reason: "crashed".to_owned(),
+            report_sent: true,
+        };
+        updater.lock().unwrap().set_rollback(Some(rollback.clone()));
+
+        let snap = features.component_snapshot().expect("unlocked snapshot");
+        assert!(snap.present);
+        assert!(!snap.installed);
+        assert!(snap.policy_off);
+        assert_eq!(snap.rollback.as_ref(), Some(&rollback));
+
+        {
+            let _held = updater.lock().unwrap();
+            assert!(features.component_snapshot().is_none());
+            assert!(!features.dismiss_rollback());
+        }
+
+        assert!(features.dismiss_rollback());
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert!(
+            features
+                .component_snapshot()
+                .expect("after dismiss")
+                .rollback
+                .is_none()
+        );
+
+        features.request_check();
+        features.request_update();
+        assert_eq!(wakes.load(Ordering::Relaxed), 3);
+        assert!(features.take_check_request());
+        assert!(!features.take_check_request());
+        assert!(features.take_update_request());
+        assert!(!features.take_update_request());
+
+        let activity = features.component_activity();
+        assert!(activity.begin(true));
+        assert!(!activity.begin(false));
+        assert!(activity.is_busy());
+        assert!(activity.is_update());
+        activity.set_progress(42, 100);
+        assert_eq!(activity.progress(), (42, 100));
+        activity.finish(&Err(SidecarDownloadError::NoAsset));
+        assert!(!activity.is_busy());
+        assert!(!activity.is_update());
+        assert_eq!(activity.progress(), (0, 0));
+        assert_eq!(activity.last_error(), Some(SidecarDownloadError::NoAsset));
+        assert_eq!(activity.last_error_id(), Some("downloadManifest"));
+        assert!(activity.last_checked().is_none());
+
+        assert!(activity.begin(false));
+        activity.finish(&Ok(None));
+        assert_eq!(activity.last_error(), None);
+        assert!(activity.last_checked().is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

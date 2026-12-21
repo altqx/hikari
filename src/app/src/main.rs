@@ -395,10 +395,10 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     ai_ports::sidecar_ports(user_folder, &mut ports);
-    let ai_progress = ai_updates::updater_ports(user_folder, &mut ports);
+    let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
-    if let Some(progress) = ai_progress {
-        ai_updates::install(features.clone(), progress, cx);
+    if has_ai_updater {
+        ai_updates::install(features.clone(), cx);
     }
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
     let mcp = Arc::new(AiMcp::new(
