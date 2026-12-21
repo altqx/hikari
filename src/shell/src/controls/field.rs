@@ -833,6 +833,11 @@ impl SpinBox {
         }
     }
 
+    /// Takes the typed text as the value, as QtQuick's `SpinBox` does when its dialog accepts.
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_text(window, cx);
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         let digits: String = text
