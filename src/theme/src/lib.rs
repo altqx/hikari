@@ -8,6 +8,7 @@ pub mod manager;
 pub mod parse;
 pub mod system_scheme;
 pub mod tokens;
+pub mod ui_font;
 
 pub use assets::{HikariAssets, IconManifest, IconMetadata, bundled_icon_svg};
 pub use colour::Colour;
@@ -39,4 +40,8 @@ pub use tokens::{
     GridLabel, PORT_KIND_COUNT, PORT_KIND_NAMES, PortKind, ROLE_COUNT, ROLE_NAMES, ResolvedTheme,
     Roles, SYNTAX_ROLE_COUNT, SYNTAX_ROLE_NAMES, SyntaxRole, ThemeFile, ThemeMetrics, ThemePicks,
     ThemeProblem, ThemeRole, ThemeType, VisualToolColours,
+};
+pub use ui_font::{
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontResolver,
+    UiFontRoot, UiFontStyled, open_hikari_window, points_to_px,
 };

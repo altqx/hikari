@@ -5,6 +5,7 @@ use hikari_grid_core::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
+use hikari_theme::points_to_px;
 use serde_json::{Value, json};
 
 use crate::geometry::{DEFAULT_ROW_HEIGHT, MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
@@ -180,7 +181,7 @@ pub fn format_split_every(pref: SplitEveryPreference) -> String {
 /// Converts a stored `grid.fontSize` point size into clamped logical pixels.
 pub fn grid_font_size_px(font_size_pt: i32) -> f32 {
     let pt = font_size_pt.clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
-    (pt * 1.3).round().clamp(8.0, 96.0)
+    points_to_px(pt).clamp(8.0, 96.0)
 }
 
 /// Computes the grid row height for a logical pixel font size.

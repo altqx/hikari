@@ -69,6 +69,10 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_theme::{
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
+    UiFontStyled, open_hikari_window, points_to_px,
+};
 pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
     HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
@@ -165,7 +169,7 @@ pub use status_bar::{
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar,
+    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
