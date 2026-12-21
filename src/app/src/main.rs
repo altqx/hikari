@@ -771,6 +771,7 @@ fn install_standard_globals(
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    cx.set_global(api_host::ApiVideoDecoders(Arc::clone(&decoders) as _));
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);

@@ -34,7 +34,8 @@ impl OpenVideo {
 
     fn start_ms(&self, frame: u64) -> Option<i64> {
         let last = u64::try_from(self.meta.frame_count).ok()?.checked_sub(1)?;
-        self.live.frame_time_ms(i64::try_from(frame.min(last)).ok()?)
+        self.live
+            .frame_time_ms(i64::try_from(frame.min(last)).ok()?)
     }
 
     fn titles(&self, document: &SubtitleDocument, frames: impl Iterator<Item = u64>) -> Titles {

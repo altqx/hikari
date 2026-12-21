@@ -10,7 +10,9 @@ use hikari_seams::MorphAnalyzer;
 use super::slow::{Done, SlowWork, Wanted};
 
 static HYPHENATION: LazyLock<Hyphenation> = LazyLock::new(|| {
-    Hyphenation::from_patterns(include_str!("../../../../assets/hyphenation/hyph_en_US.dic"))
+    Hyphenation::from_patterns(include_str!(
+        "../../../../assets/hyphenation/hyph_en_US.dic"
+    ))
 });
 
 type Readings = Box<dyn Fn(&[u16]) -> Vec<ReadingWord>>;

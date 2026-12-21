@@ -1,7 +1,11 @@
 mod commands;
+mod effects;
 mod grid;
+mod karaoke;
+mod media;
 mod panels;
 mod ports;
+mod slow;
 #[cfg(test)]
 mod tests;
 
@@ -18,8 +22,9 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
-    FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost, WorkspaceDocument,
+    Access, Api, ApiError as HikariApiError, ApiHost, ApiResult, Caller, CommandHost, DocumentHost,
+    EventBus, FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost,
+    WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
 use hikari_i18n::I18n;
@@ -30,12 +35,19 @@ use hikari_shell::{
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
+use hikari_video::frame::VideoDecoderFactory;
 use serde_json::Value;
 
+use crate::audio_wiring::AppAudioHandle;
+use crate::video_wiring::LiveVideoHandle;
 use commands::{CommandsPort, RanCommands, watch_commands};
+use effects::EffectsPort;
 use grid::ShownInGrid;
+use karaoke::KaraokePort;
+use media::{MediaPort, OpenVideo, RenderPort};
 use panels::{PanelsPort, watch_panels};
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
+use slow::{SlowWork, Studio};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
     match cx.try_global::<I18nHandle>() {
@@ -60,6 +72,7 @@ pub(crate) struct AppApi {
     state: Option<ApiState>,
     events: EventBus,
     ran: RanCommands,
+    studio: Option<Rc<Studio>>,
     in_grid: ShownInGrid,
     subscriptions: Vec<Subscription>,
     panels_sub: Option<Subscription>,
@@ -84,6 +97,7 @@ impl AppApi {
             user_folder: user_folder.map(Path::to_path_buf),
             folders: UserFolderEnv::current(false, None),
             ran: RanCommands::default(),
+            studio: None,
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),
             panels_sub: None,
@@ -168,6 +182,14 @@ fn return_documents(open: OpenDocuments, cx: &mut App) {
 }
 
 pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R) -> R {
+    with_slow_work(cx, &RefCell::default(), f)
+}
+
+fn with_slow_work<R>(
+    cx: &mut App,
+    slow: &RefCell<SlowWork>,
+    f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R,
+) -> R {
     let ApiState {
         mut api,
         skills,
@@ -188,9 +210,30 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
         .as_mut()
         .map(|open| std::mem::take(&mut open.paths))
         .unwrap_or_default();
-    let regex = cx
+    let services = cx
         .try_global::<ServiceRegistryGlobal>()
-        .map(|services| Arc::clone(services.regex_engine()));
+        .map(|services| services.0.clone());
+    let video = cx
+        .try_global::<LiveVideoHandle>()
+        .and_then(|handle| OpenVideo::of(&handle.0));
+    let audio = cx
+        .try_global::<AppAudioHandle>()
+        .map(|handle| Arc::clone(&handle.peaks));
+    let shown = open.as_ref().and_then(|open| {
+        let session = open.port.sessions.get(&open.port.editing_target?)?;
+        Some(session.document().clone())
+    });
+    let mut media_port = MediaPort::new(video.clone(), audio.clone(), shown, slow);
+    let mut render_port = RenderPort { video, slow };
+    let mut karaoke_port = KaraokePort::new(
+        services
+            .as_ref()
+            .map(|services| Arc::clone(services.morph_analyzer()))
+            .filter(|analyzer| analyzer.is_available()),
+        audio.as_ref().and_then(|audio| audio.audio()),
+        slow,
+    );
+    let effects_port = EffectsPort { services, audio };
     let has_settings = cx.has_global::<SettingsHandle>();
     let git = GitEngine::new();
 
@@ -225,7 +268,15 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
             translation: Some(&translation_port),
             problems: Some(&mut problems),
             marks: Some(&mut marks),
-            regex: regex.as_deref(),
+            regex: effects_port
+                .services
+                .as_ref()
+                .map(|services| services.regex_engine().as_ref()),
+            media: Some(&mut media_port),
+            render: Some(&mut render_port),
+            karaoke: Some(&mut karaoke_port),
+            effects: Some(&effects_port),
+            typeset: Some(&effects_port),
             vcs: Some(&git),
             ..ApiHost::default()
         };
@@ -455,6 +506,60 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .active_document()
 }
 
+const MOST_SLOW_STEPS: usize = 8;
+
+/// Runs an operation, doing the slow work it needs off the UI thread.
+pub(crate) async fn call_api(
+    caller: &Caller,
+    operation: &str,
+    params: &Value,
+    cx: &mut AsyncApp,
+) -> ApiResult {
+    let slow = RefCell::new(SlowWork::default());
+    let call = |cx: &mut AsyncApp| {
+        let result = cx.update(|cx| {
+            with_slow_work(cx, &slow, |api, host| {
+                api.call(host, caller, operation, params)
+            })
+        });
+        (result, slow.borrow_mut().take_missing())
+    };
+    let (mut result, mut missing) = call(cx);
+    for _ in 0..MOST_SLOW_STEPS {
+        let Some(wanted) = missing else {
+            break;
+        };
+        let Some(studio) = cx.update(studio) else {
+            break;
+        };
+        let Ok(done) = studio.run(wanted.clone()).await else {
+            break;
+        };
+        slow.borrow_mut().give(wanted, done);
+        (result, missing) = call(cx);
+    }
+    result
+}
+
+fn studio(cx: &mut App) -> Option<Rc<Studio>> {
+    if let Some(studio) = &cx.try_global::<AppApi>()?.studio {
+        return Some(Rc::clone(studio));
+    }
+    let decoders = cx.try_global::<ApiVideoDecoders>()?.0.clone();
+    let renderers = Arc::clone(
+        cx.try_global::<ServiceRegistryGlobal>()?
+            .subtitle_renderer(),
+    );
+    let studio = Rc::new(Studio::start(decoders, renderers).ok()?);
+    cx.global_mut::<AppApi>().studio = Some(Rc::clone(&studio));
+    Some(studio)
+}
+
+/// Opens the open video again for API calls, apart from playback.
+pub(crate) struct ApiVideoDecoders(pub(crate) Arc<dyn VideoDecoderFactory>);
+
+impl Global for ApiVideoDecoders {}
+
 pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {
     if !cx.has_global::<AppApi>() {
         cx.set_global(AppApi::new(user_folder));
@@ -472,13 +577,11 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     params,
                     reply,
                 } => {
-                    let result = cx.update(|cx| {
-                        with_api_host(cx, |api, host| {
-                            api.call(host, &caller, &operation, &params)
-                                .map_err(|err| map_error(*err))
-                        })
-                    });
-                    reply(result);
+                    cx.spawn(async move |cx: &mut AsyncApp| {
+                        let result = call_api(&caller, &operation, &params, cx).await;
+                        reply(result.map_err(|err| map_error(*err)));
+                    })
+                    .detach();
                 }
                 Job::WriteTarget {
                     caller,
