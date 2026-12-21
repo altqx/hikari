@@ -537,6 +537,7 @@ pub struct DialogSpec {
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
     pub button_state: Option<DialogButtonState>,
+    pub button_min_widths: HashMap<Cow<'static, str>, f32>,
     /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
     pub default_button: Option<Cow<'static, str>>,
     /// Focused when the dialog opens; `None` focuses the default button, else the dialog.
@@ -554,6 +555,7 @@ impl DialogSpec {
             body: None,
             buttons: Vec::new(),
             button_state: None,
+            button_min_widths: HashMap::new(),
             default_button: None,
             initial_focus: None,
             dismissible_with_escape: true,
@@ -613,6 +615,13 @@ impl DialogSpec {
         state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,
     ) -> Self {
         self.button_state = Some(Rc::new(state));
+        self
+    }
+
+    /// Gives button `id` a least width, sized for its longest label, so a later
+    /// [`Self::button_state`] label never clips in the window measured at open.
+    pub fn button_min_width(mut self, id: impl Into<Cow<'static, str>>, min_width: f32) -> Self {
+        self.button_min_widths.insert(id.into(), min_width);
         self
     }
 
@@ -1175,8 +1184,9 @@ impl DialogHost {
                     buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
                     let (btn_id, label, role, enabled) = buttons[index].clone();
+                    let min_width = spec.button_min_widths.get(btn_id.as_str()).copied();
                     let chooser = entity.clone();
-                    let button = Button::new(("hikari-dialog-btn", index), label)
+                    let mut button = Button::new(("hikari-dialog-btn", index), label)
                         .kind(role.button_kind())
                         .disabled(!enabled)
                         .track_focus(&button_focus[index])
@@ -1185,6 +1195,9 @@ impl DialogHost {
                                 this.finish(serial, Outcome::Button(Some(btn_id.clone())), cx);
                             });
                         });
+                    if let Some(min_width) = min_width {
+                        button = button.min_width(min_width);
+                    }
                     card = card.button(button);
                 }
             }

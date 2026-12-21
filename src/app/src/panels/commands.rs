@@ -2,7 +2,7 @@ use gpui::{App, BorrowAppContext as _};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_shell::menu_ids::{
     FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS, PANEL_MENU_CLOSE,
-    PANEL_MENU_FLOAT, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
+    PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
     PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
     VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_PANEL_IDS,
@@ -140,9 +140,21 @@ pub(super) fn register(cx: &mut App) {
             }
         });
 
-        for id in [VIEW_LAYOUT_SAVE_AS, VIEW_LAYOUT_MANAGE] {
-            ensure(reg, id);
-        }
+        ensure(reg, VIEW_LAYOUT_SAVE_AS);
+        reg.register_handler(VIEW_LAYOUT_SAVE_AS, |_, _, cx| {
+            in_main_window(cx, |_, window, cx| {
+                super::layout_dialogs::open_save_layout(window, cx);
+            });
+            ok()
+        });
+
+        ensure(reg, VIEW_LAYOUT_MANAGE);
+        reg.register_handler(VIEW_LAYOUT_MANAGE, |_, _, cx| {
+            in_main_window(cx, |_, window, cx| {
+                super::layout_dialogs::open_manage_layouts(window, cx);
+            });
+            ok()
+        });
         reg.set_availability(VIEW_LAYOUT_MANAGE, |cx| {
             if saved_layout_rows(cx).0.is_empty() {
                 CommandAvailability::Disabled(None)
@@ -286,6 +298,19 @@ pub(super) fn register(cx: &mut App) {
 }
 
 fn register_panel_menu(reg: &mut CommandRegistry) {
+    ensure(reg, PANEL_MENU_MOVE);
+    reg.register_handler(PANEL_MENU_MOVE, |_, _, cx| {
+        if is_locked(cx) {
+            return ok();
+        }
+        let target = menu_target(cx);
+        in_main_window(cx, move |_, window, cx| {
+            super::layout_dialogs::open_move_panel(target, window, cx);
+        });
+        ok()
+    });
+    reg.set_availability(PANEL_MENU_MOVE, locked_reason);
+
     for (id, left) in [
         (PANEL_MENU_TO_LEFT_SIDE_BAR, true),
         (PANEL_MENU_TO_RIGHT_SIDE_BAR, false),
