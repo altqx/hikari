@@ -24,6 +24,7 @@ use crate::ShellWindow;
 pub(crate) mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 // MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
 const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
 /// Matches `StartupWMClass` in the desktop file, as Qt's WM_CLASS class did.
@@ -210,6 +211,7 @@ fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
 /// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
 /// saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
+    hold_place(window, place, cx);
     if backend(cx) == Backend::X11 {
         return place_on_x11_explicitly(window, place, cx);
     }
@@ -228,6 +230,34 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
         }
     }
     place_normal(window, place, cx);
+}
+
+// MUST KILL: bounds events during a placement report the window manager's interim normal geometry; Qt keeps the placed one.
+fn hold_place(window: &Window, place: WindowPlace, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let geometry = placed_rect(&place, &screens(cx), is_wayland(cx)).or(place.geometry);
+    with_windows(cx, |windows| {
+        if let Some(entry) = windows.entry(id) {
+            entry.place = WindowPlace {
+                geometry: geometry.or(entry.place.geometry),
+                maximized: place.maximized,
+            };
+            entry.settling = place.maximized;
+        }
+    });
+    if place.maximized {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SETTLE).await;
+            cx.update(|cx| {
+                with_windows(cx, |windows| {
+                    if let Some(entry) = windows.entry(id) {
+                        entry.settling = false;
+                    }
+                })
+            })
+        })
+        .detach();
+    }
 }
 
 // MUST KILL: gpui's X11 zoom toggles from a stale is_maximized, so a second placement before the WM answers cancels the first.
@@ -285,6 +315,7 @@ struct OpenShellWindow {
     handle: AnyWindowHandle,
     place: WindowPlace,
     placing: Option<WindowPlace>,
+    settling: bool,
 }
 
 #[derive(Default)]
@@ -412,6 +443,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
             handle,
             place,
             placing: None,
+            settling: false,
         });
         windows.last_active = Some(id);
     });
@@ -425,7 +457,11 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                     return None;
                 }
                 let entry = windows.entry(id)?;
-                entry.place = noted(entry.place, bounds, maximized, full_screen);
+                if !entry.settling {
+                    entry.place = noted(entry.place, bounds, maximized, full_screen);
+                } else if maximized {
+                    entry.settling = false;
+                }
                 entry.placing.take_if(|_| !maximized)
             });
             if let Some(place) = placing.flatten() {
