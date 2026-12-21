@@ -453,13 +453,21 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
             };
             from_availability(avail, check)
         }
-        MenuItem::Submenu { items, .. } => MenuRowState {
-            visible: true,
-            enabled: !items.is_empty(),
-            selectable: !items.is_empty(),
-            check: MenuCheck::None,
-            reason_ftl: None,
-        },
+        MenuItem::Submenu {
+            items,
+            enabled,
+            checked,
+            ..
+        } => {
+            let open = !items.is_empty() && enabled.unwrap_or(true);
+            MenuRowState {
+                visible: true,
+                enabled: open,
+                selectable: open,
+                check: checked.map_or(MenuCheck::None, MenuCheck::Check),
+                reason_ftl: None,
+            }
+        }
         MenuItem::LabelOnly { .. } => MenuRowState {
             visible: true,
             enabled: false,
@@ -842,7 +850,9 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 help: help.clone().or_else(|| menu_help_text(command_id, i18n)),
             })
         }
-        MenuItem::Submenu { label_ftl, .. } => {
+        MenuItem::Submenu {
+            label_ftl, icon, ..
+        } => {
             let (label, mnemonic) = label(i18n, label_ftl);
             Some(RowContent {
                 reason: None,
@@ -850,7 +860,9 @@ fn row_content(item: &MenuItem, painter: &RowPainter<'_>, i18n: &I18n) -> Option
                 mnemonic,
                 keys: None,
                 detail: None,
-                icon: menu_icon_role(label_ftl).map(SharedString::from),
+                icon: icon
+                    .clone()
+                    .or_else(|| menu_icon_role(label_ftl).map(SharedString::from)),
                 strong: false,
                 help: menu_help_text(label_ftl, i18n),
             })
@@ -1098,9 +1110,13 @@ fn render_row<V: MenuPopupHost>(
     let row_id = (props.id_prefix, (level + 1) * 100_000 + idx);
     let mut row = div().id(row_id).flex_none();
     row = if is_submenu {
-        row.role(accesskit::Role::MenuItem)
-            .aria_label(content.label.clone())
-            .aria_expanded(expanded)
+        row.a11y_menu_item(
+            content.label.clone(),
+            None,
+            state.check.state(),
+            !state.enabled,
+        )
+        .aria_expanded(expanded)
     } else {
         let mut a11y = row.a11y_menu_item(
             content.label.clone(),

@@ -113,10 +113,15 @@ pub enum MenuItem {
     Heading {
         label_ftl: Cow<'static, str>,
     },
+    /// `icon` overrides the label's icon role; `enabled: Some(false)` greys the row and keeps it shut;
+    /// `checked` draws a check like a checkable row. A submenu with no rows is always disabled.
     Submenu {
         id: Cow<'static, str>,
         label_ftl: Cow<'static, str>,
         items: Vec<MenuItem>,
+        icon: Option<SharedString>,
+        enabled: Option<bool>,
+        checked: Option<bool>,
     },
     Separator,
 }
@@ -160,7 +165,34 @@ impl MenuItem {
             id: id.into(),
             label_ftl: label_ftl.into(),
             items,
+            icon: None,
+            enabled: None,
+            checked: None,
         }
+    }
+
+    /// Sets a submenu row's icon role; other rows are returned unchanged.
+    pub fn submenu_icon(mut self, role: impl Into<SharedString>) -> Self {
+        if let Self::Submenu { icon, .. } = &mut self {
+            *icon = Some(role.into());
+        }
+        self
+    }
+
+    /// Sets whether a submenu row can open; other rows are returned unchanged.
+    pub fn submenu_enabled(mut self, on: bool) -> Self {
+        if let Self::Submenu { enabled, .. } = &mut self {
+            *enabled = Some(on);
+        }
+        self
+    }
+
+    /// Shows a submenu row as a checkable row in state `on`; other rows are returned unchanged.
+    pub fn submenu_checked(mut self, on: bool) -> Self {
+        if let Self::Submenu { checked, .. } = &mut self {
+            *checked = Some(on);
+        }
+        self
     }
 }
 

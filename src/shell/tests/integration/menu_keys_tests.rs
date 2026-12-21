@@ -170,7 +170,9 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn dynamic_submenus_rebuild_on_open_and_empty_ones_are_disabled(cx: &mut TestAppContext) {
+fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
+    cx: &mut TestAppContext,
+) {
     let builds = Arc::new(AtomicUsize::new(0));
     let builds_cb = builds.clone();
     cx.update(|cx| {
@@ -210,6 +212,12 @@ fn dynamic_submenus_rebuild_on_open_and_empty_ones_are_disabled(cx: &mut TestApp
         vcx.update(|window, cx| {
             let items = vec![
                 MenuItem::submenu("chapters", "video-chapters", Vec::new()),
+                MenuItem::submenu(
+                    "off",
+                    "video-chapters",
+                    vec![MenuItem::command("OPEN_RECENT", "main-window-none")],
+                )
+                .submenu_enabled(false),
                 MenuItem::submenu(
                     "recent",
                     "main-window-recently-opened-subtitles",
