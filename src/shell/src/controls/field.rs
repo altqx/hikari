@@ -752,6 +752,8 @@ enum SpinArrow {
     Down,
 }
 
+type SpinFormat = Box<dyn Fn(i64) -> String>;
+
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
 /// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
 /// or when focus leaves.
@@ -763,6 +765,8 @@ pub struct SpinBox {
     step: i64,
     disabled: bool,
     hovered: Option<SpinArrow>,
+    format: Option<SpinFormat>,
+    aria_label: Option<SharedString>,
     _input_sub: Subscription,
 }
 
@@ -797,12 +801,18 @@ impl SpinBox {
             step: 1,
             disabled: false,
             hovered: None,
+            format: None,
+            aria_label: None,
             _input_sub: sub,
         }
     }
 
     pub fn value(&self) -> i64 {
         self.value
+    }
+
+    pub fn typed_value(&self, cx: &App) -> Option<i64> {
+        self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
     pub fn set_step(&mut self, step: i64) {
@@ -814,13 +824,40 @@ impl SpinBox {
         cx.notify();
     }
 
+    pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.aria_label = Some(label.into());
+        cx.notify();
+    }
+
+    pub fn set_format(
+        &mut self,
+        format: impl Fn(i64) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = Some(Box::new(format));
+        let text = self.format_value(self.value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        self.value = value;
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        self.input.update(cx, |input, cx| {
-            input.set_value(value.to_string(), window, cx)
-        });
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
             cx.emit(SpinBoxEvent::Changed(value));
         }
@@ -833,13 +870,24 @@ impl SpinBox {
         }
     }
 
-    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn format_value(&self, value: i64) -> String {
+        match &self.format {
+            Some(format) => format(value),
+            None => value.to_string(),
+        }
+    }
+
+    fn parse_text(&self, cx: &App) -> Option<i64> {
         let text = self.input.read(cx).value();
         let digits: String = text
             .chars()
             .filter(|c| c.is_ascii_digit() || *c == '-')
             .collect();
-        let value = digits.parse::<i64>().unwrap_or(self.value);
+        digits.parse::<i64>().ok()
+    }
+
+    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.parse_text(cx).unwrap_or(self.value);
         self.set_value(value, window, cx);
     }
 
@@ -919,7 +967,11 @@ impl Render for SpinBox {
             .min_w(px(60.0))
             .pl(px(8.0))
             .pr(px(20.0))
-            .child(input)
+            .child(input);
+        if let Some(label) = self.aria_label.clone() {
+            frame = frame.aria_label(label);
+        }
+        frame = frame
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1,
