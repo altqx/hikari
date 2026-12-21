@@ -5,6 +5,7 @@ pub mod cache;
 pub mod clipboard;
 pub mod colors;
 pub mod commands;
+pub mod comparison_source;
 pub mod context_menu;
 pub mod geometry;
 pub mod minimap;
@@ -25,6 +26,7 @@ pub use colors::{
 pub use commands::{
     grid_action_lines, grid_filter_style_choices, grid_panel_menu_items, register_grid_commands,
 };
+pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};
 pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{
     ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,

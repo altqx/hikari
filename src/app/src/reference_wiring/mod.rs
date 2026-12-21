@@ -2,8 +2,8 @@ mod dock_panel;
 mod panel;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
-use hikari_document::Selection;
-use hikari_panel_grid::{GridView, PANEL_GRID};
+use hikari_document::{DocumentId, DocumentSession, Selection};
+use hikari_panel_grid::{GridComparisonTables, GridView, PANEL_GRID};
 use hikari_panel_reference::{
     AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferenceToolbar,
 };
@@ -13,6 +13,8 @@ use hikari_shell::{
     WorkspaceHandle, request_panel,
 };
 use serde_json::{Value, json};
+
+use crate::comparison::reference_comparison;
 
 pub(crate) use dock_panel::ReferenceRegistration;
 use dock_panel::{publish_navigation, publish_title};
@@ -60,7 +62,7 @@ pub(super) fn with_linked_source<R>(cx: &App, f: impl FnOnce(&LinkedSource<'_>) 
     f(&LinkedSource {
         target,
         reference,
-        comparison: None,
+        comparison: reference_comparison(cx),
     })
 }
 
@@ -158,6 +160,25 @@ fn can_show_preview(cx: &App) -> bool {
         && ws.documents_in(ws.active_window()).count() > 1
 }
 
+fn active_row(session: &DocumentSession) -> Option<usize> {
+    let active = session.selection().active?;
+    session.document().lines().position(|l| l.id == active)
+}
+
+/// The compared Document when `row` has a line there, else the window's first other tab.
+fn preview_document(
+    target: DocumentId,
+    row: usize,
+    ws: &WorkspaceEntity,
+    cx: &App,
+) -> Option<DocumentId> {
+    let comparison = reference_comparison(cx);
+    match comparison.and_then(|c| Some((c, c.partner(target)?))) {
+        Some((comparison, partner)) => comparison.matched_row(target, row).map(|_| partner),
+        None => ws.documents_in(ws.active_window()).find(|&id| id != target),
+    }
+}
+
 fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
     if !can_show_preview(cx) {
         return Ok(json!({ "shown": false }));
@@ -170,17 +191,10 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
         let Some(target) = guard.active_document() else {
             return Ok(json!({ "shown": false }));
         };
-        if guard
-            .session(target, cx)
-            .and_then(|s| s.selection().active)
-            .is_none()
-        {
+        let Some(row) = guard.session(target, cx).and_then(active_row) else {
             return Ok(json!({ "shown": false }));
-        }
-        let shown = guard
-            .documents_in(guard.active_window())
-            .find(|&id| id != target);
-        (target, shown)
+        };
+        (target, preview_document(target, row, guard, cx))
     };
     let Some(reference) = shown else {
         return Ok(json!({ "shown": false }));
@@ -249,6 +263,9 @@ pub(crate) fn install(cx: &mut App) {
                 bind_editing_session(event.session.clone(), cx);
                 follow_and_show(false, cx);
             }));
+        state
+            ._workspace_subs
+            .push(cx.observe_global::<GridComparisonTables>(panel::refresh_reference_marks));
         cx.set_global(state);
         bind_editing_session(initial_editing, cx);
     } else {
@@ -293,6 +310,28 @@ mod tests {
                     .availability(GRID_SHOW_PREVIEW, cx),
                 CommandAvailability::Disabled(None)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn show_preview_picks_the_compared_tab_when_the_active_line_has_a_match(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::comparison::install(cx);
+            install(cx);
+
+            let [_, compared, _] = ws.update(cx, |w, cx| [(); 3].map(|()| w.create_new(cx)));
+            let run = |id: &str, args: Value, cx: &mut App| {
+                CommandRegistry::dispatch_global(id, &args, None, cx).expect("runs")
+            };
+            let result = run("comparison.compare_with_tab", json!({ "tab": 1 }), cx);
+            assert_eq!(result["compared"], json!(true));
+            run(GRID_SHOW_PREVIEW, Value::Null, cx);
+            assert_eq!(ws.read(cx).reference(), Some(compared));
         });
     }
 }
