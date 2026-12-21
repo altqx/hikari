@@ -1220,7 +1220,6 @@ impl Render for NodeModeBarView {
             .flex()
             .flex_col()
             .bg(pal.panel)
-            .text_size(px(13.0))
             .text_color(pal.text)
             .track_focus(&self.focus)
             .child(self.anchor_probe("bar", Anchor::TopLeft, cx))

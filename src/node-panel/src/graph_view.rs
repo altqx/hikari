@@ -13,6 +13,7 @@ use gpui::{
 use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_shell::{HotkeyWindow, KeymapHandle};
 use hikari_subtitle::LineId;
+use hikari_theme::ui_font::{TypeRole, UiFont};
 
 use crate::add_popup_view::{AddPopup, AddPopupAction};
 use crate::controller::{CanvasNodeItem, CanvasPortItem, CanvasWireItem};
@@ -25,8 +26,8 @@ use crate::graph_menus::{self, MenuContext, PortInfo};
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count, with_key};
 use crate::widgets::{
-    BODY_SIZE, BorderPx as _, MONO, Menu, MenuKey, Pal, TextInput, TextKey, alpha, button, darker,
-    hsla, icon, label, menu_popup, text_field, tool_button,
+    BorderPx as _, Menu, MenuKey, Pal, TextInput, TextKey, alpha, button, darker, hsla, icon,
+    label, menu_popup, text_field, tool_button,
 };
 
 pub const PANEL_NODE_GRAPH: &str = "NodeGraph";
@@ -2117,23 +2118,21 @@ impl NodeGraphView {
     }
 }
 
+const CARD_ID: TypeRole = TypeRole::CAPTION;
+
+fn role_px(role: TypeRole, cx: &App) -> Pixels {
+    UiFont::current(cx).role_size(role)
+}
+
 impl NodeGraphView {
-    fn measure(
-        &self,
-        window: &Window,
-        text: &str,
-        size: f32,
-        weight: FontWeight,
-        mono: bool,
-    ) -> f64 {
+    fn measure(&self, window: &Window, cx: &App, text: &str, role: TypeRole, mono: bool) -> f64 {
         if text.is_empty() {
             return 0.0;
         }
-        let mut font: Font = window.text_style().font();
-        if mono {
-            font.family = MONO.into();
-        }
-        font.weight = weight;
+        let ui = UiFont::current(cx);
+        let size = f32::from(ui.role_size(role));
+        let mut font: Font = gpui::font(if mono { ui.mono_family } else { ui.family });
+        font.weight = role.weight;
         let run = TextRun {
             len: text.len(),
             font,
@@ -2152,8 +2151,8 @@ impl NodeGraphView {
     }
 
     fn fitted_width(&self, n: &CanvasNodeItem, window: &Window, cx: &App) -> f64 {
-        let body = |t: &str| self.measure(window, t, BODY_SIZE, FontWeight::NORMAL, false);
-        let mono = |t: &str| self.measure(window, t, BODY_SIZE, FontWeight::NORMAL, true);
+        let body = |t: &str| self.measure(window, cx, t, TypeRole::BODY, false);
+        let mono = |t: &str| self.measure(window, cx, t, TypeRole::BODY, true);
         let title = if n.title.is_empty() {
             &n.node_type
         } else {
@@ -2162,11 +2161,11 @@ impl NodeGraphView {
         let bypassed = tr(cx, "node-effects-bypassed");
         let mut need = 16.0
             + if n.problem { 20.0 } else { 0.0 }
-            + self.measure(window, title, BODY_SIZE, FontWeight::SEMIBOLD, false)
+            + self.measure(window, cx, title, TypeRole::BODY_STRONG, false)
             + 12.0
-            + self.measure(window, &n.id, 11.0, FontWeight::NORMAL, true)
+            + self.measure(window, cx, &n.id, CARD_ID, true)
             + if n.bypass {
-                self.measure(window, &bypassed, 10.0, FontWeight::NORMAL, false) + 20.0
+                self.measure(window, cx, &bypassed, TypeRole::TINY, false) + 20.0
             } else {
                 0.0
             };
@@ -2378,7 +2377,6 @@ impl NodeGraphView {
             .child(icon("node-editor", 32.0, pal.text, pal.accent, window, cx))
             .child(
                 div()
-                    .text_size(px(BODY_SIZE))
                     .font_weight(FontWeight::BOLD)
                     .text_color(pal.text)
                     .text_center()
@@ -2393,7 +2391,6 @@ impl NodeGraphView {
             )
             .child(
                 div()
-                    .text_size(px(BODY_SIZE))
                     .text_color(pal.muted)
                     .text_center()
                     .child(SharedString::from(if unreadable.is_empty() {
@@ -2704,7 +2701,10 @@ impl NodeGraphView {
                             .left(s(4.0))
                             .top(s(2.0))
                             .w(s(r.width.max(128.0) - 8.0))
-                            .child(text_field("node-frame-rename", input, true, "", false, pal)),
+                            .child(
+                                text_field("node-frame-rename", input, true, "", false, pal)
+                                    .text_size(px(12.0)),
+                            ),
                     );
                 }
                 _ => {
@@ -2720,7 +2720,7 @@ impl NodeGraphView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(BODY_SIZE * zf))
+                            .text_size(role_px(TypeRole::BODY, cx) * zf)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text)
                             .child(SharedString::from(f.title.clone())),
@@ -2816,8 +2816,8 @@ impl NodeGraphView {
                 .pending
                 .as_ref()
                 .map_or((vw / 2.0, vh - 40.0), |p| p.at);
-            let width = 320.0f64
-                .min(self.measure(window, &message, BODY_SIZE, FontWeight::NORMAL, false) + 16.0);
+            let width =
+                320.0f64.min(self.measure(window, cx, &message, TypeRole::BODY, false) + 16.0);
             stage = stage.child(
                 div()
                     .absolute()
@@ -2830,7 +2830,6 @@ impl NodeGraphView {
                     .bg(pal.panel)
                     .border_1()
                     .border_color(pal.danger)
-                    .text_size(px(BODY_SIZE))
                     .text_color(pal.text)
                     .child(SharedString::from(message)),
             );
@@ -2963,7 +2962,7 @@ impl NodeGraphView {
             .h(s(r.height))
             .rounded(s(6.0))
             .bg(fade(pal.panel))
-            .text_size(px(BODY_SIZE * z))
+            .text_size(role_px(TypeRole::BODY, cx) * z)
             .text_color(fade(pal.text));
         if let Some(edge) = edge {
             card = card.child(
@@ -3001,8 +3000,7 @@ impl NodeGraphView {
             &n.title
         };
         let renaming = self.renaming.as_ref().filter(|(id, _)| *id == n.id);
-        let id_w = (self.measure(window, &n.id, 11.0, FontWeight::NORMAL, true))
-            .min((r.width - 16.0) / 2.0);
+        let id_w = (self.measure(window, cx, &n.id, CARD_ID, true)).min((r.width - 16.0) / 2.0);
         let mut title_row = div()
             .absolute()
             .left(s(8.0))
@@ -3046,7 +3044,7 @@ impl NodeGraphView {
                     .bg(pal.raised)
                     .border_color(pal.line)
                     .border_px(px(z))
-                    .text_size(px(10.0 * z))
+                    .text_size(role_px(TypeRole::TINY, cx) * z)
                     .text_color(pal.muted)
                     .whitespace_nowrap()
                     .child(bypassed_text.clone()),
@@ -3060,8 +3058,8 @@ impl NodeGraphView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .font_family(MONO)
-                    .text_size(px(11.0 * z))
+                    .font_family(UiFont::mono_family(cx))
+                    .text_size(role_px(CARD_ID, cx) * z)
                     .text_color(fade(pal.muted))
                     .child(SharedString::from(n.id.clone())),
             );
@@ -3173,7 +3171,7 @@ impl NodeGraphView {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_right()
-                            .font_family(MONO)
+                            .font_family(UiFont::mono_family(cx))
                             .text_color(fade(pal.muted))
                             .child(SharedString::from(f.text.clone())),
                     ),
@@ -3193,7 +3191,7 @@ impl NodeGraphView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .font_family(MONO)
+                        .font_family(UiFont::mono_family(cx))
                         .text_color(fade(if trusted { pal.muted } else { pal.warning }))
                         .child(SharedString::from(text)),
                 ),
@@ -3231,7 +3229,7 @@ impl NodeGraphView {
                         .justify_end()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .font_family(MONO)
+                        .font_family(UiFont::mono_family(cx))
                         .text_color(colour(pal.text))
                         .child(SharedString::from(i.constant.clone())),
                 );
@@ -3244,7 +3242,7 @@ impl NodeGraphView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_right()
-                        .font_family(MONO)
+                        .font_family(UiFont::mono_family(cx))
                         .text_color(colour(pal.muted))
                         .child(SharedString::from(i.constant.clone())),
                 );
@@ -3386,7 +3384,7 @@ impl NodeGraphView {
         }
         if self.add.is_some() {
             out.push(crate::add_popup_view::render(
-                self, viewport, origin, pal, window, cx,
+                self, viewport, origin, pal, cx,
             ));
         }
         out
@@ -3550,9 +3548,7 @@ impl Render for NodeGraphView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(pal.panel)
-            .text_size(px(BODY_SIZE))
-            .font_family(window.text_style().font().family);
+            .bg(pal.panel);
         if let Some(bar) = self.render_trust_bar(&pal, window, cx) {
             root = root.child(bar);
         }

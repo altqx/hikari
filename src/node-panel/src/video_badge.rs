@@ -145,7 +145,6 @@ pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
             .bg(pal.raised)
             .border_1()
             .border_color(pal.line)
-            .text_size(px(13.0))
             .when(comparing, |d| d.bg(pal.pressed))
             .when(can_compare, move |d| {
                 d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(

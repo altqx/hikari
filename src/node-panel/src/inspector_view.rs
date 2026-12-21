@@ -8,14 +8,15 @@ use gpui::{
     Pixels, ScrollHandle, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
+use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::{Map, Value, json};
 
 use crate::controller::{FormFieldRow, FormModel, FormTagRow, InspectorModel, WiredInputRow};
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
-    button, code_spans, combo, icon, menu_popup, port_marker, tool_button,
+    BorderPx as _, CONTROL_HEIGHT, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha, button,
+    code_spans, combo, icon, menu_popup, port_marker, tool_button,
 };
 
 pub const PANEL_NODE_INSPECTOR: &str = "NodeInspector";
@@ -27,8 +28,6 @@ struct FieldColumns<'a> {
     list_type: &'a str,
 }
 
-const LABEL_SIZE: f32 = 12.0;
-const BODY: f32 = 13.0;
 const SMALL_CONTROL: f32 = 22.0;
 const DRAG_DISTANCE: f32 = 10.0;
 const PIXELS_PER_STEP: f32 = 4.0;
@@ -999,7 +998,7 @@ impl NodeInspectorView {
         .size_full()
     }
 
-    fn section(&self, text: String, detail: String, pal: &Pal) -> AnyElement {
+    fn section(&self, text: String, detail: String, pal: &Pal, cx: &App) -> AnyElement {
         div()
             .w_full()
             .mt(px(12.0))
@@ -1009,7 +1008,7 @@ impl NodeInspectorView {
             .gap(px(8.0))
             .child(
                 div()
-                    .text_size(px(BODY))
+                    .type_role(TypeRole::BODY, cx)
                     .font_weight(FontWeight::SEMIBOLD)
                     .whitespace_nowrap()
                     .child(SharedString::from(text)),
@@ -1019,7 +1018,7 @@ impl NodeInspectorView {
                     .flex_1()
                     .min_w_0()
                     .text_right()
-                    .text_size(px(LABEL_SIZE))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -1072,8 +1071,8 @@ impl NodeInspectorView {
                 pal.disabled
             })
             .overflow_hidden()
-            .text_size(px(LABEL_SIZE))
-            .when(mono, |d| d.font_family(MONO));
+            .type_role(TypeRole::SMALL, cx)
+            .when(mono, |d| d.font_family(UiFont::mono_family(cx)));
         b = match editing {
             Some(ed) => b.child(ed.input.render(true, &placeholder, pal.text, pal)),
             None if text.is_empty() => b.child(
@@ -1143,7 +1142,7 @@ impl NodeInspectorView {
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS))
-                .text_size(px(LABEL_SIZE))
+                .type_role(TypeRole::SMALL, cx)
                 .text_color(if enabled { pal.muted } else { pal.disabled })
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
@@ -1224,14 +1223,14 @@ impl NodeInspectorView {
             .when(enabled && editing.is_none() && !refused, move |d| {
                 d.hover(move |s| s.border_color(hovered_border))
             })
-            .text_size(px(LABEL_SIZE))
+            .type_role(TypeRole::SMALL, cx)
             .child(stepper(-1.0, target.clone(), cx))
             .child(middle)
             .when(!unit.is_empty(), |d| {
                 d.child(
                     div()
                         .mr(px(2.0))
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(unit.clone())),
                 )
@@ -1320,8 +1319,8 @@ impl NodeInspectorView {
                         .child(
                             div()
                                 .min_w_0()
-                                .font_family(MONO)
-                                .text_size(px(LABEL_SIZE))
+                                .font_family(UiFont::mono_family(cx))
+                                .type_role(TypeRole::SMALL, cx)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1331,7 +1330,7 @@ impl NodeInspectorView {
             } else {
                 row = row.child(
                     div()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(tr(cx, "node-effects-not-wired"))),
                 );
@@ -1419,8 +1418,8 @@ impl NodeInspectorView {
                 } else {
                     pal.control
                 })
-                .font_family(MONO)
-                .text_size(px(LABEL_SIZE))
+                .font_family(UiFont::mono_family(cx))
+                .type_role(TypeRole::SMALL, cx)
                 .overflow_hidden()
                 .cursor(CursorStyle::IBeam)
                 .child(body)
@@ -1816,7 +1815,7 @@ impl NodeInspectorView {
                     .items_center()
                     .justify_center()
                     .whitespace_nowrap()
-                    .text_size(px(LABEL_SIZE))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(if editable { pal.text } else { pal.disabled })
                     .when(i > 0, |d| {
                         d.border_l_1()
@@ -1875,7 +1874,7 @@ impl NodeInspectorView {
                         pal,
                     )
                     .w_full()
-                    .when(f.mono, |d| d.font_family(MONO))
+                    .when(f.mono, |d| d.font_family(UiFont::mono_family(cx)))
                     .when(editable, |d| {
                         d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.open_menu(
@@ -2103,7 +2102,7 @@ impl NodeInspectorView {
             .gap(px(8.0))
             .when(!top_aligned, |d| d.items_center());
         if f.kind != "TagList" {
-            row = row.child(self.label_column(f, label_width, top_aligned, pal));
+            row = row.child(self.label_column(f, label_width, top_aligned, pal, cx));
         }
         row = row.child(div().flex_1().min_w_0().child(editor));
         if show_trail {
@@ -2136,7 +2135,7 @@ impl NodeInspectorView {
             } else if shows_range && refusal.is_empty() {
                 trail = trail.child(
                     div()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .whitespace_nowrap()
                         .child(SharedString::from(range_text)),
@@ -2171,7 +2170,7 @@ impl NodeInspectorView {
             div()
                 .w_full()
                 .pl(px(label_width + 8.0))
-                .text_size(px(LABEL_SIZE))
+                .type_role(TypeRole::SMALL, cx)
                 .text_color(colour)
                 .child(SharedString::from(text))
         };
@@ -2198,7 +2197,7 @@ impl NodeInspectorView {
         col.into_any_element()
     }
 
-    fn segments_width(&self, f: &FormFieldRow, window: &Window) -> f32 {
+    fn segments_width(&self, f: &FormFieldRow, window: &Window, cx: &App) -> f32 {
         let widest = f
             .choices
             .iter()
@@ -2210,7 +2209,7 @@ impl NodeInspectorView {
                     .map(|it| it.label.clone())
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| label_text(c));
-                measure(window, &t, LABEL_SIZE, FontWeight::BOLD, false).ceil() + 20.0
+                measure(window, cx, &t, FontWeight::BOLD, false).ceil() + 20.0
             })
             .fold(0.0, f32::max);
         widest * f.choices.len() as f32 + 2.0
@@ -2231,9 +2230,9 @@ impl NodeInspectorView {
         label_width: f32,
         _trail: f32,
         window: &Window,
-        _cx: &App,
+        cx: &App,
     ) -> bool {
-        self.segments_width(f, window) <= self.choice_room(label_width)
+        self.segments_width(f, window, cx) <= self.choice_room(label_width)
     }
 
     fn segments_fit_beside_trail(
@@ -2242,12 +2241,19 @@ impl NodeInspectorView {
         label_width: f32,
         trail: f32,
         window: &Window,
-        _cx: &App,
+        cx: &App,
     ) -> bool {
-        self.segments_width(f, window) <= self.choice_room(label_width) - trail - 8.0
+        self.segments_width(f, window, cx) <= self.choice_room(label_width) - trail - 8.0
     }
 
-    fn label_column(&self, f: &FormFieldRow, width: f32, top: bool, pal: &Pal) -> AnyElement {
+    fn label_column(
+        &self,
+        f: &FormFieldRow,
+        width: f32,
+        top: bool,
+        pal: &Pal,
+        cx: &App,
+    ) -> AnyElement {
         let title = label_text(f.label.as_deref().unwrap_or(&f.name));
         let mut inner = div()
             .flex_1()
@@ -2263,7 +2269,7 @@ impl NodeInspectorView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(LABEL_SIZE))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .child(SharedString::from(title)),
             );
@@ -2271,8 +2277,8 @@ impl NodeInspectorView {
             inner = inner.child(
                 div()
                     .flex_shrink_0()
-                    .font_family(MONO)
-                    .text_size(px(LABEL_SIZE))
+                    .font_family(UiFont::mono_family(cx))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .whitespace_nowrap()
                     .child(SharedString::from(f.name.clone())),
@@ -2336,7 +2342,7 @@ impl NodeInspectorView {
                         open,
                         pal,
                     )
-                    .font_family(MONO)
+                    .font_family(UiFont::mono_family(cx))
                     .when(editable, |d| {
                         d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.open_menu(
@@ -2381,8 +2387,8 @@ impl NodeInspectorView {
                             )
                             .child(
                                 div()
-                                    .font_family(MONO)
-                                    .text_size(px(LABEL_SIZE))
+                                    .font_family(UiFont::mono_family(cx))
+                                    .type_role(TypeRole::SMALL, cx)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -2801,14 +2807,13 @@ fn rand_seed() -> i64 {
     i64::from(nanos.wrapping_mul(2_654_435_761) % 1_000_000)
 }
 
-fn measure(window: &Window, text: &str, size: f32, weight: FontWeight, mono: bool) -> f32 {
+fn measure(window: &Window, cx: &App, text: &str, weight: FontWeight, mono: bool) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let mut font = window.text_style().font();
-    if mono {
-        font.family = MONO.into();
-    }
+    let ui = UiFont::current(cx);
+    let size = f32::from(ui.role_size(TypeRole::SMALL));
+    let mut font = gpui::font(if mono { ui.mono_family } else { ui.family });
     font.weight = weight;
     let run = gpui::TextRun {
         len: text.len(),
@@ -2861,7 +2866,7 @@ impl Render for NodeInspectorView {
             .relative()
             .size_full()
             .bg(pal.panel)
-            .text_size(px(BODY))
+            .type_role(TypeRole::BODY, cx)
             .text_color(pal.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
@@ -2881,14 +2886,17 @@ impl Render for NodeInspectorView {
                             .text_ellipsis()
                             .child(SharedString::from(graph_name)),
                     )
-                    .child(div().text_size(px(LABEL_SIZE)).text_color(pal.muted).child(
-                        SharedString::from(tr_count(
-                            cx,
-                            "node-effects-nodes-c6df613e",
-                            node_count,
-                            &[],
-                        )),
-                    ));
+                    .child(
+                        div()
+                            .type_role(TypeRole::SMALL, cx)
+                            .text_color(pal.muted)
+                            .child(SharedString::from(tr_count(
+                                cx,
+                                "node-effects-nodes-c6df613e",
+                                node_count,
+                                &[],
+                            ))),
+                    );
             }
             col = col.child(
                 div()
@@ -2912,9 +2920,9 @@ impl Render for NodeInspectorView {
 
         let mut widest = 0.0f32;
         let mut probe = |text: &str, port: &str, extra: f32| {
-            let mut w = measure(window, text, LABEL_SIZE, FontWeight::NORMAL, false);
+            let mut w = measure(window, cx, text, FontWeight::NORMAL, false);
             if !port.is_empty() {
-                w += 8.0 + measure(window, port, LABEL_SIZE, FontWeight::NORMAL, true);
+                w += 8.0 + measure(window, cx, port, FontWeight::NORMAL, true);
             }
             widest = widest.max(w.ceil().min(110.0) + extra);
         };
@@ -2949,7 +2957,7 @@ impl Render for NodeInspectorView {
                 let range = f.suffix.clone().unwrap_or_else(|| f.range.clone());
                 let shows = scrubbed(&f.kind) && !wired(f) && !slid(f) && !range.is_empty();
                 let mut w: f32 = if shows {
-                    measure(window, &range, LABEL_SIZE, FontWeight::NORMAL, false)
+                    measure(window, cx, &range, FontWeight::NORMAL, false)
                 } else {
                     0.0
                 };
@@ -3005,12 +3013,12 @@ impl Render for NodeInspectorView {
             let id = i.id.clone();
             let name_w = measure(
                 window,
+                cx,
                 &self
                     .editing
                     .as_ref()
                     .filter(|e| e.target == Target::Name)
                     .map_or(id.clone(), |e| e.input.text.clone()),
-                LABEL_SIZE,
                 FontWeight::NORMAL,
                 true,
             );
@@ -3019,7 +3027,7 @@ impl Render for NodeInspectorView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -3049,7 +3057,7 @@ impl Render for NodeInspectorView {
                 div()
                     .w_full()
                     .text_right()
-                    .text_size(px(LABEL_SIZE))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.danger)
                     .child(SharedString::from(self.name_refusal.clone())),
             );
@@ -3058,8 +3066,8 @@ impl Render for NodeInspectorView {
             body = body.child(
                 div()
                     .w_full()
-                    .font_family(MONO)
-                    .text_size(px(LABEL_SIZE))
+                    .font_family(UiFont::mono_family(cx))
+                    .type_role(TypeRole::SMALL, cx)
                     .text_color(pal.muted)
                     .overflow_hidden()
                     .whitespace_nowrap()
@@ -3076,7 +3084,7 @@ impl Render for NodeInspectorView {
             body = body.child(
                 div()
                     .w_full()
-                    .child(code_spans(&source, pal.muted, pal.raised, window)),
+                    .child(code_spans(&source, pal.muted, pal.raised, cx)),
             );
         }
         if !fields.is_empty() {
@@ -3084,6 +3092,7 @@ impl Render for NodeInspectorView {
                 tr(cx, "node-effects-fields"),
                 tr(cx, "node-effects-drag-a-value-to-change"),
                 &pal,
+                cx,
             ));
             for f in &fields {
                 body = body.child(self.field_editor(
@@ -3101,7 +3110,7 @@ impl Render for NodeInspectorView {
             }
         }
         if !wired_rows.is_empty() {
-            body = body.child(self.section(tr(cx, "node-effects-wired"), String::new(), &pal));
+            body = body.child(self.section(tr(cx, "node-effects-wired"), String::new(), &pal, cx));
             for w in &wired_rows {
                 let row = FormFieldRow {
                     name: w.name.clone(),
@@ -3164,6 +3173,7 @@ impl Render for NodeInspectorView {
                 tr_args(cx, "node-effects-on-line", &[&i.values_line.to_string()]),
                 detail,
                 &pal,
+                cx,
             ));
             if i.values.is_empty() {
                 let text = if c.problems().iter().any(|p| p.severity == "error") {
@@ -3176,7 +3186,7 @@ impl Render for NodeInspectorView {
                 body = body.child(
                     div()
                         .w_full()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(tr(cx, text))),
                 );
@@ -3192,7 +3202,7 @@ impl Render for NodeInspectorView {
                             div()
                                 .w(px(label_width))
                                 .flex_shrink_0()
-                                .text_size(px(LABEL_SIZE))
+                                .type_role(TypeRole::SMALL, cx)
                                 .text_color(pal.muted)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
@@ -3203,16 +3213,20 @@ impl Render for NodeInspectorView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .font_family(MONO)
-                                .text_size(px(LABEL_SIZE))
+                                .font_family(UiFont::mono_family(cx))
+                                .type_role(TypeRole::SMALL, cx)
                                 .line_clamp(3)
                                 .child(SharedString::from(text.clone())),
                         ),
                 );
             }
             if !i.outputs.is_empty() {
-                body =
-                    body.child(self.section(tr(cx, "node-effects-outputs"), String::new(), &pal));
+                body = body.child(self.section(
+                    tr(cx, "node-effects-outputs"),
+                    String::new(),
+                    &pal,
+                    cx,
+                ));
                 let wires = c.wires();
                 for (name, t) in &i.outputs {
                     let feeds: Vec<String> = wires
@@ -3244,7 +3258,7 @@ impl Render for NodeInspectorView {
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .text_size(px(LABEL_SIZE))
+                                            .type_role(TypeRole::SMALL, cx)
                                             .text_color(pal.muted)
                                             .overflow_hidden()
                                             .whitespace_nowrap()
@@ -3256,8 +3270,10 @@ impl Render for NodeInspectorView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(LABEL_SIZE))
-                                    .when(!feeds.is_empty(), |d| d.font_family(MONO))
+                                    .type_role(TypeRole::SMALL, cx)
+                                    .when(!feeds.is_empty(), |d| {
+                                        d.font_family(UiFont::mono_family(cx))
+                                    })
                                     .text_color(if feeds.is_empty() {
                                         pal.muted
                                     } else {
@@ -3274,7 +3290,7 @@ impl Render for NodeInspectorView {
         }
         if count > 1 {
             body = body
-                .child(self.section(tr(cx, "node-effects-selection"), String::new(), &pal))
+                .child(self.section(tr(cx, "node-effects-selection"), String::new(), &pal, cx))
                 .child(
                     div()
                         .flex()
@@ -3320,7 +3336,7 @@ impl Render for NodeInspectorView {
                 body = body.child(
                     div()
                         .w_full()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(tr(
                             cx,
@@ -3334,6 +3350,7 @@ impl Render for NodeInspectorView {
                 tr(cx, "node-effects-problems-266ce18e"),
                 String::new(),
                 &pal,
+                cx,
             ));
             for w in &i.warnings {
                 let (role, colour) = match w.severity.as_str() {
@@ -3351,7 +3368,7 @@ impl Render for NodeInspectorView {
                 }
                 text = text.child(
                     div()
-                        .text_size(px(LABEL_SIZE))
+                        .type_role(TypeRole::SMALL, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(w.message.clone())),
                 );

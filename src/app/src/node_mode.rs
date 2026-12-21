@@ -92,7 +92,7 @@ impl NodeModeHost {
                     });
                 }
                 NodeEffectsEvent::ManageLibrary => {
-                    open_library_dialog(cx);
+                    open_library_dialog(window, cx);
                 }
                 _ => {}
             },

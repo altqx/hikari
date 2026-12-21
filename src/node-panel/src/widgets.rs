@@ -3,9 +3,8 @@ use gpui::{
     Pixels, Rgba, SharedString, Stateful, Styled as _, Window, div, prelude::*, px,
 };
 use hikari_shell::active_theme;
+use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_theme::{Colour, IconBridge, PortKind, ResolvedTheme};
-
-pub const BODY_SIZE: f32 = 13.0;
 
 /// A border of any pixel width on every edge.
 pub trait BorderPx: gpui::Styled + Sized {
@@ -23,7 +22,7 @@ impl<T: gpui::Styled> BorderPx for T {}
 pub const CONTROL_HEIGHT: f32 = 24.0;
 pub const RADIUS: f32 = 4.0;
 pub const POPUP_RADIUS: f32 = 6.0;
-pub const MONO: &str = "monospace";
+const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
 
 /// The theme colours the node views paint with.
 #[derive(Clone, Copy)]
@@ -157,7 +156,6 @@ pub fn icon(
 
 pub fn label(text: impl Into<SharedString>, colour: Rgba) -> Div {
     div()
-        .text_size(px(BODY_SIZE))
         .text_color(colour)
         .whitespace_nowrap()
         .child(text.into())
@@ -186,7 +184,7 @@ pub fn tool_button(
         .id(id)
         .h(px(CONTROL_HEIGHT))
         .min_w(px(CONTROL_HEIGHT))
-        .px(px(if text.is_some() { 6.0 } else { 5.0 }))
+        .px(px(if text.is_some() { 6.0 } else { 4.0 }))
         .flex()
         .flex_row()
         .items_center()
@@ -402,7 +400,6 @@ pub fn popup_frame(pal: &Pal) -> Div {
         .border_color(pal.line)
         .rounded(px(POPUP_RADIUS))
         .shadow_md()
-        .text_size(px(BODY_SIZE))
         .text_color(pal.text)
 }
 
@@ -788,7 +785,6 @@ pub fn text_field(
         } else {
             pal.control
         })
-        .text_size(px(BODY_SIZE))
         .cursor_text()
         .child(input.render(focused, placeholder, pal.text, pal))
 }
@@ -1055,15 +1051,15 @@ impl Menu {
 
 pub const MENU_ROW_HEIGHT: f32 = 30.0;
 pub const MENU_MIN_WIDTH: f32 = 202.0;
-const MENU_HEADING_LINE: f32 = 15.0;
 const MENU_SEPARATOR_HEIGHT: f32 = 3.0;
 
-fn rows_height(entries: &[MenuEntry]) -> f32 {
+fn rows_height(entries: &[MenuEntry], cx: &App) -> f32 {
+    let heading = f32::from(UiFont::current(cx).role_line_height(TypeRole::NOTE_BOLD)) + 6.0;
     entries
         .iter()
         .map(|e| match e {
             MenuEntry::Separator => MENU_SEPARATOR_HEIGHT,
-            MenuEntry::Heading(_) => MENU_HEADING_LINE + 6.0,
+            MenuEntry::Heading(_) => heading,
             _ => MENU_ROW_HEIGHT,
         })
         .sum()
@@ -1157,7 +1153,7 @@ pub fn menu_popup<V: 'static>(
         container = container.child(
             div()
                 .absolute()
-                .top(px(rows_height(&menu.entries[..at])))
+                .top(px(rows_height(&menu.entries[..at], cx)))
                 .left(gpui::relative(1.0))
                 .ml(px(-1.0))
                 .child(
@@ -1199,10 +1195,10 @@ pub fn menu_popup<V: 'static>(
 }
 
 /// Text with `code` spans set in monospace on `fill`, as Qt's `CodeSpans.richText` shows them.
-pub fn code_spans(text: &str, colour: Rgba, fill: Rgba, window: &Window) -> AnyElement {
-    let base = window.text_style().font();
-    let mut mono = base.clone();
-    mono.family = MONO.into();
+pub fn code_spans(text: &str, colour: Rgba, fill: Rgba, cx: &App) -> AnyElement {
+    let ui = UiFont::current(cx);
+    let base = gpui::font(ui.family);
+    let mono = gpui::font(ui.mono_family);
     let mut out = String::new();
     let mut runs: Vec<gpui::TextRun> = Vec::new();
     let mut push = |s: &str, font: &gpui::Font, bg: Option<Rgba>| {
@@ -1241,8 +1237,8 @@ pub fn code_spans(text: &str, colour: Rgba, fill: Rgba, window: &Window) -> AnyE
 }
 
 /// A key drawn as a keycap (`Keycap.qml`).
-pub fn keycap(text: &str, pal: &Pal) -> Div {
-    let size = (BODY_SIZE * 0.8).round();
+pub fn keycap(text: &str, pal: &Pal, cx: &App) -> Div {
+    let size = f32::from(UiFont::current(cx).role_size(KEYCAP));
     div()
         .relative()
         .min_w(px(size + 7.0))
@@ -1255,9 +1251,8 @@ pub fn keycap(text: &str, pal: &Pal) -> Div {
         .bg(pal.raised)
         .border_1()
         .border_color(pal.control)
-        .text_size(px(size))
+        .type_role(KEYCAP, cx)
         .line_height(px(size + 4.0))
-        .font_weight(FontWeight::BOLD)
         .text_color(pal.text)
         .child(SharedString::from(text.to_owned()))
         .child(
@@ -1319,9 +1314,7 @@ pub fn render_menu_rows(
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
-                        .text_size(px((BODY_SIZE * 0.85).round()))
-                        .line_height(px(MENU_HEADING_LINE))
-                        .font_weight(FontWeight::BOLD)
+                        .type_role(TypeRole::NOTE_BOLD, cx)
                         .text_color(pal.muted)
                         .whitespace_nowrap()
                         .child(SharedString::from(text.clone())),
@@ -1443,7 +1436,6 @@ fn render_combo_rows(
             }])
         })
         .overflow_hidden()
-        .text_size(px(BODY_SIZE))
         .text_color(pal.text);
     for (i, entry) in entries.iter().enumerate() {
         let MenuEntry::Item(item) = entry else {
@@ -1489,8 +1481,7 @@ fn menu_row(id: String, lit: bool, enabled: bool, pal: &Pal) -> Stateful<Div> {
         .pl(px(6.0))
         .flex()
         .flex_row()
-        .items_center()
-        .text_size(px(BODY_SIZE));
+        .items_center();
     if lit {
         row = row.bg(pal.accent);
     }
@@ -1583,7 +1574,7 @@ fn menu_arrow(colour: Rgba) -> AnyElement {
     div()
         .w(px(3.0))
         .h(px(6.0))
-        .ml(px(16.0))
+        .ml(px(14.0))
         .mr(px(14.0))
         .flex_shrink_0()
         .child(

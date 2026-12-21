@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::text::tr;
-use crate::widgets::{BODY_SIZE, BorderPx as _, Pal, button, icon, popup_frame};
+use crate::widgets::{BorderPx as _, Pal, button, icon, popup_frame};
 
 fn tint(base: gpui::Rgba, over: gpui::Rgba, amount: f32) -> gpui::Rgba {
     gpui::Rgba {
@@ -121,7 +121,6 @@ pub fn render<V: 'static>(
         .when(pal.high_contrast, |d| {
             d.border_px(px(1.0)).border_color(pal.warning)
         })
-        .text_size(px(BODY_SIZE))
         .child(icon(
             "notice-warning",
             16.0,

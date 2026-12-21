@@ -1,14 +1,15 @@
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, MouseButton, MouseDownEvent, Point, SharedString, Size, TitlebarOptions,
-    WindowBounds, WindowKind, WindowOptions, div, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Size, TitlebarOptions,
+    Window, WindowBounds, WindowKind, WindowOptions, div, prelude::*, px,
 };
+
+use hikari_shell::{IntMargins, IntRect, IntSize, centred_dialog_rect};
+use hikari_theme::ui_font::{TypeRole, UiFontStyled as _};
 
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args};
-use crate::widgets::{
-    Pal, TextInput, TextKey, alpha, button, icon, popup_frame, text_field, tool_button,
-};
+use crate::widgets::{Pal, TextInput, TextKey, button, icon, popup_frame, text_field, tool_button};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
@@ -26,14 +27,30 @@ pub struct NodeLibraryDialog {
     asking_delete: bool,
 }
 
-/// Opens the Manage library dialog in its own window.
-pub fn open_library_dialog(cx: &mut App) {
+/// Opens the Manage library dialog in its own window, placed over `opener` as qt-final places dialogs.
+pub fn open_library_dialog(opener: &Window, cx: &mut App) {
     let effects = NodeEffects::global(cx);
     let title = SharedString::from(tr(cx, "node-effects-manage-library-af352ef4"));
+    let whole = |b: Bounds<Pixels>| {
+        IntRect::new(
+            f32::from(b.origin.x).round() as i32,
+            f32::from(b.origin.y).round() as i32,
+            f32::from(b.size.width).round() as i32,
+            f32::from(b.size.height).round() as i32,
+        )
+    };
+    let over = opener.bounds();
+    let screen = opener.display(cx).map_or(over, |d| d.bounds());
+    let at = centred_dialog_rect(
+        whole(over),
+        IntSize::new(408, 336),
+        whole(screen),
+        IntMargins::default(),
+    );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::new(px(160.0), px(120.0)),
-            size: Size::new(px(408.0), px(360.0)),
+            origin: Point::new(px(at.x as f32), px(at.y as f32)),
+            size: Size::new(px(at.width as f32), px(at.height as f32)),
         })),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
@@ -46,7 +63,7 @@ pub fn open_library_dialog(cx: &mut App) {
         is_resizable: false,
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    hikari_theme::ui_font::open_hikari_window(cx, options, move |window, cx| {
         let view = cx.new(|cx| NodeLibraryDialog::new(effects, cx));
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -271,8 +288,7 @@ impl Render for NodeLibraryDialog {
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::BOLD)
+                        .type_role(TypeRole::NOTE_BOLD, cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(tr(
                             cx,
@@ -292,11 +308,13 @@ impl Render for NodeLibraryDialog {
                 .w_full()
                 .flex_shrink_0()
                 .h(px(32.0))
-                .px(px(12.0))
+                .px(px(6.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
+                // MUST KILL: qt-final's row buttons push a highlighted row's content 2 px down.
+                .when(lit && !editing, |d| d.pt(px(4.0)))
                 .when(lit, |d| d.bg(pal.select))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -407,7 +425,6 @@ impl Render for NodeLibraryDialog {
                 div()
                     .w(px(360.0))
                     .h(px(240.0))
-                    .p(px(1.0))
                     .bg(pal.field)
                     .border_1()
                     .border_color(pal.line)
@@ -521,14 +538,12 @@ impl Render for NodeLibraryDialog {
                     ),
             );
         }
-        let _ = alpha;
         div()
             .id("node-library-dialog")
             .size_full()
             .flex()
             .flex_col()
             .bg(pal.panel)
-            .text_size(px(13.0))
             .text_color(pal.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))

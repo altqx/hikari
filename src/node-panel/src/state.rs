@@ -12,7 +12,7 @@ use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel, WorkspaceHandle,
+    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -412,9 +412,12 @@ impl NodeEffects {
                     });
                 }) as ToastAction
             });
+        let title = tr(cx, "node-effects-node-effects");
+        let actions = undo
+            .map(|run| vec![ToastButton::new("node-effects-undo", Some(run))])
+            .unwrap_or_default();
         toasts.update(cx, |t, cx| {
-            let label = undo.is_some().then_some("node-effects-undo".into());
-            t.push_with_action(ToastLevel::Info, message, None, label, undo, cx);
+            t.push_notice_with_actions(ToastLevel::Info, title, message, actions, cx);
         });
     }
 

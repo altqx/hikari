@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, Keystroke, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, Window, anchored, deferred, div, point, prelude::*, px,
+    ScrollHandle, SharedString, anchored, deferred, div, point, prelude::*, px,
 };
 
 use crate::controller::{CanvasWireItem, CatalogueEntry};
@@ -8,9 +8,7 @@ use crate::geometry::Pt;
 use crate::graph_view::{NodeGraphView, PendingWire};
 use crate::state::NodeEffects;
 use crate::text::{tr, tr_args, tr_count};
-use crate::widgets::{
-    BODY_SIZE, Pal, TextInput, TextKey, alpha, code_spans, keycap, label, text_field,
-};
+use crate::widgets::{Pal, TextInput, TextKey, alpha, code_spans, keycap, label, text_field};
 
 const CHIPS: &[(&str, &str, &[&str])] = &[
     ("all", "node-effects-all", &[]),
@@ -476,7 +474,6 @@ pub fn render(
     viewport: (f64, f64),
     origin: Point<Pixels>,
     pal: &Pal,
-    window: &mut Window,
     cx: &mut Context<NodeGraphView>,
 ) -> AnyElement {
     let effects = view.effects().clone();
@@ -651,7 +648,7 @@ pub fn render(
     }
 
     let current = popup.current.and_then(|i| rows.get(i));
-    let preview = render_preview(current, &effects, pal, window, cx);
+    let preview = render_preview(current, &effects, pal, cx);
 
     let mut frame = div()
         .id("node-add-popup")
@@ -664,7 +661,6 @@ pub fn render(
         .border_1()
         .border_color(pal.line)
         .rounded(px(6.0))
-        .text_size(px(BODY_SIZE))
         .text_color(pal.text)
         .overflow_hidden()
         .child(
@@ -730,7 +726,7 @@ pub fn render(
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .child(keycap(key, pal))
+                .child(keycap(key, pal, cx))
                 .child(
                     div()
                         .text_size(px(11.0))
@@ -760,7 +756,6 @@ fn render_preview(
     row: Option<&Row>,
     effects: &Entity<NodeEffects>,
     pal: &Pal,
-    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let mut col = div()
@@ -804,7 +799,7 @@ fn render_preview(
                 .text_ellipsis()
                 .child(SharedString::from(row.title().to_owned())),
         )
-        .child(code_spans(&summary, pal.muted, pal.raised, window));
+        .child(code_spans(&summary, pal.muted, pal.raised, cx));
     if let Row::Node { entry, .. } = row {
         let port = |name: &str, t: &str, output: bool| {
             div()

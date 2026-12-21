@@ -11,12 +11,13 @@ use hikari_dock::{BasePanel, Panel, PanelEvent};
 use hikari_seams::PlaybackRangeUs;
 use hikari_shell::MediaSessionHandle;
 use hikari_subtitle::LineId;
+use hikari_theme::ui_font::{UiFont, UiFontStyled as _};
 
 use crate::controller::SourceLineRow;
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{dispatch_global_key, tr, tr_args, tr_count};
 use crate::widgets::{
-    BorderPx as _, CONTROL_HEIGHT, MONO, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
+    BorderPx as _, CONTROL_HEIGHT, Menu, MenuKey, Pal, RADIUS, TextInput, TextKey, alpha,
     bounds_probe, button, combo, icon, menu_popup, text_field, tool_button,
 };
 
@@ -503,41 +504,42 @@ impl NodeSourcesView {
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll);
             for (i, l) in preview_lines.iter().enumerate() {
-                list = list.child(
-                    div()
-                        .id(("node-preview-line", i))
-                        .w_full()
-                        .flex_shrink_0()
-                        .h(px(20.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .ml(px(6.0))
-                                .w(px(20.0))
-                                .text_right()
-                                .text_color(pal.muted)
-                                .child(SharedString::from(l.layer.value.to_string())),
-                        )
-                        .child(div().font_family(MONO).text_color(pal.muted).child(
-                            SharedString::from(line_time(l.start.value.microseconds() / 1000)),
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .mr(px(6.0))
-                                .font_family(MONO)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(SharedString::from(
-                                    String::from_utf8_lossy(&l.text).into_owned(),
-                                )),
-                        ),
-                );
+                list =
+                    list.child(
+                        div()
+                            .id(("node-preview-line", i))
+                            .w_full()
+                            .flex_shrink_0()
+                            .h(UiFont::label_height(cx))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .ml(px(6.0))
+                                    .w(px(20.0))
+                                    .text_right()
+                                    .text_color(pal.muted)
+                                    .child(SharedString::from(l.layer.value.to_string())),
+                            )
+                            .child(div().mono_font(cx).text_color(pal.muted).child(
+                                SharedString::from(line_time(l.start.value.microseconds() / 1000)),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .mr(px(6.0))
+                                    .mono_font(cx)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(SharedString::from(
+                                        String::from_utf8_lossy(&l.text).into_owned(),
+                                    )),
+                            ),
+                    );
             }
             let height = (preview_lines.len() as f32 * 20.0).min(120.0) + 2.0;
             preview = preview.child(
@@ -866,14 +868,14 @@ impl NodeSourcesView {
                         .w(px(28.0))
                         .flex_shrink_0()
                         .text_right()
-                        .font_family(MONO)
+                        .mono_font(cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(r.number.to_string())),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .font_family(MONO)
+                        .mono_font(cx)
                         .text_color(pal.muted)
                         .child(SharedString::from(line_time(r.start_ms))),
                 )
@@ -999,7 +1001,6 @@ impl Render for NodeSourcesView {
             .id("node-sources")
             .size_full()
             .bg(pal.panel)
-            .text_size(px(13.0))
             .text_color(pal.text)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
