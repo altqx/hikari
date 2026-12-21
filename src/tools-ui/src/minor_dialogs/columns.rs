@@ -30,7 +30,7 @@ pub(super) fn open_paste(cx: &mut App) {
 
 fn open(paste: bool, cx: &mut App) {
     kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, (420.0, 380.0), cx, move |window, cx| {
+    kit::open_dialog(DIALOG_ID, true, cx, move |window, cx| {
         ColumnsWindow::new(paste, window, cx)
     });
 }

@@ -20,7 +20,7 @@ pub(super) fn open(cx: &mut App) {
     if kit::raise_if_open(DIALOG_ID, cx) {
         return;
     }
-    kit::open_dialog(DIALOG_ID, false, (688.0, 440.0), cx, |_, cx| {
+    kit::open_dialog(DIALOG_ID, false, cx, |_, cx| {
         let mut this = KaraokeCheckDialog {
             focus: cx.focus_handle(),
             rows: Vec::new(),

@@ -39,14 +39,12 @@ pub fn ask_script_info_on_save(
 ) {
     let document_title = document_title.into();
     kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, (508.0, 260.0), cx, move |_, cx| {
-        ScriptInfoOnSaveDialog {
-            focus: cx.focus_handle(),
-            kept: rows.iter().map(|r| r.key.clone()).collect(),
-            document_title,
-            rows,
-            done: Some(done),
-        }
+    kit::open_dialog(DIALOG_ID, true, cx, move |_, cx| ScriptInfoOnSaveDialog {
+        focus: cx.focus_handle(),
+        kept: rows.iter().map(|r| r.key.clone()).collect(),
+        document_title,
+        rows,
+        done: Some(done),
     });
 }
 

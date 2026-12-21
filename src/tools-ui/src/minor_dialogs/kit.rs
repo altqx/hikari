@@ -165,7 +165,16 @@ pub(crate) fn finish(id: &'static str, accepted: bool, cx: &mut App) {
 pub(crate) fn open_dialog<V: DialogBody + 'static>(
     id: &'static str,
     modal: bool,
-    _estimate: (f32, f32),
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) {
+    cx.defer(move |cx| open_deferred(id, modal, cx, build));
+}
+
+// MUST KILL: commands run inside the opener's update, which leaves that window unborrowable until it returns
+fn open_deferred<V: DialogBody + 'static>(
+    id: &'static str,
+    modal: bool,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {

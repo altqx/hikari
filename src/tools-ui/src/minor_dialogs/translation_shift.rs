@@ -11,10 +11,8 @@ use super::{active_session, with_active_session};
 const DIALOG_ID: &str = "translationShift";
 
 pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, false, (560.0, 330.0), cx, |_, cx| {
-        TranslationShiftWindow {
-            focus: cx.focus_handle(),
-        }
+    kit::open_dialog(DIALOG_ID, false, cx, |_, cx| TranslationShiftWindow {
+        focus: cx.focus_handle(),
     });
 }
 

@@ -25,13 +25,7 @@ const DIALOG_ID: &str = "interpolateLines";
 const MONO_CHAR_PX: f32 = 7.8;
 
 pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(
-        DIALOG_ID,
-        false,
-        (608.0, 420.0),
-        cx,
-        InterpolateLinesWindow::new,
-    );
+    kit::open_dialog(DIALOG_ID, false, cx, InterpolateLinesWindow::new);
 }
 
 #[derive(Default)]

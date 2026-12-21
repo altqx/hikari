@@ -96,7 +96,7 @@ const CLEANUPS: [(Cleanup, &str, &str); 5] = [
 const SCOPES: [&str; 3] = ["all", "start", "inline"];
 
 pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, (688.0, 560.0), cx, RemoveTagsDialog::new);
+    kit::open_dialog(DIALOG_ID, true, cx, RemoveTagsDialog::new);
 }
 
 #[derive(Default)]

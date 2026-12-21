@@ -112,7 +112,7 @@ pub(super) fn open_path(path: PathBuf, cx: &mut App) {
         return;
     };
     kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, (648.0, 520.0), cx, move |window, cx| {
+    kit::open_dialog(DIALOG_ID, true, cx, move |window, cx| {
         TextImportDialog::new(path, bytes, window, cx)
     });
 }

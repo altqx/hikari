@@ -72,13 +72,11 @@ pub(super) fn begin(args: &Value, cx: &mut App) {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        kit::open_dialog(SAVE_QUESTION_ID, true, (480.0, 180.0), cx, move |_, cx| {
-            SaveQuestion {
-                focus: cx.focus_handle(),
-                title,
-                source,
-                path,
-            }
+        kit::open_dialog(SAVE_QUESTION_ID, true, cx, move |_, cx| SaveQuestion {
+            focus: cx.focus_handle(),
+            title,
+            source,
+            path,
         });
     } else {
         start(path, new_tab, cx);
@@ -147,15 +145,13 @@ fn settle(load: &Load, outcome: &Rc<RefCell<Outcome>>, new_tab: bool, cx: &mut A
             .iter()
             .map(|l| String::from_utf8_lossy(l).into_owned().into())
             .collect();
-        kit::open_dialog(CHOOSER_ID, true, (600.0, 240.0), cx, move |_, cx| {
-            TrackChooser {
-                focus: cx.focus_handle(),
-                labels,
-                current: 0,
-                load: Some(load),
-                outcome,
-                new_tab,
-            }
+        kit::open_dialog(CHOOSER_ID, true, cx, move |_, cx| TrackChooser {
+            focus: cx.focus_handle(),
+            labels,
+            current: 0,
+            load: Some(load),
+            outcome,
+            new_tab,
         });
     }
     if let Some(loaded) = loaded {

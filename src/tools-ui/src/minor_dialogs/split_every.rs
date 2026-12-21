@@ -18,7 +18,7 @@ const MAX_COUNT: i64 = 100_000;
 const DEFAULT_COUNT: i64 = 10;
 
 pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, (360.0, 150.0), cx, SplitEveryDialog::new);
+    kit::open_dialog(DIALOG_ID, true, cx, SplitEveryDialog::new);
 }
 
 struct SplitEveryDialog {

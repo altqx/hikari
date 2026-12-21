@@ -19,7 +19,7 @@ const DIALOG_ID: &str = "setNewFps";
 const PRESETS: [&str; 6] = ["23.976", "24", "25", "29.97", "30", "60"];
 
 pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, (300.0, 150.0), cx, SetNewFpsWindow::new);
+    kit::open_dialog(DIALOG_ID, true, cx, SetNewFpsWindow::new);
 }
 
 fn rate(text: &str) -> Option<f64> {
