@@ -1,8 +1,9 @@
 use gpui::{App, BorrowAppContext as _};
-use hikari_dock::DockWorkspace;
+use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_shell::menu_ids::{
-    LAYOUT_PRESET_COMMANDS, PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_OUT_OF_SIDE_BAR,
-    PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
+    FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS, PANEL_MENU_CLOSE,
+    PANEL_MENU_FLOAT, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
+    PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
     VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_PANEL_IDS,
     VIEW_RESET_SIDE_BARS, panel_close_command, panel_float_command, panel_show_command,
@@ -387,6 +388,22 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
         ok()
     });
     reg.set_availability(PANEL_MENU_FLOAT, locked_reason);
+
+    for (id, action) in [
+        (FLOATING_WINDOW_DOCK, FloatingWindowMenuAction::Dock),
+        (FLOATING_WINDOW_CLOSE, FloatingWindowMenuAction::Close),
+    ] {
+        ensure(reg, id);
+        reg.register_handler(id, move |_, _, cx| {
+            if let Some(name) = menu_target(cx) {
+                in_main_window(cx, move |dock, window, cx| {
+                    let _ =
+                        DockWorkspace::invoke_floating_window_menu(dock, &name, action, window, cx);
+                });
+            }
+            ok()
+        });
+    }
 
     ensure(reg, PANEL_MENU_CLOSE);
     reg.register_handler(PANEL_MENU_CLOSE, |_, _, cx| {

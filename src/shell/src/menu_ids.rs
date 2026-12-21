@@ -32,6 +32,8 @@ pub const PANEL_MENU_TAB_LEFT: &str = "PANEL_MENU_TAB_LEFT";
 pub const PANEL_MENU_TAB_RIGHT: &str = "PANEL_MENU_TAB_RIGHT";
 pub const PANEL_MENU_FLOAT: &str = "PANEL_MENU_FLOAT";
 pub const PANEL_MENU_CLOSE: &str = "PANEL_MENU_CLOSE";
+pub const FLOATING_WINDOW_DOCK: &str = "FLOATING_WINDOW_DOCK";
+pub const FLOATING_WINDOW_CLOSE: &str = "FLOATING_WINDOW_CLOSE";
 
 /// Dock panel names listed in View > Panels, in qt-final's `panelMenuGroups` order.
 pub const VIEW_PANEL_IDS: [&str; 22] = [

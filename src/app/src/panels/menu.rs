@@ -1,7 +1,8 @@
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, point, px};
 use hikari_shell::menu_ids::{
-    PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR,
-    PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
+    FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, PANEL_MENU_CLOSE, PANEL_MENU_FLOAT,
+    PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
+    PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR,
 };
 use hikari_shell::{ContextMenuSpec, MenuItem, panel_menu_rows, show_context_menu};
@@ -98,12 +99,21 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
 
 pub(super) fn open_panel_menu(
     name: &str,
+    window_menu: bool,
     anchor: Option<Point<Pixels>>,
     button: Option<Bounds<Pixels>>,
     from: Option<AnyWindowHandle>,
     cx: &mut App,
 ) {
-    let items = panel_menu_items(name, cx);
+    let items = if window_menu {
+        vec![
+            MenuItem::command(FLOATING_WINDOW_DOCK, "workspace-dock").icon("panel-dock"),
+            MenuItem::Separator,
+            MenuItem::command(FLOATING_WINDOW_CLOSE, "workspace-close").icon("tab-close"),
+        ]
+    } else {
+        panel_menu_items(name, cx)
+    };
     if !cx.has_global::<Panels>() {
         return;
     }

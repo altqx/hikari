@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Render, Window, div, prelude::*, px};
 use gpui_component::dock::{DockAreaState, DockPlacement, DockState, PanelInfo, PanelState};
 use hikari_dock::{
-    ENVELOPE_SCHEMA_VERSION, FloatingPanelState, SavedWindowBounds, WorkspaceEnvelope,
+    ENVELOPE_SCHEMA_VERSION, FloatingPanelState, FloatingWindowState, SavedWindowBounds,
+    WorkspaceEnvelope,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_shell::{active_theme, colour_to_rgba};
@@ -208,16 +209,18 @@ impl PanelPlacementState {
             bottom_dock: None,
         };
         let mut env = WorkspaceEnvelope::new(preset, dock);
-        env.floating = self
+        env.floating_windows = self
             .floating
             .iter()
             .enumerate()
-            .map(|(idx, name)| FloatingPanelState {
-                panel_name: name.clone(),
-                last_placement: DockPlacement::Center,
-                bounds: Some(SavedWindowBounds::default_floating(idx)),
-                open: true,
-                state: serde_json::Value::Null,
+            .map(|(idx, name)| {
+                FloatingWindowState::from_legacy_panel(FloatingPanelState {
+                    panel_name: name.clone(),
+                    last_placement: DockPlacement::Center,
+                    bounds: Some(SavedWindowBounds::default_floating(idx)),
+                    open: true,
+                    state: serde_json::Value::Null,
+                })
             })
             .collect();
         env
@@ -236,12 +239,30 @@ impl PanelPlacementState {
         if let Some(right) = &env.dock.right_dock {
             collect_panel_names(right.panel(), &mut right_of_grid);
         }
-        let floating = env
-            .floating
-            .iter()
-            .filter(|f| f.open)
-            .map(|f| f.panel_name.clone())
-            .collect();
+        let mut floating = Vec::new();
+        for fw in env.resolved_floating_windows() {
+            if !fw.open {
+                continue;
+            }
+            let before = floating.len();
+            collect_panel_names(&fw.dock.center, &mut floating);
+            if let Some(left) = &fw.dock.left_dock {
+                collect_panel_names(left.panel(), &mut floating);
+            }
+            if let Some(right) = &fw.dock.right_dock {
+                collect_panel_names(right.panel(), &mut floating);
+            }
+            if let Some(bottom) = &fw.dock.bottom_dock {
+                collect_panel_names(bottom.panel(), &mut floating);
+            }
+            if floating.len() == before {
+                for fp in fw.panels {
+                    if fp.open && !floating.contains(&fp.panel_name) {
+                        floating.push(fp.panel_name);
+                    }
+                }
+            }
+        }
         Self {
             open_docked,
             floating,

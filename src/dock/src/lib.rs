@@ -24,13 +24,13 @@ pub use drag::{
     hit_test_floating_header,
 };
 pub use envelope::{
-    DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, FloatingPanelState, RestoreOutcome,
-    SavedWindowBounds, WorkspaceEnvelope, count_leaf_panels,
+    DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, FloatingPanelState, FloatingWindowState,
+    RestoreOutcome, SavedWindowBounds, WorkspaceEnvelope, count_leaf_panels,
 };
 pub use error::DockError;
 pub use floating::{
     FLOATING_SHADOW_PX, FLOATING_TITLE_GAP_PX, FloatingChromeState, FloatingEntry, FloatingHost,
-    FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, SystemFrame,
+    FloatingKeyHandler, FloatingOverlay, FloatingWindowConfig, FloatingWindowRecord, SystemFrame,
     clamp_window_to_available, server_side_frame,
 };
 pub use geometry::{
