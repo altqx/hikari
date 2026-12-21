@@ -123,6 +123,19 @@ pub fn window_project(window: WindowId, cx: &App) -> Option<OpenProject> {
         .and_then(|h| h.0.read(cx).project(window).cloned())
 }
 
+/// The settings window id of the active shell window; `WindowId(0)` when no shell window is active.
+pub fn active_settings_window(cx: &App) -> WindowId {
+    match (cx.active_window(), cx.try_global::<ProjectsHandle>()) {
+        (Some(handle), Some(p)) => p.0.read(cx).settings_window(handle.window_id()),
+        _ => WindowId(0),
+    }
+}
+
+/// qt-final `activeProject()`: the Project of the active shell window.
+pub fn active_project(cx: &App) -> Option<OpenProject> {
+    window_project(active_settings_window(cx), cx)
+}
+
 /// The Project of the shell window `document` is in.
 pub fn document_project(document: DocumentId, cx: &App) -> Option<OpenProject> {
     cx.try_global::<ProjectsHandle>()
