@@ -22,10 +22,10 @@ use hikari_document::{
     ChangeState, CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument,
 };
 use hikari_grid_core::{
-    FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection, GridTagsMode,
-    LineComparison, LineFilterModel, LineTableModel, MarkColour, MinimapExternalMarks,
-    OriginalColumns, PasteConversion, RowKind, SourceControlMark, column, copy_columns, filter_by,
-    label_slot, paste_columns, theme_label_colours,
+    ComparisonKind, FilterPredicate, FoldState as GridFoldState, GridColumn, GridSelection,
+    GridTagsMode, LineComparison, LineFilterModel, LineTableModel, MarkColour,
+    MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, SourceControlMark, column,
+    copy_columns, filter_by, label_slot, paste_columns, theme_label_colours,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -42,6 +42,7 @@ use hikari_shell::{
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
+use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -1992,7 +1993,7 @@ struct PreparedRow {
     cps_severity: f64,
     bad_wraps: bool,
     comparison_bg: Option<Colour>,
-    comparison_outline: Option<Colour>,
+    comparison_marks: Vec<(f32, ShapedLine)>,
     qc_count: usize,
     mark_colours: Vec<MarkColour>,
     spell_spans: Vec<(f32, f32)>,
@@ -2173,8 +2174,6 @@ impl Element for SubtitleGridElement {
                     &comp_colours,
                     palette.comparison_selection,
                 );
-                let comparison_outline = (!view.model.comparison_marks(src).is_empty())
-                    .then(|| rgb_to_colour(comp_colours[0]));
                 let qc_count = view.model.qc_notes_at(src).len();
                 let mark_colours: Vec<MarkColour> = view
                     .model
@@ -2184,6 +2183,7 @@ impl Element for SubtitleGridElement {
                     .collect();
 
                 let mut cells = Vec::with_capacity(columns.len());
+                let mut comparison_marks = Vec::new();
                 let mut spell_spans = Vec::new();
                 let background = row_background(&palette, proxy_row, comment, selected, on_frame);
                 let comment_ink = if !(comment || untranslated) {
@@ -2236,6 +2236,45 @@ impl Element for SubtitleGridElement {
                         }
                         shape_one_line(&text_system, &text, cell_font, ink, font_size)
                     });
+
+                    if col == GridColumn::Text && comp_kind == ComparisonKind::Mismatch {
+                        let marks = view.model.comparison_marks(src);
+                        if !marks.is_empty() {
+                            let text = view.model.display_text(src, col);
+                            let shown_u16: Vec<u16> = text.encode_utf16().collect();
+                            let halo_ink = colour_to_hsla(rgb_to_colour(comp_colours[0]));
+                            for (start, end) in marks {
+                                let Some(marked) =
+                                    marked_run(&shown_u16, start, end, LEGACY_TEXT_UNITS)
+                                else {
+                                    continue;
+                                };
+                                let b_start = utf16_to_utf8_offset(&text, marked.start);
+                                let b_end =
+                                    utf16_to_utf8_offset(&text, marked.start + marked.length);
+                                let run = &text[b_start..b_end];
+                                if run.is_empty() {
+                                    continue;
+                                }
+                                let run = if run == " " { "_" } else { run };
+                                let before = if marked.start > 0 {
+                                    let shaped_byte =
+                                        utf16_to_utf8_offset(&shaped.text, marked.start);
+                                    f32::from(shaped.x_for_index(shaped_byte))
+                                } else {
+                                    0.0
+                                };
+                                let halo = shape_one_line(
+                                    &text_system,
+                                    run,
+                                    cell_font,
+                                    halo_ink,
+                                    font_size,
+                                );
+                                comparison_marks.push((before, halo));
+                            }
+                        }
+                    }
 
                     let room = widths[vis_col] - CELL_PAD_X * 2.0;
                     let shaped = if f32::from(shaped.width) > room {
@@ -2290,7 +2329,7 @@ impl Element for SubtitleGridElement {
                     cps_severity: view.model.cps_severity_at(src),
                     bad_wraps: view.model.bad_wraps_at(src),
                     comparison_bg,
-                    comparison_outline,
+                    comparison_marks,
                     qc_count,
                     mark_colours,
                     spell_spans,
@@ -2469,13 +2508,35 @@ impl Element for SubtitleGridElement {
                         }
 
                         if col == GridColumn::Text
-                            && let Some(comp_outline) = row.comparison_outline
+                            && !row.comparison_marks.is_empty()
+                            && w > CELL_PAD_X * 2.0
                         {
-                            window.paint_quad(outline(
-                                cell_bounds,
-                                colour_to_hsla(comp_outline),
-                                gpui::BorderStyle::Solid,
-                            ));
+                            let text_bounds = Bounds::new(
+                                point(px(col_x + CELL_PAD_X), px(row_y)),
+                                size(px(w - CELL_PAD_X * 2.0), px(rh)),
+                            );
+                            window.with_content_mask(
+                                Some(ContentMask {
+                                    bounds: text_bounds,
+                                }),
+                                |window| {
+                                    for (before, halo) in &row.comparison_marks {
+                                        let base_x = col_x + CELL_PAD_X + *before;
+                                        for (dx, dy) in
+                                            [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+                                        {
+                                            let _ = halo.paint(
+                                                point(px(base_x + dx), px(row_y + dy)),
+                                                px(rh),
+                                                TextAlign::Left,
+                                                None,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                },
+                            );
                         }
 
                         if let Some(shaped) = row.cells.get(vis_col)
