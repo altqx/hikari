@@ -23,6 +23,27 @@ pub fn install_video_fullscreen_opener(opener: VideoFullscreenOpenerFn, cx: &mut
     cx.set_global(VideoFullscreenOpener(opener));
 }
 
+/// A way of leaving full screen after which the line at the shown frame may be selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FullscreenLeave {
+    DoubleClick,
+    OpenEditor,
+}
+
+/// Callback type for [`VideoFullscreenLeaveHandler`]; the window is the main one.
+pub type VideoFullscreenLeaveFn =
+    Rc<dyn Fn(FullscreenLeave, &Entity<VideoPanelView>, &mut Window, &mut App)>;
+
+/// Global hook run after the video left full screen in one of the [`FullscreenLeave`] ways.
+pub struct VideoFullscreenLeaveHandler(pub VideoFullscreenLeaveFn);
+
+impl Global for VideoFullscreenLeaveHandler {}
+
+/// Installs `handler` as the global [`VideoFullscreenLeaveHandler`].
+pub fn install_video_fullscreen_leave_handler(handler: VideoFullscreenLeaveFn, cx: &mut App) {
+    cx.set_global(VideoFullscreenLeaveHandler(handler));
+}
+
 /// Root view hosted in the separate full-screen video window, sharing one [`VideoPanelView`].
 pub struct VideoFullscreenRoot {
     panel: Entity<VideoPanelView>,
@@ -252,6 +273,35 @@ impl VideoPanelView {
         self.fullscreen_window = Some(handle);
     }
 
+    /// Playback position and video length in milliseconds.
+    pub fn time_and_length_ms(&self, cx: &App) -> Option<(i64, i64)> {
+        let meta = self.active_meta(cx)?;
+        Some((self.pts_ms, frame_ms(meta.frame_count.max(0), &meta)?))
+    }
+
+    pub(super) fn leave_fullscreen_for(
+        &mut self,
+        leave: FullscreenLeave,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.fullscreen {
+            return;
+        }
+        self.exit_fullscreen_in_window(window, cx);
+        let (Some(main), Some(handler)) = (
+            self.main_window,
+            cx.try_global::<VideoFullscreenLeaveHandler>()
+                .map(|h| Rc::clone(&h.0)),
+        ) else {
+            return;
+        };
+        let panel = cx.entity();
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| handler(leave, &panel, window, cx));
+        });
+    }
+
     pub fn fullscreen_window(&self) -> Option<AnyWindowHandle> {
         self.fullscreen_window
     }
@@ -452,6 +502,20 @@ mod tests {
             win.window_handle().window_id()
         });
 
+        let left: Rc<RefCell<Vec<(FullscreenLeave, WindowId)>>> = Rc::default();
+        let left_for_hook = Rc::clone(&left);
+        vcx.update(|_, cx| {
+            install_video_fullscreen_leave_handler(
+                Rc::new(move |leave, panel, main, cx| {
+                    assert!(!panel.read(cx).is_fullscreen());
+                    left_for_hook
+                        .borrow_mut()
+                        .push((leave, main.window_handle().window_id()));
+                }),
+                cx,
+            );
+        });
+
         view.update(vcx, |v, cx| {
             let _ = v.set_dummy_video(1280, 720, cx);
             v.set_playing(true, None, cx);
@@ -575,5 +639,17 @@ mod tests {
             assert!(v.fullscreen_window().is_none());
             assert!(v.association_offer().is_some());
         });
+        assert!(left.borrow().is_empty());
+
+        view.update(vcx, |v, cx| v.enter_fullscreen_in_window(None, cx));
+        vcx.run_until_parked();
+        view.update(vcx, |v, cx| {
+            v.leave_fullscreen_for(FullscreenLeave::DoubleClick, None, cx);
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            *left.borrow(),
+            vec![(FullscreenLeave::DoubleClick, main_id)]
+        );
     }
 }

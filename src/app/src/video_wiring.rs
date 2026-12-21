@@ -1,16 +1,19 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
-use hikari_document::{DocumentId, SessionDiff, SubtitleDocument};
+use hikari_document::{DocumentId, Selection, SessionDiff, SubtitleDocument};
+use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_panel_video::{
-    InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource, VideoFrameSourceHandle,
-    VideoSourceMeta, active_video_panel, install_video_frame_source,
+    FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
+    VideoFrameSourceHandle, VideoSourceMeta, active_video_panel, install_video_frame_source,
+    install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
@@ -21,6 +24,7 @@ use hikari_shell::{
 use hikari_video::frame::VideoDecoderFactory;
 use hikari_video::selection::{ordered_providers, resolve_provider};
 use hikari_video::sources::is_video_extension;
+use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
@@ -235,6 +239,69 @@ pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Win
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(PANEL_VIDEO, window, cx);
+    });
+}
+
+/// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
+pub fn bind_fullscreen_leave(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let dock = dock.downgrade();
+    install_video_fullscreen_leave_handler(
+        Rc::new(move |leave, panel, window, cx| {
+            let time = panel.read(cx).time_and_length_ms(cx);
+            match leave {
+                FullscreenLeave::DoubleClick => {
+                    let wanted = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+                        settings
+                            .0
+                            .read(cx)
+                            .boolean(ids::GRID_SET_VISIBLE_LINE_AFTER_FULL_SCREEN, WindowId(0))
+                    });
+                    if wanted {
+                        select_line_at(time, true, cx);
+                    }
+                }
+                FullscreenLeave::OpenEditor => {
+                    select_line_at(time, false, cx);
+                    let _ = dock.update(cx, |dock, cx| {
+                        let _ = dock.show_panel(EDITOR_PANEL_NAME, window, cx);
+                    });
+                }
+            }
+        }),
+        cx,
+    );
+}
+
+fn select_line_at(time_and_length_ms: Option<(i64, i64)>, commit_draft: bool, cx: &mut App) {
+    let Some((time_ms, length_ms)) = time_and_length_ms else {
+        return;
+    };
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let workspace = workspace.read(cx);
+    let untitled = workspace
+        .active_document()
+        .and_then(|id| workspace.destination(id))
+        .is_none_or(|path| path.as_os_str().is_empty());
+    let Some(session) = workspace.active_session_entity().filter(|_| !untitled) else {
+        return;
+    };
+    let to_i32 = |ms: i64| i32::try_from(ms).unwrap_or(i32::MAX);
+    session.update(cx, |session, cx| {
+        if commit_draft {
+            session.commit_draft(cx);
+        }
+        // MUST KILL: ignores the grid's filter, so a filtered-out line can be selected
+        let shown = |_| true;
+        if let Some(line) = line_at_video_time(
+            session.document(),
+            shown,
+            to_i32(time_ms),
+            to_i32(length_ms),
+        ) {
+            session.set_selection(Selection::single(line), cx);
+        }
     });
 }
 

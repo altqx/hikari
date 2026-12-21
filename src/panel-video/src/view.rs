@@ -76,8 +76,9 @@ mod fullscreen_strip;
 mod fullscreen_window;
 
 pub use fullscreen_window::{
-    FULLSCREEN_BAR_IDLE_MS, VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot,
-    install_video_fullscreen_opener, video_fullscreen_root,
+    FULLSCREEN_BAR_IDLE_MS, FullscreenLeave, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
+    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot,
+    install_video_fullscreen_leave_handler, install_video_fullscreen_opener, video_fullscreen_root,
 };
 
 /// Stable dock registration name for the core Video panel.
@@ -2058,7 +2059,9 @@ impl VideoPanelView {
             "VIDEO_MINUTE_FORWARD" => self.seek_delta_ms(60_000, cx),
             "VIDEO_MINUTE_BACKWARD" => self.seek_delta_ms(-60_000, cx),
             "VIDEO_FULL_SCREEN" => self.toggle_fullscreen_in_window(window, cx),
-            "video.menu.openEditor" => self.exit_fullscreen_in_window(window, cx),
+            "video.menu.openEditor" => {
+                self.leave_fullscreen_for(FullscreenLeave::OpenEditor, window, cx);
+            }
             "VIDEO_HIDE_PROGRESS_BAR" => self.set_progress_bar_visible(!self.show_progress_bar, cx),
             "GLOBAL_JUMP_TO" => self.open_jump_to(cx),
             "GLOBAL_FULL_SCREEN_TYPESETTING" => {
@@ -2426,7 +2429,11 @@ impl VideoPanelView {
             && ev.click_count == 2
             && (self.fullscreen || self.has_video(cx))
         {
-            self.toggle_fullscreen_in_window(Some(window), cx);
+            if self.fullscreen {
+                self.leave_fullscreen_for(FullscreenLeave::DoubleClick, Some(window), cx);
+            } else {
+                self.enter_fullscreen_in_window(Some(window), cx);
+            }
         } else if ev.button == MouseButton::Left && self.pause_on_click && ev.click_count == 1 {
             self.toggle_play_pause(window, cx);
         }
@@ -2619,15 +2626,15 @@ impl VideoPanelView {
                 cx.stop_propagation();
                 return;
             }
-            if self.fullscreen
-                && CommandRegistry::dispatch_global(
-                    &action,
-                    &serde_json::Value::Null,
-                    Some(window),
-                    cx,
-                )
-                .is_ok()
-            {
+            if self.fullscreen {
+                window.defer(cx, move |window, cx| {
+                    let _ = CommandRegistry::dispatch_global(
+                        &action,
+                        &serde_json::Value::Null,
+                        Some(window),
+                        cx,
+                    );
+                });
                 cx.stop_propagation();
                 return;
             }
