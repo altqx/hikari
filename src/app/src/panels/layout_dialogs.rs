@@ -8,7 +8,10 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
-use hikari_settings::{SettingValue, Tier, WindowId as SettingsWindowId, ids as setting_ids};
+use hikari_settings::{
+    SettingValue, Tier, WindowId as SettingsWindowId, ids as setting_ids, remember_save_tier,
+    remembered_save_tier,
+};
 use hikari_shell::controls::{
     BODY_TEXT, Button, ComboBox, ComboPopupList, ControlColours, SpinBox,
     TextField as ShellTextField, ToolButton, rgba,
@@ -96,36 +99,26 @@ impl TextField {
     }
 }
 
+fn save_tier_rows(cx: &App) -> Vec<String> {
+    cx.try_global::<SettingsHandle>()
+        .map(|handle| {
+            handle
+                .0
+                .read(cx)
+                .list(setting_ids::WORKSPACE_SAVE_TIERS, SettingsWindowId(0))
+        })
+        .unwrap_or_default()
+}
+
 fn remembered_tier(cx: &App) -> Tier {
-    let prefix = format!("{LAYOUTS_LIST}\t");
-    let mine = cx.try_global::<SettingsHandle>().is_some_and(|handle| {
-        handle
-            .0
-            .read(cx)
-            .list(setting_ids::WORKSPACE_SAVE_TIERS, SettingsWindowId(0))
-            .iter()
-            .find(|row| row.starts_with(&prefix))
-            .is_some_and(|row| row.ends_with("\tmine"))
-    });
-    if mine { Tier::Mine } else { Tier::Project }
+    remembered_save_tier(&save_tier_rows(cx), LAYOUTS_LIST).unwrap_or(Tier::Project)
 }
 
 fn remember_tier(tier: Tier, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let prefix = format!("{LAYOUTS_LIST}\t");
-    let mut rows = settings
-        .read(cx)
-        .list(setting_ids::WORKSPACE_SAVE_TIERS, SettingsWindowId(0));
-    rows.retain(|row| !row.starts_with(&prefix));
-    rows.push(format!(
-        "{prefix}{}",
-        match tier {
-            Tier::Project => "project",
-            Tier::Mine => "mine",
-        }
-    ));
+    let rows = remember_save_tier(save_tier_rows(cx), LAYOUTS_LIST, tier);
     let _ = settings.update(cx, |s, cx| {
         s.set(
             setting_ids::WORKSPACE_SAVE_TIERS,
