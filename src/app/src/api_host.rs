@@ -1,11 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
 use futures::StreamExt as _;
@@ -22,6 +20,7 @@ use hikari_api::{
 };
 use hikari_document::{
     ContentId, DocumentId, DocumentSession, Selection, SessionGenerations, SubtitleDocument,
+    atomic_write,
 };
 use hikari_settings::{
     Defaults, Hub, SettingValue, SettingsStorage as _, WindowId, find_setting, ids,
@@ -49,8 +48,6 @@ fn untitled_title(cx: &App) -> String {
 }
 
 const MAX_STAGED_BEFORE_BYTES: usize = 16 * 1024 * 1024 + 1;
-
-static WRITE_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 type AfterCallAction = Box<dyn FnOnce(&mut App)>;
 type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
@@ -134,69 +131,6 @@ fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn temp_sibling_path(target: &Path) -> Option<PathBuf> {
-    let file_name = target.file_name()?;
-    let seq = WRITE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let mut name = OsString::from(".");
-    name.push(file_name);
-    name.push(format!(".hikari-tmp-{pid}-{seq}"));
-    Some(target.with_file_name(name))
-}
-
-fn write_atomic(target: &Path, bytes: &[u8]) -> bool {
-    const MAX_ATTEMPTS: u32 = 32;
-    let existing_permissions = fs::metadata(target)
-        .ok()
-        .filter(|meta| meta.is_file())
-        .map(|meta| meta.permissions());
-
-    let mut created = None;
-    for _ in 0..MAX_ATTEMPTS {
-        let Some(candidate) = temp_sibling_path(target) else {
-            return false;
-        };
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                created = Some((candidate, file));
-                break;
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return false,
-        }
-    }
-    let Some((temp_path, mut file)) = created else {
-        return false;
-    };
-
-    let written = file.write_all(bytes);
-    if written.is_ok() {
-        let _ = file.sync_all();
-    }
-    drop(file);
-
-    if written.is_err() {
-        let _ = fs::remove_file(&temp_path);
-        return false;
-    }
-
-    if let Some(perms) = existing_permissions
-        && !perms.readonly()
-    {
-        let _ = fs::set_permissions(&temp_path, perms);
-    }
-
-    if fs::rename(&temp_path, target).is_err() {
-        let _ = fs::remove_file(&temp_path);
-        return false;
-    }
-    true
-}
-
 struct FilesPort;
 
 impl FileHost for FilesPort {
@@ -205,7 +139,8 @@ impl FileHost for FilesPort {
     }
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        write_atomic(Path::new(path), bytes)
+        let target = fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+        atomic_write(&target, bytes, None).is_ok()
     }
 }
 
@@ -750,11 +685,8 @@ mod tests {
 
     #[gpui::test]
     fn files_write_replaces_granted_file_atomically(cx: &mut TestAppContext) {
-        let dir = std::env::temp_dir().join(format!(
-            "hikari-api-host-write-{}-{}",
-            std::process::id(),
-            super::WRITE_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("hikari-api-host-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         let target = dir.join("note.txt");
         std::fs::write(&target, b"before").expect("seed target");
