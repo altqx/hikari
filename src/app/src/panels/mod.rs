@@ -149,7 +149,7 @@ fn register_hosted_panels(cx: &mut App) {
                 ids::REFERENCE,
                 "reference-reference-3926c12a",
                 Some("reference"),
-                |i18n, window, cx| crate::reference_wiring::build_reference_panel(i18n, window, cx),
+                crate::reference_wiring::build_reference_panel,
             )
             .middle_only(DockPlacement::Bottom),
         );
