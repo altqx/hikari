@@ -418,6 +418,10 @@ impl ColourPopover {
         self.full_size
     }
 
+    pub(crate) fn i18n(&self) -> &Entity<I18nEntity> {
+        &self.i18n
+    }
+
     pub(crate) fn set_content(&mut self, content: WeakEntity<ColourPickerContent>) {
         self.content = Some(content);
     }
