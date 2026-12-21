@@ -3726,6 +3726,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ai",
  "hikari-ass",
