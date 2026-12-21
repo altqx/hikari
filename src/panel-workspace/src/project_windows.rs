@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use hikari_document::{DocumentId, DocumentStore, DraftChange, LoadError, load_ass_file_sync};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{
-    Defaults, FileStore, SettingValue, SettingsStorage, WindowId, find_setting, ids,
-    load_project_file, project_may_set,
+    Defaults, FileStore, SettingValue, SettingsStorage, Tier, WindowId, find_setting, ids,
+    load_project_file, project_may_set, remember_save_tier, remembered_save_tier,
 };
 use hikari_shell::WindowRequest;
 use serde::{Deserialize, Serialize};
@@ -1354,11 +1354,11 @@ impl ProjectWindowsCoordinator {
             if fs::write(&path, existing).is_err() {
                 return false;
             }
-            self.set_save_tier("dictionary", "project");
+            self.set_save_tier("dictionary", Tier::Project);
             return true;
         }
         self.user_added_words.insert(word.to_owned());
-        self.set_save_tier("dictionary", "mine");
+        self.set_save_tier("dictionary", Tier::Mine);
         true
     }
 
@@ -1366,25 +1366,17 @@ impl ProjectWindowsCoordinator {
         &self.user_added_words
     }
 
-    pub fn save_tier(&self, bucket: &str) -> String {
-        let prefix = format!("{bucket}\t");
-        self.settings
-            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0))
-            .into_iter()
-            .find_map(|row| row.strip_prefix(&prefix).map(str::to_owned))
-            .unwrap_or_else(|| "project".to_owned())
+    pub fn save_tier(&self, bucket: &str) -> Tier {
+        let rows = self.settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        remembered_save_tier(&rows, bucket).unwrap_or(Tier::Project)
     }
 
-    pub(crate) fn set_save_tier(&mut self, bucket: &str, tier: &str) {
-        let prefix = format!("{bucket}\t");
-        let mut rows: Vec<String> = self
-            .settings
-            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0))
-            .into_iter()
-            .filter(|row| !row.starts_with(&prefix))
-            .collect();
-        rows.push(format!("{prefix}{tier}"));
-        let _ = self.settings.set(ids::WORKSPACE_SAVE_TIERS, rows);
+    pub(crate) fn set_save_tier(&mut self, bucket: &str, tier: Tier) {
+        let rows = self.settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let _ = self.settings.set(
+            ids::WORKSPACE_SAVE_TIERS,
+            remember_save_tier(rows, bucket, tier),
+        );
     }
 
     pub fn inline_translate_to(&self, window: ShellWindowId) -> String {
