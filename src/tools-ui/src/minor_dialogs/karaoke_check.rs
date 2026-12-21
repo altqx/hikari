@@ -10,6 +10,7 @@ use hikari_audio_core::karaoke_check_controller::{
 };
 use hikari_i18n::FluentValue;
 use hikari_shell::DialogContent;
+use hikari_shell::controls::Button;
 
 use super::active_session;
 use super::kit::{self, DialogBody, Palette, button, list_frame, tr, tr_args};
@@ -180,6 +181,14 @@ impl DialogBody for KaraokeCheckDialog {
         true
     }
 
+    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
+
+    fn plain_initial_focus(&self) -> bool {
+        true
+    }
+
     fn press_enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.current {
             self.choose(i, cx);
@@ -188,27 +197,13 @@ impl DialogBody for KaraokeCheckDialog {
 }
 
 impl DialogContent for KaraokeCheckDialog {
-    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = Palette::of(cx);
-        let recheck = div()
-            .id("karaokeRecheck")
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(24.0))
-            .px(px(12.0))
-            .rounded(px(4.0))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.control)
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
-            .active(move |s| s.bg(p.pressed))
-            .on_click(cx.listener(|this, _, _, cx| this.recheck(cx)))
-            .child(kit::icon("refresh", 16.0, p.roles.text(), window, cx))
-            .child(tr(cx, "karaoke-re-check"));
-        vec![recheck.into_any_element()]
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("karaokeRecheck", tr(cx, "karaoke-re-check"))
+                .icon("refresh")
+                .on_click(cx.listener(|this, _, _, cx| this.recheck(cx)))
+                .into_any_element(),
+        ]
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {

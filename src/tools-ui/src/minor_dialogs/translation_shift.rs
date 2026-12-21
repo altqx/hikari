@@ -13,6 +13,7 @@ const DIALOG_ID: &str = "translationShift";
 pub(super) fn open(cx: &mut App) {
     kit::open_dialog(DIALOG_ID, false, cx, |_, cx| TranslationShiftWindow {
         focus: cx.focus_handle(),
+        default_button: cx.focus_handle().tab_stop(true),
     });
 }
 
@@ -61,6 +62,7 @@ const MOVES: [(TranslationMove, &str, &str); 6] = [
 
 struct TranslationShiftWindow {
     focus: FocusHandle,
+    default_button: FocusHandle,
 }
 
 fn shift(mv: TranslationMove, cx: &mut App) {
@@ -106,6 +108,10 @@ impl DialogBody for TranslationShiftWindow {
         966.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         kit::finish(DIALOG_ID, false, cx);
     }
@@ -121,6 +127,7 @@ impl DialogContent for TranslationShiftWindow {
                 true,
                 |_, _, cx| kit::finish(DIALOG_ID, false, cx),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
         ]
     }

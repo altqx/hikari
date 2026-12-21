@@ -23,8 +23,8 @@ use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding,
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, body_column, button, checkbox, combo, field_error,
-    input_text, label, menu_heading, new_input, radio, text_field, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, checkbox, combo, field_error, input_text,
+    label, menu_heading, new_input, radio, text_field, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -198,6 +198,7 @@ pub(super) fn open_as_new_file(document: SubtitleDocument, cx: &mut App) {
 
 struct TextImportDialog {
     focus: FocusHandle,
+    default_button: FocusHandle,
     file_name: SharedString,
     bytes: Option<Vec<u8>>,
     encoding: String,
@@ -259,6 +260,7 @@ impl TextImportDialog {
         let target = import_target(cx);
         let mut this = Self {
             focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
             file_name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -393,6 +395,10 @@ impl DialogBody for TextImportDialog {
         648.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        (!self.lines.is_empty()).then(|| self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.import(cx);
     }
@@ -425,6 +431,7 @@ impl DialogContent for TextImportDialog {
                 can_import,
                 cx.listener(|this, _, _, cx| this.import(cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "textImportCancel",
@@ -620,7 +627,6 @@ impl Render for TextImportDialog {
             .w(px(self.body_width()))
             .flex()
             .flex_col()
-            .text_size(px(FONT_PX))
             .child(body)
     }
 }

@@ -10,6 +10,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
 use hikari_shell::{DialogContent, DocumentSessionChanged};
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::interpolate::{self, Change, Options, Plan, Problem, Skip};
 use hikari_tools::tag_lerp::{Kind, tag_spec};
 
@@ -17,8 +18,8 @@ use super::active_session;
 use hikari_shell::controls::HkTooltip as _;
 
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, input_text,
-    label, list_frame, new_input, notice, text_field, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, checkbox, input_text, label, list_frame,
+    new_input, notice, text_field, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "interpolateLines";
@@ -245,7 +246,7 @@ impl InterpolateLinesWindow {
             })
             .child(
                 div()
-                    .font_family(super::kit::mono_family(cx))
+                    .font_family(UiFont::mono_family(cx))
                     .text_color(if muted { p.muted } else { p.text })
                     .whitespace_nowrap()
                     .overflow_hidden()
@@ -285,8 +286,7 @@ impl InterpolateLinesWindow {
         let head = |text: SharedString| {
             div()
                 .text_color(p.muted)
-                .text_size(px(SMALL_FONT_PX))
-                .font_weight(super::kit::DEMI_BOLD)
+                .type_role(TypeRole::SMALL_STRONG, cx)
                 .child(text)
         };
         let header = div()
@@ -321,7 +321,7 @@ impl InterpolateLinesWindow {
                 let tag = div()
                     .w(px(tag_col))
                     .flex_none()
-                    .font_family(super::kit::mono_family(cx))
+                    .font_family(UiFont::mono_family(cx))
                     .text_color(if enabled { p.text } else { p.muted })
                     .child(tag_label);
                 let row = div()
@@ -361,7 +361,7 @@ impl InterpolateLinesWindow {
                                 .child(
                                     div()
                                         .text_color(p.muted)
-                                        .text_size(px(SMALL_FONT_PX))
+                                        .type_role(TypeRole::SMALL, cx)
                                         .child(skip),
                                 ),
                         )
@@ -525,7 +525,7 @@ impl Render for InterpolateLinesWindow {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .font_family(super::kit::mono_family(cx))
+                                .font_family(UiFont::mono_family(cx))
                                 .whitespace_nowrap()
                                 .overflow_hidden()
                                 .text_ellipsis()
@@ -538,8 +538,7 @@ impl Render for InterpolateLinesWindow {
                 .gap(px(4.0))
                 .child(
                     div()
-                        .text_size(px(SMALL_FONT_PX))
-                        .font_weight(super::kit::DEMI_BOLD)
+                        .type_role(TypeRole::SMALL_STRONG, cx)
                         .child(tr(cx, "interpolate-result")),
                 )
                 .child(
@@ -572,7 +571,6 @@ impl Render for InterpolateLinesWindow {
             .w(px(self.body_width()))
             .flex()
             .flex_col()
-            .text_size(px(FONT_PX))
             .child(body_column().child(column))
     }
 }

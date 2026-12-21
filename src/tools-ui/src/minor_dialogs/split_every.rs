@@ -47,8 +47,6 @@ impl SplitEveryDialog {
         let (count, seconds) = remembered(cx);
         let count = cx.new(|cx| SpinBox::new(count, 1, MAX_COUNT, window, cx));
         let sub = cx.subscribe(&count, |_, _, _: &SpinBoxEvent, cx| cx.notify());
-        let first = count.read(cx).focus_handle(cx);
-        window.focus(&first, cx);
         Self {
             focus: cx.focus_handle(),
             count,
@@ -65,8 +63,7 @@ impl SplitEveryDialog {
         if !self.usable(cx) {
             return;
         }
-        self.count
-            .update(cx, |spin, cx| spin.commit_text(window, cx));
+        self.count.update(cx, |spin, cx| spin.commit(window, cx));
         let count = self.count.read(cx).value();
         let unit = if self.seconds {
             SplitUnit::Seconds
@@ -106,6 +103,10 @@ impl DialogBody for SplitEveryDialog {
 
     fn natural_width(&self) -> f32 {
         0.0
+    }
+
+    fn initial_focus(&self, cx: &App) -> Option<FocusHandle> {
+        Some(self.count.read(cx).focus_handle(cx))
     }
 
     fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {

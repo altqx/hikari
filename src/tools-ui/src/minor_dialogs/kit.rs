@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    Focusable, FontWeight, Global, Hsla, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    FocusHandle, Focusable, FontWeight, Global, Hsla, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_shell::controls::{
@@ -16,30 +16,13 @@ use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
     open_dialog_window,
 };
-use hikari_theme::{Colour, IconBridge, Roles};
+use hikari_theme::{Colour, IconBridge, Roles, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::with_app_i18n;
 
 pub(crate) const BODY_MARGIN: f32 = 24.0;
 pub(crate) const BODY_SPACING: f32 = 12.0;
-pub(crate) const FONT_PX: f32 = 13.0;
-pub(crate) const SMALL_FONT_PX: f32 = 12.0;
 pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
-
-pub(crate) fn mono_family(cx: &App) -> SharedString {
-    let configured = cx
-        .try_global::<hikari_shell::FontRegistry>()
-        .and_then(|r| r.mono_family().map(|f| SharedString::from(f.to_owned())));
-    configured.unwrap_or_else(|| {
-        SharedString::new_static(if cfg!(windows) {
-            "Consolas"
-        } else if cfg!(target_os = "macos") {
-            "Menlo"
-        } else {
-            "DejaVu Sans Mono"
-        })
-    })
-}
 
 pub(crate) fn tr(cx: &App, id: &str) -> SharedString {
     with_app_i18n(cx, |i18n| SharedString::from(i18n.get(id).into_owned()))
@@ -60,10 +43,8 @@ pub(crate) struct Palette {
     pub text: Hsla,
     pub muted: Hsla,
     pub line: Hsla,
-    pub control: Hsla,
     pub select: Hsla,
     pub hover: Hsla,
-    pub pressed: Hsla,
     pub danger: Hsla,
     pub roles: Roles,
 }
@@ -78,10 +59,8 @@ impl Palette {
             text: c(roles.text()),
             muted: c(roles.muted()),
             line: c(roles.line()),
-            control: c(roles.control()),
             select: c(roles.select()),
             hover: c(roles.hover()),
-            pressed: c(roles.pressed()),
             danger: c(roles.danger()),
             roles,
         }
@@ -118,6 +97,18 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
         } else {
             width
         }
+    }
+    /// qt-final's `initialFocus`.
+    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
+        None
+    }
+    /// Whether qt-final focuses it again with a bare `forceActiveFocus()`, which draws no ring.
+    fn plain_initial_focus(&self) -> bool {
+        false
+    }
+    /// qt-final's `defaultButton`, while it is enabled.
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        None
     }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
     fn closed(&mut self, _cx: &mut App) {}
@@ -200,18 +191,18 @@ fn open_deferred<V: DialogBody + 'static>(
                     let view = cx.new(|cx| build(window, cx));
                     cx.observe_release(&view, |view, cx| view.closed(cx))
                         .detach();
-                    let (title, resizable, flush) = {
-                        let v = view.read(cx);
-                        (v.title(cx), v.resizable(), v.flush())
-                    };
-                    let mut spec = DialogWindowSpec::new(id, title);
+                    let v = view.read(cx);
+                    let mut spec = DialogWindowSpec::new(id, v.title(cx));
+                    spec.resizable = v.resizable();
+                    spec.flush = v.flush();
+                    spec.initial_focus = v.initial_focus(cx);
+                    spec.plain_initial_focus = v.plain_initial_focus();
+                    spec.default_button = v.default_button(cx);
                     spec.modality = if modal {
                         Modality::Window
                     } else {
                         Modality::None
                     };
-                    spec.resizable = resizable;
-                    spec.flush = flush;
                     let enter_view = view.downgrade();
                     spec.on_enter = Some(Rc::new(move |window, cx| {
                         let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));
@@ -245,8 +236,7 @@ pub(crate) fn menu_heading(text: impl Into<SharedString>, inset: bool, cx: &App)
         .when(inset, |d| d.px(px(12.0)))
         .pt(px(4.0))
         .pb(px(2.0))
-        .text_size(px((FONT_PX * 0.85).round()))
-        .font_weight(FontWeight::BOLD)
+        .type_role(TypeRole::NOTE_BOLD, cx)
         .text_color(Palette::of(cx).muted)
         .child(text.into())
 }
@@ -337,7 +327,7 @@ pub(crate) fn text_field(
     cx: &App,
 ) -> Div {
     sized(width)
-        .when(monospace, |d| d.font_family(mono_family(cx)))
+        .when(monospace, |d| d.font_family(UiFont::mono_family(cx)))
         .child(TextField::new(("text-field", state.entity_id()), state).disabled(!enabled))
 }
 

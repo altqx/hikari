@@ -98,6 +98,7 @@ fn tag_name_list(names: &str) -> Vec<Vec<u8>> {
 
 struct ColumnsWindow {
     focus: FocusHandle,
+    default_button: FocusHandle,
     paste: bool,
     asked_for: Option<DocumentId>,
     rows: Vec<(&'static str, u32)>,
@@ -132,6 +133,7 @@ impl ColumnsWindow {
         );
         Self {
             focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
             paste,
             asked_for: active_session(cx).map(|(id, _)| id),
             rows: rows_for(format, paste, translating),
@@ -285,6 +287,10 @@ impl DialogBody for ColumnsWindow {
         0.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.confirm(cx);
     }
@@ -307,6 +313,7 @@ impl DialogContent for ColumnsWindow {
                 true,
                 cx.listener(|this, _, _, cx| this.confirm(cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "columnsCancel",

@@ -12,15 +12,17 @@ use hikari_editor_core::tag_cleanup::{
 };
 use hikari_i18n::FluentValue;
 use hikari_settings::ids;
+use hikari_shell::controls::ComboBox;
 use hikari_shell::{DialogContent, DocumentSessionChanged};
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::tag_removal::{
     TagRemovalChange, TagRemovalLines, remove_tags_with, tag_removal_changes_with,
 };
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, combo,
-    flat_button, heading, label, list_frame, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, checkbox, combo, flat_button, heading, label,
+    list_frame, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -109,6 +111,7 @@ struct Preview {
 
 struct RemoveTagsDialog {
     focus: FocusHandle,
+    lines_focus: FocusHandle,
     document: Option<DocumentId>,
     families: BTreeSet<usize>,
     cleanup: BTreeSet<&'static str>,
@@ -158,6 +161,7 @@ impl RemoveTagsDialog {
         });
         let mut this = Self {
             focus: cx.focus_handle(),
+            lines_focus: cx.focus_handle().tab_stop(true),
             document: active.map(|(id, _)| id),
             families,
             cleanup,
@@ -422,7 +426,7 @@ impl RemoveTagsDialog {
                         .flex_none()
                         .text_right()
                         .text_color(p.muted)
-                        .text_size(px(SMALL_FONT_PX))
+                        .type_role(TypeRole::SMALL, cx)
                         .child(change.row.to_string()),
                 )
                 .child(
@@ -432,10 +436,10 @@ impl RemoveTagsDialog {
                         .flex()
                         .flex_col()
                         .gap(px(1.0))
-                        .text_size(px(SMALL_FONT_PX))
+                        .type_role(TypeRole::SMALL, cx)
                         .child(
                             div()
-                                .font_family(super::kit::mono_family(cx))
+                                .font_family(UiFont::mono_family(cx))
                                 .text_color(p.muted)
                                 .line_through()
                                 .whitespace_nowrap()
@@ -445,9 +449,7 @@ impl RemoveTagsDialog {
                         )
                         .child(
                             div()
-                                .when(!change.deleted, |d| {
-                                    d.font_family(super::kit::mono_family(cx))
-                                })
+                                .when(!change.deleted, |d| d.font_family(UiFont::mono_family(cx)))
                                 .text_color(if change.deleted { p.danger } else { p.text })
                                 .whitespace_nowrap()
                                 .overflow_hidden()
@@ -502,6 +504,10 @@ impl DialogBody for RemoveTagsDialog {
         688.0
     }
 
+    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.lines_focus.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.apply(cx);
     }
@@ -513,7 +519,7 @@ impl DialogContent for RemoveTagsDialog {
         vec![
             div()
                 .text_color(p.muted)
-                .text_size(px(SMALL_FONT_PX))
+                .type_role(TypeRole::SMALL, cx)
                 .child(self.summary(cx))
                 .into_any_element(),
         ]
@@ -554,22 +560,29 @@ impl Render for RemoveTagsDialog {
             tr(cx, "tags-inline-blocks"),
         ];
         let all_on = self.families.len() == FAMILIES.len();
+        let lines_dialog = cx.entity().downgrade();
         let selectors = div()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .child(label(tr(cx, "tags-lines")))
-            .child(combo(
-                "removeTagsLines",
-                &lines_items,
-                Some(usize::from(self.whole_file)),
-                Some(250.0),
-                cx.listener(|this, index: &usize, _, cx| {
-                    this.whole_file = *index == 1;
-                    this.refresh(cx);
-                }),
-            ))
+            .child(
+                div().w(px(250.0)).flex_none().child(
+                    ComboBox::new(
+                        "removeTagsLines",
+                        lines_items.to_vec(),
+                        Some(usize::from(self.whole_file)),
+                    )
+                    .track_focus(&self.lines_focus)
+                    .on_select(move |index, _, cx| {
+                        let _ = lines_dialog.update(cx, |this, cx| {
+                            this.whole_file = index == 1;
+                            this.refresh(cx);
+                        });
+                    }),
+                ),
+            )
             .child(div().w(px(8.0)))
             .child(label(tr(cx, "tags-blocks")))
             .child(combo(
@@ -617,7 +630,6 @@ impl Render for RemoveTagsDialog {
             .w(px(self.body_width()))
             .flex()
             .flex_col()
-            .text_size(px(FONT_PX))
             .child(body)
     }
 }

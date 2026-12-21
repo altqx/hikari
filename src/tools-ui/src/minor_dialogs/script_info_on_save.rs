@@ -41,6 +41,7 @@ pub fn ask_script_info_on_save(
     kit::close_dialog(DIALOG_ID, cx);
     kit::open_dialog(DIALOG_ID, true, cx, move |_, cx| ScriptInfoOnSaveDialog {
         focus: cx.focus_handle(),
+        default_button: cx.focus_handle().tab_stop(true),
         kept: rows.iter().map(|r| r.key.clone()).collect(),
         document_title,
         rows,
@@ -50,6 +51,7 @@ pub fn ask_script_info_on_save(
 
 struct ScriptInfoOnSaveDialog {
     focus: FocusHandle,
+    default_button: FocusHandle,
     document_title: SharedString,
     rows: Vec<ScriptInfoOnSaveRow>,
     kept: BTreeSet<String>,
@@ -104,6 +106,10 @@ impl DialogBody for ScriptInfoOnSaveDialog {
         508.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.ok(cx);
     }
@@ -125,6 +131,7 @@ impl DialogContent for ScriptInfoOnSaveDialog {
                 true,
                 cx.listener(|this, _, _, cx| this.ok(cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "scriptInfoOnSaveSkip",

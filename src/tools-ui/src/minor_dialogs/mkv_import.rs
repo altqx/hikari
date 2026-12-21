@@ -74,6 +74,7 @@ pub(super) fn begin(args: &Value, cx: &mut App) {
             .unwrap_or_default();
         kit::open_dialog(SAVE_QUESTION_ID, true, cx, move |_, cx| SaveQuestion {
             focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
             title,
             source,
             path,
@@ -174,6 +175,7 @@ fn apply(loaded: MatroskaLoaded, new_tab: bool, cx: &mut App) {
 
 struct SaveQuestion {
     focus: FocusHandle,
+    default_button: FocusHandle,
     title: String,
     source: String,
     path: PathBuf,
@@ -214,6 +216,10 @@ impl DialogBody for SaveQuestion {
         480.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.answer(Some(true), cx);
     }
@@ -229,6 +235,7 @@ impl DialogContent for SaveQuestion {
                 true,
                 cx.listener(|this, _, _, cx| this.answer(Some(true), cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "mkvLoadWithoutSaving",
@@ -348,6 +355,14 @@ impl DialogBody for TrackChooser {
     }
 
     fn flush(&self) -> bool {
+        true
+    }
+
+    fn initial_focus(&self, _cx: &App) -> Option<FocusHandle> {
+        Some(self.focus.clone())
+    }
+
+    fn plain_initial_focus(&self) -> bool {
         true
     }
 

@@ -36,6 +36,7 @@ fn rate(text: &str) -> Option<f64> {
 
 struct SetNewFpsWindow {
     focus: FocusHandle,
+    default_button: FocusHandle,
     opened_for: Option<DocumentId>,
     old_fps: Entity<InputState>,
     new_fps: Entity<InputState>,
@@ -65,6 +66,7 @@ impl SetNewFpsWindow {
             .collect();
         Self {
             focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
             opened_for: active_session(cx).map(|(id, _)| id),
             old_fps,
             new_fps,
@@ -123,6 +125,14 @@ impl DialogBody for SetNewFpsWindow {
         0.0
     }
 
+    fn default_button(&self, cx: &App) -> Option<FocusHandle> {
+        ({
+            let (old, new) = self.rates(cx);
+            old.is_some() && new.is_some()
+        })
+        .then(|| self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.change(cx);
     }
@@ -140,6 +150,7 @@ impl DialogContent for SetNewFpsWindow {
                 usable,
                 cx.listener(|this, _, _, cx| this.change(cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "fpsCancel",

@@ -18,12 +18,13 @@ use hikari_settings::ids;
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use hikari_shell::{DialogContent, FileDialogRole, lyrics_filters};
 use hikari_text_encoding::{LyricsEncoding, detect_lyrics_encoding, lyrics_utf8};
+use hikari_theme::UiFont;
 use serde_json::{Map, Value, json};
 
 use super::active_session;
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, body_column, button, combo, field_error, label,
-    menu_heading, radio, spin_box, tr, tr_args,
+    self, DialogBody, Palette, body_column, button, combo, field_error, label, menu_heading, radio,
+    spin_box, tr, tr_args,
 };
 use super::text_import::{
     ImportTarget, choose_file, could_not_read, import_target, open_as_new_file,
@@ -161,6 +162,7 @@ fn seconds_box(ms: i64, window: &mut Window, cx: &mut App) -> Entity<SpinBox> {
 
 struct LyricsImportDialog {
     focus: FocusHandle,
+    default_button: FocusHandle,
     file_name: SharedString,
     format: LyricsFormat,
     bytes: Vec<u8>,
@@ -219,6 +221,7 @@ impl LyricsImportDialog {
         let target = import_target(cx);
         let mut this = Self {
             focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
             file_name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -390,6 +393,10 @@ impl DialogBody for LyricsImportDialog {
         648.0
     }
 
+    fn default_button(&self, _cx: &App) -> Option<FocusHandle> {
+        (self.lyrics.is_some()).then(|| self.default_button.clone())
+    }
+
     fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.import(cx);
     }
@@ -421,6 +428,7 @@ impl DialogContent for LyricsImportDialog {
                 self.lyrics.is_some(),
                 cx.listener(|this, _, _, cx| this.import(cx)),
             )
+            .track_focus(&self.default_button)
             .into_any_element(),
             button(
                 "lyricsImportCancel",
@@ -552,12 +560,12 @@ impl Render for LyricsImportDialog {
                         .gap(px(12.0))
                         .child(
                             div()
-                                .font_family(super::kit::mono_family(cx))
+                                .font_family(UiFont::mono_family(cx))
                                 .child(start.clone()),
                         )
                         .child(
                             div()
-                                .font_family(super::kit::mono_family(cx))
+                                .font_family(UiFont::mono_family(cx))
                                 .child(end.clone()),
                         )
                         .child(
@@ -674,7 +682,6 @@ impl Render for LyricsImportDialog {
             .w(px(self.body_width()))
             .flex()
             .flex_col()
-            .text_size(px(FONT_PX))
             .child(body)
     }
 }
