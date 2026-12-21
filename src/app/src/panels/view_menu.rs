@@ -132,7 +132,17 @@ fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
         ),
         MenuItem::command(VIEW_LAYOUT_MANAGE, "workspace-manage-layouts"),
         MenuItem::Separator,
-        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
+        lock_layout_row("hotkeys-lock-layout", cx),
     ])
     .collect()
+}
+
+pub(super) fn lock_layout_row(label_ftl: &str, cx: &App) -> MenuItem {
+    let label = cx
+        .try_global::<Panels>()
+        .map(|p| p.i18n.read(cx).get(label_ftl).into_owned())
+        .unwrap_or_default();
+    MenuItem::literal("GLOBAL_TOGGLE_LOCK_LAYOUT", label)
+        .closes_menu()
+        .into()
 }
