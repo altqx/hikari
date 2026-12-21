@@ -235,8 +235,11 @@ fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &
         generation: next_gen,
     });
     UiFont::install(family, points, cx);
-    let drawn = cx.global::<UiFont>().family.clone();
-    let mono = UiFont::resolve_family(SharedString::new_static("monospace"), cx);
+    let UiFont {
+        family: drawn,
+        mono_family: mono,
+        ..
+    } = cx.global::<UiFont>().clone();
     if cx.has_global::<FontRegistry>() {
         let registry = cx.global_mut::<FontRegistry>();
         registry.set_ui_family(Some(drawn.to_string()));

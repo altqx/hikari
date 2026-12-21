@@ -1,7 +1,7 @@
 # text_sm / text_xs sweep map (W15, #2340)
 
 Run once after the #2340 integration lands: replace each call with `.type_role(TypeRole::X, cx)` (`hikari_theme::UiFontStyled`).
-`TypeRole` scales from `program.fontSize` like qt-final `TypeRoles.sized` (body 13, floor 8 pt).
+`TypeRole` scales from `program.fontSize` with the qt-final rule the QML used: `TypeRoles.sized` (`RoleScale::Reference`, body 13, floor 8 pt), `Math.round(pixelSize * f)` (`RoleScale::PixelFactor`; `NOTE` = 0.85, `NOTE_BOLD` for `MenuHeading`) or `Math.max(min, pixelSize - n)` (`TypeRole::pixels_less`). Text in `font.family: "monospace"` uses `.mono_font(cx)`.
 Today `.text_xs()` = 12 px and `.text_sm()` = 14 px fixed; qt-final body is 13 px at the default 10 pt (Qt rounds 13.33 px to a whole pixel).
 
 Rule: a surface whose qt-final QML sets no font size draws at body (BODY). Rows marked *check* are inferred from context and need a look during the sweep.

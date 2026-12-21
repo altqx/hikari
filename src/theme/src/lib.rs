@@ -42,6 +42,6 @@ pub use tokens::{
     ThemeProblem, ThemeRole, ThemeType, VisualToolColours,
 };
 pub use ui_font::{
-    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, TypeRole, UiFont, UiFontResolver, UiFontRoot,
-    UiFontStyled, open_hikari_window, points_to_px,
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontResolver,
+    UiFontRoot, UiFontStyled, open_hikari_window, points_to_px,
 };
