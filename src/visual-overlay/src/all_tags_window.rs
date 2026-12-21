@@ -2,15 +2,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, Div, Entity, EntityId,
-    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Size, Stateful, StyledText,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, CursorStyle, Div, Entity, EntityId, FocusHandle,
+    Focusable, FontWeight, Global, HighlightStyle, IntoElement, KeyDownEvent, MouseButton, Pixels,
+    Point, Render, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Window, div,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
-use hikari_shell::{CommandRegistry, I18nHandle, WorkspaceHandle};
+use hikari_shell::{
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
+    WorkspaceHandle, open_dialog_window,
+};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
     AllTagsCheck, AllTagsEdition, AllTagsNumber, Tier, all_tags_names, all_tags_sections,
@@ -18,7 +20,7 @@ use hikari_visual_tools::{
 };
 
 use crate::controller::VisualToolsHandle;
-use crate::dialog_kit::{combo_box, dialog_frame, push_button};
+use crate::dialog_kit::{DialogHandle, combo_box, push_button};
 use crate::dialogs::AllTagsEditorState;
 use crate::host::editable_session_entity;
 use crate::views::{entry_text, translate, translate_count};
@@ -28,13 +30,9 @@ use crate::widgets::{
 
 pub(crate) fn register(_reg: &mut CommandRegistry) {}
 
-#[derive(Default)]
-struct AllTagsWindowSlot {
-    window: Option<WindowHandle<AllTagsWindow>>,
-    opening: bool,
-}
+struct OpenAllTagsEditor(DialogWindowHandle);
 
-impl Global for AllTagsWindowSlot {}
+impl Global for OpenAllTagsEditor {}
 
 fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
@@ -51,11 +49,11 @@ fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
 
 pub(crate) fn new_inspector_tags(cx: &mut App) -> Option<Entity<AllTagsWindow>> {
     let state = current_state(cx)?;
-    Some(cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, cx)))
+    Some(cx.new(|cx| AllTagsWindow::new_with_host(state, Host::Inspector, Rc::default(), cx)))
 }
 
 /// Opens qt-final's "Edit tags" window for the All tags tool, or raises it when it is open.
-pub fn open_all_tags_editor(cx: &mut App) -> bool {
+pub fn open_all_tags_editor(window: &mut Window, cx: &mut App) -> bool {
     if crate::fullscreen_typesetting::is_active(cx) {
         return crate::fullscreen_typesetting::open_tool(
             crate::fullscreen_typesetting::FullscreenToolKind::Tags,
@@ -63,58 +61,45 @@ pub fn open_all_tags_editor(cx: &mut App) -> bool {
         );
     }
     crate::fullscreen_typesetting::clear_tool(cx);
-    if let Some(slot) = cx.try_global::<AllTagsWindowSlot>() {
-        if slot.opening {
-            return true;
-        }
-        if let Some(window) = slot.window
-            && window
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-        {
-            return true;
-        }
+    if let Some(open) = cx
+        .try_global::<OpenAllTagsEditor>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
     }
     let Some(state) = current_state(cx) else {
         return false;
     };
-    let title = SharedString::from(AllTagsEditorState::title(cx));
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::new(px(160.0), px(80.0)),
-            size: Size::new(px(918.0), px(776.0)),
-        })),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: WindowKind::Floating,
-        is_movable: true,
-        is_resizable: true,
-        ..Default::default()
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| AllTagsWindow::new(state, handle.clone(), cx));
+    let enter_view = view.downgrade();
+    let enter_handle = handle.clone();
+    let reject_view = view.clone();
+    let mut spec = DialogWindowSpec::new("allTagsEdition", AllTagsEditorState::title(cx));
+    spec.modality = Modality::None;
+    spec.resizable = true;
+    spec.smallest_width = Some(px(918.0));
+    spec.smallest_height = Some(px(776.0));
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).close_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter_view.upgrade() {
+            view.update(cx, |this, cx| this.leave(cx));
+        }
+        if let Some(handle) = enter_handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }));
+    spec.on_reject = Some(Rc::new(move |_, cx| {
+        reject_view.update(cx, |this, cx| this.leave(cx));
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
     };
-    cx.set_global(AllTagsWindowSlot {
-        window: None,
-        opening: true,
-    });
-    let opening = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| AllTagsWindow::new(state, cx));
-        let focus = view.read(cx).focus.clone();
-        window.focus(&focus, cx);
-        view
-    });
-    cx.spawn(async move |cx| {
-        let window = opening.await.ok();
-        cx.update(|cx| {
-            cx.set_global(AllTagsWindowSlot {
-                window,
-                opening: false,
-            })
-        });
-    })
-    .detach();
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenAllTagsEditor(opened));
     true
 }
 
@@ -269,7 +254,9 @@ enum Host {
 /// qt-final `AllTagsEditionDialog`: edits the All tags tool's list of tags, ranges and steps.
 pub struct AllTagsWindow {
     host: Host,
+    handle: DialogHandle,
     focus: FocusHandle,
+    close_focus: FocusHandle,
     state: AllTagsEditorState,
     typing: Option<Typing>,
     search: String,
@@ -296,11 +283,16 @@ impl Focusable for AllTagsWindow {
 }
 
 impl AllTagsWindow {
-    fn new(state: AllTagsEditorState, cx: &mut Context<Self>) -> Self {
-        Self::new_with_host(state, Host::Window, cx)
+    fn new(state: AllTagsEditorState, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+        Self::new_with_host(state, Host::Window, handle, cx)
     }
 
-    fn new_with_host(state: AllTagsEditorState, host: Host, cx: &mut Context<Self>) -> Self {
+    fn new_with_host(
+        state: AllTagsEditorState,
+        host: Host,
+        handle: DialogHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut subs = Vec::new();
         if let Some(tools) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
             subs.push(cx.observe(&tools, |_, _, cx| cx.notify()));
@@ -310,7 +302,9 @@ impl AllTagsWindow {
         }
         let mut this = Self {
             host,
+            handle,
             focus: cx.focus_handle(),
+            close_focus: cx.focus_handle().tab_stop(true),
             state,
             typing: None,
             search: String::new(),
@@ -343,7 +337,11 @@ impl AllTagsWindow {
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host {
-            Host::Window => window.remove_window(),
+            Host::Window => {
+                if let Some(handle) = self.handle.borrow().clone() {
+                    handle.accept(cx);
+                }
+            }
             Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
         }
     }
@@ -702,9 +700,11 @@ impl AllTagsWindow {
             return;
         }
         if key == "escape" {
-            self.leave(cx);
-            self.close_editor(window, cx);
-            cx.stop_propagation();
+            if self.is_column() {
+                self.leave(cx);
+                self.close_editor(window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         if key == "tab" {
@@ -1248,7 +1248,7 @@ impl AllTagsWindow {
         let box_el = if self.is_column() {
             div().w_full().h(px(240.0))
         } else {
-            div().w(px(250.0)).h_full()
+            div().w(px(250.0)).h(px(680.0))
         };
         box_el
             .flex_shrink_0()
@@ -1831,16 +1831,12 @@ impl AllTagsWindow {
             .child(card)
             .into_any_element()
     }
-}
-
-impl Render for AllTagsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.observe_session(cx);
-        let p = Palette::of(cx);
-        let column_mode = self.is_column();
-        let list = self.render_list(&p, window, cx);
-        let detail = self.render_detail(&p, window, cx);
-
+    fn undo_redo_buttons(
+        &self,
+        p: &Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let edition = self.edition();
         let step_text = |step: i32| -> String {
             usize::try_from(step)
@@ -1859,7 +1855,7 @@ impl Render for AllTagsWindow {
             "undo",
             translate(cx, "visual-tools-undo-cab41851"),
             can_undo,
-            &p,
+            p,
             window,
             cx,
         );
@@ -1877,7 +1873,7 @@ impl Render for AllTagsWindow {
             "redo",
             translate(cx, "visual-tools-redo-f18ba330"),
             can_redo,
-            &p,
+            p,
             window,
             cx,
         );
@@ -1890,6 +1886,17 @@ impl Render for AllTagsWindow {
                 )))
                 .on_click(cx.listener(|this, _, _, cx| this.redo(cx)));
         }
+        vec![undo.into_any_element(), redo.into_any_element()]
+    }
+}
+
+impl Render for AllTagsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.observe_session(cx);
+        let p = Palette::of(cx);
+        let column_mode = self.is_column();
+        let list = self.render_list(&p, window, cx);
+        let detail = self.render_detail(&p, window, cx);
 
         let content = if column_mode {
             let foot = div()
@@ -1897,8 +1904,7 @@ impl Render for AllTagsWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(undo)
-                .child(redo);
+                .children(self.undo_redo_buttons(&p, window, cx));
             div()
                 .w_full()
                 .flex()
@@ -1908,9 +1914,9 @@ impl Render for AllTagsWindow {
                 .child(detail)
                 .child(foot)
         } else {
-            let body = div()
-                .flex_1()
-                .min_h_0()
+            div()
+                .w_full()
+                .h(px(680.0))
                 .flex()
                 .flex_row()
                 .child(list)
@@ -1918,35 +1924,17 @@ impl Render for AllTagsWindow {
                     div()
                         .id("tags-detail")
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(620.0))
                         .h_full()
                         .overflow_y_scroll()
                         .child(detail),
-                );
-            let close = push_button(
-                "tags-close",
-                translate(cx, "visual-tools-close"),
-                true,
-                true,
-                &p,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.leave(cx);
-                this.close_editor(window, cx);
-            }));
-            dialog_frame(
-                &p,
-                body,
-                vec![undo.into_any_element(), redo.into_any_element()],
-                vec![close.into_any_element()],
-            )
+                )
         };
 
         let mut root = div()
             .id("tags-edition")
             .relative()
-            .when(column_mode, |d| d.w_full())
-            .when(!column_mode, |d| d.size_full())
+            .w_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(
@@ -2051,5 +2039,29 @@ impl Render for AllTagsWindow {
             root = root.child(self.render_ask(ask, &p, window, cx));
         }
         root
+    }
+}
+
+impl DialogContent for AllTagsWindow {
+    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        self.undo_redo_buttons(&p, window, cx)
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let close = push_button(
+            "tags-close",
+            translate(cx, "visual-tools-close"),
+            true,
+            true,
+            &p,
+        )
+        .track_focus(&self.close_focus)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.leave(cx);
+            this.close_editor(window, cx);
+        }));
+        vec![close.into_any_element()]
     }
 }

@@ -707,14 +707,33 @@ impl VisualToolsController {
     }
 
     pub fn set_option(&mut self, name: &str, value: i32, cx: &mut Context<Self>) -> bool {
+        self.set_option_in(name, value, None, cx)
+    }
+
+    pub(crate) fn set_option_in(
+        &mut self,
+        name: &str,
+        value: i32,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.sync_session(cx);
         if self.family == Family::Drawing
             && name == "shape"
             && value > self.shape_presets().len() as i32
         {
-            cx.defer(|cx| {
-                crate::shapes_window::open_shapes_editor(cx);
-            });
+            if let Some(window) = window {
+                window.defer(cx, |window, cx| {
+                    crate::shapes_window::open_shapes_editor(window, cx);
+                });
+            } else if crate::fullscreen_typesetting::is_active(cx) {
+                cx.defer(|cx| {
+                    crate::fullscreen_typesetting::open_tool(
+                        crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
+                        cx,
+                    );
+                });
+            }
             cx.emit(VisualToolsChanged {
                 family: self.family,
             });
@@ -722,9 +741,18 @@ impl VisualToolsController {
             return true;
         }
         if self.family == Family::Hydra && name == "edit" {
-            cx.defer(|cx| {
-                crate::all_tags_window::open_all_tags_editor(cx);
-            });
+            if let Some(window) = window {
+                window.defer(cx, |window, cx| {
+                    crate::all_tags_window::open_all_tags_editor(window, cx);
+                });
+            } else if crate::fullscreen_typesetting::is_active(cx) {
+                cx.defer(|cx| {
+                    crate::fullscreen_typesetting::open_tool(
+                        crate::fullscreen_typesetting::FullscreenToolKind::Tags,
+                        cx,
+                    );
+                });
+            }
             return true;
         }
         let changed = {

@@ -91,8 +91,9 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "copied": ok }))
         });
 
-        reg.register_handler("GLOBAL_PERSPECTIVE_TRACKING", |_args, _window, cx| {
-            let opened = crate::tracking_window::open_perspective_tracking(cx);
+        reg.register_handler("GLOBAL_PERSPECTIVE_TRACKING", |_args, window, cx| {
+            let opened =
+                window.is_some_and(|w| crate::tracking_window::open_perspective_tracking(w, cx));
             Ok(json!({ "opened": opened }))
         });
 

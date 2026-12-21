@@ -1,8 +1,9 @@
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, FocusHandle, Focusable, Global, IntoElement,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
     KeyDownEvent, Render, Rgba, SharedString, Subscription, WeakEntity, Window, div, prelude::*,
     px, rgb,
 };
@@ -11,7 +12,8 @@ use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, I18nHandle, MediaSessionHandle, WorkspaceHandle,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
+    I18nHandle, MediaSessionHandle, Modality, WorkspaceHandle, open_dialog_window,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::ThemeMetrics;
@@ -21,7 +23,7 @@ use hikari_tools::interpolate::{
 use hikari_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
-use crate::dialog_kit::{check_box, dialog_frame, open_dialog_window, push_button};
+use crate::dialog_kit::{DialogHandle, check_box, push_button};
 use crate::host::editable_session_entity;
 use crate::typeset_commands::{has_editing_target, hidden_lines};
 use crate::views::translate;
@@ -31,8 +33,10 @@ const COMMAND: &str = "GLOBAL_INTERPOLATE_LINES";
 
 static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
 
-#[derive(Default)]
-struct OpenInterpolate(Option<(AnyWindowHandle, WeakEntity<InterpolateLinesWindow>)>);
+struct OpenInterpolate {
+    handle: DialogWindowHandle,
+    view: WeakEntity<InterpolateLinesWindow>,
+}
 
 impl Global for OpenInterpolate {}
 
@@ -132,6 +136,8 @@ struct PlanView {
 
 pub struct InterpolateLinesWindow {
     focus: FocusHandle,
+    apply_focus: FocusHandle,
+    handle: DialogHandle,
     document: Option<DocumentId>,
     plan: PlanView,
     excluded: Vec<String>,
@@ -152,12 +158,12 @@ impl Focusable for InterpolateLinesWindow {
 }
 
 impl InterpolateLinesWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.observe_in(&workspace, window, |this, _, window, cx| {
+            subscriptions.push(cx.observe(&workspace, |this, _, cx| {
                 if this.document != active_document(cx) {
-                    this.close(window);
+                    this.reject(cx);
                     return;
                 }
                 this.replan(cx);
@@ -170,16 +176,11 @@ impl InterpolateLinesWindow {
             if this.preview_shown {
                 set_preview(None, cx);
             }
-            let stale = cx
-                .try_global::<OpenInterpolate>()
-                .and_then(|open| open.0.as_ref())
-                .is_some_and(|(_, w)| w.upgrade().is_none());
-            if stale {
-                cx.set_global(OpenInterpolate(None));
-            }
         }));
         let mut this = Self {
             focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle,
             document: None,
             plan: PlanView::default(),
             excluded: Vec::new(),
@@ -297,7 +298,25 @@ impl InterpolateLinesWindow {
         (view, (!preview.is_empty()).then_some(preview))
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        if self.preview_shown {
+            self.preview_shown = false;
+            set_preview(None, cx);
+        }
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if !self.can_apply() || active_document(cx) != self.document {
             return;
         }
@@ -307,7 +326,7 @@ impl InterpolateLinesWindow {
         }
         self.failure = self.apply_now(cx);
         if self.failure.is_empty() {
-            self.close(window);
+            self.accept(cx);
         } else {
             cx.notify();
         }
@@ -333,11 +352,6 @@ impl InterpolateLinesWindow {
         }
     }
 
-    fn close(&mut self, window: &mut Window) {
-        self.closing = true;
-        window.remove_window();
-    }
-
     fn toggle(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some(at) = self.excluded.iter().position(|e| *e == id) {
             self.excluded.remove(at);
@@ -347,11 +361,10 @@ impl InterpolateLinesWindow {
         self.replan(cx);
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         match ks.key.as_str() {
-            "escape" => self.close(window),
-            "enter" => self.apply(window, cx),
+            "escape" | "enter" => return,
             "backspace" if self.editing_accel => {
                 self.accel.pop();
                 self.replan(cx);
@@ -697,39 +710,40 @@ impl Render for InterpolateLinesWindow {
             );
         }
 
-        let body = div()
+        div()
             .id("interpolate-lines")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .child(body);
+            .child(body)
+    }
+}
 
+impl DialogContent for InterpolateLinesWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
         let can_apply = self.can_apply();
         let apply = push_button(
             "interpolate-lines-apply",
-            t("interpolate-apply", cx),
+            translate(cx, "interpolate-apply"),
             true,
             can_apply,
             &p,
-        );
+        )
+        .track_focus(&self.apply_focus);
         let apply = if can_apply {
-            apply.on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
+            apply.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         } else {
             apply
         };
         let cancel = push_button(
             "interpolate-lines-cancel",
-            t("interpolate-cancel", cx),
+            translate(cx, "interpolate-cancel"),
             false,
             true,
             &p,
         )
-        .on_click(cx.listener(|this, _, window, _| this.close(window)));
-        dialog_frame(
-            &p,
-            body,
-            Vec::new(),
-            vec![apply.into_any_element(), cancel.into_any_element()],
-        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
 
@@ -764,28 +778,52 @@ fn set_preview(texts: Option<Vec<(LineId, String)>>, cx: &mut App) {
     });
 }
 
-fn open_interpolate_lines(cx: &mut App) -> bool {
-    if let Some((handle, view)) = cx.try_global::<OpenInterpolate>().and_then(|g| g.0.clone())
-        && let Some(view) = view.upgrade()
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
+    if let Some((handle, view)) = cx
+        .try_global::<OpenInterpolate>()
+        .map(|open| (open.handle.clone(), open.view.clone()))
+        && handle.is_open(cx)
     {
-        view.update(cx, |w, cx| w.open_dialog(cx));
+        handle.raise(cx);
+        if let Some(view) = view.upgrade() {
+            view.update(cx, |w, cx| w.open_dialog(cx));
+        }
         return true;
     }
-    let title = translate(cx, "interpolate-interpolate-across-lines");
-    open_dialog_window(title, (608.0, 462.0), cx, |window, cx| {
-        let open = OpenInterpolate(Some((window.window_handle(), cx.entity().downgrade())));
-        cx.set_global(open);
-        InterpolateLinesWindow::new(window, cx)
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| InterpolateLinesWindow::new(handle.clone(), cx));
+    let enter = view.downgrade();
+    let weak = view.downgrade();
+    let mut spec = DialogWindowSpec::new(
+        "interpolateLines",
+        translate(cx, "interpolate-interpolate-across-lines"),
+    );
+    spec.modality = Modality::None;
+    spec.resizable = false;
+    spec.default_button = Some(view.read(cx).apply_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.apply(cx));
+        }
+    }));
+    spec.on_reject = Some(Rc::new(|_, cx| {
+        set_preview(None, cx);
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenInterpolate {
+        handle: opened,
+        view: weak,
     });
     true
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
-    reg.register_handler(COMMAND, |_args, _window, cx| {
-        Ok(json!({ "opened": open_interpolate_lines(cx) }))
+    reg.register_handler(COMMAND, |_args, window, cx| {
+        let opened = window.is_some_and(|w| open_interpolate_lines(w, cx));
+        Ok(json!({ "opened": opened }))
     });
     reg.set_availability(COMMAND, |cx| {
         if selected_count(cx) < 3 {

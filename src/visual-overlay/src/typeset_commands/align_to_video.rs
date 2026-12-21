@@ -5,14 +5,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, Focusable, ImageSource, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, Render, RenderImage,
-    Rgba, SharedString, StyledImage as _, Task, Window, div, img, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, Focusable,
+    Global, ImageSource, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ObjectFit, Pixels, Point, Render, RenderImage, Rgba, SharedString, StyledImage as _, Task,
+    Window, div, img, prelude::*, px,
 };
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{I18nHandle, MediaSessionHandle, SettingsHandle};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, MediaSessionHandle, Modality,
+    SettingsHandle, open_dialog_window,
+};
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
     AlignSearch, BgraFrame, KeyColour, KeyPoint, KeyShape, MAX_ALIGN_TOLERANCE, align_active_line,
@@ -20,7 +24,7 @@ use hikari_tools::{
 };
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 
-use crate::dialog_kit::{dialog_frame, open_dialog_window, push_button, spin_box};
+use crate::dialog_kit::{DialogHandle, push_button, spin_box};
 use crate::host::editable_session_entity;
 use crate::motion_window::AnalysisDecoders;
 use crate::views::translate;
@@ -150,8 +154,14 @@ fn colour_text(c: KeyColour) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
+struct OpenAlignToVideo(DialogWindowHandle);
+
+impl Global for OpenAlignToVideo {}
+
 pub struct AlignToVideoWindow {
     focus: FocusHandle,
+    align_focus: FocusHandle,
+    handle: DialogHandle,
     path: PathBuf,
     factory: Arc<dyn VideoDecoderFactory>,
     frame_count: i32,
@@ -253,7 +263,26 @@ impl AlignToVideoWindow {
         cx.notify();
     }
 
-    fn align(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn cancel_search(&mut self) {
+        self.generation += 1;
+        self.search = None;
+        self._task = None;
+    }
+
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        self.cancel_search();
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn align(&mut self, cx: &mut Context<Self>) {
         if !self.ready() || self.searching() {
             return;
         }
@@ -279,17 +308,17 @@ impl AlignToVideoWindow {
         self.generation += 1;
         self.search = Some(AlignSearch::new(still.index, self.frame_count));
         cx.notify();
-        self.search_frames(window, cx);
+        self.search_frames(cx);
     }
 
-    fn search_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn search_frames(&mut self, cx: &mut Context<Self>) {
         let (Some(decoder), Some(shape)) = (self.decoder.clone(), self.shape) else {
             self.stop(Problem::DecodeFailed, cx);
             return;
         };
         let generation = self.generation;
         let point = self.point;
-        self._task = Some(cx.spawn_in(window, async move |this, cx| {
+        self._task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let next = this.update(cx, |w, _| {
                     (w.generation == generation)
@@ -299,9 +328,9 @@ impl AlignToVideoWindow {
                 let next = match next {
                     Ok(Some(Some(next))) => next,
                     Ok(Some(None)) => {
-                        let _ = this.update_in(cx, |w, window, cx| {
+                        let _ = this.update(cx, |w, cx| {
                             if w.generation == generation {
-                                w.found(window, cx);
+                                w.found(cx);
                             }
                         });
                         return;
@@ -348,7 +377,7 @@ impl AlignToVideoWindow {
         }));
     }
 
-    fn found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn found(&mut self, cx: &mut Context<Self>) {
         let Some(search) = self.search.take() else {
             return;
         };
@@ -368,7 +397,7 @@ impl AlignToVideoWindow {
             })
         });
         match done {
-            Ok(()) => window.remove_window(),
+            Ok(()) => self.accept(cx),
             Err(CommandRefusal::ReadOnly | CommandRefusal::Protected) => {
                 self.stop(Problem::ReadOnly, cx)
             }
@@ -385,14 +414,12 @@ impl AlignToVideoWindow {
         ))
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let step = if ks.modifiers.shift { 10 } else { 1 };
         let (x, y) = (self.point.x, self.point.y);
         let picking = self.ready() && !self.searching();
         match ks.key.as_str() {
-            "escape" => window.remove_window(),
-            "enter" => self.align(window, cx),
             "left" if picking => self.pick(x - step, y, cx),
             "right" if picking => self.pick(x + step, y, cx),
             "up" if picking => self.pick(x, y - step, cx),
@@ -483,7 +510,7 @@ impl Render for AlignToVideoWindow {
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             window.focus(&this.focus, cx);
                             if ev.click_count >= 2 {
-                                this.align(window, cx);
+                                this.align(cx);
                                 return;
                             }
                             if let Some((x, y)) = this.frame_point(ev.position) {
@@ -586,6 +613,7 @@ impl Render for AlignToVideoWindow {
             .id("align-to-video")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -613,16 +641,24 @@ impl Render for AlignToVideoWindow {
                     .child(translate(cx, problem.ftl())),
             );
         }
+        body
+    }
+}
 
+impl DialogContent for AlignToVideoWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let picking = self.ready() && !self.searching();
         let align = push_button(
             "align-to-video-align",
             translate(cx, "video-align"),
             true,
             picking,
             &p,
-        );
+        )
+        .track_focus(&self.align_focus);
         let align = if picking {
-            align.on_click(cx.listener(|this, _, window, cx| this.align(window, cx)))
+            align.on_click(cx.listener(|this, _, _, cx| this.align(cx)))
         } else {
             align
         };
@@ -633,17 +669,20 @@ impl Render for AlignToVideoWindow {
             true,
             &p,
         )
-        .on_click(|_, window, _| window.remove_window());
-        dialog_frame(
-            &p,
-            body,
-            Vec::new(),
-            vec![align.into_any_element(), cancel.into_any_element()],
-        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![align.into_any_element(), cancel.into_any_element()]
     }
 }
 
 fn open_with(current: Option<i64>, cx: &mut App) -> Result<(), Problem> {
+    if let Some(open) = cx
+        .try_global::<OpenAlignToVideo>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return Ok(());
+    }
     let current = current.ok_or(Problem::NoVideo)?;
     let media = cx
         .try_global::<MediaSessionHandle>()
@@ -667,10 +706,21 @@ fn open_with(current: Option<i64>, cx: &mut App) -> Result<(), Problem> {
     media.update(cx, |m, mcx| {
         m.pause(Instant::now(), mcx);
     });
-    let title = translate(cx, "video-align-to-video");
-    open_dialog_window(title, (887.0, 486.0), cx, move |_window, cx| {
-        let mut this = AlignToVideoWindow {
+    // MUST KILL: src/app/src/typeset_wiring.rs calls open_align_to_video without a window, so defer to the DialogHost window
+    cx.defer(move |cx| {
+        if let Some(open) = cx
+            .try_global::<OpenAlignToVideo>()
+            .map(|open| open.0.clone())
+            && open.is_open(cx)
+        {
+            open.raise(cx);
+            return;
+        }
+        let handle: DialogHandle = Rc::default();
+        let view = cx.new(|cx| AlignToVideoWindow {
             focus: cx.focus_handle(),
+            align_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
             path,
             factory,
             frame_count: i32::try_from(frame_count).unwrap_or(i32::MAX),
@@ -688,9 +738,42 @@ fn open_with(current: Option<i64>, cx: &mut App) -> Result<(), Problem> {
             generation: 0,
             problem: None,
             _task: None,
-        };
-        this.load_still(current, cx);
-        this
+        });
+        let enter = view.downgrade();
+        let reject = view.clone();
+        let mut spec = DialogWindowSpec::new("alignToVideo", translate(cx, "video-align-to-video"));
+        spec.modality = Modality::Window;
+        spec.resizable = true;
+        spec.smallest_width = Some(px(887.0));
+        spec.smallest_height = Some(px(486.0));
+        spec.initial_focus = Some(view.read(cx).focus.clone());
+        spec.default_button = Some(view.read(cx).align_focus.clone());
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            if let Some(view) = enter.upgrade() {
+                view.update(cx, |this, cx| this.align(cx));
+            }
+        }));
+        spec.on_reject = Some(Rc::new(move |_, cx| {
+            reject.update(cx, |this, _| this.cancel_search());
+        }));
+        let mut windows: Vec<AnyWindowHandle> = cx.active_window().into_iter().collect();
+        for win in cx.windows() {
+            if !windows.contains(&win) {
+                windows.push(win);
+            }
+        }
+        for win in windows {
+            let candidate_view = view.clone();
+            let candidate_spec = spec.clone();
+            if let Ok(Some(opened)) = win.update(cx, |_, window, cx| {
+                open_dialog_window(window, cx, candidate_view, candidate_spec)
+            }) {
+                *handle.borrow_mut() = Some(opened.clone());
+                cx.set_global(OpenAlignToVideo(opened));
+                view.update(cx, |this, cx| this.load_still(current, cx));
+                return;
+            }
+        }
     });
     Ok(())
 }

@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Div, EntityId, FocusHandle, Focusable, Global,
-    ImageSource, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful, StyledImage as _, Task,
-    Window, div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, EntityId, FocusHandle,
+    Focusable, Global, ImageSource, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful,
+    StyledImage as _, Subscription, Task, Window, div, img, prelude::*, px,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::DocumentSession;
@@ -25,9 +25,10 @@ use hikari_motion_data::{
 use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    MediaSessionHandle, OpenFileRequest, SettingsHandle, ToastHandle, ToastLevel, all_files_filter,
-    colour_to_rgba,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome,
+    FileDialogRole, FileDialogService, I18nHandle, MediaSessionHandle, Modality, OpenFileRequest,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, colour_to_rgba,
+    open_dialog_window,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_video::analysis::{
@@ -38,7 +39,7 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
 
 use crate::dialog_kit::{
-    check_box, combo_box, dialog_frame, icon_push_button, open_dialog_window, push_button, spin_box,
+    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::host::editable_session_entity;
 use crate::views::translate;
@@ -507,8 +508,14 @@ struct MotionStatus {
 }
 
 /// qt-final `MotionDataWindow`: applies After Effects keyframe data to the selected lines.
+struct OpenMotionData(DialogWindowHandle);
+
+impl Global for OpenMotionData {}
+
 pub struct MotionDataWindow {
     focus: FocusHandle,
+    apply_focus: FocusHandle,
+    handle: DialogHandle,
     at: Opening,
     main: DataField,
     clip: DataField,
@@ -518,6 +525,7 @@ pub struct MotionDataWindow {
     o: MotionSettings,
     data_start: i32,
     failure: String,
+    _workspace: Option<Subscription>,
 }
 
 impl Focusable for MotionDataWindow {
@@ -771,7 +779,19 @@ impl MotionDataWindow {
         (self.at.frames - status.data_frames.unwrap_or(self.at.frames)).max(0)
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if !self.status(cx).main.can_apply {
             return;
         }
@@ -820,7 +840,7 @@ impl MotionDataWindow {
             return;
         }
         save_setting(ids::TRACKING_MOTION_OPTIONS, settings.to_json(), cx);
-        window.remove_window();
+        self.accept(cx);
     }
 
     fn step(&mut self, which: u8, dir: i32, cx: &mut Context<Self>) {
@@ -835,19 +855,14 @@ impl MotionDataWindow {
         cx.notify();
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        match ks.key.as_str() {
-            "escape" => window.remove_window(),
-            "enter" => self.apply(window, cx),
-            "v" if ks.modifiers.control || ks.modifiers.platform => {
-                let text = clipboard_text(cx);
-                let index = self.focused;
-                set_field(self, index, text, cx);
-            }
-            _ => return,
+        if ks.key.as_str() == "v" && (ks.modifiers.control || ks.modifiers.platform) {
+            let text = clipboard_text(cx);
+            let index = self.focused;
+            set_field(self, index, text, cx);
+            cx.stop_propagation();
         }
-        cx.stop_propagation();
     }
 }
 
@@ -864,9 +879,6 @@ fn stepper<T: 'static>(
 
 impl Render for MotionDataWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if editable_session_entity(cx).map(|e| e.entity_id()) != Some(self.at.session) {
-            window.remove_window();
-        }
         let p = Palette::of(cx);
         let status = self.status(cx);
         let short_by = self.short_by(&status);
@@ -1164,7 +1176,7 @@ impl Render for MotionDataWindow {
             );
         }
 
-        let body = div()
+        div()
             .id("motion-data")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1172,13 +1184,23 @@ impl Render for MotionDataWindow {
             .flex_row()
             .gap(px(24.0))
             .child(left)
-            .child(right);
+            .child(right)
+    }
+}
 
+impl DialogContent for MotionDataWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
         let leading = div()
             .text_size(px(12.0))
             .text_color(p.muted)
             .child(SharedString::from(frames_label(&self.at, cx)));
-        let enabled = status.main.can_apply;
+        vec![leading.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let enabled = self.status(cx).main.can_apply;
         let apply = push_button(
             "motion-data-apply",
             translate(cx, "tracking-apply"),
@@ -1186,8 +1208,9 @@ impl Render for MotionDataWindow {
             enabled,
             &p,
         )
+        .track_focus(&self.apply_focus)
         .when(enabled, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
+            b.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         });
         let cancel = push_button(
             "motion-data-cancel",
@@ -1196,18 +1219,19 @@ impl Render for MotionDataWindow {
             true,
             &p,
         )
-        .on_click(|_, window, _| window.remove_window());
-        dialog_frame(
-            &p,
-            body,
-            vec![leading.into_any_element()],
-            vec![apply.into_any_element(), cancel.into_any_element()],
-        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
 
 /// Opens "Apply motion data" when a video is open and lines are selected.
-pub fn open_motion_data(cx: &mut App) -> bool {
+pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx.try_global::<OpenMotionData>().map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
     let Some(at) = opening(cx) else {
         return false;
     };
@@ -1222,10 +1246,22 @@ pub fn open_motion_data(cx: &mut App) -> bool {
         .current_frame
         .filter(|f| *f >= at.first_frame && *f < at.first_frame + i64::from(at.frames))
         .map_or(1, |f| (f - at.first_frame + 1) as i32);
-    let title = translate(cx, "tracking-apply-motion-data");
-    open_dialog_window(title, (825.0, 541.0), cx, move |_window, cx| {
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| {
+        let workspace = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|h| h.0.clone())
+            .map(|ws| {
+                cx.observe(&ws, |this: &mut MotionDataWindow, _, cx| {
+                    if editable_session_entity(cx).map(|e| e.entity_id()) != Some(this.at.session) {
+                        this.reject(cx);
+                    }
+                })
+            });
         MotionDataWindow {
             focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
             main: DataField {
                 text: data,
                 load_error: String::new(),
@@ -1242,14 +1278,37 @@ pub fn open_motion_data(cx: &mut App) -> bool {
             data_start: 1,
             failure: String::new(),
             at,
+            _workspace: workspace,
         }
     });
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new("motionData", translate(cx, "tracking-apply-motion-data"));
+    spec.modality = Modality::Window;
+    spec.resizable = false;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).apply_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.apply(cx));
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenMotionData(opened));
     true
 }
+
+struct OpenExtendTracking(DialogWindowHandle);
+
+impl Global for OpenExtendTracking {}
 
 /// qt-final `ExtendTrackingWindow`: extrapolates frame-by-frame tracked lines.
 pub struct ExtendTrackingWindow {
     focus: FocusHandle,
+    extend_focus: FocusHandle,
+    handle: DialogHandle,
     at: Opening,
     frames: i32,
     after: bool,
@@ -1257,6 +1316,7 @@ pub struct ExtendTrackingWindow {
     failure: String,
     menu_at: Option<Point<Pixels>>,
     combo_cell: BoundsCell,
+    _workspace: Option<Subscription>,
 }
 
 impl Focusable for ExtendTrackingWindow {
@@ -1322,7 +1382,19 @@ impl ExtendTrackingWindow {
         Status::new(Kind::Warning, text, true)
     }
 
-    fn extend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn extend(&mut self, cx: &mut Context<Self>) {
         if !self.status(cx).can_apply {
             return;
         }
@@ -1348,7 +1420,7 @@ impl ExtendTrackingWindow {
             origin,
         };
         save_setting(ids::TRACKING_EXTEND_OPTIONS, saved.to_json(), cx);
-        window.remove_window();
+        self.accept(cx);
     }
 
     fn step(&mut self, _which: u8, dir: i32, cx: &mut Context<Self>) {
@@ -1357,21 +1429,17 @@ impl ExtendTrackingWindow {
         cx.notify();
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match ev.keystroke.key.as_str() {
-            "escape" => window.remove_window(),
-            "enter" => self.extend(window, cx),
-            _ => return,
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key.as_str() == "escape" && self.menu_at.is_some() {
+            self.menu_at = None;
+            cx.notify();
+            cx.stop_propagation();
         }
-        cx.stop_propagation();
     }
 }
 
 impl Render for ExtendTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if editable_session_entity(cx).map(|e| e.entity_id()) != Some(self.at.session) {
-            window.remove_window();
-        }
         let p = Palette::of(cx);
         let status = self.status(cx);
         let (kind, text) = if self.failure.is_empty() {
@@ -1385,7 +1453,7 @@ impl Render for ExtendTrackingWindow {
         ];
         let at_ix = usize::from(self.after);
         let cell = self.combo_cell.clone();
-        let body = div()
+        let mut body = div()
             .id("extend-tracking")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1439,35 +1507,6 @@ impl Render for ExtendTrackingWindow {
             ))
             .child(status_row(kind, text, window, cx).w(px(380.0)));
 
-        let leading = div()
-            .text_size(px(12.0))
-            .text_color(p.muted)
-            .child(SharedString::from(frames_label(&self.at, cx)));
-        let enabled = status.can_apply;
-        let extend = push_button(
-            "extend-tracking-apply",
-            translate(cx, "tracking-extend"),
-            true,
-            enabled,
-            &p,
-        )
-        .when(enabled, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| this.extend(window, cx)))
-        });
-        let cancel = push_button(
-            "extend-tracking-cancel",
-            translate(cx, "tracking-cancel"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(|_, window, _| window.remove_window());
-        let mut frame = dialog_frame(
-            &p,
-            body,
-            vec![leading.into_any_element()],
-            vec![extend.into_any_element(), cancel.into_any_element()],
-        );
         if let Some(at) = self.menu_at {
             let entries = at_names
                 .iter()
@@ -1480,7 +1519,7 @@ impl Render for ExtendTrackingWindow {
                 .collect();
             let this = cx.entity().downgrade();
             let close = this.clone();
-            frame = frame.child(popup_menu(
+            body = body.child(popup_menu(
                 "extend-tracking-at-menu",
                 at,
                 entries,
@@ -1502,20 +1541,76 @@ impl Render for ExtendTrackingWindow {
                 cx,
             ));
         }
-        frame
+        body
+    }
+}
+
+impl DialogContent for ExtendTrackingWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let leading = div()
+            .text_size(px(12.0))
+            .text_color(p.muted)
+            .child(SharedString::from(frames_label(&self.at, cx)));
+        vec![leading.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let enabled = self.status(cx).can_apply;
+        let extend = push_button(
+            "extend-tracking-apply",
+            translate(cx, "tracking-extend"),
+            true,
+            enabled,
+            &p,
+        )
+        .track_focus(&self.extend_focus)
+        .when(enabled, |b| {
+            b.on_click(cx.listener(|this, _, _, cx| this.extend(cx)))
+        });
+        let cancel = push_button(
+            "extend-tracking-cancel",
+            translate(cx, "tracking-cancel"),
+            false,
+            true,
+            &p,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![extend.into_any_element(), cancel.into_any_element()]
     }
 }
 
 /// Opens "Extend tracked lines" when a video is open and lines are selected.
-pub fn open_extend_tracking(cx: &mut App) -> bool {
+pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx
+        .try_global::<OpenExtendTracking>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
     let Some(at) = opening(cx) else {
         return false;
     };
     let o = ExtendTrackingOptions::from_json(&settings_text(ids::TRACKING_EXTEND_OPTIONS, cx));
-    let title = translate(cx, "tracking-extend-tracked-lines");
-    open_dialog_window(title, (428.0, 200.0), cx, move |_window, cx| {
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| {
+        let workspace = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|h| h.0.clone())
+            .map(|ws| {
+                cx.observe(&ws, |this: &mut ExtendTrackingWindow, _, cx| {
+                    if editable_session_entity(cx).map(|e| e.entity_id()) != Some(this.at.session) {
+                        this.reject(cx);
+                    }
+                })
+            });
         ExtendTrackingWindow {
             focus: cx.focus_handle(),
+            extend_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
             at,
             frames: o.frames,
             after: o.after,
@@ -1523,8 +1618,28 @@ pub fn open_extend_tracking(cx: &mut App) -> bool {
             failure: String::new(),
             menu_at: None,
             combo_cell: Rc::new(Cell::new(Bounds::default())),
+            _workspace: workspace,
         }
     });
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new(
+        "extendTracking",
+        translate(cx, "tracking-extend-tracked-lines"),
+    );
+    spec.modality = Modality::Window;
+    spec.resizable = false;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).extend_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.extend(cx));
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenExtendTracking(opened));
     true
 }
 
@@ -1682,10 +1797,24 @@ type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
 static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
 
+struct OpenTrackColour(DialogWindowHandle);
+
+impl Global for OpenTrackColour {}
+
+fn clear_track_colour_preview(cx: &mut App) {
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        media.update(cx, |m, mcx| {
+            m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
+        });
+    }
+}
+
 /// qt-final `TrackColourDialog`: reads a picked point on every frame of the selected lines
 /// and writes the colours as `\t` steps.
 pub struct TrackColourWindow {
     focus: FocusHandle,
+    apply_focus: FocusHandle,
+    handle: DialogHandle,
     session: EntityId,
     times: AegisubFrameTimes,
     current: i64,
@@ -1987,7 +2116,21 @@ impl TrackColourWindow {
         }
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        self.preview.clear();
+        self.show_preview(cx);
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if !self.ready() || self.reading || self.result.is_empty() {
             return;
         }
@@ -2007,7 +2150,7 @@ impl TrackColourWindow {
         }
         self.preview.clear();
         self.show_preview(cx);
-        window.remove_window();
+        self.accept(cx);
     }
 
     fn frame_point(&self, position: Point<Pixels>) -> Option<FramePoint> {
@@ -2020,7 +2163,7 @@ impl TrackColourWindow {
         })
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if let Some((sign, draft)) = self.hex_edit.as_mut() {
             let sign = *sign;
@@ -2056,12 +2199,6 @@ impl TrackColourWindow {
         let step = if ks.modifiers.shift { 10 } else { 1 };
         let (x, y) = (self.point.x, self.point.y);
         match ks.key.as_str() {
-            "escape" => {
-                self.preview.clear();
-                self.show_preview(cx);
-                window.remove_window();
-            }
-            "enter" => self.apply(window, cx),
             "left" if self.ready() => self.pick(x - step, y, cx),
             "right" if self.ready() => self.pick(x + step, y, cx),
             "up" if self.ready() => self.pick(x, y - step, cx),
@@ -2113,8 +2250,8 @@ impl Render for TrackColourWindow {
         let mut still_box = div()
             .id("track-colour-still")
             .relative()
-            .flex_1()
-            .min_h(px(135.0))
+            .w_full()
+            .h(px(250.0))
             .min_w(px(240.0))
             .bg(p.field)
             .border_1()
@@ -2163,7 +2300,7 @@ impl Render for TrackColourWindow {
                     cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                         window.focus(&this.focus, cx);
                         if ev.click_count >= 2 {
-                            this.apply(window, cx);
+                            this.apply(cx);
                             return;
                         }
                         if let Some(at) = this.frame_point(ev.position) {
@@ -2337,7 +2474,8 @@ impl Render for TrackColourWindow {
             .id("track-colour")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .size_full()
+            .w_full()
+            .min_w(px(584.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -2488,7 +2626,13 @@ impl Render for TrackColourWindow {
                     .child(translate(cx, problem.ftl())),
             );
         }
+        body
+    }
+}
 
+impl DialogContent for TrackColourWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
         let total = self.frames.len();
         let progress = if self.reading {
             tr(
@@ -2514,7 +2658,12 @@ impl Render for TrackColourWindow {
         let leading = div()
             .text_color(p.muted)
             .child(SharedString::from(progress));
-        let enabled = ready && !self.reading && !self.result.is_empty();
+        vec![leading.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let enabled = self.ready() && !self.reading && !self.result.is_empty();
         let apply = push_button(
             "track-colour-apply",
             translate(cx, "video-apply"),
@@ -2522,8 +2671,9 @@ impl Render for TrackColourWindow {
             enabled,
             &p,
         )
+        .track_focus(&self.apply_focus)
         .when(enabled, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
+            b.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         });
         let cancel = push_button(
             "track-colour-cancel",
@@ -2532,22 +2682,21 @@ impl Render for TrackColourWindow {
             true,
             &p,
         )
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.preview.clear();
-            this.show_preview(cx);
-            window.remove_window();
-        }));
-        dialog_frame(
-            &p,
-            body,
-            vec![leading.into_any_element()],
-            vec![apply.into_any_element(), cancel.into_any_element()],
-        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
 
 /// Opens "Track colour" for the selected lines, or returns the reason it can't.
-pub fn open_track_colour(cx: &mut App) -> Result<(), String> {
+pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String> {
+    if let Some(open) = cx
+        .try_global::<OpenTrackColour>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return Ok(());
+    }
     let problem = |p: Problem, cx: &App| translate(cx, p.ftl()).to_string();
     let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
         return Err(problem(Problem::NoVideo, cx));
@@ -2627,8 +2776,8 @@ pub fn open_track_colour(cx: &mut App) -> Result<(), String> {
     media.update(cx, |m, mcx| {
         m.pause(Instant::now(), mcx);
     });
-    let title = translate(cx, "video-track-colour");
-    open_dialog_window(title, (632.0, 566.0), cx, move |_window, cx| {
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| {
         let loader = TrackColourWindow::load_still(path, factory, current, cx);
         cx.on_release(|this, cx| {
             this.preview.clear();
@@ -2637,6 +2786,8 @@ pub fn open_track_colour(cx: &mut App) -> Result<(), String> {
         .detach();
         TrackColourWindow {
             focus: cx.focus_handle(),
+            apply_focus: cx.focus_handle().tab_stop(true),
+            handle: handle.clone(),
             session: session_id,
             times,
             current,
@@ -2662,15 +2813,38 @@ pub fn open_track_colour(cx: &mut App) -> Result<(), String> {
             _reader: None,
         }
     });
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new("trackColour", translate(cx, "video-track-colour"));
+    spec.modality = Modality::Window;
+    spec.resizable = true;
+    spec.smallest_width = Some(px(632.0));
+    spec.smallest_height = Some(px(566.0));
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).apply_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.apply(cx));
+        }
+    }));
+    spec.on_reject = Some(Rc::new(|_, cx| {
+        clear_track_colour_preview(cx);
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return Err(String::new());
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenTrackColour(opened));
     Ok(())
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
-    reg.register_handler("GLOBAL_APPLY_MOTION_DATA", |_args, _window, cx| {
-        Ok(json!({ "opened": open_motion_data(cx) }))
+    reg.register_handler("GLOBAL_APPLY_MOTION_DATA", |_args, window, cx| {
+        let opened = window.is_some_and(|w| open_motion_data(w, cx));
+        Ok(json!({ "opened": opened }))
     });
-    reg.register_handler("GLOBAL_EXTEND_TRACKED_LINES", |_args, _window, cx| {
-        Ok(json!({ "opened": open_extend_tracking(cx) }))
+    reg.register_handler("GLOBAL_EXTEND_TRACKED_LINES", |_args, window, cx| {
+        let opened = window.is_some_and(|w| open_extend_tracking(w, cx));
+        Ok(json!({ "opened": opened }))
     });
     reg.register_handler("GLOBAL_REVERT_MOTION_DATA", |_args, _window, cx| {
         let reverted = revert_motion_data(cx);
@@ -2685,9 +2859,13 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
         Ok(json!({ "copied": ok }))
     });
-    reg.register_handler("GLOBAL_TRACK_COLOUR", |_args, _window, cx| {
-        let opened = open_track_colour(cx);
+    reg.register_handler("GLOBAL_TRACK_COLOUR", |_args, window, cx| {
+        let Some(window) = window else {
+            return Ok(json!({ "opened": false }));
+        };
+        let opened = open_track_colour(window, cx);
         if let Err(problem) = &opened
+            && !problem.is_empty()
             && let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone())
         {
             let problem = problem.clone();

@@ -269,10 +269,10 @@ impl VisualSubBar {
         f
     }
 
-    fn set_option(name: &str, value: i32, cx: &mut App) {
+    fn set_option(name: &str, value: i32, window: &mut Window, cx: &mut App) {
         if let Some(ctrl) = Self::controller(cx) {
             ctrl.update(cx, |c, cx| {
-                c.set_option(name, value, cx);
+                c.set_option_in(name, value, Some(window), cx);
             });
         }
     }
@@ -339,7 +339,9 @@ impl VisualSubBar {
                     let chosen = picker.highlighted;
                     self.popup = None;
                     if chosen >= 0 {
-                        cx.defer(move |cx| Self::set_option(&name, chosen, cx));
+                        window.defer(cx, move |window, cx| {
+                            Self::set_option(&name, chosen, window, cx)
+                        });
                     }
                 }
                 _ => {
@@ -530,7 +532,9 @@ impl VisualSubBar {
                 if live {
                     b = b.tooltip(tip_builder(tooltip));
                     if enabled {
-                        b = b.on_click(move |_, _, cx| Self::set_option(&name, next, cx));
+                        b = b.on_click(move |_, window, cx| {
+                            Self::set_option(&name, next, window, cx)
+                        });
                     }
                 }
                 b.into_any_element()
@@ -575,8 +579,8 @@ impl VisualSubBar {
                             let hover = p.hover;
                             seg = seg.hover(move |s| s.bg(hover));
                             let name = opt.name.clone();
-                            seg = seg.on_click(move |_, _, cx| {
-                                Self::set_option(&name, ix as i32, cx);
+                            seg = seg.on_click(move |_, window, cx| {
+                                Self::set_option(&name, ix as i32, window, cx);
                             });
                         }
                     }
@@ -1031,7 +1035,7 @@ impl VisualSubBar {
                 width,
                 entries,
                 usize::try_from(opt.index).ok(),
-                Rc::new(move |ix, _window, cx| Self::set_option(&name, ix as i32, cx)),
+                Rc::new(move |ix, window, cx| Self::set_option(&name, ix as i32, window, cx)),
                 Rc::new(move |_window, cx| {
                     let _ = this.update(cx, |bar, cx| bar.close_popup(cx));
                 }),
@@ -1077,7 +1081,7 @@ impl VisualSubBar {
             "visual-option-menu",
             at,
             entries,
-            Rc::new(move |ix, _window, cx| Self::set_option(&name, ix as i32, cx)),
+            Rc::new(move |ix, window, cx| Self::set_option(&name, ix as i32, window, cx)),
             Some(Rc::new(move |ix, _window, cx| {
                 Self::preview_option(&hover_name, ix.map_or(-1, |i| i as i32), cx);
             })),
@@ -1261,10 +1265,12 @@ impl VisualSubBar {
                             .child(div().font_family("monospace").text_color(p.muted).child(
                                 SharedString::from(opt.notes.get(i).cloned().unwrap_or_default()),
                             ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.popup = None;
                                 let name = name.clone();
-                                cx.defer(move |cx| Self::set_option(&name, i as i32, cx));
+                                window.defer(cx, move |window, cx| {
+                                    Self::set_option(&name, i as i32, window, cx)
+                                });
                                 cx.notify();
                             })),
                     );
@@ -1348,9 +1354,11 @@ fn edit_tags_row(p: &Palette, window: &Window, cx: &mut Context<VisualSubBar>) -
                 .flex_1()
                 .child(translate(cx, "visual-tools-edit-tags-cf44bd47")),
         )
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             this.popup = None;
-            cx.defer(|cx| VisualSubBar::set_option("edit", 1, cx));
+            window.defer(cx, |window, cx| {
+                VisualSubBar::set_option("edit", 1, window, cx)
+            });
             cx.notify();
         }))
         .into_any_element()

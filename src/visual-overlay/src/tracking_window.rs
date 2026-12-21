@@ -3,18 +3,18 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, IntoElement, KeyDownEvent, Pixels, Point, Render,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, FocusHandle, Focusable, Global, IntoElement,
+    KeyDownEvent, Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, OpenFileRequest,
-    all_files_filter,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome, FileDialogRole,
+    FileDialogService, I18nHandle, Modality, OpenFileRequest, all_files_filter, open_dialog_window,
 };
 use hikari_visual_tools::OrgMode;
 
 use crate::dialog_kit::{
-    check_box, combo_box, dialog_frame, icon_push_button, open_dialog_window, push_button, spin_box,
+    DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
 use crate::views::translate;
@@ -30,9 +30,15 @@ fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> Strin
         .unwrap_or_else(|| id.to_owned())
 }
 
+struct OpenPerspectiveTracking(DialogWindowHandle);
+
+impl Global for OpenPerspectiveTracking {}
+
 /// qt-final `PerspectiveTrackingWindow`: pastes or opens Power-Pin data and applies it to the selected lines.
 pub struct PerspectiveTrackingWindow {
     focus: FocusHandle,
+    apply_focus: FocusHandle,
+    handle: DialogHandle,
     state: PerspectiveTrackingDialogState,
     origin_at: Option<Point<Pixels>>,
     origin_cell: BoundsCell,
@@ -100,18 +106,32 @@ impl PerspectiveTrackingWindow {
         );
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&self, cx: &mut App) {
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if self.state.apply(cx) {
-            window.remove_window();
+            self.accept(cx);
         }
         cx.notify();
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         match ks.key.as_str() {
-            "escape" => window.remove_window(),
-            "enter" if self.state.apply_enabled => self.apply(window, cx),
+            "escape" if self.origin_at.is_some() => {
+                self.origin_at = None;
+                cx.notify();
+            }
             "v" if ks.modifiers.control || ks.modifiers.platform => self.paste(cx),
             _ => return,
         }
@@ -369,7 +389,7 @@ impl Render for PerspectiveTrackingWindow {
                     .child(t("tracking-the-plane-is-saved-with")),
             );
 
-        let body = div()
+        let mut body = div()
             .id("perspective-tracking")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -379,45 +399,6 @@ impl Render for PerspectiveTrackingWindow {
             .child(data_field)
             .child(options);
 
-        let apply = push_button(
-            "perspective-tracking-apply",
-            t("tracking-apply"),
-            true,
-            self.state.apply_enabled,
-            &p,
-        );
-        let apply = if self.state.apply_enabled {
-            apply.on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
-        } else {
-            apply
-        };
-        let cancel = push_button(
-            "perspective-tracking-cancel",
-            t("tracking-cancel"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(|_, window, _| window.remove_window());
-
-        let footer = div()
-            .text_size(px(12.0))
-            .text_color(p.muted)
-            .child(SharedString::from(format1(
-                cx,
-                "tracking-frames-3b0f5b9f",
-                &[
-                    ("arg1", self.state.lines.clone()),
-                    ("arg2", self.state.first_frame.to_string()),
-                    ("arg3", (self.state.first_frame + frames - 1).to_string()),
-                ],
-            )));
-        let mut frame = dialog_frame(
-            &p,
-            body,
-            vec![footer.into_any_element()],
-            vec![apply.into_any_element(), cancel.into_any_element()],
-        );
         if let Some(at) = self.origin_at {
             let entries = origin_names
                 .iter()
@@ -430,7 +411,7 @@ impl Render for PerspectiveTrackingWindow {
                 .collect();
             let this = cx.entity().downgrade();
             let close = this.clone();
-            frame = frame.child(popup_menu(
+            body = body.child(popup_menu(
                 "perspective-tracking-origin-menu",
                 at,
                 entries,
@@ -455,26 +436,99 @@ impl Render for PerspectiveTrackingWindow {
                 cx,
             ));
         }
-        frame
+        body
+    }
+}
+
+impl DialogContent for PerspectiveTrackingWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let frames = self.state.frame_count.max(1);
+        let footer = div()
+            .text_size(px(12.0))
+            .text_color(p.muted)
+            .child(SharedString::from(format1(
+                cx,
+                "tracking-frames-3b0f5b9f",
+                &[
+                    ("arg1", self.state.lines.clone()),
+                    ("arg2", self.state.first_frame.to_string()),
+                    ("arg3", (self.state.first_frame + frames - 1).to_string()),
+                ],
+            )));
+        vec![footer.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let apply = push_button(
+            "perspective-tracking-apply",
+            translate(cx, "tracking-apply"),
+            true,
+            self.state.apply_enabled,
+            &p,
+        )
+        .track_focus(&self.apply_focus);
+        let apply = if self.state.apply_enabled {
+            apply.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
+        } else {
+            apply
+        };
+        let cancel = push_button(
+            "perspective-tracking-cancel",
+            translate(cx, "tracking-cancel"),
+            false,
+            true,
+            &p,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![apply.into_any_element(), cancel.into_any_element()]
     }
 }
 
 /// Opens the "Apply Power-Pin data" window when the selection can be tracked.
-pub fn open_perspective_tracking(cx: &mut App) -> bool {
+pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx
+        .try_global::<OpenPerspectiveTracking>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
+    {
+        open.raise(cx);
+        return true;
+    }
     let mut state = PerspectiveTrackingDialogState::default();
     if !state.open_from_clipboard(cx) {
         return false;
     }
     state.org_mode = OrgMode::Keep;
-    let title = translate(cx, "tracking-apply-power-pin-data");
-    open_dialog_window(title, (772.0, 400.0), cx, move |_window, cx| {
-        PerspectiveTrackingWindow {
-            focus: cx.focus_handle(),
-            state,
-            origin_at: None,
-            origin_cell: Rc::new(std::cell::Cell::new(gpui::Bounds::default())),
-            load_error: String::new(),
-        }
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| PerspectiveTrackingWindow {
+        focus: cx.focus_handle(),
+        apply_focus: cx.focus_handle().tab_stop(true),
+        handle: handle.clone(),
+        state,
+        origin_at: None,
+        origin_cell: Rc::new(std::cell::Cell::new(gpui::Bounds::default())),
+        load_error: String::new(),
     });
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new(
+        "perspectiveTracking",
+        translate(cx, "tracking-apply-power-pin-data"),
+    );
+    spec.modality = Modality::Window;
+    spec.resizable = false;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    spec.default_button = Some(view.read(cx).apply_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.apply(cx));
+        }
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenPerspectiveTracking(opened));
     true
 }

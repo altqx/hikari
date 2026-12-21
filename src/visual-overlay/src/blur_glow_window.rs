@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, EntityId, FocusHandle, Focusable, Global,
+    AnyElement, App, AppContext as _, Context, EntityId, FocusHandle, Focusable, Global,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba,
     SharedString, Stateful, Subscription, Task, Window, anchored, deferred, div, point, prelude::*,
     px, rgb,
@@ -14,8 +15,9 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, I18nHandle, MediaSessionHandle, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, colour_to_rgba,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
+    MediaSessionHandle, Modality, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
+    colour_to_rgba, open_dialog_window,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -26,7 +28,7 @@ use hikari_visual_tools::{
 use serde_json::{Map, Value, json};
 
 use crate::controller::VisualToolsHandle;
-use crate::dialog_kit::{check_box, dialog_frame, open_dialog_window, push_button};
+use crate::dialog_kit::{DialogHandle, check_box, push_button};
 use crate::host::editable_session_entity;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder, tool_button};
@@ -630,6 +632,8 @@ type StatusKey = (String, u64, BTreeSet<LineId>);
 /// qt-final `BlurAndGlowLayersDialog`: builds glow, border and shadow layer stacks under the selected lines.
 pub struct BlurGlowWindow {
     focus: FocusHandle,
+    build_focus: FocusHandle,
+    handle: DialogHandle,
     form: Form,
     document: Option<EntityId>,
     failure: String,
@@ -649,8 +653,7 @@ impl Focusable for BlurGlowWindow {
     }
 }
 
-#[derive(Default)]
-struct OpenBlurGlow(Option<AnyWindowHandle>);
+struct OpenBlurGlow(DialogWindowHandle);
 
 impl Global for OpenBlurGlow {}
 
@@ -659,13 +662,12 @@ fn active_document(cx: &App) -> Option<EntityId> {
 }
 
 impl BlurGlowWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(handle: DialogHandle, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::new();
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.observe_in(&workspace, window, |this, _, window, cx| {
+            subscriptions.push(cx.observe(&workspace, |this, _, cx| {
                 if this.document != active_document(cx) {
-                    this.closing = true;
-                    window.remove_window();
+                    this.reject(cx);
                     return;
                 }
                 this.changed(cx);
@@ -681,6 +683,8 @@ impl BlurGlowWindow {
         }));
         let mut this = Self {
             focus: cx.focus_handle(),
+            build_focus: cx.focus_handle().tab_stop(true),
+            handle,
             form: Form::remembered(cx),
             document: active_document(cx),
             failure: String::new(),
@@ -756,7 +760,26 @@ impl BlurGlowWindow {
         }
     }
 
-    fn build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.accept(cx);
+        }
+    }
+
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        self.preview_task = None;
+        if self.preview_shown {
+            self.preview_shown = false;
+            clear_preview(cx);
+        }
+        if let Some(handle) = self.handle.borrow().clone() {
+            handle.reject(cx);
+        }
+    }
+
+    fn build(&mut self, cx: &mut Context<Self>) {
         if !self.status(cx).can_apply || self.document != active_document(cx) {
             return;
         }
@@ -769,8 +792,7 @@ impl BlurGlowWindow {
         match build_layers_now(&self.form.options(), cx) {
             Ok(_) => {
                 save_options(&self.form, cx);
-                self.closing = true;
-                window.remove_window();
+                self.accept(cx);
             }
             Err(failure) => {
                 self.failure = failure;
@@ -780,11 +802,6 @@ impl BlurGlowWindow {
                 cx.notify();
             }
         }
-    }
-
-    fn close(&mut self, window: &mut Window) {
-        self.closing = true;
-        window.remove_window();
     }
 
     fn field_text(&self, field: FieldId) -> Option<&String> {
@@ -903,7 +920,7 @@ impl BlurGlowWindow {
         }
     }
 
-    fn edit_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn edit_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let Some((field, caret)) = self.editing else {
             return false;
         };
@@ -933,7 +950,7 @@ impl BlurGlowWindow {
                 if field == FieldId::Hex {
                     self.commit_hex(cx);
                 } else {
-                    self.build(window, cx);
+                    self.build(cx);
                 }
                 return true;
             }
@@ -968,18 +985,15 @@ impl BlurGlowWindow {
         true
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit_key(ev, window, cx) {
+    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_key(ev, cx) {
             cx.stop_propagation();
             return;
         }
-        match ev.keystroke.key.as_str() {
-            "escape" if self.colour.is_some() => self.end_colour(false, cx),
-            "escape" => self.close(window),
-            "enter" => self.build(window, cx),
-            _ => return,
+        if ev.keystroke.key.as_str() == "escape" && self.colour.is_some() {
+            self.end_colour(false, cx);
+            cx.stop_propagation();
         }
-        cx.stop_propagation();
     }
 
     fn field(
@@ -1826,7 +1840,7 @@ impl Render for BlurGlowWindow {
                 ),
         );
 
-        let root = div()
+        let mut root = div()
             .id("blur-and-glow-layers")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1840,10 +1854,19 @@ impl Render for BlurGlowWindow {
                 }),
             )
             .child(body);
+        if let Some(popover) = self.colour_popover(cx) {
+            root = root.child(popover);
+        }
+        root
+    }
+}
 
+impl DialogContent for BlurGlowWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
         let preview = check_box(
             "layers-preview",
-            t(cx, "layers-preview-on-video"),
+            translate(cx, "layers-preview-on-video"),
             self.preview,
             &p,
         )
@@ -1851,54 +1874,75 @@ impl Render for BlurGlowWindow {
             this.preview = !this.preview;
             this.changed(cx);
         }));
+        vec![preview.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let can_apply = self.status(cx).can_apply;
         let build = push_button(
             "layers-build",
-            t(cx, "layers-build-layers"),
+            translate(cx, "layers-build-layers"),
             true,
-            status.can_apply,
+            can_apply,
             &p,
-        );
-        let build = if status.can_apply {
-            build.on_click(cx.listener(|this, _, window, cx| this.build(window, cx)))
+        )
+        .track_focus(&self.build_focus);
+        let build = if can_apply {
+            build.on_click(cx.listener(|this, _, _, cx| this.build(cx)))
         } else {
             build
         };
-        let cancel = push_button("layers-cancel", t(cx, "layers-cancel"), false, true, &p)
-            .on_click(cx.listener(|this, _, window, _| this.close(window)));
-
-        let mut frame = dialog_frame(
+        let cancel = push_button(
+            "layers-cancel",
+            translate(cx, "layers-cancel"),
+            false,
+            true,
             &p,
-            root,
-            vec![preview.into_any_element()],
-            vec![build.into_any_element(), cancel.into_any_element()],
-        );
-        if let Some(popover) = self.colour_popover(cx) {
-            frame = frame.child(popover);
-        }
-        frame
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        vec![build.into_any_element(), cancel.into_any_element()]
     }
 }
 
 /// Opens the "Blur and glow layers" dialog, or raises it when it is already open.
-pub(crate) fn open_blur_and_glow(cx: &mut App) -> bool {
-    if let Some(handle) = cx.try_global::<OpenBlurGlow>().and_then(|g| g.0)
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
+    if let Some(open) = cx.try_global::<OpenBlurGlow>().map(|open| open.0.clone())
+        && open.is_open(cx)
     {
+        open.raise(cx);
         return true;
     }
-    let title = translate(cx, "layers-blur-and-glow-layers");
-    open_dialog_window(title, (518.0, 532.0), cx, |window, cx| {
-        cx.set_global(OpenBlurGlow(Some(window.window_handle())));
-        BlurGlowWindow::new(window, cx)
-    });
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| BlurGlowWindow::new(handle.clone(), cx));
+    let enter = view.downgrade();
+    let mut spec = DialogWindowSpec::new(
+        "blurAndGlowLayers",
+        translate(cx, "layers-blur-and-glow-layers"),
+    );
+    spec.modality = Modality::None;
+    spec.resizable = false;
+    spec.default_button = Some(view.read(cx).build_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(view) = enter.upgrade() {
+            view.update(cx, |this, cx| this.build(cx));
+        }
+    }));
+    spec.on_reject = Some(Rc::new(|_, cx| {
+        clear_preview(cx);
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenBlurGlow(opened));
     true
 }
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
-    reg.register_handler("GLOBAL_BLUR_AND_GLOW_LAYERS", |_args, _window, cx| {
-        Ok(json!({ "opened": open_blur_and_glow(cx) }))
+    reg.register_handler("GLOBAL_BLUR_AND_GLOW_LAYERS", |_args, window, cx| {
+        let opened = window.is_some_and(|w| open_blur_and_glow(w, cx));
+        Ok(json!({ "opened": opened }))
     });
     reg.register_handler(
         "GLOBAL_BLUR_AND_GLOW_LAYERS_REPEAT",

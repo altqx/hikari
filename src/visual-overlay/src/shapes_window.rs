@@ -4,19 +4,22 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FillOptions,
     FillRule, FocusHandle, Focusable, Global, HighlightStyle, Hsla, IntoElement, KeyDownEvent,
     Keystroke, LineJoin, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, SharedString,
-    Stateful, StrokeOptions, StyledText, Subscription, TitlebarOptions, Window, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, canvas, div, point, prelude::*, px, size,
+    Stateful, StrokeOptions, StyledText, Subscription, Window, WindowId, canvas, div, point,
+    prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
-use hikari_shell::{CommandRegistry, I18nHandle, colour_to_rgba};
+use hikari_shell::{
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
+    colour_to_rgba, open_dialog_window,
+};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
     ShapeNameCheck, ShapesEdition, Tier, default_shape_presets, script::line_text,
 };
 
 use crate::controller::VisualToolsHandle;
-use crate::dialog_kit::{dialog_frame, push_button};
+use crate::dialog_kit::{DialogHandle, push_button};
 use crate::host::editable_session_entity;
 use crate::views::{translate, translate_count};
 use crate::widgets::{
@@ -27,10 +30,9 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
     let _ = reg;
 }
 
-#[derive(Clone, Copy)]
-struct ShapesWindowHandle(WindowHandle<ShapesWindow>);
+struct OpenShapesEditor(DialogWindowHandle);
 
-impl Global for ShapesWindowHandle {}
+impl Global for OpenShapesEditor {}
 
 fn current_edition(cx: &mut App) -> Option<ShapesEdition> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
@@ -45,11 +47,13 @@ pub(crate) fn new_inspector_shapes(
     cx: &mut App,
 ) -> Option<Entity<ShapesWindow>> {
     let edition = current_edition(cx)?;
-    Some(cx.new(|cx| ShapesWindow::new_with_host(edition, Host::Inspector, window, cx)))
+    Some(cx.new(|cx| {
+        ShapesWindow::new_with_host(edition, Host::Inspector, Rc::default(), Some(window), cx)
+    }))
 }
 
 /// Opens qt-final's "Edit shapes" window for the Drawing tool's presets, or raises it when open.
-pub fn open_shapes_editor(cx: &mut App) -> bool {
+pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
     if crate::fullscreen_typesetting::is_active(cx) {
         return crate::fullscreen_typesetting::open_tool(
             crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
@@ -57,45 +61,40 @@ pub fn open_shapes_editor(cx: &mut App) -> bool {
         );
     }
     crate::fullscreen_typesetting::clear_tool(cx);
-    if let Some(ShapesWindowHandle(handle)) = cx.try_global::<ShapesWindowHandle>().copied()
-        && handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
+    if let Some(open) = cx
+        .try_global::<OpenShapesEditor>()
+        .map(|open| open.0.clone())
+        && open.is_open(cx)
     {
+        open.raise(cx);
         return true;
     }
     let Some(edition) = current_edition(cx) else {
         return false;
     };
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: point(px(160.0), px(120.0)),
-            size: size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
-        })),
-        titlebar: Some(TitlebarOptions {
-            title: Some(translate(cx, "visual-tools-edit-shapes-ecc46347")),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: WindowKind::Floating,
-        is_movable: true,
-        is_resizable: true,
-        window_min_size: Some(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT - 40.0))),
-        ..Default::default()
-    };
-    let opening = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| ShapesWindow::new(edition, window, cx));
-        let list = view.read(cx).list_focus.clone();
-        window.focus(&list, cx);
-        view
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(handle) = opening.await {
-            cx.update(|cx| cx.set_global(ShapesWindowHandle(handle)));
+    let handle: DialogHandle = Rc::default();
+    let view = cx.new(|cx| ShapesWindow::new(edition, handle.clone(), cx));
+    let enter = handle.clone();
+    let mut spec = DialogWindowSpec::new(
+        "shapesEdition",
+        translate(cx, "visual-tools-edit-shapes-ecc46347"),
+    );
+    spec.modality = Modality::None;
+    spec.resizable = true;
+    spec.smallest_width = Some(px(WINDOW_WIDTH));
+    spec.smallest_height = Some(px(WINDOW_HEIGHT));
+    spec.initial_focus = Some(view.read(cx).list_focus.clone());
+    spec.default_button = Some(view.read(cx).close_focus.clone());
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(handle) = enter.borrow().clone() {
+            handle.accept(cx);
         }
-    })
-    .detach();
+    }));
+    let Some(opened) = open_dialog_window(window, cx, view, spec) else {
+        return false;
+    };
+    *handle.borrow_mut() = Some(opened.clone());
+    cx.set_global(OpenShapesEditor(opened));
     true
 }
 
@@ -696,10 +695,12 @@ enum Ask {
 /// qt-final `ShapesEditionDialog`: the Drawing tool's shape presets, edited live with undo.
 pub struct ShapesWindow {
     host: Host,
+    handle: DialogHandle,
     focus: FocusHandle,
     list_focus: FocusHandle,
     name_focus: FocusHandle,
     text_focus: FocusHandle,
+    close_focus: FocusHandle,
     edition: ShapesEdition,
     published: u64,
     name: Field,
@@ -710,6 +711,7 @@ pub struct ShapesWindow {
     more_at: Option<Point<Pixels>>,
     more_cell: BoundsCell,
     ask: Option<Ask>,
+    blur_window: Option<WindowId>,
     _subs: Vec<Subscription>,
 }
 
@@ -720,29 +722,38 @@ impl Focusable for ShapesWindow {
 }
 
 impl ShapesWindow {
-    fn new(edition: ShapesEdition, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new_with_host(edition, Host::Window, window, cx)
+    fn new(edition: ShapesEdition, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
+        Self::new_with_host(edition, Host::Window, handle, None, cx)
     }
 
     fn new_with_host(
         edition: ShapesEdition,
         host: Host,
-        window: &mut Window,
+        handle: DialogHandle,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> Self {
         let name_focus = cx.focus_handle();
         let text_focus = cx.focus_handle();
-        let subs = vec![
-            cx.on_blur(&name_focus, window, |this, _, cx| this.name_left(cx)),
-            cx.on_blur(&text_focus, window, |this, _, cx| this.text_left(cx)),
-        ];
+        let (blur_window, subs) = match window {
+            Some(window) => (
+                Some(window.window_handle().window_id()),
+                vec![
+                    cx.on_blur(&name_focus, window, |this, _, cx| this.name_left(cx)),
+                    cx.on_blur(&text_focus, window, |this, _, cx| this.text_left(cx)),
+                ],
+            ),
+            None => (None, Vec::new()),
+        };
         let published = edition.revision();
         let mut this = Self {
             host,
+            handle,
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             name_focus,
             text_focus,
+            close_focus: cx.focus_handle().tab_stop(true),
             edition,
             published,
             name: Field::default(),
@@ -753,10 +764,22 @@ impl ShapesWindow {
             more_at: None,
             more_cell: BoundsCell::default(),
             ask: None,
+            blur_window,
             _subs: subs,
         };
         this.show_fields(cx);
         this
+    }
+
+    fn ensure_blur_subs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        if self.blur_window != Some(id) {
+            self.blur_window = Some(id);
+            self._subs = vec![
+                cx.on_blur(&self.name_focus, window, |this, _, cx| this.name_left(cx)),
+                cx.on_blur(&self.text_focus, window, |this, _, cx| this.text_left(cx)),
+            ];
+        }
     }
 
     pub(crate) fn first_focus(&self) -> FocusHandle {
@@ -769,7 +792,11 @@ impl ShapesWindow {
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.host {
-            Host::Window => window.remove_window(),
+            Host::Window => {
+                if let Some(handle) = self.handle.borrow().clone() {
+                    handle.accept(cx);
+                }
+            }
             Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
         }
     }
@@ -1005,11 +1032,12 @@ impl ShapesWindow {
             return;
         }
         match ks.key.as_str() {
-            "escape" => {
+            "escape" if self.is_column() => {
                 self.close_editor(window, cx);
                 cx.stop_propagation();
                 return;
             }
+            "escape" => return,
             "tab" => {
                 self.cycle_focus(ks.modifiers.shift, window, cx);
                 cx.stop_propagation();
@@ -1052,7 +1080,7 @@ impl ShapesWindow {
         match ks.key.as_str() {
             "up" => self.select_row(sel - 1, cx),
             "down" => self.select_row(sel + 1, cx),
-            "enter" => self.close_editor(window, cx),
+            "enter" if self.is_column() => self.close_editor(window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1269,7 +1297,7 @@ impl ShapesWindow {
         let box_el = if self.is_column() {
             div().w_full().h(px(200.0))
         } else {
-            div().w(px(LIST_WIDTH)).min_h(px(LIST_HEIGHT)).h_full()
+            div().w(px(LIST_WIDTH)).h(px(LIST_HEIGHT))
         };
         box_el
             .flex_shrink_0()
@@ -1671,16 +1699,7 @@ impl ShapesWindow {
                 .into_any_element(),
         )
     }
-}
-
-impl Render for ShapesWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
-        let column_mode = self.is_column();
-        let list = self.render_list(window, cx);
-        let fields = self.render_fields(window, cx);
-        let preview = self.render_preview(window, cx);
-
+    fn undo_redo_buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let can_undo = self.edition.can_undo();
         let can_redo = self.edition.can_redo();
         let mut undo = icon_text_button(
@@ -1719,6 +1738,17 @@ impl Render for ShapesWindow {
                 .tooltip(tip_builder(tip))
                 .on_click(cx.listener(|this, _, _, cx| this.redo(cx)));
         }
+        vec![undo.into_any_element(), redo.into_any_element()]
+    }
+}
+
+impl Render for ShapesWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_blur_subs(window, cx);
+        let column_mode = self.is_column();
+        let list = self.render_list(window, cx);
+        let fields = self.render_fields(window, cx);
+        let preview = self.render_preview(window, cx);
 
         let content = if column_mode {
             let foot = div()
@@ -1726,8 +1756,7 @@ impl Render for ShapesWindow {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(undo)
-                .child(redo);
+                .children(self.undo_redo_buttons(window, cx));
             div()
                 .w_full()
                 .flex()
@@ -1738,28 +1767,14 @@ impl Render for ShapesWindow {
                 .child(preview)
                 .child(foot)
         } else {
-            let body = div()
-                .flex_1()
+            div()
+                .w_full()
                 .min_h(px(LIST_HEIGHT))
                 .flex()
                 .flex_row()
                 .child(list)
                 .child(fields)
-                .child(preview);
-            let close = push_button(
-                "shapes-close",
-                translate(cx, "visual-tools-close"),
-                true,
-                true,
-                &p,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx)));
-            dialog_frame(
-                &p,
-                body,
-                vec![undo.into_any_element(), redo.into_any_element()],
-                vec![close.into_any_element()],
-            )
+                .child(preview)
         };
 
         let mut root = div()
@@ -1767,8 +1782,7 @@ impl Render for ShapesWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .relative()
-            .when(column_mode, |d| d.w_full())
-            .when(!column_mode, |d| d.size_full())
+            .w_full()
             .child(content);
 
         if let Some(at) = self.more_at {
@@ -1808,5 +1822,25 @@ impl Render for ShapesWindow {
             ));
         }
         root.children(self.render_ask(window, cx))
+    }
+}
+
+impl DialogContent for ShapesWindow {
+    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.undo_redo_buttons(window, cx)
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let close = push_button(
+            "shapes-close",
+            translate(cx, "visual-tools-close"),
+            true,
+            true,
+            &p,
+        )
+        .track_focus(&self.close_focus)
+        .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx)));
+        vec![close.into_any_element()]
     }
 }
