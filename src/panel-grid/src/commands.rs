@@ -131,6 +131,12 @@ struct GridMenuGrid(WeakEntity<GridView>);
 
 impl gpui::Global for GridMenuGrid {}
 
+/// Lines grid actions apply to, qt-final's `shownLines()`; `None` without a grid.
+pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
+    let grid = cx.try_global::<GridMenuGrid>()?.0.upgrade()?;
+    Some(grid.read(cx).action_lines())
+}
+
 fn active_is_ass(cx: &App) -> bool {
     active_session(cx)
         .is_some_and(|s| s.read(cx).session().document().parts().format == SubtitleFormat::Ass)
