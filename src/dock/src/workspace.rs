@@ -702,8 +702,8 @@ impl DockWorkspace {
         cx.notify();
     }
 
-    /// Replaces the title a panel's tab and header show, until the next locale change puts back
-    /// the registered title.
+    /// Replaces the title a panel's tab, header and floating window show, until the next locale
+    /// change puts back the registered title.
     pub fn set_panel_title(
         &mut self,
         panel_name: &str,

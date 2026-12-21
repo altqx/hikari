@@ -10,7 +10,7 @@ use gpui::{
     TitlebarOptions, Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit,
     div, point, prelude::FluentBuilder as _, px, size,
 };
-use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef};
+use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex};
 use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 
@@ -222,6 +222,30 @@ fn area_tab_group_count(area: &DockArea) -> usize {
     .sum()
 }
 
+fn active_tab_panel(node: &PaneNode) -> Option<PanelId> {
+    match node.kind() {
+        PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
+        PaneRef::Split { children, .. } => children.iter().find_map(active_tab_panel),
+    }
+}
+
+fn single_group_title(area: &DockArea, catalog: &PanelCatalog, cx: &App) -> Option<SharedString> {
+    if area_tab_group_count(area) != 1 {
+        return None;
+    }
+    let active = [
+        DockPlacement::Center,
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ]
+    .into_iter()
+    .filter_map(|placement| area.layout(placement))
+    .find_map(|tree| active_tab_panel(tree.root()))?;
+    let name = area.panel(active)?.panel_name(cx);
+    catalog.get(name).map(|entry| entry.title())
+}
+
 fn collect_state_panel_names(state: &PanelState, out: &mut Vec<String>) {
     match state.info {
         PanelInfo::Panel(_) => {
@@ -246,7 +270,20 @@ struct FloatingWindowView {
     a11y: Rc<DockA11yShared>,
     host: Entity<FloatingHost>,
     overlay: Option<AnyView>,
+    os_title: SharedString,
     _subscriptions: [Subscription; 2],
+}
+
+impl FloatingWindowView {
+    fn sync_os_title(&mut self, window: &mut Window, cx: &App) {
+        let host = self.host.read(cx);
+        let title = single_group_title(self.area.read(cx), &host.catalog, cx)
+            .unwrap_or_else(|| host.config.labels.floating_window_prefix.clone());
+        if self.os_title != title {
+            window.set_window_title(&title);
+            self.os_title = title;
+        }
+    }
 }
 
 impl Render for FloatingWindowView {
@@ -786,18 +823,7 @@ impl FloatingHost {
         };
         // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
         let _ = main_window.update(cx, |_, window, _| window.activate_window());
-        let window_title: SharedString = if panels.len() == 1 {
-            let title = panels[0].0.title();
-            if config.labels.floating_window_prefix.is_empty() {
-                title
-            } else {
-                format!("{} — {}", config.labels.floating_window_prefix, title).into()
-            }
-        } else if !config.labels.floating_window_prefix.is_empty() {
-            config.labels.floating_window_prefix.clone()
-        } else {
-            panels[0].0.title()
-        };
+        let opening_title = config.labels.floating_window_prefix.clone();
 
         let host_for_view = host.clone();
         let host_for_close = host.downgrade();
@@ -811,7 +837,7 @@ impl FloatingHost {
         let options = WindowOptions {
             window_bounds: Some(bounds.to_gpui()),
             titlebar: Some(TitlebarOptions {
-                title: Some(window_title),
+                title: Some(opening_title.clone()),
                 ..Default::default()
             }),
             focus: true,
@@ -873,19 +899,33 @@ impl FloatingHost {
             let overlay = config_overlay.as_ref().map(|make| (make.0)(window, cx));
             let view = cx.new(|cx| {
                 let host_for_layout = host_for_view.downgrade();
-                let area_sub = cx.subscribe(&area, move |_, _, event: &DockEvent, cx| {
-                    if matches!(event, DockEvent::LayoutChanged) {
-                        let host = host_for_layout.clone();
-                        cx.defer(move |cx| {
-                            let _ = host.update(cx, |host, cx| {
-                                host.on_floating_area_changed(win_id, cx);
+                let on_area_event =
+                    move |view: &mut FloatingWindowView,
+                          _: &Entity<DockArea>,
+                          event: &DockEvent,
+                          window: &mut Window,
+                          cx: &mut Context<FloatingWindowView>| {
+                        if matches!(event, DockEvent::LayoutChanged) {
+                            view.sync_os_title(window, cx);
+                            let host = host_for_layout.clone();
+                            cx.defer(move |cx| {
+                                let _ = host.update(cx, |host, cx| {
+                                    host.on_floating_area_changed(win_id, cx);
+                                });
                             });
-                        });
+                            cx.notify();
+                        }
+                    };
+                let area_sub = cx.subscribe_in(&area, window, on_area_event);
+                let host_obs = cx.observe_in(
+                    &host_for_view,
+                    window,
+                    |view: &mut FloatingWindowView, _, window, cx| {
+                        view.sync_os_title(window, cx);
                         cx.notify();
-                    }
-                });
-                let host_obs = cx.observe(&host_for_view, |_, _, cx| cx.notify());
-                FloatingWindowView {
+                    },
+                );
+                let mut view = FloatingWindowView {
                     window_id: win_id,
                     shell_id,
                     header_id,
@@ -894,8 +934,11 @@ impl FloatingHost {
                     a11y,
                     host: host_for_view,
                     overlay,
+                    os_title: opening_title,
                     _subscriptions: [host_obs, area_sub],
-                }
+                };
+                view.sync_os_title(window, cx);
+                view
             });
             cx.new(|cx| Root::new(view, window, cx))
         });
@@ -1725,6 +1768,19 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(count_more_options(&mut restored_vcx), 1);
+        assert_eq!(restored_vcx.window_title().as_deref(), Some("Template"));
+        cx.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.catalog
+                    .set_title("Template", "Template · song.ass".into());
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            restored_vcx.window_title().as_deref(),
+            Some("Template · song.ass")
+        );
 
         cx.update(|cx| {
             let _ = main_handle.update(cx, |_, window, cx| {
