@@ -1,18 +1,18 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
 use hikari_grid_core::set_new_fps;
 use hikari_i18n::FluentValue;
+use hikari_shell::DialogContent;
 
 use super::active_session;
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, editable_combo, footer, input_text, label, tr,
-    tr_args,
+    self, DialogBody, Palette, body_column, button, editable_combo, input_text, label, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "setNewFps";
@@ -79,23 +79,23 @@ impl SetNewFpsWindow {
         )
     }
 
-    fn change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn change(&mut self, cx: &mut Context<Self>) {
         let (Some(old), Some(new)) = self.rates(cx) else {
             return;
         };
         let Some((id, session)) = active_session(cx) else {
-            window.remove_window();
+            kit::finish(DIALOG_ID, false, cx);
             return;
         };
         if Some(id) != self.opened_for {
-            window.remove_window();
+            kit::finish(DIALOG_ID, false, cx);
             return;
         }
         let done = session.update(cx, |s, cx| {
             s.update_session(cx, |session| set_new_fps(session, old, new))
         });
         if done.is_ok() {
-            window.remove_window();
+            kit::finish(DIALOG_ID, true, cx);
         }
     }
 
@@ -123,8 +123,33 @@ impl DialogBody for SetNewFpsWindow {
         0.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.change(cx);
+    }
+}
+
+impl DialogContent for SetNewFpsWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (old, new) = self.rates(cx);
+        let usable = old.is_some() && new.is_some();
+        vec![
+            button(
+                "fpsOk",
+                tr(cx, "conversion-change-fps"),
+                true,
+                usable,
+                cx.listener(|this, _, _, cx| this.change(cx)),
+            )
+            .into_any_element(),
+            button(
+                "fpsCancel",
+                tr(cx, "conversion-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -160,44 +185,18 @@ impl Render for SetNewFpsWindow {
             .when_some(scale, |d, text| {
                 d.child(div().text_color(p.muted).child(text))
             });
-        let usable = old.is_some() && new.is_some();
-        div()
-            .track_focus(&self.focus)
-            .flex()
-            .flex_col()
-            .child(
-                body_column().child(
-                    div()
-                        .grid()
-                        .grid_cols_max_content(2)
-                        .gap_x(px(12.0))
-                        .gap_y(px(12.0))
-                        .child(caption(tr(cx, "conversion-subtitles-fps")))
-                        .child(old_column)
-                        .child(caption(tr(cx, "conversion-new-fps")))
-                        .child(new_column),
-                ),
-            )
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "fpsOk",
-                        tr(cx, "conversion-change-fps"),
-                        true,
-                        usable,
-                        cx.listener(|this, _, window, cx| this.change(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "fpsCancel",
-                        tr(cx, "conversion-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
+        div().track_focus(&self.focus).flex().flex_col().child(
+            body_column().child(
+                div()
+                    .grid()
+                    .grid_cols_max_content(2)
+                    .gap_x(px(12.0))
+                    .gap_y(px(12.0))
+                    .child(caption(tr(cx, "conversion-subtitles-fps")))
+                    .child(old_column)
+                    .child(caption(tr(cx, "conversion-new-fps")))
+                    .child(new_column),
+            ),
+        )
     }
 }

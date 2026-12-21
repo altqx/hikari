@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use hikari_i18n::FluentValue;
 use hikari_matroska::{
@@ -14,13 +14,13 @@ use hikari_matroska::{
     subtitles_from_mkv_enabled,
 };
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, MediaSessionHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle,
+    CommandAvailability, CommandRegistry, DialogContent, MediaSessionHandle, ToastHandle,
+    ToastLevel, WorkspaceHandle,
 };
 use serde_json::Value;
 
 use super::active_session;
-use super::kit::{self, DialogBody, Palette, body_column, button, footer, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, body_column, button, tr, tr_args};
 
 const SAVE_QUESTION_ID: &str = "mkvSaveQuestion";
 const CHOOSER_ID: &str = "mkvTrackChooser";
@@ -184,8 +184,8 @@ struct SaveQuestion {
 }
 
 impl SaveQuestion {
-    fn answer(&mut self, save: Option<bool>, window: &mut Window, cx: &mut App) {
-        window.remove_window();
+    fn answer(&mut self, save: Option<bool>, cx: &mut App) {
+        kit::finish(SAVE_QUESTION_ID, save.is_some(), cx);
         let path = self.path.clone();
         match save {
             Some(true) => {
@@ -218,8 +218,40 @@ impl DialogBody for SaveQuestion {
         480.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.answer(Some(true), window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.answer(Some(true), cx);
+    }
+}
+
+impl DialogContent for SaveQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "mkvSaveAndLoad",
+                tr(cx, "matroska-save-and-load"),
+                true,
+                true,
+                cx.listener(|this, _, _, cx| this.answer(Some(true), cx)),
+            )
+            .into_any_element(),
+            button(
+                "mkvLoadWithoutSaving",
+                tr(cx, "matroska-load-without-saving"),
+                false,
+                true,
+                cx.listener(|this, _, _, cx| this.answer(Some(false), cx)),
+            )
+            .danger()
+            .into_any_element(),
+            button(
+                "mkvCancel",
+                tr(cx, "matroska-cancel"),
+                false,
+                true,
+                cx.listener(|this, _, _, cx| this.answer(None, cx)),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -238,6 +270,7 @@ impl Render for SaveQuestion {
         );
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .child(
@@ -264,36 +297,6 @@ impl Render for SaveQuestion {
                         ),
                 ),
             )
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "mkvSaveAndLoad",
-                        tr(cx, "matroska-save-and-load"),
-                        true,
-                        true,
-                        cx.listener(|this, _, window, cx| this.answer(Some(true), window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "mkvLoadWithoutSaving",
-                        tr(cx, "matroska-load-without-saving"),
-                        false,
-                        true,
-                        cx.listener(|this, _, window, cx| this.answer(Some(false), window, cx)),
-                    )
-                    .danger()
-                    .into_any_element(),
-                    button(
-                        "mkvCancel",
-                        tr(cx, "matroska-cancel"),
-                        false,
-                        true,
-                        cx.listener(|this, _, window, cx| this.answer(None, window, cx)),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }
 
@@ -307,22 +310,23 @@ struct TrackChooser {
 }
 
 impl TrackChooser {
-    fn choose(&mut self, row: usize, window: &mut Window, cx: &mut App) {
+    fn choose(&mut self, row: usize, cx: &mut App) {
         let Some(load) = self.load.take() else {
             return;
         };
         load.choose(row as isize);
-        window.remove_window();
+        kit::finish(CHOOSER_ID, true, cx);
         settle(&load, &self.outcome, self.new_tab, cx);
     }
 
-    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let last = self.labels.len().saturating_sub(1);
         match ev.keystroke.key.as_str() {
             "down" => self.current = (self.current + 1).min(last),
             "up" => self.current = self.current.saturating_sub(1),
             "enter" => {
-                self.choose(self.current, window, cx);
+                cx.stop_propagation();
+                self.choose(self.current, cx);
                 return;
             }
             _ => return,
@@ -347,12 +351,22 @@ impl DialogBody for TrackChooser {
         600.0
     }
 
-    fn closed(&mut self, _: &mut Context<Self>) {
+    fn flush(&self) -> bool {
+        true
+    }
+
+    fn press_enter(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose(self.current, cx);
+    }
+
+    fn closed(&mut self, _: &mut App) {
         if let Some(load) = self.load.take() {
             load.cancel();
         }
     }
 }
+
+impl DialogContent for TrackChooser {}
 
 impl Render for TrackChooser {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -368,14 +382,13 @@ impl Render for TrackChooser {
                 .cursor_pointer()
                 .when(i == self.current, |d| d.bg(p.select))
                 .when(i != self.current, |d| d.hover(move |s| s.bg(p.hover)))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose(i, cx)))
                 .child(label.clone())
         });
         div()
             .track_focus(&self.focus)
-            .on_key_down(
-                cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)),
-            )
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .p(px(6.0))

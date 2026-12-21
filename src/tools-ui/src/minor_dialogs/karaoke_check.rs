@@ -1,17 +1,18 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use hikari_ass::{KaraokeProblem, KaraokeProblemKind};
 use hikari_audio_core::karaoke_check_controller::{
     KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
 };
 use hikari_i18n::FluentValue;
+use hikari_shell::DialogContent;
 
 use super::active_session;
-use super::kit::{self, DialogBody, Palette, button, footer, list_frame, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, button, list_frame, tr, tr_args};
 
 const DIALOG_ID: &str = "karaokeCheck";
 
@@ -186,8 +187,46 @@ impl DialogBody for KaraokeCheckDialog {
     }
 }
 
+impl DialogContent for KaraokeCheckDialog {
+    fn leading_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        let recheck = div()
+            .id("karaokeRecheck")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(24.0))
+            .px(px(12.0))
+            .rounded(px(4.0))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.control)
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .active(move |s| s.bg(p.pressed))
+            .on_click(cx.listener(|this, _, _, cx| this.recheck(cx)))
+            .child(kit::icon("refresh", 16.0, p.roles.text(), window, cx))
+            .child(tr(cx, "karaoke-re-check"));
+        vec![recheck.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "karaokeClose",
+                tr(cx, "main-window-close"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
+    }
+}
+
 impl Render for KaraokeCheckDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let header = (!self.rows.is_empty()).then(|| {
             div()
@@ -295,28 +334,11 @@ impl Render for KaraokeCheckDialog {
                 .text_ellipsis()
                 .child(text)
         });
-        let recheck = div()
-            .id("karaokeRecheck")
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(24.0))
-            .px(px(12.0))
-            .rounded(px(4.0))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.control)
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.hover))
-            .active(move |s| s.bg(p.pressed))
-            .on_click(cx.listener(|this, _, _, cx| this.recheck(cx)))
-            .child(kit::icon("refresh", 16.0, p.roles.text(), window, cx))
-            .child(tr(cx, "karaoke-re-check"));
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key(ev, cx)))
-            .size_full()
+            .w(px(self.body_width()))
+            .h_full()
             .flex()
             .flex_col()
             .child(
@@ -326,18 +348,5 @@ impl Render for KaraokeCheckDialog {
                     .child(frame)
                     .children(unlisted),
             )
-            .child(footer(
-                vec![recheck.into_any_element()],
-                vec![
-                    button(
-                        "karaokeClose",
-                        tr(cx, "main-window-close"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }

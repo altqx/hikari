@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -15,15 +15,15 @@ use hikari_document::{SubtitleDocument, SubtitleFormat, add_text_lines, text_imp
 use hikari_i18n::FluentValue;
 use hikari_settings::ids;
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, LastDirMemory, OpenFileRequest,
-    ToastHandle, ToastLevel, WorkspaceHandle, text_filters,
+    DialogContent, FileDialogOutcome, FileDialogRole, FileDialogService, LastDirMemory,
+    OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, text_filters,
 };
 use hikari_subtitle::decode_styles;
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Map, Value, json};
 
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, body_column, button, checkbox, combo, field_error, footer,
+    self, DialogBody, FONT_PX, Palette, body_column, button, checkbox, combo, field_error,
     input_text, label, menu_heading, new_input, radio, text_field, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
@@ -356,7 +356,7 @@ impl TextImportDialog {
         rows
     }
 
-    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn import(&mut self, cx: &mut Context<Self>) {
         if self.lines.is_empty() {
             return;
         }
@@ -374,7 +374,7 @@ impl TextImportDialog {
             let loaded = text_import_file(&self.lines);
             open_as_new_file(SubtitleDocument::new(loaded.document), cx);
         }
-        window.remove_window();
+        kit::finish(DIALOG_ID, true, cx);
     }
 }
 
@@ -393,8 +393,48 @@ impl DialogBody for TextImportDialog {
         648.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.import(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.import(cx);
+    }
+}
+
+impl DialogContent for TextImportDialog {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "textImportChooseAnother",
+                tr(cx, "documents-choose-another-file"),
+                false,
+                true,
+                |_, _, cx| {
+                    kit::finish(DIALOG_ID, false, cx);
+                    pick_and_open(cx);
+                },
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let can_import = !self.lines.is_empty();
+        vec![
+            button(
+                "textImportImport",
+                tr(cx, "documents-import"),
+                true,
+                can_import,
+                cx.listener(|this, _, _, cx| this.import(cx)),
+            )
+            .into_any_element(),
+            button(
+                "textImportCancel",
+                tr(cx, "documents-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -577,42 +617,10 @@ impl Render for TextImportDialog {
             });
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .text_size(px(FONT_PX))
             .child(body)
-            .child(footer(
-                vec![
-                    button(
-                        "textImportChooseAnother",
-                        tr(cx, "documents-choose-another-file"),
-                        false,
-                        true,
-                        |_, window, cx| {
-                            window.remove_window();
-                            pick_and_open(cx);
-                        },
-                    )
-                    .into_any_element(),
-                ],
-                vec![
-                    button(
-                        "textImportImport",
-                        tr(cx, "documents-import"),
-                        true,
-                        can_import,
-                        cx.listener(|this, _, window, cx| this.import(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "textImportCancel",
-                        tr(cx, "documents-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }

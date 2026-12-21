@@ -8,11 +8,11 @@ use hikari_document::DocumentId;
 use hikari_grid_core::{PasteConversion, column, copy_columns, paste_columns, translation_mode};
 use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::SettingsHandle;
+use hikari_shell::{DialogContent, SettingsHandle};
 use hikari_subtitle::SubtitleFormat;
 
 use super::kit::{
-    self, DialogBody, Palette, body_column, button, checkbox, footer, icon_flat_button, input_text,
+    self, DialogBody, Palette, body_column, button, checkbox, icon_flat_button, input_text,
     menu_heading, new_input, text_field, tr, tr_args,
 };
 use super::{active_session, with_active_session};
@@ -175,13 +175,14 @@ impl ColumnsWindow {
         }
     }
 
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, cx: &mut Context<Self>) {
         let names = input_text(&self.tag_names, cx);
-        window.remove_window();
         let Some((id, session)) = active_session(cx) else {
+            kit::finish(DIALOG_ID, false, cx);
             return;
         };
         if Some(id) != self.asked_for {
+            kit::finish(DIALOG_ID, false, cx);
             return;
         }
         self.remember(&names, cx);
@@ -189,6 +190,7 @@ impl ColumnsWindow {
         let tags = tag_name_list(&names);
         if self.paste {
             let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                kit::finish(DIALOG_ID, false, cx);
                 return;
             };
             session
@@ -209,6 +211,7 @@ impl ColumnsWindow {
             let copied = {
                 let session = session.read(cx).session();
                 if session.selection().selected.is_empty() {
+                    kit::finish(DIALOG_ID, false, cx);
                     return;
                 }
                 copy_columns(session, bits, &tags)
@@ -217,6 +220,7 @@ impl ColumnsWindow {
                 String::from_utf8_lossy(&copied).into_owned(),
             ));
         }
+        kit::finish(DIALOG_ID, true, cx);
     }
 
     fn box_for(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -281,8 +285,38 @@ impl DialogBody for ColumnsWindow {
         0.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm(cx);
+    }
+}
+
+impl DialogContent for ColumnsWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "columnsOk",
+                tr(
+                    cx,
+                    if self.paste {
+                        "grid-paste"
+                    } else {
+                        "grid-copy"
+                    },
+                ),
+                true,
+                true,
+                cx.listener(|this, _, _, cx| this.confirm(cx)),
+            )
+            .into_any_element(),
+            button(
+                "columnsCancel",
+                tr(cx, "grid-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -343,64 +377,32 @@ impl Render for ColumnsWindow {
                         .child(tr(cx, "grid-paste-puts-each-tag-into")),
                 )
         });
-        div()
-            .track_focus(&self.focus)
-            .flex()
-            .flex_col()
-            .child(
-                body_column()
-                    .child(div().max_w(px(MAX_TEXT_WIDTH)).child(self.intro(cx)))
-                    .child(plain_frame)
-                    .when_some(tags_frame, |d, tags| {
-                        d.child(menu_heading(tr(cx, "grid-tags"), false, cx))
-                            .child(tags)
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(14.0))
-                            .child(icon_flat_button(
-                                "columnsAll",
-                                "select-all",
-                                tr(cx, "grid-select-all"),
-                                cx.listener(|this, _, _, cx| this.set_all(true, cx)),
-                            ))
-                            .child(icon_flat_button(
-                                "columnsNone",
-                                "clear",
-                                tr(cx, "grid-none"),
-                                cx.listener(|this, _, _, cx| this.set_all(false, cx)),
-                            )),
-                    ),
-            )
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "columnsOk",
-                        tr(
-                            cx,
-                            if self.paste {
-                                "grid-paste"
-                            } else {
-                                "grid-copy"
-                            },
-                        ),
-                        true,
-                        true,
-                        cx.listener(|this, _, window, cx| this.confirm(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "columnsCancel",
-                        tr(cx, "grid-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
+        div().track_focus(&self.focus).flex().flex_col().child(
+            body_column()
+                .child(div().max_w(px(MAX_TEXT_WIDTH)).child(self.intro(cx)))
+                .child(plain_frame)
+                .when_some(tags_frame, |d, tags| {
+                    d.child(menu_heading(tr(cx, "grid-tags"), false, cx))
+                        .child(tags)
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(14.0))
+                        .child(icon_flat_button(
+                            "columnsAll",
+                            "select-all",
+                            tr(cx, "grid-select-all"),
+                            cx.listener(|this, _, _, cx| this.set_all(true, cx)),
+                        ))
+                        .child(icon_flat_button(
+                            "columnsNone",
+                            "clear",
+                            tr(cx, "grid-none"),
+                            cx.listener(|this, _, _, cx| this.set_all(false, cx)),
+                        )),
+                ),
+        )
     }
 }

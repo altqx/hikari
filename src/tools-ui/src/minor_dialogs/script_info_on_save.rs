@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use hikari_i18n::FluentValue;
+use hikari_shell::DialogContent;
 
-use super::kit::{self, DialogBody, Palette, body_column, button, checkbox, footer, tr, tr_args};
+use super::kit::{self, DialogBody, Palette, body_column, button, checkbox, tr, tr_args};
 
 const DIALOG_ID: &str = "scriptInfoOnSave";
 
@@ -71,21 +72,22 @@ fn label_for(key: &str, cx: &App) -> SharedString {
 }
 
 impl ScriptInfoOnSaveDialog {
-    fn finish(&mut self, answer: ScriptInfoOnSaveAnswer, window: &mut Window, cx: &mut App) {
+    fn finish(&mut self, answer: ScriptInfoOnSaveAnswer, cx: &mut App) {
+        let accepted = !matches!(answer, ScriptInfoOnSaveAnswer::Cancel);
         if let Some(done) = self.done.take() {
             done(answer, cx);
         }
-        window.remove_window();
+        kit::finish(DIALOG_ID, accepted, cx);
     }
 
-    fn ok(&mut self, window: &mut Window, cx: &mut App) {
+    fn ok(&mut self, cx: &mut App) {
         let kept = self
             .rows
             .iter()
             .filter(|r| self.kept.contains(&r.key))
             .map(|r| r.key.clone())
             .collect();
-        self.finish(ScriptInfoOnSaveAnswer::Ok(kept), window, cx);
+        self.finish(ScriptInfoOnSaveAnswer::Ok(kept), cx);
     }
 }
 
@@ -104,14 +106,45 @@ impl DialogBody for ScriptInfoOnSaveDialog {
         508.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ok(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ok(cx);
     }
 
-    fn closed(&mut self, cx: &mut Context<Self>) {
+    fn closed(&mut self, cx: &mut App) {
         if let Some(done) = self.done.take() {
             done(ScriptInfoOnSaveAnswer::Cancel, cx);
         }
+    }
+}
+
+impl DialogContent for ScriptInfoOnSaveDialog {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "scriptInfoOnSaveOk",
+                tr(cx, "script-properties-ok"),
+                true,
+                true,
+                cx.listener(|this, _, _, cx| this.ok(cx)),
+            )
+            .into_any_element(),
+            button(
+                "scriptInfoOnSaveSkip",
+                tr(cx, "script-properties-skip"),
+                false,
+                true,
+                cx.listener(|this, _, _, cx| this.finish(ScriptInfoOnSaveAnswer::Skip, cx)),
+            )
+            .into_any_element(),
+            button(
+                "scriptInfoOnSaveCancel",
+                tr(cx, "script-properties-cancel"),
+                false,
+                true,
+                cx.listener(|this, _, _, cx| this.finish(ScriptInfoOnSaveAnswer::Cancel, cx)),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -169,6 +202,7 @@ impl Render for ScriptInfoOnSaveDialog {
         );
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .child(
@@ -182,38 +216,5 @@ impl Render for ScriptInfoOnSaveDialog {
                         .child(tos),
                 ),
             )
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "scriptInfoOnSaveOk",
-                        tr(cx, "script-properties-ok"),
-                        true,
-                        true,
-                        cx.listener(|this, _, window, cx| this.ok(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "scriptInfoOnSaveSkip",
-                        tr(cx, "script-properties-skip"),
-                        false,
-                        true,
-                        cx.listener(|this, _, window, cx| {
-                            this.finish(ScriptInfoOnSaveAnswer::Skip, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                    button(
-                        "scriptInfoOnSaveCancel",
-                        tr(cx, "script-properties-cancel"),
-                        false,
-                        true,
-                        cx.listener(|this, _, window, cx| {
-                            this.finish(ScriptInfoOnSaveAnswer::Cancel, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }

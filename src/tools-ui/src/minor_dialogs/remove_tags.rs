@@ -12,7 +12,7 @@ use hikari_editor_core::tag_cleanup::{
 };
 use hikari_i18n::FluentValue;
 use hikari_settings::ids;
-use hikari_shell::DocumentSessionChanged;
+use hikari_shell::{DialogContent, DocumentSessionChanged};
 use hikari_tools::tag_removal::{
     TagRemovalChange, TagRemovalLines, remove_tags_with, tag_removal_changes_with,
 };
@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::kit::{
     self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, combo,
-    flat_button, footer, heading, label, list_frame, tr, tr_args,
+    flat_button, heading, label, list_frame, tr, tr_args,
 };
 use super::{active_session, set_setting_text, setting_text};
 
@@ -251,7 +251,7 @@ impl RemoveTagsDialog {
         );
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if self.changes() == 0 {
             return;
         }
@@ -276,7 +276,7 @@ impl RemoveTagsDialog {
         });
         self.remember(cx);
         if done.is_ok() {
-            window.remove_window();
+            kit::finish(DIALOG_ID, true, cx);
         }
     }
 
@@ -502,14 +502,48 @@ impl DialogBody for RemoveTagsDialog {
         688.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(cx);
+    }
+}
+
+impl DialogContent for RemoveTagsDialog {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = Palette::of(cx);
+        vec![
+            div()
+                .text_color(p.muted)
+                .text_size(px(SMALL_FONT_PX))
+                .child(self.summary(cx))
+                .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let changes = self.changes();
+        vec![
+            button(
+                "removeTagsApply",
+                tr(cx, "tags-remove"),
+                true,
+                changes > 0,
+                cx.listener(|this, _, _, cx| this.apply(cx)),
+            )
+            .into_any_element(),
+            button(
+                "removeTagsCancel",
+                tr(cx, "tags-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
 impl Render for RemoveTagsDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
         let lines_items = [
             tr(cx, "tags-selected-lines"),
             tr(cx, "tags-whole-file-without-comment-lines"),
@@ -578,39 +612,12 @@ impl Render for RemoveTagsDialog {
             .child(heading(tr(cx, "tags-clean-up")))
             .child(self.cleanup_grid(cx))
             .child(self.preview_list(cx));
-        let changes = self.changes();
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .text_size(px(FONT_PX))
             .child(body)
-            .child(footer(
-                vec![
-                    div()
-                        .text_color(p.muted)
-                        .text_size(px(SMALL_FONT_PX))
-                        .child(self.summary(cx))
-                        .into_any_element(),
-                ],
-                vec![
-                    button(
-                        "removeTagsApply",
-                        tr(cx, "tags-remove"),
-                        true,
-                        changes > 0,
-                        cx.listener(|this, _, window, cx| this.apply(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "removeTagsCancel",
-                        tr(cx, "tags-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }

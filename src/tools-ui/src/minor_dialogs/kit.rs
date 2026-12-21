@@ -1,22 +1,21 @@
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
-    Entity, FocusHandle, Focusable, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Styled as _, TitlebarOptions,
-    Window, WindowBounds, WindowKind, WindowOptions, WindowVisibility, canvas, div, point, px,
-    relative, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
+    Focusable, FontWeight, Global, Hsla, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
-use gpui_component::Root;
 use gpui_component::input::InputState;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, FieldError, Segment, SegmentedButtons, SpinBox,
     TextField,
 };
-use hikari_shell::{I18nHandle, active_theme, colour_to_rgba};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
+    open_dialog_window,
+};
 use hikari_theme::{Colour, IconBridge, Roles};
 
 use crate::with_app_i18n;
@@ -25,7 +24,6 @@ pub(crate) const BODY_MARGIN: f32 = 24.0;
 pub(crate) const BODY_SPACING: f32 = 12.0;
 pub(crate) const FONT_PX: f32 = 13.0;
 pub(crate) const SMALL_FONT_PX: f32 = 12.0;
-const QT_LINE_HEIGHT: f32 = 1.38;
 pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
 
 pub(crate) fn mono_family(cx: &App) -> SharedString {
@@ -106,227 +104,129 @@ pub(crate) fn icon(
         .unwrap_or_else(|| div().size(px(size_px)).into_any_element())
 }
 
-pub(crate) trait DialogBody: Render + Focusable {
+pub(crate) trait DialogBody: DialogContent + Focusable {
     fn title(&self, cx: &App) -> SharedString;
     fn natural_width(&self) -> f32;
     fn resizable(&self) -> bool {
         false
     }
+    fn flush(&self) -> bool {
+        false
+    }
+    fn body_width(&self) -> f32 {
+        let width = self.natural_width();
+        if width > 0.0 && !self.flush() {
+            (width - 2.0 * BODY_MARGIN).max(0.0)
+        } else {
+            width
+        }
+    }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
-    fn closed(&mut self, _cx: &mut Context<Self>) {}
+    fn closed(&mut self, _cx: &mut App) {}
 }
 
 #[derive(Default)]
-struct OpenDialogs(HashMap<&'static str, AnyWindowHandle>);
+struct OpenDialogs(HashMap<&'static str, DialogWindowHandle>);
 
 impl Global for OpenDialogs {}
 
 pub(crate) fn is_open(id: &str, cx: &App) -> bool {
     cx.try_global::<OpenDialogs>()
         .and_then(|d| d.0.get(id))
-        .is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()))
+        .is_some_and(|h| h.is_open(cx))
 }
 
 pub(crate) fn raise_if_open(id: &'static str, cx: &mut App) -> bool {
     if !is_open(id, cx) {
         return false;
     }
-    let handle = cx.global::<OpenDialogs>().0[id];
-    let _ = handle.update(cx, |_, window, _| window.activate_window());
+    let handle = cx.global::<OpenDialogs>().0[id].clone();
+    handle.raise(cx);
     true
 }
 
 pub(crate) fn close_dialog(id: &'static str, cx: &mut App) {
+    finish(id, false, cx);
+}
+
+pub(crate) fn finish(id: &'static str, accepted: bool, cx: &mut App) {
     let handle = cx
         .try_global::<OpenDialogs>()
-        .and_then(|d| d.0.get(id).copied());
+        .and_then(|d| d.0.get(id).cloned());
     if let Some(handle) = handle {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        if accepted {
+            handle.accept(cx);
+        } else {
+            handle.reject(cx);
+        }
     }
 }
 
 pub(crate) fn open_dialog<V: DialogBody + 'static>(
     id: &'static str,
     modal: bool,
-    estimate: (f32, f32),
+    _estimate: (f32, f32),
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {
     if raise_if_open(id, cx) {
         return;
     }
-    let opener = cx
-        .active_window()
-        .and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok());
-    let estimate = size(px(estimate.0), px(estimate.1));
-    let bounds = match opener {
-        Some(o) => Bounds::new(
-            point(
-                o.origin.x + (o.size.width - estimate.width) / 2.0,
-                o.origin.y + (o.size.height - estimate.height) / 2.0,
-            ),
-            estimate,
-        ),
-        None => Bounds::centered(None, estimate, cx),
-    };
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::default()),
-            ..Default::default()
-        }),
-        focus: true,
-        show: true,
-        kind: if modal {
-            WindowKind::Dialog
-        } else {
-            WindowKind::Floating
-        },
-        is_movable: true,
-        is_resizable: true,
-        is_minimizable: false,
-        ..Default::default()
-    };
-    let opening = cx.open_window(options, move |window, cx| {
-        let body = cx.new(|cx| build(window, cx));
-        let title = body.read(cx).title(cx);
-        window.set_window_title(&title);
-        let focus = body.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        let host = cx.new(|cx| DialogWindowRoot::new(body, window, cx));
-        cx.default_global::<OpenDialogs>()
-            .0
-            .insert(id, window.window_handle());
-        cx.new(|cx| Root::new(host, window, cx))
-    });
-    opening.detach();
-}
-
-struct DialogWindowRoot<V: DialogBody> {
-    body: Entity<V>,
-    measured: Rc<Cell<Option<gpui::Size<Pixels>>>>,
-    fitted: Option<gpui::Size<Pixels>>,
-    _subscriptions: [gpui::Subscription; 2],
-}
-
-impl<V: DialogBody + 'static> DialogWindowRoot<V> {
-    fn new(body: Entity<V>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let release = cx.on_release({
-            let body = body.downgrade();
-            move |_, cx| {
-                let _ = body.update(cx, |b, cx| b.closed(cx));
-            }
-        });
-        let shown = cx.observe_window_visibility(window, |this, visibility, window, cx| {
-            if visibility == WindowVisibility::Visible {
-                this.fit(window, cx);
-            }
-        });
-        Self {
-            body,
-            measured: Rc::new(Cell::new(None)),
-            fitted: None,
-            _subscriptions: [release, shown],
+    let mut candidates: Vec<AnyWindowHandle> = Vec::new();
+    if let Some(active) = cx.active_window() {
+        candidates.push(active);
+    }
+    for window in cx.windows() {
+        if !candidates.contains(&window) {
+            candidates.push(window);
         }
     }
-
-    fn fit(&mut self, window: &mut Window, cx: &App) {
-        let Some(natural) = self.measured.get() else {
-            return;
-        };
-        let refits = !self.body.read(cx).resizable() || self.fitted.is_none();
-        if refits && window.is_visible() && self.fitted != Some(natural) {
-            self.fitted = Some(natural);
-            if window.viewport_size() != natural {
-                window.resize(natural);
-            }
-        }
-    }
-}
-
-impl<V: DialogBody + 'static> Render for DialogWindowRoot<V> {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::of(cx);
-        let resizable = self.body.read(cx).resizable();
-        let width = self.body.read(cx).natural_width();
-        self.fit(window, cx);
-        let measured = self.measured.clone();
-        let fill = resizable && self.fitted.is_some();
-        let body = self.body.clone();
-        let rtl = cx
-            .try_global::<I18nHandle>()
-            .is_some_and(|h| h.0.read(cx).right_to_left());
-        div()
-            .id("hikari-dialog-window")
-            .size_full()
-            .flex()
-            .items_start()
-            .bg(p.panel)
-            .text_color(p.text)
-            .text_size(px(FONT_PX))
-            .line_height(relative(QT_LINE_HEIGHT))
-            .when(rtl, |d| d.flex_row_reverse())
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                match ev.keystroke.key.as_str() {
-                    "escape" => {
-                        cx.stop_propagation();
-                        window.remove_window();
-                    }
-                    "enter" => {
-                        this.body.update(cx, |b, cx| b.press_enter(window, cx));
-                    }
-                    _ => {}
+    let mut build = Some(build);
+    let mut built: Option<(Entity<V>, DialogWindowSpec)> = None;
+    let mut opened: Option<DialogWindowHandle> = None;
+    for opener in candidates {
+        let result = opener.update(cx, |_, window, cx| {
+            let (view, spec) = match built.as_ref() {
+                Some((view, spec)) => (view.clone(), spec.clone()),
+                None => {
+                    let build = build.take().expect("dialog builder called once");
+                    let view = cx.new(|cx| build(window, cx));
+                    cx.observe_release(&view, |view, cx| view.closed(cx))
+                        .detach();
+                    let (title, resizable, flush) = {
+                        let v = view.read(cx);
+                        (v.title(cx), v.resizable(), v.flush())
+                    };
+                    let mut spec = DialogWindowSpec::new(id, title);
+                    spec.modality = if modal {
+                        Modality::Window
+                    } else {
+                        Modality::None
+                    };
+                    spec.resizable = resizable;
+                    spec.flush = flush;
+                    let enter_view = view.downgrade();
+                    spec.on_enter = Some(Rc::new(move |window, cx| {
+                        let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));
+                    }));
+                    built = Some((view.clone(), spec.clone()));
+                    (view, spec)
                 }
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .when(fill, |d| d.size_full())
-                    .when(!fill, |d| d.flex_none())
-                    .when(!fill && width > 0.0, |d| d.w(px(width)))
-                    .child(body)
-                    .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let natural = gpui::Size {
-                                    width: bounds.size.width.ceil(),
-                                    height: bounds.size.height.ceil(),
-                                };
-                                if measured.get() != Some(natural) {
-                                    measured.set(Some(natural));
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
-            )
+            };
+            open_dialog_window(window, cx, view, spec)
+        });
+        if let Ok(Some(handle)) = result {
+            opened = Some(handle);
+            break;
+        }
+    }
+    if let Some(handle) = opened {
+        cx.default_global::<OpenDialogs>().0.insert(id, handle);
     }
 }
 
 pub(crate) fn body_column() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(BODY_SPACING))
-        .pt(px(BODY_MARGIN))
-        .px(px(BODY_MARGIN))
-}
-
-pub(crate) fn footer(leading: Vec<AnyElement>, buttons: Vec<AnyElement>) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .p(px(BODY_MARGIN))
-        .children(leading)
-        .child(div().flex_1())
-        .child(div().flex().flex_row().gap(px(8.0)).children(buttons))
+    div().flex().flex_col().gap(px(BODY_SPACING))
 }
 
 pub(crate) fn label(text: impl Into<SharedString>) -> Div {
@@ -516,10 +416,4 @@ pub(crate) fn notice(text: impl Into<SharedString>, error: bool, window: &Window
 
 pub(crate) fn field_error(text: impl Into<SharedString>) -> FieldError {
     FieldError::new("field-error", text)
-}
-
-impl<V: DialogBody + 'static> Focusable for DialogWindowRoot<V> {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.body.read(cx).focus_handle(cx)
-    }
 }

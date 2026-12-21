@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
-use hikari_shell::DocumentSessionChanged;
+use hikari_shell::{DialogContent, DocumentSessionChanged};
 use hikari_tools::interpolate::{self, Change, Options, Plan, Problem, Skip};
 use hikari_tools::tag_lerp::{Kind, tag_spec};
 
@@ -17,8 +17,8 @@ use super::active_session;
 use hikari_shell::controls::HkTooltip as _;
 
 use super::kit::{
-    self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, footer,
-    input_text, label, list_frame, new_input, notice, text_field, tr, tr_args,
+    self, DialogBody, FONT_PX, Palette, SMALL_FONT_PX, body_column, button, checkbox, input_text,
+    label, list_frame, new_input, notice, text_field, tr, tr_args,
 };
 
 const DIALOG_ID: &str = "interpolateLines";
@@ -195,7 +195,7 @@ impl InterpolateLinesWindow {
                 .any(|c| c.skip == Skip::None && !self.excluded.contains(&c.id))
     }
 
-    fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, cx: &mut Context<Self>) {
         if !self.can_apply() {
             return;
         }
@@ -216,7 +216,7 @@ impl InterpolateLinesWindow {
             })
         });
         match outcome {
-            Ok(()) => window.remove_window(),
+            Ok(()) => kit::finish(DIALOG_ID, true, cx),
             Err(Some(problem)) => self.failure = Some(problem_text(problem, cx)),
             Err(None) => self.failure = Some(tr(cx, "interpolate-nothing-would-change-with-these")),
         }
@@ -419,8 +419,31 @@ impl DialogBody for InterpolateLinesWindow {
         608.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apply(window, cx);
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(cx);
+    }
+}
+
+impl DialogContent for InterpolateLinesWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "interpolateLinesApply",
+                tr(cx, "interpolate-apply"),
+                true,
+                self.can_apply(),
+                cx.listener(|this, _, _, cx| this.apply(cx)),
+            )
+            .into_any_element(),
+            button(
+                "interpolateLinesCancel",
+                tr(cx, "interpolate-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -552,30 +575,10 @@ impl Render for InterpolateLinesWindow {
             .children(results);
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .text_size(px(FONT_PX))
             .child(body_column().child(column))
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "interpolateLinesApply",
-                        tr(cx, "interpolate-apply"),
-                        true,
-                        self.can_apply(),
-                        cx.listener(|this, _, window, cx| this.apply(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "interpolateLinesCancel",
-                        tr(cx, "interpolate-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }

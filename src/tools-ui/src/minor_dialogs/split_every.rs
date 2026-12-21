@@ -1,16 +1,16 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px,
 };
 use hikari_grid_core::{SplitUnit, split_every};
 use hikari_settings::ids;
+use hikari_shell::DialogContent;
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use serde_json::{Value, json};
 
-use super::kit::{
-    self, DialogBody, Palette, body_column, button, footer, label, segmented, spin_box, tr,
-};
+use super::kit::{self, DialogBody, Palette, body_column, button, label, segmented, spin_box, tr};
 use super::{active_session, set_setting_text, setting_text, video_timebase};
 
 const DIALOG_ID: &str = "splitEvery";
@@ -89,7 +89,7 @@ impl SplitEveryDialog {
                 })
                 .ok();
         }
-        window.remove_window();
+        kit::finish(DIALOG_ID, true, cx);
     }
 }
 
@@ -110,6 +110,30 @@ impl DialogBody for SplitEveryDialog {
 
     fn press_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.split(window, cx);
+    }
+}
+
+impl DialogContent for SplitEveryDialog {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let usable = self.usable(cx);
+        vec![
+            button(
+                "splitEveryApply",
+                tr(cx, "grid-split"),
+                true,
+                usable,
+                cx.listener(|this, _, window, cx| this.split(window, cx)),
+            )
+            .into_any_element(),
+            button(
+                "splitEveryCancel",
+                tr(cx, "grid-cancel"),
+                false,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -143,31 +167,6 @@ impl Render for SplitEveryDialog {
                 )
             },
         ));
-        div()
-            .track_focus(&self.focus)
-            .flex()
-            .flex_col()
-            .child(body)
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "splitEveryApply",
-                        tr(cx, "grid-split"),
-                        true,
-                        usable,
-                        cx.listener(|this, _, window, cx| this.split(window, cx)),
-                    )
-                    .into_any_element(),
-                    button(
-                        "splitEveryCancel",
-                        tr(cx, "grid-cancel"),
-                        false,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
+        div().track_focus(&self.focus).flex().flex_col().child(body)
     }
 }

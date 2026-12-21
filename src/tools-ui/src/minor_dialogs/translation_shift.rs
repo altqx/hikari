@@ -3,9 +3,9 @@ use gpui::{
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use hikari_grid_core::{TranslationMove, move_translation};
-use hikari_shell::CommandAvailability;
+use hikari_shell::{CommandAvailability, DialogContent};
 
-use super::kit::{self, DialogBody, Palette, body_column, button, footer, tr};
+use super::kit::{self, DialogBody, Palette, body_column, button, tr};
 use super::{active_session, with_active_session};
 
 const DIALOG_ID: &str = "translationShift";
@@ -108,8 +108,23 @@ impl DialogBody for TranslationShiftWindow {
         966.0
     }
 
-    fn press_enter(&mut self, window: &mut Window, _: &mut Context<Self>) {
-        window.remove_window();
+    fn press_enter(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        kit::finish(DIALOG_ID, false, cx);
+    }
+}
+
+impl DialogContent for TranslationShiftWindow {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            button(
+                "translationShiftClose",
+                tr(cx, "translation-close"),
+                true,
+                true,
+                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -161,6 +176,7 @@ impl Render for TranslationShiftWindow {
         }
         div()
             .track_focus(&self.focus)
+            .w(px(self.body_width()))
             .flex()
             .flex_col()
             .child(
@@ -173,18 +189,5 @@ impl Render for TranslationShiftWindow {
                         .children(cells),
                 ),
             )
-            .child(footer(
-                Vec::new(),
-                vec![
-                    button(
-                        "translationShiftClose",
-                        tr(cx, "translation-close"),
-                        true,
-                        true,
-                        |_, window, _| window.remove_window(),
-                    )
-                    .into_any_element(),
-                ],
-            ))
     }
 }
