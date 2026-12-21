@@ -300,7 +300,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(LABEL_SPACING))
             .size_full()
-            .px(px(12.0))
+            .px(px(if border.is_some() { 11.0 } else { 12.0 }))
             .py(px(3.0))
             .rounded_tl(left_radius)
             .rounded_bl(left_radius)
