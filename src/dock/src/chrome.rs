@@ -28,6 +28,7 @@ use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 pub struct DockPalette {
     pub background: Hsla,
     pub panel: Hsla,
+    pub field: Hsla,
     pub raised: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
@@ -52,6 +53,7 @@ impl DockPalette {
             return Self {
                 background: roles.background().to_hsla(),
                 panel: roles.panel().to_hsla(),
+                field: roles.field().to_hsla(),
                 raised: roles.raised().to_hsla(),
                 text: roles.text().to_hsla(),
                 muted: roles.muted().to_hsla(),
@@ -73,6 +75,7 @@ impl DockPalette {
         Self {
             background: theme.background,
             panel: theme.background,
+            field: theme.background,
             raised: theme.secondary,
             text: theme.foreground,
             muted: theme.muted_foreground,
@@ -237,9 +240,12 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         &self,
         _group: &TabGroupContext,
         _window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Stateful<Div> {
-        div().id("tab-group-content").p(px(PANEL_BODY_MARGIN))
+        div()
+            .id("tab-group-content")
+            .p(px(PANEL_BODY_MARGIN))
+            .bg(DockPalette::from_app(cx).field)
     }
 
     fn render_tab_bar(

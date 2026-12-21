@@ -732,6 +732,7 @@ impl SideBarFrameState {
                 .flex_1()
                 .min_h_0()
                 .p(px(PANEL_BODY_MARGIN))
+                .bg(palette.field)
                 .child(entry.any_view())
                 .into_any_element()
         } else {
