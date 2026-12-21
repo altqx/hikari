@@ -73,6 +73,43 @@ pub fn x11_client_origin(window: u32) -> Result<(i32, i32), String> {
     Ok((reply.dst_x.into(), reply.dst_y.into()))
 }
 
+/// Asks the window manager to maximise or restore the mapped top-level X11 `window`.
+#[cfg(target_os = "linux")]
+pub fn x11_set_maximized(window: u32, maximized: bool) -> Result<(), String> {
+    use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask};
+
+    let (conn, root) = display()?;
+    let atom = |name: &[u8]| -> Result<u32, String> {
+        Ok(conn
+            .intern_atom(false, name)
+            .map_err(|e| e.to_string())?
+            .reply()
+            .map_err(|e| e.to_string())?
+            .atom)
+    };
+    let event = ClientMessageEvent::new(
+        32,
+        window,
+        atom(b"_NET_WM_STATE")?,
+        [
+            u32::from(maximized),
+            atom(b"_NET_WM_STATE_MAXIMIZED_VERT")?,
+            atom(b"_NET_WM_STATE_MAXIMIZED_HORZ")?,
+            1,
+            0,
+        ],
+    );
+    conn.send_event(
+        false,
+        *root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )
+    .map_err(|e| e.to_string())?
+    .check()
+    .map_err(|e| e.to_string())
+}
+
 /// An X11 rectangle as `(x, y, width, height)` in physical pixels.
 pub type X11Rect = (i32, i32, i32, i32);
 
@@ -122,4 +159,9 @@ pub fn x11_client_origin(_window: u32) -> Result<(i32, i32), String> {
 #[cfg(not(target_os = "linux"))]
 pub fn x11_monitors() -> Result<(Vec<X11Rect>, i32), String> {
     Err("no X11 display".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn x11_set_maximized(_window: u32, _maximized: bool) -> Result<(), String> {
+    Ok(())
 }
