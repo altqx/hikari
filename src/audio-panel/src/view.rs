@@ -43,6 +43,7 @@ use crate::spectrum_tiles::{
 
 mod tap;
 mod tap_calibration;
+mod tap_menu;
 
 const TIMELINE_HEIGHT: i32 = 22;
 const SCROLLBAR_THICKNESS: i32 = 12;
@@ -159,6 +160,7 @@ enum AudioMenu {
     PlayAround,
     Commit,
     Karaoke,
+    Tap,
 }
 
 const CMD_AUTO_COMMIT: &str = "audio.auto_commit";
@@ -305,6 +307,7 @@ pub struct AudioPanelView {
     play_around_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     commit_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     karaoke_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    tap_face_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     hover_x: Option<f32>,
     canvas_bounds: Option<Bounds<Pixels>>,
     scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -410,6 +413,7 @@ impl AudioPanelView {
             play_around_face_bounds: Rc::default(),
             commit_face_bounds: Rc::default(),
             karaoke_face_bounds: Rc::default(),
+            tap_face_bounds: Rc::default(),
             hover_x: None,
             canvas_bounds: None,
             scroll_track_bounds: Rc::default(),
@@ -2193,6 +2197,7 @@ impl AudioPanelView {
             AudioMenu::PlayAround => Rc::clone(&self.play_around_face_bounds),
             AudioMenu::Commit => Rc::clone(&self.commit_face_bounds),
             AudioMenu::Karaoke => Rc::clone(&self.karaoke_face_bounds),
+            AudioMenu::Tap => Rc::clone(&self.tap_face_bounds),
         }
     }
 
@@ -2269,6 +2274,7 @@ impl AudioPanelView {
                 }
                 vec![MenuItem::from(split), MenuItem::from(kf)]
             }
+            AudioMenu::Tap => self.tap_menu_rows(cx),
         }
     }
 
@@ -2297,13 +2303,16 @@ impl AudioPanelView {
         if menu == AudioMenu::Commit {
             self.register_commit_option_commands(cx);
         }
+        if menu == AudioMenu::Tap {
+            self.register_tap_commands(cx);
+        }
         self.ensure_context_menu_sub(window, cx);
         let items = self.build_menu_items(menu, cx);
         let bounds = self.split_face_bounds(menu).get();
         let anchor = bounds.map_or(fallback_anchor, |b| b.bottom_left());
         let entity = cx.entity().downgrade();
         let mut spec =
-            ContextMenuSpec::new(anchor, items).on_activate(move |symbol, _args, _window, cx| {
+            ContextMenuSpec::new(anchor, items).on_activate(move |symbol, args, window, cx| {
                 match menu {
                     AudioMenu::PlayAround => {
                         let _ = entity.update(cx, |this, cx| this.choose_play_around(symbol, cx));
@@ -2325,6 +2334,11 @@ impl AudioPanelView {
                         });
                         true
                     }
+                    AudioMenu::Tap => entity
+                        .update(cx, |this, cx| {
+                            this.run_tap_menu_row(symbol, args, window, cx)
+                        })
+                        .unwrap_or(false),
                 }
             });
         if let Some(face_bounds) = bounds {
@@ -2653,6 +2667,7 @@ impl AudioPanelView {
                 window,
                 cx,
             ));
+            switches = switches.child(self.render_tap_button(ink, window, cx));
         }
         let auto_scroll_tip = self.tr("audio-auto-scroll", cx);
         let sync_video_tip = self.tr("audio-sync-with-video", cx);

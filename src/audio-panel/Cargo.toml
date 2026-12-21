@@ -23,6 +23,7 @@ hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
 image = { workspace = true }
+serde_json = { workspace = true }
 smallvec = { workspace = true }
 
 [dev-dependencies]
