@@ -3,18 +3,22 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Global, HighlightStyle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Window,
-    anchored, canvas, deferred, div, point, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, anchored, canvas, deferred, div, point, px,
 };
+use gpui_component::Sizable as _;
+use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::inline_controller::{
     InlineAiController, InlineAsk, InlineNotice, InlinePlan, InlineProgress, InlineResultRow,
     SynonymsState, make_custom_ask, make_inline_ask, make_rewrite_ask, make_translate_ask,
     without_stop,
 };
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{
+    BODY_TEXT, ControlColours, EditableComboBox, FieldLook, field_frame, rgba, tab_focused,
+};
 use hikari_shell::{CommandRegistry, I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
 use hikari_theme::ThemeMetrics;
 
@@ -916,68 +920,9 @@ impl Render for InlineAiBarView {
     }
 }
 
-/// A single-line or wrapped plain-text edit fed by key events (append, Backspace, paste).
-#[derive(Debug, Clone, Default)]
-struct EditText {
-    text: String,
-}
-
-impl EditText {
-    fn key(&mut self, e: &KeyDownEvent, multiline: bool, cx: &mut App) -> EditKey {
-        let ks = &e.keystroke;
-        let m = ks.modifiers;
-        match ks.key.as_str() {
-            "enter" if multiline && m.shift => {
-                self.text.push('\n');
-                EditKey::Changed
-            }
-            "enter" => EditKey::Submit,
-            "escape" => EditKey::Escape,
-            "backspace" => {
-                if m.control {
-                    let trimmed = self
-                        .text
-                        .trim_end_matches(|c: char| !c.is_whitespace())
-                        .len();
-                    let trimmed = self.text[..trimmed].trim_end().len();
-                    self.text.truncate(trimmed);
-                } else {
-                    self.text.pop();
-                }
-                EditKey::Changed
-            }
-            "v" if m.control || m.platform => {
-                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    let t = if multiline { t } else { t.replace('\n', " ") };
-                    self.text.push_str(&t);
-                }
-                EditKey::Changed
-            }
-            "c" if m.control || m.platform => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text.clone()));
-                EditKey::None
-            }
-            _ if m.control || m.alt || m.platform => EditKey::None,
-            _ => match ks.key_char.as_deref() {
-                Some(ch) if !ch.is_empty() && !ch.chars().any(char::is_control) => {
-                    self.text.push_str(ch);
-                    EditKey::Changed
-                }
-                _ => EditKey::None,
-            },
-        }
-    }
-}
-
-enum EditKey {
-    None,
-    Changed,
-    Submit,
-    Escape,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BoxField {
+enum FocusTarget {
+    Box,
     Instruction,
     Language,
 }
@@ -997,12 +942,13 @@ pub struct InlineAiBoxView {
     field_text: Option<String>,
     plan: InlinePlan,
     confirming: bool,
-    instruction: EditText,
-    language: EditText,
-    field: BoxField,
-    languages_open: bool,
+    instruction: Option<Entity<TextareaState>>,
+    language: Option<Entity<InputState>>,
+    pending_instruction: Option<String>,
+    pending_language: Option<String>,
+    pending_focus: Option<FocusTarget>,
+    placeholders_dirty: bool,
     open: bool,
-    wants_focus: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -1018,7 +964,10 @@ impl InlineAiBoxView {
     pub fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
         let mut subs = Vec::new();
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subs.push(cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+                this.placeholders_dirty = true;
+                cx.notify();
+            }));
         }
         Self {
             focus_handle: cx.focus_handle(),
@@ -1029,12 +978,13 @@ impl InlineAiBoxView {
             field_text: None,
             plan: InlinePlan::default(),
             confirming: false,
-            instruction: EditText::default(),
-            language: EditText::default(),
-            field: BoxField::Instruction,
-            languages_open: false,
+            instruction: None,
+            language: None,
+            pending_instruction: None,
+            pending_language: None,
+            pending_focus: None,
+            placeholders_dirty: false,
             open: false,
-            wants_focus: false,
             _subs: subs,
         }
     }
@@ -1055,38 +1005,129 @@ impl InlineAiBoxView {
         self.rewriting() || self.ask.action == "custom"
     }
 
-    fn instruction_text(&self) -> String {
-        self.instruction.text.trim().to_owned()
+    fn instruction_text(&self, cx: &App) -> String {
+        if let Some(pending) = &self.pending_instruction {
+            return pending.trim().to_owned();
+        }
+        self.instruction
+            .as_ref()
+            .map(|state| state.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
     }
 
-    fn language_text(&self) -> String {
-        self.language.text.trim().to_owned()
+    fn language_text(&self, cx: &App) -> String {
+        if let Some(pending) = &self.pending_language {
+            return pending.trim().to_owned();
+        }
+        self.language
+            .as_ref()
+            .map(|state| state.read(cx).value().trim().to_owned())
+            .unwrap_or_default()
     }
 
-    fn ask_now(&self) -> InlineAsk {
+    fn ask_now(&self, cx: &App) -> InlineAsk {
         let mut a = self.ask.clone();
         if self.typed() {
-            a.instruction = self.instruction_text();
+            a.instruction = self.instruction_text(cx);
         }
         if self.translating() {
-            a.language = self.language_text();
+            a.language = self.language_text(cx);
         }
         a
     }
 
-    fn refresh(&mut self) {
-        self.plan = self.controller.plan(&self.ask_now(), self.editor);
+    fn refresh(&mut self, cx: &App) {
+        self.plan = self.controller.plan(&self.ask_now(cx), self.editor);
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, cx: &App) {
         let (s, e) = self.span;
         self.controller.start(
-            &self.ask_now(),
+            &self.ask_now(cx),
             self.editor,
             s,
             e,
             self.field_text.as_deref(),
         );
+    }
+
+    fn ensure_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let instruction_placeholder = tr_cx(cx, "inline-ai-how-to-rewrite-for-example");
+        let language_placeholder = tr_cx(cx, "inline-ai-language");
+        let instruction = match &self.instruction {
+            Some(state) => {
+                if self.placeholders_dirty {
+                    state.update(cx, |s, cx| {
+                        s.set_placeholder(instruction_placeholder, window, cx)
+                    });
+                }
+                state.clone()
+            }
+            None => {
+                let state = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .placeholder(instruction_placeholder)
+                        .submit_on_enter(true)
+                });
+                let sub =
+                    cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                        InputEvent::Change | InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                        InputEvent::PressEnter { shift: false, .. } => this.run(cx),
+                        InputEvent::PressEnter { shift: true, .. } => {}
+                    });
+                self._subs.push(sub);
+                self.instruction = Some(state.clone());
+                state
+            }
+        };
+        if let Some(text) = self.pending_instruction.take() {
+            instruction.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+
+        let language = match &self.language {
+            Some(state) => {
+                if self.placeholders_dirty {
+                    state.update(cx, |s, cx| {
+                        s.set_placeholder(language_placeholder, window, cx)
+                    });
+                }
+                state.clone()
+            }
+            None => {
+                let state =
+                    cx.new(|cx| InputState::new(window, cx).placeholder(language_placeholder));
+                let sub =
+                    cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                        InputEvent::Change => {
+                            this.refresh(cx);
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { .. } => this.run(cx),
+                        InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                    });
+                self._subs.push(sub);
+                self.language = Some(state.clone());
+                state
+            }
+        };
+        if let Some(text) = self.pending_language.take() {
+            language.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        self.placeholders_dirty = false;
+    }
+
+    fn set_instruction(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_instruction = None;
+        if let Some(instruction) = &self.instruction {
+            instruction.update(cx, |s, cx| {
+                s.set_value(text, window, cx);
+                s.focus(window, cx);
+            });
+        } else {
+            self.pending_instruction = Some(text);
+            self.pending_focus = Some(FocusTarget::Instruction);
+        }
+        cx.notify();
     }
 
     /// `InlineAiBox.begin`: opens to ask when it must, confirms costly runs, else starts at once.
@@ -1102,33 +1143,32 @@ impl InlineAiBoxView {
         self.span = field.as_ref().map_or((None, None), InlineTextField::span);
         self.field_text = field.map(|f| f.text);
         self.confirming = false;
-        self.languages_open = false;
-        self.instruction.text = request.ask.instruction.clone();
-        self.language.text = if request.ask.language.is_empty() {
+        self.pending_instruction = Some(request.ask.instruction.clone());
+        self.pending_language = Some(if request.ask.language.is_empty() {
             self.controller.translate_to()
         } else {
             request.ask.language.clone()
-        };
+        });
         let asks = !request.repeat
             && (self.ask.action == "rewrite"
                 || (self.ask.action == "custom" && request.ask_each)
                 || (self.ask.action == "translate" && request.choose));
-        self.refresh();
+        self.refresh(cx);
         if asks {
-            self.field = if self.translating() {
-                BoxField::Language
-            } else {
-                BoxField::Instruction
-            };
             self.open = true;
-            self.wants_focus = true;
+            self.pending_focus = Some(if self.translating() {
+                FocusTarget::Language
+            } else {
+                FocusTarget::Instruction
+            });
         } else if self.plan.confirm {
             self.confirming = true;
             self.open = true;
-            self.wants_focus = true;
+            self.pending_focus = Some(FocusTarget::Box);
         } else {
-            self.start();
+            self.start(cx);
             self.open = false;
+            self.pending_focus = None;
         }
         cx.notify();
     }
@@ -1136,32 +1176,33 @@ impl InlineAiBoxView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.open {
             self.open = false;
-            self.languages_open = false;
+            self.pending_focus = None;
             cx.emit(InlineAiBoxEvent::Closed);
             cx.notify();
         }
     }
 
-    fn can_run(&self) -> bool {
+    fn can_run(&self, cx: &App) -> bool {
         self.plan.send > 0
             && self.plan.ready
-            && (!self.typed() || !self.instruction_text().is_empty())
-            && (!self.translating() || !self.language_text().is_empty())
+            && (!self.typed() || !self.instruction_text(cx).is_empty())
+            && (!self.translating() || !self.language_text(cx).is_empty())
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
-        if (self.typed() && self.instruction_text().is_empty())
-            || (self.translating() && self.language_text().is_empty())
+        if (self.typed() && self.instruction_text(cx).is_empty())
+            || (self.translating() && self.language_text(cx).is_empty())
             || self.plan.send == 0
         {
             return;
         }
         if self.plan.confirm && !self.confirming {
             self.confirming = true;
+            self.pending_focus = Some(FocusTarget::Box);
             cx.notify();
             return;
         }
-        self.start();
+        self.start(cx);
         self.close(cx);
     }
 
@@ -1197,113 +1238,49 @@ impl InlineAiBoxView {
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirming {
-            match e.keystroke.key.as_str() {
-                "enter" => self.run(cx),
-                "escape" => self.close(cx),
-                _ => {}
+        match e.keystroke.key.as_str() {
+            "escape" => {
+                self.close(cx);
+                cx.stop_propagation();
             }
-            return;
-        }
-        let (edit, multiline) = match self.field {
-            BoxField::Instruction if self.typed() => (&mut self.instruction, true),
-            BoxField::Language if self.translating() => (&mut self.language, false),
-            _ => {
-                match e.keystroke.key.as_str() {
-                    "enter" => self.run(cx),
-                    "escape" => self.close(cx),
-                    _ => {}
-                }
-                return;
+            "enter" if self.confirming => {
+                self.run(cx);
+                cx.stop_propagation();
             }
-        };
-        match edit.key(e, multiline, cx) {
-            EditKey::Changed => {
-                if self.field == BoxField::Language {
-                    self.refresh();
-                }
-                cx.notify();
-            }
-            EditKey::Submit => self.run(cx),
-            EditKey::Escape => {
-                if self.languages_open {
-                    self.languages_open = false;
-                    cx.notify();
-                } else {
-                    self.close(cx);
-                }
-            }
-            EditKey::None => {}
+            _ => {}
         }
     }
 
-    fn text_box(
+    fn render_instruction(
         &self,
-        id: &'static str,
-        text: &str,
-        placeholder: SharedString,
-        focused: bool,
-        multiline: bool,
+        instruction: &Entity<TextareaState>,
+        window: &Window,
         cx: &App,
-    ) -> gpui::Stateful<gpui::Div> {
-        let roles = active_theme(cx).roles;
-        let mut inner = div().flex_1().min_w_0();
-        if text.is_empty() {
-            inner = inner
-                .text_color(colour_to_rgba(roles.muted()))
-                .child(placeholder);
-        } else if focused {
-            let shown = format!("{text}\u{200A}");
-            let caret = text.len()..shown.len();
-            inner = inner.child(StyledText::new(shown).with_highlights([(
-                caret,
-                HighlightStyle {
-                    background_color: Some(colour_to_rgba(roles.text()).into()),
-                    ..Default::default()
-                },
-            )]));
-        } else {
-            inner = inner.child(SharedString::from(text.to_owned()));
-        }
-        let caret = div()
-            .w(px(1.0))
-            .h(px(16.0))
-            .flex_shrink_0()
-            .bg(colour_to_rgba(if focused {
-                roles.text()
-            } else {
-                roles.field()
-            }));
-        let mut el = div()
-            .id(id)
+    ) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let focus = instruction.read(cx).focus_handle(cx);
+        let editing = focus.is_focused(window);
+        let look = FieldLook {
+            disabled: false,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: false,
+            hover_fill: None,
+        };
+        let input = Textarea::new(instruction)
+            .small()
+            .appearance(false)
+            .aria_label(tr_cx(cx, "inline-ai-instruction"))
+            .size_full()
+            .text_size(px(BODY_TEXT))
+            .text_color(rgba(c.text));
+        field_frame(look, &c)
+            .id("inlineAiInstruction")
             .w_full()
-            .flex()
-            .flex_row()
-            .px(px(6.0))
-            .py(px(4.0))
-            .bg(colour_to_rgba(roles.field()))
-            .border_1()
-            .border_color(colour_to_rgba(if focused {
-                roles.accent()
-            } else {
-                roles.control()
-            }))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .cursor_text();
-        if text.is_empty() {
-            el = el.child(caret).child(inner);
-        } else {
-            el = el.child(inner);
-        }
-        if multiline {
-            el = el.h(px(64.0)).items_start();
-        } else {
-            el = el
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .items_center()
-                .py(px(0.0));
-        }
-        el
+            .h(px(64.0))
+            .py(px(2.0))
+            .child(input)
+            .into_any_element()
     }
 
     fn render_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1324,6 +1301,7 @@ impl InlineAiBoxView {
             .id("inlineAiBox")
             .occlude()
             .track_focus(&self.focus_handle)
+            .on_action(|_: &InputEnter, _, _| {})
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(480.0).min(window.viewport_size().width - px(24.0)))
@@ -1404,23 +1382,10 @@ impl InlineAiBoxView {
             );
         } else {
             let mut fields = div().mx(px(10.0)).flex().flex_col().gap(px(6.0));
-            if self.typed() {
-                let focused = self.field == BoxField::Instruction;
-                fields = fields.child(
-                    self.text_box(
-                        "inlineAiInstruction",
-                        &self.instruction.text,
-                        tr_cx(cx, "inline-ai-how-to-rewrite-for-example"),
-                        focused,
-                        true,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.field = BoxField::Instruction;
-                        this.languages_open = false;
-                        cx.notify();
-                    })),
-                );
+            if self.typed()
+                && let Some(instruction) = &self.instruction
+            {
+                fields = fields.child(self.render_instruction(instruction, window, cx));
             }
             let recent = self.controller.recent_instructions();
             if self.rewriting() && !recent.is_empty() {
@@ -1451,99 +1416,31 @@ impl InlineAiBoxView {
                             .border_color(colour_to_rgba(roles.line()))
                             .cursor_pointer()
                             .hover(move |s| s.bg(colour_to_rgba(hover)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.instruction.text = item.clone();
-                                this.field = BoxField::Instruction;
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_instruction(item.clone(), window, cx);
                             }))
                             .child(SharedString::from(shown)),
                     );
                 }
                 fields = fields.child(flow);
             }
-            if self.translating() {
-                let focused = self.field == BoxField::Language;
-                let field = self
-                    .text_box(
-                        "inlineAiLanguage",
-                        &self.language.text,
-                        tr_cx(cx, "inline-ai-language"),
-                        focused,
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.field = BoxField::Language;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id("inlineAiLanguageArrow")
-                            .flex_shrink_0()
-                            .w(px(24.0))
-                            .h_full()
-                            .mr(px(-6.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .border_l_1()
-                            .border_color(colour_to_rgba(roles.control()))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.languages_open = !this.languages_open;
-                                this.field = BoxField::Language;
-                                cx.notify();
-                            }))
-                            .child(themed_icon("chevron-down", 12.0, true, window, cx)),
-                    );
-                let mut lang_block = div().relative().w_full().child(field);
-                if self.languages_open {
-                    let mut list = div()
-                        .id("inlineAiLanguageList")
-                        .occlude()
-                        .w(px(456.0))
-                        .max_h(px(240.0))
-                        .overflow_y_scroll()
-                        .py(px(4.0))
-                        .bg(colour_to_rgba(roles.panel()))
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.line()))
-                        .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                        .flex()
-                        .flex_col();
-                    for (i, lang) in INLINE_LANGUAGES.iter().enumerate() {
-                        let selected = self.language.text == *lang;
-                        let hover_bg = roles.select();
-                        let mut row = div()
-                            .id(("inlineAiLanguageItem", i))
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(8.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(colour_to_rgba(hover_bg)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.language.text = (*lang).to_owned();
-                                this.languages_open = false;
-                                this.refresh();
-                                cx.notify();
-                            }))
-                            .child(*lang);
-                        if selected {
-                            row = row.font_weight(FontWeight::SEMIBOLD);
-                        }
-                        list = list.child(row);
-                    }
-                    lang_block =
-                        lang_block.child(
-                            deferred(anchored().child(
-                                div().mt(px(ThemeMetrics::CONTROL_HEIGHT + 2.0)).child(list),
-                            ))
-                            .with_priority(3),
-                        );
-                }
-                fields = fields.child(lang_block);
+            if self.translating()
+                && let Some(language) = &self.language
+            {
+                let items: Vec<SharedString> = INLINE_LANGUAGES
+                    .into_iter()
+                    .map(SharedString::from)
+                    .collect();
+                let this = cx.entity().downgrade();
+                let combo = EditableComboBox::new("inlineAiLanguage", language, items)
+                    .aria_label(tr_cx(cx, "inline-ai-language"))
+                    .on_select(move |_, _, cx| {
+                        let _ = this.update(cx, |view, cx| {
+                            view.refresh(cx);
+                            cx.notify();
+                        });
+                    });
+                fields = fields.child(div().w_full().child(combo));
             }
             let model_text = if self.plan.ready {
                 SharedString::from(format!("{} · {}", self.role_name(cx), self.plan.model))
@@ -1604,7 +1501,7 @@ impl InlineAiBoxView {
         } else {
             self.verb(cx)
         };
-        let can_run = self.can_run();
+        let can_run = self.can_run(cx);
         body = body.child(
             div()
                 .m(px(10.0))
@@ -1645,12 +1542,25 @@ impl Render for InlineAiBoxView {
         if !self.open {
             return div().id("inlineAiBoxClosed").into_any_element();
         }
-        if self.wants_focus {
-            self.wants_focus = false;
-            window.focus(&self.focus_handle, cx);
+        self.ensure_fields(window, cx);
+        if let Some(target) = self.pending_focus.take() {
+            match target {
+                FocusTarget::Box => window.focus(&self.focus_handle, cx),
+                FocusTarget::Instruction => {
+                    if let Some(instruction) = &self.instruction {
+                        instruction.update(cx, |s, cx| s.focus(window, cx));
+                    }
+                }
+                FocusTarget::Language => {
+                    if let Some(language) = &self.language {
+                        language.update(cx, |s, cx| s.focus(window, cx));
+                    }
+                }
+            }
         }
         let viewport = window.viewport_size();
         let body = self.render_box(window, cx);
+        // MUST KILL: ComboPopupList uses priority 1, so this overlay must stay at priority 1 to paint behind it.
         deferred(
             anchored().position(point(px(0.0), px(0.0))).child(
                 div()
@@ -1667,7 +1577,7 @@ impl Render for InlineAiBoxView {
                     .child(body),
             ),
         )
-        .with_priority(2)
+        .with_priority(1)
         .into_any_element()
     }
 }
