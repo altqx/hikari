@@ -11,6 +11,7 @@ pub mod dialog_frame;
 pub mod dialog_open;
 pub mod editbox_selection;
 pub mod file_dialog;
+pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_family_box;
 pub mod fonts;
@@ -214,7 +215,9 @@ use gpui::AppContext as _;
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
+    fonts::register_last_resort_fonts(cx);
     hikari_dock::init(cx);
+    focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());

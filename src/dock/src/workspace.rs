@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Task, Window, WindowId,
-    div, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Size, Styled as _, Task, WeakFocusHandle, Window, WindowId, div, px,
 };
 use gpui_component::{Placement, h_flex};
 
@@ -15,6 +15,10 @@ use crate::envelope::{
 };
 use crate::error::DockError;
 use crate::floating::{FloatingHost, FloatingKeyHandler, FloatingWindowConfig};
+use crate::focus::{
+    ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
+    panel_initial_focus, register_workspace,
+};
 use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
@@ -64,8 +68,10 @@ pub struct DockWorkspace {
     panel_min_sizes: HashMap<String, Size<Pixels>>,
     middle_min_width: f32,
     main_window_id: WindowId,
+    main_window: AnyWindowHandle,
     active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
+    last_focus: HashMap<String, WeakFocusHandle>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -95,6 +101,7 @@ impl DockWorkspace {
             window,
             cx,
         );
+        a11y.rtl.set(config.rtl);
         let initial = build_initial(&dock_area, window, cx);
         let floating_host =
             cx.new(|_| FloatingHost::new(main_window, dock_area.clone(), catalog.clone(), config));
@@ -107,6 +114,16 @@ impl DockWorkspace {
             unregister_window_catalog(main_window_id, cx);
         })
         .detach();
+        register_workspace(cx.weak_entity(), cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.focus_a_panel_if_none(window, cx);
+            }
+        })
+        .detach();
+        cx.defer_in(window, |this, window, cx| {
+            this.focus_a_panel_if_none(window, cx)
+        });
 
         Self {
             dock_area,
@@ -125,8 +142,10 @@ impl DockWorkspace {
             panel_min_sizes: HashMap::new(),
             middle_min_width: MIDDLE_MIN_WIDTH,
             main_window_id,
+            main_window,
             active_drag: None,
             floating_panel_active: None,
+            last_focus: HashMap::new(),
         }
     }
 
@@ -291,6 +310,7 @@ impl DockWorkspace {
 
     pub fn set_rtl(&mut self, rtl: bool, cx: &mut Context<Self>) {
         self.sidebars.rtl = rtl;
+        self.a11y.rtl.set(rtl);
         self.floating_host
             .update(cx, |host, cx| host.set_rtl(rtl, cx));
         cx.notify();
@@ -883,47 +903,125 @@ impl DockWorkspace {
             .then(|| name.to_string())
     }
 
-    /// Ordered visible panel cycle for F6: visual left side bar -> middle dock panels -> visual
-    /// right side bar -> open floating panels.
+    /// Ordered visible panel cycle for F6: visual left side bar, the shown dock and floating
+    /// panels in the built-in panel order, then the visual right side bar.
     pub fn f6_panel_cycle(&self, cx: &App) -> Vec<String> {
-        let mut order = Vec::new();
-        let left_slot = self.sidebars.slot(self.sidebars.visual_left_edge());
-        if left_slot.open
-            && let Some(active) = &left_slot.active
-        {
-            order.push(active.clone());
-        }
+        let side_bar_panel = |edge| {
+            let slot = self.sidebars.slot(edge);
+            slot.open.then(|| slot.active.clone()).flatten()
+        };
+        let left = side_bar_panel(self.sidebars.visual_left_edge());
+        let right = side_bar_panel(self.sidebars.visual_right_edge());
 
+        let mut middle = Vec::new();
         let state = self.dock_area.read(cx).dump(cx);
-        if let Some(left) = &state.left_dock
-            && left.open()
+        for dock in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+            .into_iter()
+            .flatten()
+            .filter(|dock| dock.open())
         {
-            collect_active_panels(left.panel(), &mut order);
+            collect_active_panels(dock.panel(), &mut middle);
         }
-        collect_active_panels(&state.center, &mut order);
-        if let Some(right) = &state.right_dock
-            && right.open()
-        {
-            collect_active_panels(right.panel(), &mut order);
-        }
-        if let Some(bottom) = &state.bottom_dock
-            && bottom.open()
-        {
-            collect_active_panels(bottom.panel(), &mut order);
-        }
-
-        let right_slot = self.sidebars.slot(self.sidebars.visual_right_edge());
-        if right_slot.open
-            && let Some(active) = &right_slot.active
-        {
-            order.push(active.clone());
-        }
+        collect_active_panels(&state.center, &mut middle);
         for floating in self.floating_host.read(cx).floating_names() {
-            if !order.contains(&floating) {
-                order.push(floating);
+            if !middle.contains(&floating) {
+                middle.push(floating);
             }
         }
-        order
+        order_panel_cycle(left, middle, right)
+    }
+
+    /// Returns whether `window` is this workspace's main window or one of its floating panel windows.
+    pub fn owns_window(&self, window: WindowId, cx: &App) -> bool {
+        if window == self.main_window_id {
+            return true;
+        }
+        let host = self.floating_host.read(cx);
+        host.floating_names().iter().any(|name| {
+            host.floating_window(name)
+                .is_some_and(|handle| handle.window_id() == window)
+        })
+    }
+
+    /// Returns the panel holding keyboard focus in `window`, if any.
+    pub fn focused_panel(&self, window: &Window, cx: &App) -> Option<String> {
+        let floating = self.floating_host.read(cx);
+        let in_window = window.window_handle().window_id();
+        self.catalog.names().into_iter().find(|name| {
+            let window_of_panel = floating
+                .floating_window(name)
+                .map_or(self.main_window_id, |handle| handle.window_id());
+            window_of_panel == in_window
+                && self
+                    .catalog
+                    .get(name)
+                    .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        })
+    }
+
+    fn panel_window_focus(
+        &self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Option<FocusHandle>)> {
+        let entry = self.catalog.get(name)?;
+        let handle = entry.focus_handle(cx);
+        if let Some(floating_win) = self.floating_host.read(cx).floating_window(name) {
+            return floating_win
+                .update(cx, |_, fw, cx| {
+                    handle
+                        .contains_focused(fw, cx)
+                        .then(|| (name.to_owned(), fw.focused(cx)))
+                })
+                .ok()
+                .flatten();
+        }
+        handle
+            .contains_focused(window, cx)
+            .then(|| (name.to_owned(), window.focused(cx)))
+    }
+
+    /// Focuses `panel_name` the way F6 does: the control it last had focused, else its initial
+    /// focus target (see [`crate::set_panel_initial_focus`]), else the panel itself.
+    pub fn focus_panel(
+        &mut self,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(entry) = self.catalog.get(panel_name) else {
+            return false;
+        };
+        let panel = entry.focus_handle(cx);
+        let remembered = self
+            .last_focus
+            .get(panel_name)
+            .and_then(WeakFocusHandle::upgrade);
+        let pick = |fw: &Window, cx: &App| {
+            remembered
+                .clone()
+                .or_else(|| Some(panel_initial_focus(&panel, cx)))
+                .filter(|target| panel.contains(target, fw))
+                .unwrap_or_else(|| panel.clone())
+        };
+        if let Some(floating_win) = self.floating_host.read(cx).floating_window(panel_name) {
+            self.floating_panel_active = Some(panel_name.to_owned());
+            let _ = floating_win.update(cx, |_, fw, cx| {
+                fw.activate_window();
+                let target = pick(fw, cx);
+                fw.focus(&target, cx);
+            });
+        } else {
+            self.floating_panel_active = None;
+            if !window.is_window_active() {
+                window.activate_window();
+            }
+            let target = pick(window, cx);
+            window.focus(&target, cx);
+        }
+        cx.notify();
+        true
     }
 
     /// Advances focus across [`Self::f6_panel_cycle`] (including open floating panels) and returns
@@ -938,19 +1036,16 @@ impl DockWorkspace {
         if cycle.is_empty() {
             return None;
         }
-        let current = cycle.iter().position(|name| {
-            let Some(entry) = self.catalog.get(name) else {
-                return false;
-            };
-            if let Some(floating_win) = self.floating_host.read(cx).floating_window(name) {
-                let handle = entry.focus_handle(cx);
-                floating_win
-                    .update(cx, |_, fw, _| handle.is_focused(fw))
-                    .unwrap_or(false)
-            } else {
-                entry.focus_handle(cx).is_focused(window)
+        let mut current = None;
+        for (ix, name) in cycle.iter().enumerate() {
+            if let Some((name, focused)) = self.panel_window_focus(name, window, cx) {
+                if let Some(focused) = focused {
+                    self.last_focus.insert(name, focused.downgrade());
+                }
+                current = Some(ix);
+                break;
             }
-        });
+        }
         let next_ix = match (current, reverse) {
             (Some(ix), false) => (ix + 1) % cycle.len(),
             (Some(ix), true) => (ix + cycle.len() - 1) % cycle.len(),
@@ -958,22 +1053,35 @@ impl DockWorkspace {
             (None, true) => cycle.len() - 1,
         };
         let target = cycle[next_ix].clone();
-        if let Some(entry) = self.catalog.get(&target) {
-            let handle = entry.focus_handle(cx);
-            if let Some(floating_win) = self.floating_host.read(cx).floating_window(&target) {
-                self.floating_panel_active = Some(target.clone());
-                let _ = floating_win.update(cx, |_, fw, cx| {
-                    fw.activate_window();
-                    fw.focus(&handle, cx);
-                });
-            } else {
-                self.floating_panel_active = None;
-                window.activate_window();
-                window.focus(&handle, cx);
-            }
-            cx.notify();
-        }
+        self.focus_panel(&target, window, cx);
         Some(target)
+    }
+
+    fn focus_a_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_some() {
+            return;
+        }
+        let shown = self.f6_panel_cycle(cx);
+        let target = shown
+            .iter()
+            .find(|name| name.as_str() == GRID_PANEL_NAME)
+            .or_else(|| shown.first())
+            .cloned();
+        if let Some(target) = target {
+            self.focus_panel(&target, window, cx);
+        }
+    }
+
+    fn escape_to_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = self.focused_panel(window, cx) else {
+            return false;
+        };
+        if ESCAPE_KEEPS_FOCUS_PANELS.contains(&panel.as_str())
+            || !self.is_panel_shown(GRID_PANEL_NAME, cx)
+        {
+            return false;
+        }
+        self.focus_panel(GRID_PANEL_NAME, window, cx)
     }
 
     pub fn set_middle_min_width(&mut self, width: f32) {
@@ -1005,6 +1113,10 @@ impl DockWorkspace {
 
     pub fn main_window_id(&self) -> WindowId {
         self.main_window_id
+    }
+
+    pub fn main_window(&self) -> AnyWindowHandle {
+        self.main_window
     }
 
     /// Begins an in-app dock drag for `panel_name` (tearing it out if currently docked, or
@@ -1418,6 +1530,21 @@ impl Render for DockWorkspace {
 
         h_flex()
             .size_full()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let ks = &event.keystroke;
+                let m = &ks.modifiers;
+                if ks.key == "escape" && !m.modified() && this.escape_to_grid(window, cx) {
+                    cx.stop_propagation();
+                } else if ks.key == "tab" && !(m.control || m.alt || m.platform || m.function) {
+                    if m.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    mark_tab_focus(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .bg(palette.background)
             .text_color(palette.text)
             .child(left_sb)
@@ -1561,5 +1688,122 @@ mod tests {
                 TabMeasurement::new("plain", "Plain", 80.0).natural_width(plain_tab.selected)
             );
         });
+    }
+
+    struct FieldPanel {
+        name: &'static str,
+        focus: FocusHandle,
+        field: FocusHandle,
+    }
+
+    impl EventEmitter<PanelEvent> for FieldPanel {}
+
+    impl Focusable for FieldPanel {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for FieldPanel {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl Panel for FieldPanel {
+        fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.name
+        }
+    }
+
+    impl Render for FieldPanel {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .child(div().size_full().track_focus(&self.field))
+        }
+    }
+
+    #[gpui::test]
+    fn f6_cycles_panels_in_qt_order_and_returns_to_the_last_focused_control(
+        cx: &mut TestAppContext,
+    ) {
+        let mut fields = HashMap::new();
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["Editor", "grid", "video"] {
+                let panel = cx.new(|cx| FieldPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    field: cx.focus_handle(),
+                });
+                fields.insert(name, panel.read(cx).field.clone());
+                if name == "grid" {
+                    let (focus, field) =
+                        (panel.read(cx).focus.clone(), panel.read(cx).field.clone());
+                    crate::set_panel_initial_focus(&focus, &field, cx);
+                }
+                catalog.insert(DockPanelEntry::new(
+                    DockPanelMeta::core_panel(name, name),
+                    panel,
+                ));
+            }
+            let cat_for_init = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        let mut split = crate::DockLayout::v_split();
+                        for name in ["Editor", "grid", "video"] {
+                            split = split.child(
+                                crate::DockLayout::tabs()
+                                    .panel_view(cat_for_init.get(name).unwrap().panel_view(), cx),
+                                None,
+                            );
+                        }
+                        a.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+
+        let focused_panel = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| ws.read(cx).focused_panel(window, cx))
+        };
+        let field_focused = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            let field = fields[name].clone();
+            vcx.update(|window, _| field.is_focused(window))
+        };
+        assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+        assert!(field_focused(vcx, "grid"));
+
+        let mut order = Vec::new();
+        for _ in 0..3 {
+            vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(false, window, cx)));
+            vcx.run_until_parked();
+            order.push(focused_panel(vcx).unwrap_or_default());
+        }
+        assert_eq!(order, ["video", "Editor", "grid"]);
+
+        let editor_field = fields["Editor"].clone();
+        vcx.update(|window, cx| window.focus(&editor_field, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(false, window, cx)));
+        vcx.run_until_parked();
+        assert!(field_focused(vcx, "grid"));
+        vcx.update(|window, cx| ws.update(cx, |ws, cx| ws.cycle_focus_f6(true, window, cx)));
+        vcx.run_until_parked();
+        assert!(field_focused(vcx, "Editor"));
     }
 }
