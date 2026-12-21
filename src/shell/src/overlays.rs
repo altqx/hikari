@@ -890,6 +890,22 @@ impl DialogWindowHandle {
         }
     }
 
+    /// Renames the dialog and its window, as qt-final's titles follow a language switch.
+    pub fn set_title(&self, title: impl Into<SharedString>, cx: &mut gpui::App) {
+        let Some(host) = self.host.upgrade() else {
+            return;
+        };
+        host.update(cx, |host, cx| {
+            let Some(index) = host.position(self.serial) else {
+                return;
+            };
+            if let DialogBody::View { spec, .. } = &mut host.stack[index].body {
+                spec.title = title.into();
+                cx.notify();
+            }
+        });
+    }
+
     pub fn is_open(&self, cx: &gpui::App) -> bool {
         self.host
             .upgrade()
@@ -1153,6 +1169,7 @@ impl DialogHost {
             self.title(index, cx),
         )
         .windowed(frame)
+        .direction(self.i18n.read(cx).direction())
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
