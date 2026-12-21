@@ -1,14 +1,16 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, ClipboardItem, Context, FocusHandle, FontWeight, Image, ImageFormat, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div, img, prelude::*, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, FocusHandle, FontWeight, Image,
+    ImageFormat, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, img,
+    prelude::*, px,
 };
-use hikari_shell::controls::focus_as_tab;
+use hikari_shell::{DialogContent, DialogWindowSpec};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, default_button, dialog_chrome, field_box, icon,
-    link_button, open_dialog, palette, section_label, tr, tr_args,
+    BODY_TEXT_PX, accept, default_button, field_box, icon, link_button, open_hosted, palette,
+    section_label, tr, tr_args,
 };
 
 const APP_ICON_PNG: &[u8] =
@@ -17,7 +19,6 @@ const APP_ICON_PNG: &[u8] =
 pub(crate) const SITE_URL: &str = "https://hikarisub.org";
 
 pub(crate) struct AboutDialog {
-    focus: FocusHandle,
     default: FocusHandle,
     version_label: SharedString,
     icon: Arc<Image>,
@@ -30,25 +31,19 @@ impl AboutDialog {
         on_report_issue: Arc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) {
-        let spec = DialogSpec {
-            id: "about",
-            title: tr(cx, "main-window-about-hikarisub"),
-            width: 460.0,
-            height: 246.0,
-            resizable: false,
-            activate: true,
-        };
-        open_dialog(spec, cx, move |window, cx| {
-            let focus = cx.focus_handle();
-            let default = cx.focus_handle().tab_stop(true);
-            focus_as_tab(&default, window, cx);
-            Self {
-                focus,
-                default,
+        let title = tr(cx, "main-window-about-hikarisub");
+        open_hosted("about", cx, move |_, cx| {
+            let view = cx.new(|cx| Self {
+                default: cx.focus_handle().tab_stop(true),
                 version_label: version_label.into(),
                 icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec())),
                 on_report_issue,
-            }
+            });
+            let default = view.read(cx).default.clone();
+            let mut spec = DialogWindowSpec::new("about", title);
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(|_, cx| accept("about", cx)));
+            (view, spec)
         });
     }
 }
@@ -131,28 +126,27 @@ impl Render for AboutDialog {
                 cx,
                 move |_, _, cx| report(cx),
             ));
-        let ok = default_button(
-            "aboutOk",
-            tr(cx, "main-window-ok"),
-            &self.default,
-            |_, window, _| window.remove_window(),
-        );
-        dialog_chrome(
-            DialogChrome {
-                body: vec![
-                    header.into_any_element(),
-                    licence.into_any_element(),
-                    links.into_any_element(),
-                ],
-                leading: Vec::new(),
-                buttons: vec![ok.into_any_element()],
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            |window, _| window.remove_window(),
-            |window, _| window.remove_window(),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(header)
+            .child(licence)
+            .child(links)
+    }
+}
+
+impl DialogContent for AboutDialog {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            default_button(
+                "aboutOk",
+                tr(cx, "main-window-ok"),
+                &self.default,
+                |_, _, cx| accept("about", cx),
+            )
+            .into_any_element(),
+        ]
     }
 }
 
@@ -269,25 +263,21 @@ fn renderer_credits() -> &'static [(&'static str, &'static str, &'static str)] {
 }
 
 pub(crate) struct CreditsDialog {
-    focus: FocusHandle,
     default: FocusHandle,
 }
 
 impl CreditsDialog {
     pub(crate) fn open(cx: &mut App) {
-        let spec = DialogSpec {
-            id: "credits",
-            title: tr(cx, "main-window-credits-8487f941"),
-            width: 540.0,
-            height: 774.0,
-            resizable: false,
-            activate: true,
-        };
-        open_dialog(spec, cx, |window, cx| {
-            let focus = cx.focus_handle();
-            let default = cx.focus_handle().tab_stop(true);
-            focus_as_tab(&default, window, cx);
-            Self { focus, default }
+        let title = tr(cx, "main-window-credits-8487f941");
+        open_hosted("credits", cx, move |_, cx| {
+            let view = cx.new(|cx| Self {
+                default: cx.focus_handle().tab_stop(true),
+            });
+            let default = view.read(cx).default.clone();
+            let mut spec = DialogWindowSpec::new("credits", title);
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(|_, cx| accept("credits", cx)));
+            (view, spec)
         });
     }
 }
@@ -365,23 +355,15 @@ impl Render for CreditsDialog {
         for (i, entry) in COMPONENTS.iter().chain(renderers).enumerate() {
             components = components.child(credit_row(i, *entry, cx));
         }
-        let mut sources = div()
-            .id("creditsSources")
-            .size_full()
-            .overflow_y_scroll()
-            .py(px(6.0))
-            .flex()
-            .flex_col();
+        let mut sources = div().id("creditsSources").py(px(6.0)).flex().flex_col();
         for (i, entry) in SOURCES.iter().enumerate() {
             sources = sources.child(credit_row(COMPONENTS.len() + 2 + i, *entry, cx));
         }
-        let column = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .w(px(492.0))
-            .h_full()
-            .min_h_0()
             .child(section_label(tr(cx, "main-window-development"), cx).mt(px(6.0)))
             .child(person(
                 "altqx",
@@ -404,24 +386,20 @@ impl Render for CreditsDialog {
             .child(
                 section_label(tr(cx, "main-window-file-formats-and-ideas-from"), cx).mt(px(12.0)),
             )
-            .child(field_box(cx).flex_1().min_h_0().p(px(1.0)).child(sources));
-        let ok = default_button(
-            "creditsOk",
-            tr(cx, "main-window-ok"),
-            &self.default,
-            |_, window, _| window.remove_window(),
-        );
-        dialog_chrome(
-            DialogChrome {
-                body: vec![column.into_any_element()],
-                leading: Vec::new(),
-                buttons: vec![ok.into_any_element()],
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            |window, _| window.remove_window(),
-            |window, _| window.remove_window(),
-        )
+            .child(field_box(cx).p(px(1.0)).child(sources))
+    }
+}
+
+impl DialogContent for CreditsDialog {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            default_button(
+                "creditsOk",
+                tr(cx, "main-window-ok"),
+                &self.default,
+                |_, _, cx| accept("credits", cx),
+            )
+            .into_any_element(),
+        ]
     }
 }

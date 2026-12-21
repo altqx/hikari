@@ -1,31 +1,36 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, ParentElement, Render,
-    SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_document::{Command, DocumentId, SubtitleDocument};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{FooterRole, focus_as_tab};
+use hikari_shell::controls::FooterRole;
 use hikari_shell::{
-    CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    subtitles_filters,
+    CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
+    FileDialogRole, FileDialogService, LastDirMemory, Modality, SaveFileRequest, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceHandle, subtitles_filters,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    DialogChrome, DialogSpec, check_box, close_window, danger_button, default_button,
-    dialog_chrome, footer, icon, open_dialog, palette, plain_button, tr, tr_args,
+    accept, check_box, close, danger_button, default_button, footer, icon, open_hosted, palette,
+    plain_button, tr, tr_args,
 };
 use super::file_menu::{
     Unsaved, active_document, document_title, is_untitled, save_failed, unsaved_documents,
 };
 use crate::document_commands::save_document;
+
+const DISK_QUESTION: &str = "diskSaveQuestion";
+const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
+const SCRIPT_INFO_ON_SAVE: &str = "scriptInfoOnSave";
 
 pub(super) type Then = Box<dyn FnOnce(&mut App)>;
 
@@ -72,31 +77,23 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
         .map(|&id| format!("“{}”", tab_title(id, cx)))
         .collect::<Vec<_>>()
         .join(", ");
-    let spec = DialogSpec {
-        id: "diskSaveQuestion",
-        title: tr(cx, "documents-save-b54d7141"),
-        width: 468.0,
-        height: 146.0,
-        resizable: false,
-        activate: true,
-    };
-    open_dialog(spec, cx, move |window, cx| {
-        let focus = cx.focus_handle();
-        let default = cx.focus_handle().tab_stop(true);
-        focus_as_tab(&default, window, cx);
-        let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            answer(&this, false, cx);
-            true
-        });
-        DiskQuestion {
-            focus,
-            default,
+    let title = tr(cx, "documents-save-b54d7141");
+    open_hosted(DISK_QUESTION, cx, move |_, cx| {
+        let view = cx.new(|cx| DiskQuestion {
+            default: cx.focus_handle().tab_stop(true),
             ids: marked,
             names,
             then: Some(then),
             cancelled: Some(cancelled),
-        }
+        });
+        let default = view.read(cx).default.clone();
+        let on_reject = view.clone();
+        let mut spec = DialogWindowSpec::new("", title);
+        spec.modality = Modality::Window;
+        spec.default_button = Some(default);
+        spec.on_enter = Some(Rc::new(|_, cx| close(DISK_QUESTION, cx)));
+        spec.on_reject = Some(Rc::new(move |_, cx| answer(&on_reject, false, cx)));
+        (view, spec)
     });
 }
 
@@ -112,7 +109,6 @@ pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
 }
 
 struct DiskQuestion {
-    focus: FocusHandle,
     default: FocusHandle,
     ids: Vec<DocumentId>,
     names: String,
@@ -120,10 +116,7 @@ struct DiskQuestion {
     cancelled: Option<Then>,
 }
 
-fn answer(question: &WeakEntity<DiskQuestion>, save_over: bool, cx: &mut App) {
-    let Some(question) = question.upgrade() else {
-        return;
-    };
+fn answer(question: &Entity<DiskQuestion>, save_over: bool, cx: &mut App) {
     let (ids, then, cancelled) = question.update(cx, |q, _| {
         (q.ids.clone(), q.then.take(), q.cancelled.take())
     });
@@ -153,16 +146,6 @@ fn answer(question: &WeakEntity<DiskQuestion>, save_over: bool, cx: &mut App) {
         });
     }
     cancelled(cx);
-}
-
-fn close_answering(
-    question: &WeakEntity<DiskQuestion>,
-    save_over: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    answer(question, save_over, cx);
-    close_window(window);
 }
 
 fn warning_body(text: SharedString, detail: SharedString, window: &mut Window, cx: &App) -> Div {
@@ -207,23 +190,29 @@ impl Render for DiskQuestion {
         } else {
             tr_args(cx, "documents-were-changed-by-another-program", &names)
         };
-        let row = warning_body(
+        warning_body(
             text,
             tr(cx, "documents-saving-writes-over-those-changes"),
             window,
             cx,
-        );
-        let this = cx.entity().downgrade();
-        let (on_over, on_cancel, on_escape, on_enter) =
-            (this.clone(), this.clone(), this.clone(), this);
-        let buttons = footer(vec![
+        )
+    }
+}
+
+impl DialogContent for DiskQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on_over = cx.entity();
+        footer(vec![
             (
                 FooterRole::Destructive,
                 danger_button(
                     "disk-question-save-over",
                     tr(cx, "documents-save-over-it"),
                     cx,
-                    move |_, window, cx| close_answering(&on_over, true, window, cx),
+                    move |_, _, cx| {
+                        accept(DISK_QUESTION, cx);
+                        answer(&on_over, true, cx);
+                    },
                 )
                 .into_any_element(),
             ),
@@ -233,52 +222,36 @@ impl Render for DiskQuestion {
                     "disk-question-cancel",
                     tr(cx, "documents-cancel"),
                     &self.default,
-                    move |_, window, cx| close_answering(&on_cancel, false, window, cx),
+                    |_, _, cx| close(DISK_QUESTION, cx),
                 )
                 .into_any_element(),
             ),
-        ]);
-        dialog_chrome(
-            DialogChrome {
-                body: vec![row.into_any_element()],
-                leading: Vec::new(),
-                buttons,
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            move |window, cx| close_answering(&on_escape, false, window, cx),
-            move |window, cx| close_answering(&on_enter, false, window, cx),
-        )
+        ])
     }
 }
 
 pub(super) type Answered = Box<dyn FnOnce(bool, &mut App)>;
 
 pub(super) fn warn_read_only(name: String, answered: Answered, cx: &mut App) {
-    let spec = DialogSpec {
-        id: "readOnlyQuestion",
-        title: tr(cx, "documents-save-b54d7141"),
-        width: 468.0,
-        height: 146.0,
-        resizable: false,
-        activate: true,
-    };
-    open_dialog(spec, cx, move |window, cx| {
-        let focus = cx.focus_handle();
-        let default = cx.focus_handle().tab_stop(true);
-        focus_as_tab(&default, window, cx);
-        let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            choose(&this, false, cx);
-            true
-        });
-        ReadOnlyQuestion {
-            focus,
-            default,
+    let title = tr(cx, "documents-save-b54d7141");
+    open_hosted(READ_ONLY_QUESTION, cx, move |_, cx| {
+        let view = cx.new(|cx| ReadOnlyQuestion {
+            default: cx.focus_handle().tab_stop(true),
             name,
             answered: Some(answered),
-        }
+        });
+        let default = view.read(cx).default.clone();
+        let on_enter = view.clone();
+        let on_reject = view.clone();
+        let mut spec = DialogWindowSpec::new("", title);
+        spec.modality = Modality::Window;
+        spec.default_button = Some(default);
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            accept(READ_ONLY_QUESTION, cx);
+            choose(&on_enter, true, cx);
+        }));
+        spec.on_reject = Some(Rc::new(move |_, cx| choose(&on_reject, false, cx)));
+        (view, spec)
     });
 }
 
@@ -291,50 +264,42 @@ pub(super) fn read_only(path: &std::path::Path) -> bool {
 }
 
 struct ReadOnlyQuestion {
-    focus: FocusHandle,
     default: FocusHandle,
     name: String,
     answered: Option<Answered>,
 }
 
-fn choose(question: &WeakEntity<ReadOnlyQuestion>, save_as: bool, cx: &mut App) {
-    let answered = question
-        .upgrade()
-        .and_then(|q| q.update(cx, |q, _| q.answered.take()));
-    if let Some(answered) = answered {
+fn choose(question: &Entity<ReadOnlyQuestion>, save_as: bool, cx: &mut App) {
+    if let Some(answered) = question.update(cx, |q, _| q.answered.take()) {
         answered(save_as, cx);
     }
 }
 
-fn close_choosing(
-    question: &WeakEntity<ReadOnlyQuestion>,
-    save_as: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    close_window(window);
-    choose(question, save_as, cx);
-}
-
 impl Render for ReadOnlyQuestion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row = warning_body(
+        warning_body(
             tr_args(cx, "documents-is-read-only", &[("arg1", self.name.clone())]),
             tr(cx, "documents-save-it-under-another-name"),
             window,
             cx,
-        );
-        let this = cx.entity().downgrade();
-        let (on_save, on_cancel, on_escape, on_enter) =
-            (this.clone(), this.clone(), this.clone(), this);
-        let buttons = footer(vec![
+        )
+    }
+}
+
+impl DialogContent for ReadOnlyQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on_save = cx.entity();
+        footer(vec![
             (
                 FooterRole::Accept,
                 default_button(
                     "read-only-save-as",
                     tr(cx, "documents-save-as-094d6161"),
                     &self.default,
-                    move |_, window, cx| close_choosing(&on_save, true, window, cx),
+                    move |_, _, cx| {
+                        accept(READ_ONLY_QUESTION, cx);
+                        choose(&on_save, true, cx);
+                    },
                 )
                 .into_any_element(),
             ),
@@ -345,23 +310,11 @@ impl Render for ReadOnlyQuestion {
                     tr(cx, "documents-cancel"),
                     true,
                     cx,
-                    move |_, window, cx| close_choosing(&on_cancel, false, window, cx),
+                    |_, _, cx| close(READ_ONLY_QUESTION, cx),
                 )
                 .into_any_element(),
             ),
-        ]);
-        dialog_chrome(
-            DialogChrome {
-                body: vec![row.into_any_element()],
-                leading: Vec::new(),
-                buttons,
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            move |window, cx| close_choosing(&on_escape, false, window, cx),
-            move |window, cx| close_choosing(&on_enter, true, window, cx),
-        )
+        ])
     }
 }
 
@@ -652,31 +605,28 @@ pub(super) fn confirm_script_info(
         }
         None => cancelled(cx),
     });
-    let spec = DialogSpec {
-        id: "scriptInfoOnSave",
-        title: tr(cx, "script-properties-script-properties"),
-        width: 508.0,
-        height: 118.0 + 30.0 * rows.len() as f32,
-        resizable: false,
-        activate: true,
-    };
-    open_dialog(spec, cx, move |window, cx| {
-        let focus = cx.focus_handle();
-        let default = cx.focus_handle().tab_stop(true);
-        focus_as_tab(&default, window, cx);
-        let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            answer_script_info(&this, None, cx);
-            true
-        });
-        ScriptInfoQuestion {
-            focus,
-            default,
+    let dialog_title = tr(cx, "script-properties-script-properties");
+    open_hosted(SCRIPT_INFO_ON_SAVE, cx, move |_, cx| {
+        let view = cx.new(|cx| ScriptInfoQuestion {
+            default: cx.focus_handle().tab_stop(true),
             title,
             kept: vec![true; rows.len()],
             rows,
             answered: Some(answered),
-        }
+        });
+        let default = view.read(cx).default.clone();
+        let on_enter = view.clone();
+        let on_reject = view.clone();
+        let mut spec = DialogWindowSpec::new(SCRIPT_INFO_ON_SAVE, dialog_title);
+        spec.modality = Modality::Window;
+        spec.default_button = Some(default);
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            accept_script_info(&on_enter, true, cx)
+        }));
+        spec.on_reject = Some(Rc::new(move |_, cx| {
+            answer_script_info(&on_reject, None, cx)
+        }));
+        (view, spec)
     });
 }
 
@@ -718,7 +668,6 @@ pub(crate) fn apply_script_info_on_save(id: DocumentId, cx: &mut App) {
 type ScriptInfoAnswered = Box<dyn FnOnce(Option<Vec<Vec<u8>>>, &mut App)>;
 
 struct ScriptInfoQuestion {
-    focus: FocusHandle,
     default: FocusHandle,
     title: String,
     rows: Vec<ScriptInfoChange>,
@@ -727,45 +676,29 @@ struct ScriptInfoQuestion {
 }
 
 fn answer_script_info(
-    question: &WeakEntity<ScriptInfoQuestion>,
+    question: &Entity<ScriptInfoQuestion>,
     keys: Option<Vec<Vec<u8>>>,
     cx: &mut App,
 ) {
-    let answered = question
-        .upgrade()
-        .and_then(|q| q.update(cx, |q, _| q.answered.take()));
-    if let Some(answered) = answered {
+    if let Some(answered) = question.update(cx, |q, _| q.answered.take()) {
         answered(keys, cx);
     }
 }
 
-enum ScriptInfoChoice {
-    Ok,
-    Skip,
-    Cancel,
-}
-
-fn finish_script_info(
-    question: &WeakEntity<ScriptInfoQuestion>,
-    choice: ScriptInfoChoice,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let keys = match choice {
-        ScriptInfoChoice::Ok => question.upgrade().map(|q| {
-            let q = q.read(cx);
-            q.rows
-                .iter()
-                .zip(&q.kept)
-                .filter(|(_, kept)| **kept)
-                .map(|(row, _)| row.key.clone())
-                .collect()
-        }),
-        ScriptInfoChoice::Skip => Some(Vec::new()),
-        ScriptInfoChoice::Cancel => None,
+fn accept_script_info(question: &Entity<ScriptInfoQuestion>, keep_selected: bool, cx: &mut App) {
+    let keys = if keep_selected {
+        let q = question.read(cx);
+        q.rows
+            .iter()
+            .zip(&q.kept)
+            .filter(|(_, kept)| **kept)
+            .map(|(row, _)| row.key.clone())
+            .collect()
+    } else {
+        Vec::new()
     };
-    close_window(window);
-    answer_script_info(question, keys, cx);
+    accept(SCRIPT_INFO_ON_SAVE, cx);
+    answer_script_info(question, Some(keys), cx);
 }
 
 fn credit_label(key: &[u8], cx: &App) -> SharedString {
@@ -823,7 +756,7 @@ impl Render for ScriptInfoQuestion {
             );
             to = to.child(cell().child(div().truncate().child(credit_value(&row.to))));
         }
-        let body = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -833,20 +766,22 @@ impl Render for ScriptInfoQuestion {
                 "script-properties-saving-changes-these-script-properties",
                 &[("arg1", self.title.clone())],
             )))
-            .child(div().flex().gap(px(12.0)).child(keys).child(from).child(to));
-        let this = cx.entity().downgrade();
-        let (on_ok, on_skip, on_cancel, on_escape, on_enter) =
-            (this.clone(), this.clone(), this.clone(), this.clone(), this);
-        let buttons = footer(vec![
+            .child(div().flex().gap(px(12.0)).child(keys).child(from).child(to))
+    }
+}
+
+impl DialogContent for ScriptInfoQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on_ok = cx.entity();
+        let on_skip = on_ok.clone();
+        footer(vec![
             (
                 FooterRole::Accept,
                 default_button(
                     "script-info-ok",
                     tr(cx, "script-properties-ok"),
                     &self.default,
-                    move |_, window, cx| {
-                        finish_script_info(&on_ok, ScriptInfoChoice::Ok, window, cx)
-                    },
+                    move |_, _, cx| accept_script_info(&on_ok, true, cx),
                 )
                 .into_any_element(),
             ),
@@ -857,9 +792,7 @@ impl Render for ScriptInfoQuestion {
                     tr(cx, "script-properties-skip"),
                     true,
                     cx,
-                    move |_, window, cx| {
-                        finish_script_info(&on_skip, ScriptInfoChoice::Skip, window, cx)
-                    },
+                    move |_, _, cx| accept_script_info(&on_skip, false, cx),
                 )
                 .into_any_element(),
             ),
@@ -870,24 +803,10 @@ impl Render for ScriptInfoQuestion {
                     tr(cx, "script-properties-cancel"),
                     true,
                     cx,
-                    move |_, window, cx| {
-                        finish_script_info(&on_cancel, ScriptInfoChoice::Cancel, window, cx)
-                    },
+                    |_, _, cx| close(SCRIPT_INFO_ON_SAVE, cx),
                 )
                 .into_any_element(),
             ),
-        ]);
-        dialog_chrome(
-            DialogChrome {
-                body: vec![body.into_any_element()],
-                leading: Vec::new(),
-                buttons,
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            move |window, cx| finish_script_info(&on_escape, ScriptInfoChoice::Cancel, window, cx),
-            move |window, cx| finish_script_info(&on_enter, ScriptInfoChoice::Ok, window, cx),
-        )
+        ])
     }
 }

@@ -23,11 +23,11 @@ use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
 use hikari_shell::controls::{
     Button, ButtonKind, ComboBox, DatePicker, DatePickerEvent, DateShortcut, FooterRole, Popover,
-    TextField, ToolButton, focus_as_tab, local_today,
+    TextField, ToolButton, local_today,
 };
 use hikari_shell::{
-    CalendarDate, CommandError, CommandRegistry, I18nHandle, SettingsHandle, TaskPoolGlobal,
-    ToastHandle, ToastLevel, WorkspaceHandle,
+    CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
+    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceHandle,
 };
 use hikari_subtitle::LineFields as _;
 use hikari_task_pool::TaskPool;
@@ -35,8 +35,8 @@ use hikari_workspace::list_legacy_autosaves;
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, dialog_chrome, field_box, footer,
-    open_dialog, palette, tr, tr_args, tr_count,
+    BODY_TEXT_PX, accept, close, default_button, field_box, footer, hosted_view, open_hosted,
+    palette, tr, tr_args, tr_count,
 };
 use super::local_time::{local, short_date, short_time};
 
@@ -588,7 +588,7 @@ const RANGES: [&str; 5] = [
 const BEFORE: usize = 4;
 
 struct AutosavesWindow {
-    focus: FocusHandle,
+    default: FocusHandle,
     search: Entity<InputState>,
     entries: Vec<Row>,
     version: HashMap<String, usize>,
@@ -635,18 +635,25 @@ fn date_picker(name: SharedString, window: &mut Window, cx: &mut App) -> Entity<
 
 impl AutosavesWindow {
     fn open(deleting: bool, cx: &mut App) {
-        if let Some(handle) =
-            super::dialog_window::handle(DIALOG, cx).and_then(|h| h.downcast::<AutosavesWindow>())
-        {
-            let _ = handle.update(cx, |this, window, cx| {
-                if deleting {
-                    this.open_delete_older(window, cx);
-                }
-                this.deleting = deleting;
-                window.set_window_title(&this.title(cx));
-                window.activate_window();
-                this.reload(cx);
-            });
+        if let Some(view) = hosted_view::<AutosavesWindow>(DIALOG, cx) {
+            if let Some(window) = super::dialog_window::handle(DIALOG, cx) {
+                let _ = window.update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        if deleting {
+                            this.open_delete_older(window, cx);
+                        }
+                        this.deleting = deleting;
+                        window.set_window_title(&this.title(cx));
+                        this.reload(cx);
+                    });
+                    window.activate_window();
+                });
+            } else {
+                view.update(cx, |this, cx| {
+                    this.deleting = deleting;
+                    this.reload(cx);
+                });
+            }
             return;
         }
         let title = tr(
@@ -658,15 +665,9 @@ impl AutosavesWindow {
             },
         );
         let (entries, notice) = all_rows(cx);
-        let spec = DialogSpec {
-            id: DIALOG,
-            title,
-            width: help_width(cx),
-            height: if entries.is_empty() { 240.0 } else { 432.0 },
-            resizable: true,
-            activate: true,
-        };
-        open_dialog(spec, cx, move |window, cx| {
+        let smallest_width = help_width(cx);
+        let smallest_height = if entries.is_empty() { 240.0 } else { 432.0 };
+        open_hosted(DIALOG, cx, move |window, cx| {
             let placeholder = tr(cx, "session-search-autosaves");
             let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let before = date_picker(tr(cx, "session-saved-before"), window, cx);
@@ -678,36 +679,46 @@ impl AutosavesWindow {
                 DateShortcut::days(tr(cx, "session-everything"), -1),
             ];
             older.update(cx, |picker, _| picker.set_shortcuts(shortcuts));
-            let subscriptions = vec![
-                cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
-                }),
-                cx.subscribe(&before, |_, _, _: &DatePickerEvent, cx| cx.notify()),
-                cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
-            ];
             let initial = search.read(cx).focus_handle(cx);
-            focus_as_tab(&initial, window, cx);
             notify_open_autosave(notice, cx);
-            let mut this = Self {
-                focus: cx.focus_handle(),
-                search,
-                entries,
-                version: HashMap::new(),
-                range: 0,
-                before,
-                older,
-                deleting,
-                older_open: false,
-                older_anchor: Rc::default(),
-                now: now_ms(),
-                _subscriptions: subscriptions,
-            };
-            if deleting {
-                this.open_delete_older(window, cx);
-            }
-            this
+            let view = cx.new(|cx| {
+                let subscriptions = vec![
+                    cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    }),
+                    cx.subscribe(&before, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+                    cx.subscribe(&older, |_, _, _: &DatePickerEvent, cx| cx.notify()),
+                ];
+                let mut this = Self {
+                    default: cx.focus_handle().tab_stop(true),
+                    search,
+                    entries,
+                    version: HashMap::new(),
+                    range: 0,
+                    before,
+                    older,
+                    deleting,
+                    older_open: false,
+                    older_anchor: Rc::default(),
+                    now: now_ms(),
+                    _subscriptions: subscriptions,
+                };
+                if deleting {
+                    this.open_delete_older(window, cx);
+                }
+                this
+            });
+            let default = view.read(cx).default.clone();
+            let mut spec = DialogWindowSpec::new(DIALOG, title);
+            spec.resizable = true;
+            spec.smallest_width = Some(px(smallest_width));
+            spec.smallest_height = Some(px(smallest_height));
+            spec.initial_focus = Some(initial);
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(|_, cx| close(DIALOG, cx)));
+            (view, spec)
         });
     }
 
@@ -805,7 +816,7 @@ impl AutosavesWindow {
         self.reload(cx);
     }
 
-    fn open_copy(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_copy(&mut self, row: &Row, cx: &mut Context<Self>) {
         let index = self.version.get(&row.key).copied().unwrap_or(0);
         let opened = if row.kind == Kind::Legacy {
             row.files
@@ -830,7 +841,7 @@ impl AutosavesWindow {
             open_recovered(&content, title, cx)
         };
         if opened {
-            close_window(window);
+            accept(DIALOG, cx);
         }
     }
 
@@ -893,8 +904,8 @@ impl AutosavesWindow {
         );
         let w = weak.clone();
         let open_button = Button::new(("autosave-open", index), tr(cx, "session-open-copy"))
-            .on_click(move |_, window, cx| {
-                let _ = w.update(cx, |this, cx| this.open_copy(&open, window, cx));
+            .on_click(move |_, _, cx| {
+                let _ = w.update(cx, |this, cx| this.open_copy(&open, cx));
             });
         let delete_label = tr(
             cx,
@@ -987,7 +998,7 @@ impl AutosavesWindow {
         }
         field_box(cx)
             .flex_1()
-            .min_h(px(if self.entries.is_empty() { 76.0 } else { 160.0 }))
+            .min_h(px(if self.entries.is_empty() { 76.0 } else { 268.0 }))
             .flex()
             .flex_col()
             .child(header)
@@ -1057,15 +1068,11 @@ impl AutosavesWindow {
             .initial_focus(&field)
             .on_keep(move |_, cx| {
                 let _ = keep.update(cx, |this, cx| {
-                    // MUST KILL: a click in the date picker's calendar lands outside this popover.
-                    if this.older.read(cx).is_open() {
-                        return;
-                    }
                     this.older_open = false;
                     cx.notify();
                 });
             })
-            .on_revert(move |window, cx| {
+            .on_revert(move |_, cx| {
                 let deleting = revert
                     .update(cx, |this, cx| {
                         this.older_open = false;
@@ -1074,7 +1081,7 @@ impl AutosavesWindow {
                     })
                     .unwrap_or(false);
                 if deleting {
-                    close_window(window);
+                    close(DIALOG, cx);
                 }
             })
             .child(self.older.clone())
@@ -1087,13 +1094,24 @@ impl AutosavesWindow {
 impl Render for AutosavesWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let mut body = vec![self.controls(cx), self.table(cx)];
-        body.push(
-            div()
-                .text_color(p.muted)
-                .child(tr(cx, "session-each-opens-as-a-new-4d25337b"))
-                .into_any_element(),
-        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .flex_1()
+            .min_h_0()
+            .child(self.controls(cx))
+            .child(self.table(cx))
+            .child(
+                div()
+                    .text_color(p.muted)
+                    .child(tr(cx, "session-each-opens-as-a-new-4d25337b")),
+            )
+    }
+}
+
+impl DialogContent for AutosavesWindow {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let weak = cx.entity().downgrade();
         let anchor = Rc::clone(&self.older_anchor);
         let older = div()
@@ -1123,22 +1141,17 @@ impl Render for AutosavesWindow {
                 .size_full(),
             )
             .children(self.delete_older_popover(cx));
-        let close = Button::new("autosaves-close", tr(cx, "session-close"))
-            .primary()
-            .on_click(|_, window, _| close_window(window));
-        let chrome = DialogChrome {
-            body,
-            leading: vec![older.into_any_element()],
-            buttons: footer(vec![(FooterRole::Reject, close.into_any_element())]),
-            flush: false,
-        };
-        dialog_chrome(
-            chrome,
-            &self.focus,
-            cx,
-            |window, _| close_window(window),
-            |window, _| close_window(window),
-        )
+        vec![older.into_any_element()]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let close_button = default_button(
+            "autosaves-close",
+            tr(cx, "session-close"),
+            &self.default,
+            |_, _, cx| close(DIALOG, cx),
+        );
+        footer(vec![(FooterRole::Reject, close_button.into_any_element())])
     }
 }
 

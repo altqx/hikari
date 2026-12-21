@@ -1,20 +1,30 @@
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity,
     FocusHandle, FontWeight, Global, Hsla, IntoElement, KeyDownEvent, ParentElement, Pixels,
-    Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
-    div, prelude::*, px, size,
+    Render, SharedString, Styled, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowKind,
+    WindowOptions, div, prelude::*, px, size,
 };
 use hikari_shell::controls::{self, Button, CheckBox, FooterRole, LinkButton, footer_order};
-use hikari_shell::{I18nHandle, active_theme};
+use hikari_shell::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
+    open_dialog_window,
+};
 use hikari_theme::{Colour, IconBridge};
 
 pub(crate) const BODY_TEXT_PX: f32 = controls::BODY_TEXT;
 
+struct HostedDialog {
+    handle: DialogWindowHandle,
+    view: Box<dyn Any>,
+}
+
 #[derive(Default)]
 struct OpenDialogs {
     windows: HashMap<&'static str, AnyWindowHandle>,
+    hosted: HashMap<&'static str, HostedDialog>,
     main: Option<AnyWindowHandle>,
     main_bounds: Option<Bounds<Pixels>>,
     opening: HashSet<&'static str>,
@@ -72,20 +82,54 @@ pub(crate) fn tr_count(cx: &App, id: &str, count: i64, args: &[(&str, String)]) 
 }
 
 pub(crate) fn id_of(handle: AnyWindowHandle, cx: &App) -> Option<&'static str> {
-    cx.try_global::<OpenDialogs>()?
+    let dialogs = cx.try_global::<OpenDialogs>()?;
+    dialogs
         .windows
         .iter()
         .find(|(_, h)| h.window_id() == handle.window_id())
         .map(|(id, _)| *id)
+        .or_else(|| {
+            dialogs
+                .hosted
+                .iter()
+                .find(|(_, entry)| {
+                    entry.handle.is_open(cx)
+                        && entry
+                            .handle
+                            .window(cx)
+                            .is_some_and(|w| w.window_id() == handle.window_id())
+                })
+                .map(|(id, _)| *id)
+        })
 }
 
 pub(crate) fn handle(id: &str, cx: &App) -> Option<AnyWindowHandle> {
-    cx.try_global::<OpenDialogs>()?.windows.get(id).copied()
+    let dialogs = cx.try_global::<OpenDialogs>()?;
+    dialogs.windows.get(id).copied().or_else(|| {
+        let entry = dialogs.hosted.get(id)?;
+        if entry.handle.is_open(cx) {
+            entry.handle.window(cx)
+        } else {
+            None
+        }
+    })
+}
+
+pub(crate) fn hosted_view<V: 'static>(id: &str, cx: &App) -> Option<Entity<V>> {
+    let entry = cx.try_global::<OpenDialogs>()?.hosted.get(id)?;
+    if !entry.handle.is_open(cx) {
+        return None;
+    }
+    entry.view.downcast_ref::<WeakEntity<V>>()?.upgrade()
 }
 
 pub(crate) fn is_open(id: &str, cx: &App) -> bool {
-    cx.try_global::<OpenDialogs>()
-        .is_some_and(|d| d.windows.contains_key(id))
+    cx.try_global::<OpenDialogs>().is_some_and(|d| {
+        d.windows.contains_key(id)
+            || d.hosted
+                .get(id)
+                .is_some_and(|entry| entry.handle.is_open(cx))
+    })
 }
 
 pub(crate) fn close(id: &str, cx: &mut App) {
@@ -94,6 +138,87 @@ pub(crate) fn close(id: &str, cx: &mut App) {
         .and_then(|d| d.windows.get(id).copied());
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
+        return;
+    }
+    let hosted = cx
+        .try_global::<OpenDialogs>()
+        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()));
+    if let Some(handle) = hosted
+        && handle.is_open(cx)
+    {
+        handle.reject(cx);
+    }
+}
+
+pub(crate) fn accept(id: &str, cx: &mut App) {
+    let hosted = cx
+        .try_global::<OpenDialogs>()
+        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()));
+    if let Some(handle) = hosted
+        && handle.is_open(cx)
+    {
+        handle.accept(cx);
+    }
+}
+
+fn install_hosted<V: DialogContent>(
+    id: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> (Entity<V>, DialogWindowSpec),
+) {
+    let (view, spec) = build(window, cx);
+    let weak = view.downgrade();
+    if let Some(handle) = open_dialog_window(window, cx, view, spec) {
+        cx.default_global::<OpenDialogs>().hosted.insert(
+            id,
+            HostedDialog {
+                handle,
+                view: Box::new(weak),
+            },
+        );
+    }
+}
+
+/// Opens a dialog on the shared `DialogHost` over the main window, or raises it if open.
+pub(crate) fn open_hosted<V: DialogContent>(
+    id: &'static str,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> (Entity<V>, DialogWindowSpec) + 'static,
+) {
+    if let Some(existing) = cx
+        .try_global::<OpenDialogs>()
+        .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()))
+        && existing.is_open(cx)
+    {
+        existing.raise(cx);
+        return;
+    }
+    let Some(opener) = main_window(cx) else {
+        return;
+    };
+    let mut build = Some(build);
+    let opened = opener.update(cx, |_, window, cx| {
+        if let Some(build) = build.take() {
+            install_hosted(id, window, cx, build);
+        }
+    });
+    if opened.is_err()
+        && let Some(build) = build.take()
+    {
+        cx.defer(move |cx| {
+            if let Some(existing) = cx
+                .try_global::<OpenDialogs>()
+                .and_then(|d| d.hosted.get(id).map(|e| e.handle.clone()))
+                && existing.is_open(cx)
+            {
+                existing.raise(cx);
+                return;
+            }
+            let _ = opener.update(cx, |_, window, cx| {
+                install_hosted(id, window, cx, build);
+            });
+        });
     }
 }
 

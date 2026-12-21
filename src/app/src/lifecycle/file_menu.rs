@@ -1,22 +1,23 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BorrowAppContext as _, Context, FocusHandle, FontWeight, Global, IntoElement,
-    ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, FocusHandle, FontWeight,
+    Global, IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div,
+    prelude::*, px,
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons, focus_as_tab};
+use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle,
+    CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, close_window, danger_button, default_button,
-    dialog_chrome, field_box, footer, icon, open_dialog, palette, plain_button, tr, tr_args,
-    tr_count,
+    BODY_TEXT_PX, danger_button, default_button, field_box, footer, icon, open_hosted, palette,
+    plain_button, tr, tr_args, tr_count,
 };
 use super::saving::{
     confirm_over_disk, confirm_script_info, pick_save_path, save_active, save_all, save_as,
@@ -259,8 +260,8 @@ fn save_choices(mut rest: Vec<Choice>, done: Saved, cx: &mut App) {
 
 fn finish_close(kind: CloseKind, cx: &mut App) {
     cx.defer(move |cx| {
-        super::dialog_window::close(QUESTION, cx);
-        super::dialog_window::close(REVIEW, cx);
+        super::dialog_window::accept(QUESTION, cx);
+        super::dialog_window::accept(REVIEW, cx);
         match kind {
             CloseKind::Tab(id) => {
                 if let Err(err) = close_document(id, cx) {
@@ -370,11 +371,9 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                 }
                 return;
             };
-            if let Some(window) =
-                super::dialog_window::handle(REVIEW, cx).and_then(|h| h.downcast::<CloseReview>())
-            {
+            if let Some(review) = super::dialog_window::hosted_view::<CloseReview>(REVIEW, cx) {
                 let kept = choices.clone();
-                let _ = window.update(cx, |review, _, cx| {
+                review.update(cx, |review, cx| {
                     review.choices = kept;
                     cx.notify();
                 });
@@ -415,20 +414,14 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
     );
 }
 
-fn dismiss(window: &mut Window, cx: &mut App) {
-    close_window(window);
-    cancel_close(cx);
-}
-
 /// Qt's single-document `MessageBox` question.
 struct CloseQuestion {
-    focus: FocusHandle,
     default: FocusHandle,
     kind: CloseKind,
     doc: Unsaved,
 }
 
-fn answer_save(question: &WeakEntity<CloseQuestion>, window: &mut Window, cx: &mut App) {
+fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
     let Some(question) = question.upgrade() else {
         return;
     };
@@ -436,7 +429,7 @@ fn answer_save(question: &WeakEntity<CloseQuestion>, window: &mut Window, cx: &m
         let q = question.read(cx);
         (q.kind, q.doc.clone())
     };
-    close_window(window);
+    super::dialog_window::accept(QUESTION, cx);
     resolve(kind, vec![Choice::save(doc)], cx);
 }
 
@@ -455,7 +448,7 @@ impl Render for CloseQuestion {
         ) {
             row = row.child(div().flex_none().child(glyph));
         }
-        row = row.child(
+        row.child(
             div()
                 .flex()
                 .flex_col()
@@ -473,7 +466,12 @@ impl Render for CloseQuestion {
                         .text_color(p.muted)
                         .child(tr(cx, "documents-changes-you-don-t-save")),
                 ),
-        );
+        )
+    }
+}
+
+impl DialogContent for CloseQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let kind = self.kind;
         let save_label = if self.doc.untitled {
             tr(cx, "documents-save-as-094d6161")
@@ -481,15 +479,14 @@ impl Render for CloseQuestion {
             tr(cx, "documents-save-b54d7141")
         };
         let on_save = cx.entity().downgrade();
-        let on_enter = on_save.clone();
-        let buttons = footer(vec![
+        footer(vec![
             (
                 FooterRole::Accept,
                 default_button(
                     "close-question-save",
                     save_label,
                     &self.default,
-                    move |_, window, cx| answer_save(&on_save, window, cx),
+                    move |_, _, cx| answer_save(&on_save, cx),
                 )
                 .into_any_element(),
             ),
@@ -499,7 +496,10 @@ impl Render for CloseQuestion {
                     "close-question-discard",
                     tr(cx, "documents-don-t-save"),
                     cx,
-                    move |_, _, cx| finish_close(kind, cx),
+                    move |_, _, cx| {
+                        super::dialog_window::accept(QUESTION, cx);
+                        finish_close(kind, cx);
+                    },
                 )
                 .into_any_element(),
             ),
@@ -510,29 +510,16 @@ impl Render for CloseQuestion {
                     tr(cx, "documents-cancel"),
                     true,
                     cx,
-                    |_, window, cx| dismiss(window, cx),
+                    |_, _, cx| super::dialog_window::close(QUESTION, cx),
                 )
                 .into_any_element(),
             ),
-        ]);
-        dialog_chrome(
-            DialogChrome {
-                body: vec![row.into_any_element()],
-                leading: Vec::new(),
-                buttons,
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            dismiss,
-            move |window, cx| answer_save(&on_enter, window, cx),
-        )
+        ])
     }
 }
 
 /// Qt's `closeReview` window for several unsaved documents.
 struct CloseReview {
-    focus: FocusHandle,
     default: FocusHandle,
     kind: CloseKind,
     choices: Vec<Choice>,
@@ -662,51 +649,81 @@ impl Render for CloseReview {
             .map(|c| c.doc.title.clone())
             .unwrap_or_default();
         let w = words(self.kind, n, &first, cx);
-        let kind = self.kind;
         let saving = self.choices.iter().filter(|c| c.save).count();
         let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
         let list_height = (n.min(5) as f32) * ROW_HEIGHT + 2.0;
-        let body = vec![
-            div()
-                .mt(px(6.0))
-                .text_size(px(14.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(w.many)
-                .into_any_element(),
-            div()
-                .mt(px(-6.0))
-                .text_color(p.muted)
-                .child(tr(cx, "documents-changes-you-don-t-save"))
-                .into_any_element(),
-            field_box(cx)
-                .id("close-review-rows")
-                .flex_1()
-                .min_h(px(list_height.min(2.0 * ROW_HEIGHT + 2.0)))
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element(),
-            div()
-                .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
-                .text_color(p.muted)
-                .child(tr_args(
-                    cx,
-                    "documents-saves-discards",
-                    &[
-                        ("arg1", saving.to_string()),
-                        ("arg2", (n - saving).to_string()),
-                    ],
-                ))
-                .into_any_element(),
-        ];
-        let on_save = cx.entity().downgrade();
-        let on_enter = on_save.clone();
-        let leading = vec![
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w_full()
+            .min_w(px(560.0))
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(w.many),
+            )
+            .child(
+                div()
+                    .mt(px(-6.0))
+                    .text_color(p.muted)
+                    .child(tr(cx, "documents-changes-you-don-t-save")),
+            )
+            .child(
+                field_box(cx)
+                    .id("close-review-rows")
+                    .flex_1()
+                    .min_h(px(list_height))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                    .text_color(p.muted)
+                    .child(tr_args(
+                        cx,
+                        "documents-saves-discards",
+                        &[
+                            ("arg1", saving.to_string()),
+                            ("arg2", (n - saving).to_string()),
+                        ],
+                    )),
+            )
+    }
+}
+
+impl DialogContent for CloseReview {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let n = self.choices.len();
+        let first = self
+            .choices
+            .first()
+            .map(|c| c.doc.title.clone())
+            .unwrap_or_default();
+        let w = words(self.kind, n, &first, cx);
+        let kind = self.kind;
+        vec![
             danger_button("close-without-saving", w.discard, cx, move |_, _, cx| {
-                finish_close(kind, cx)
+                super::dialog_window::accept(REVIEW, cx);
+                finish_close(kind, cx);
             })
             .into_any_element(),
-        ];
-        let buttons = footer(vec![
+        ]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let n = self.choices.len();
+        let first = self
+            .choices
+            .first()
+            .map(|c| c.doc.title.clone())
+            .unwrap_or_default();
+        let w = words(self.kind, n, &first, cx);
+        let on_save = cx.entity().downgrade();
+        footer(vec![
             (
                 FooterRole::Accept,
                 default_button(
@@ -724,23 +741,11 @@ impl Render for CloseReview {
                     tr(cx, "documents-cancel"),
                     true,
                     cx,
-                    |_, window, cx| dismiss(window, cx),
+                    |_, _, cx| super::dialog_window::close(REVIEW, cx),
                 )
                 .into_any_element(),
             ),
-        ]);
-        dialog_chrome(
-            DialogChrome {
-                body,
-                leading,
-                buttons,
-                flush: false,
-            },
-            &self.focus,
-            cx,
-            dismiss,
-            move |_, cx| proceed(&on_enter, cx),
-        )
+        ])
     }
 }
 
@@ -748,51 +753,39 @@ fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
     let n = docs.len();
     let first = docs.first().map(|d| d.title.clone()).unwrap_or_default();
     let title = words(kind, n, &first, cx).title;
-    let (id, width, height, resizable) = if n == 1 {
-        (QUESTION, 468.0, 146.0, false)
-    } else {
-        (REVIEW, 608.0, 180.0 + (n.min(5) as f32) * ROW_HEIGHT, true)
-    };
-    let spec = DialogSpec {
-        id,
-        title,
-        width,
-        height,
-        resizable,
-        activate: true,
-    };
-    let guard = |window: &mut Window, cx: &mut App| {
-        window.on_window_should_close(cx, |_, cx| {
-            cancel_close(cx);
-            true
-        });
-    };
     if n == 1 {
         let doc = docs.into_iter().next().expect("one document");
-        open_dialog(spec, cx, move |window, cx| {
-            let focus = cx.focus_handle();
-            let default = cx.focus_handle().tab_stop(true);
-            focus_as_tab(&default, window, cx);
-            guard(window, cx);
-            CloseQuestion {
-                focus,
-                default,
+        open_hosted(QUESTION, cx, move |_, cx| {
+            let view = cx.new(|cx| CloseQuestion {
+                default: cx.focus_handle().tab_stop(true),
                 kind,
                 doc,
-            }
+            });
+            let default = view.read(cx).default.clone();
+            let on_enter = view.downgrade();
+            let mut spec = DialogWindowSpec::new("", title);
+            spec.modality = Modality::Window;
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(move |_, cx| answer_save(&on_enter, cx)));
+            spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
+            (view, spec)
         });
     } else {
-        open_dialog(spec, cx, move |window, cx| {
-            let focus = cx.focus_handle();
-            let default = cx.focus_handle().tab_stop(true);
-            focus_as_tab(&default, window, cx);
-            guard(window, cx);
-            CloseReview {
-                focus,
-                default,
+        open_hosted(REVIEW, cx, move |_, cx| {
+            let view = cx.new(|cx| CloseReview {
+                default: cx.focus_handle().tab_stop(true),
                 kind,
                 choices: docs.into_iter().map(Choice::save).collect(),
-            }
+            });
+            let default = view.read(cx).default.clone();
+            let on_enter = view.downgrade();
+            let mut spec = DialogWindowSpec::new(REVIEW, title);
+            spec.modality = Modality::Window;
+            spec.resizable = true;
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(move |_, cx| proceed(&on_enter, cx)));
+            spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
+            (view, spec)
         });
     }
 }
