@@ -354,6 +354,9 @@ struct HostState {
     on_notification: Option<NotificationHandler>,
     on_session_update: Option<NotificationHandler>,
     on_lost: Option<LostHandler>,
+    lost_watchers: Vec<LostHandler>,
+    on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_refused: Option<Arc<dyn Fn() + Send + Sync>>,
     mcp_gate: Option<McpGate>,
     session_gate: Option<SessionGate>,
 }
@@ -445,6 +448,20 @@ impl WeakSidecarHost {
         }
     }
 
+    /// Registers a callback invoked after the sidecar completes its initialize handshake.
+    pub fn on_ready(&self, handler: Option<Arc<dyn Fn() + Send + Sync + 'static>>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").on_ready = handler;
+        }
+    }
+
+    /// Registers a callback invoked when the sidecar fails protocol or API compatibility checks.
+    pub fn on_refused(&self, handler: Option<Arc<dyn Fn() + Send + Sync + 'static>>) {
+        if let Some(core) = self.core.upgrade() {
+            core.state.lock().expect("host mutex").on_refused = handler;
+        }
+    }
+
     pub fn set_mcp_gate(&self, gate: Option<McpGate>) {
         if let Some(core) = self.core.upgrade() {
             core.state.lock().expect("host mutex").mcp_gate = gate;
@@ -516,6 +533,9 @@ impl AiSidecarHost {
                 on_notification: None,
                 on_session_update: None,
                 on_lost: None,
+                lost_watchers: Vec::new(),
+                on_ready: None,
+                on_refused: None,
                 mcp_gate: None,
                 session_gate: None,
             }),
@@ -629,6 +649,26 @@ impl AiSidecarHost {
 
     pub fn on_lost(&self, handler: Arc<dyn Fn(&str) + Send + Sync + 'static>) {
         self.core.state.lock().expect("host mutex").on_lost = Some(handler);
+    }
+
+    /// Adds a callback run on every loss after `on_lost`; unlike `on_lost` it is never replaced.
+    pub fn add_lost_watcher(&self, handler: LostHandler) {
+        self.core
+            .state
+            .lock()
+            .expect("host mutex")
+            .lost_watchers
+            .push(handler);
+    }
+
+    /// Registers a callback invoked after the sidecar completes its initialize handshake.
+    pub fn on_ready(&self, handler: Arc<dyn Fn() + Send + Sync + 'static>) {
+        self.core.state.lock().expect("host mutex").on_ready = Some(handler);
+    }
+
+    /// Registers a callback invoked when the sidecar fails protocol or API compatibility checks.
+    pub fn on_refused(&self, handler: Arc<dyn Fn() + Send + Sync + 'static>) {
+        self.core.state.lock().expect("host mutex").on_refused = Some(handler);
     }
 
     pub fn set_attached_documents(&self, documents: Vec<u64>) {
@@ -1105,6 +1145,8 @@ impl HostCore {
     fn receive_response(self: &Arc<Self>, generation: u64, id: u64, message: &Value) {
         let mut ready_now = false;
         let mut refused_now = false;
+        let mut on_ready = None;
+        let mut on_refused = None;
         let mut pending_reply: Option<(SidecarReply, SidecarResult)> = None;
         let mut kill_proc = None;
         let mut fail_all_replies: Vec<SidecarReply> = Vec::new();
@@ -1140,6 +1182,7 @@ impl HostCore {
                         fail_all_replies.push(p.reply);
                     }
                     refused_now = true;
+                    on_refused = st.on_refused.clone();
                     self.cv.notify_all();
                 } else {
                     let mut info = SidecarInfo::default();
@@ -1162,6 +1205,7 @@ impl HostCore {
                     st.info = info;
                     st.state = SidecarState::Ready;
                     ready_now = true;
+                    on_ready = st.on_ready.clone();
                     self.cv.notify_all();
                 }
             } else if let Some(pending) = st.pending.get(&id) {
@@ -1212,6 +1256,9 @@ impl HostCore {
             for reply in fail_all_replies {
                 reply(Err(f.clone()));
             }
+            if let Some(cb) = on_refused {
+                cb();
+            }
             return;
         }
         if unexpected {
@@ -1223,6 +1270,9 @@ impl HostCore {
         }
         if ready_now {
             self.send_queued();
+            if let Some(cb) = on_ready {
+                cb();
+            }
             return;
         }
         if let Some((reply, res)) = pending_reply {
@@ -1534,7 +1584,7 @@ impl HostCore {
     }
 
     fn lose(self: &Arc<Self>, generation: u64, reason: String) {
-        let (next_gen, kill_proc, incoming, replies, on_lost) = {
+        let (next_gen, kill_proc, incoming, replies, on_lost, lost_watchers) = {
             let mut st = self.state.lock().expect("host mutex");
             if st.generation != generation
                 || (st.state != SidecarState::Starting && st.state != SidecarState::Ready)
@@ -1553,7 +1603,8 @@ impl HostCore {
             st.pending_bytes = 0;
             let replies: Vec<SidecarReply> = st.pending.drain().map(|(_, p)| p.reply).collect();
             let on_lost = st.on_lost.clone();
-            (next_gen, proc, incoming, replies, on_lost)
+            let lost_watchers = st.lost_watchers.clone();
+            (next_gen, proc, incoming, replies, on_lost, lost_watchers)
         };
 
         for req in incoming.into_values() {
@@ -1615,6 +1666,9 @@ impl HostCore {
             self.start();
         }
         if let Some(cb) = on_lost {
+            cb(&reason);
+        }
+        for cb in lost_watchers {
             cb(&reason);
         }
     }
