@@ -2945,7 +2945,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.2#24fb7d84b9f7fe5b1300b7e289faac3ec3b7ea7c"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2994,6 +2994,7 @@ dependencies = [
  "seahash",
  "serde",
  "serde_json",
+ "skrifa 0.44.0",
  "slotmap",
  "smallvec",
  "spin 0.10.1",
@@ -3001,7 +3002,7 @@ dependencies = [
  "taffy",
  "thiserror 2.0.21",
  "tiny-skia-path",
- "ttf-parser",
+ "unicode-bidi",
  "unicode-segmentation",
  "url",
  "usvg 0.49.0",
@@ -3015,7 +3016,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/longbridge/gpui-component?rev=38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f#38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.1#18c866ac3f6a75b990e01309d35318a13b9126b4"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3056,7 +3057,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/longbridge/gpui-component?rev=38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f#38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.1#18c866ac3f6a75b990e01309d35318a13b9126b4"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3103,7 +3104,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/longbridge/gpui-component?rev=38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f#38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.1#18c866ac3f6a75b990e01309d35318a13b9126b4"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3114,7 +3115,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/longbridge/gpui-component?rev=38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f#38686fcff7d9c1224bfe327c2cf4c4c9d9bd337f"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.1#18c866ac3f6a75b990e01309d35318a13b9126b4"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3260,7 +3261,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.2#24fb7d84b9f7fe5b1300b7e289faac3ec3b7ea7c"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3374,7 +3375,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.2#24fb7d84b9f7fe5b1300b7e289faac3ec3b7ea7c"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3411,7 +3412,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.2#24fb7d84b9f7fe5b1300b7e289faac3ec3b7ea7c"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3428,7 +3429,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.2#24fb7d84b9f7fe5b1300b7e289faac3ec3b7ea7c"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.5#dd099a5d0a6e5bc9baf1abb079bf049d49f05083"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3443,9 +3444,9 @@ dependencies = [
  "parking_lot",
  "profiling",
  "raw-window-handle",
+ "skrifa 0.44.0",
  "smallvec",
  "swash",
- "ttf-parser",
  "unicode-bidi",
  "unicode-segmentation",
  "web-sys",
