@@ -4,6 +4,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::InputState;
+use hikari_settings::Tier;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,6 +17,7 @@ use super::popover::Popover;
 use super::range::{ProgressBar, ScrollBar, ScrollBarStyle, Slider};
 use super::style::{BODY_TEXT, ControlColours, rgba};
 use super::surface::{FieldError, GroupBox, popover_surface};
+use super::tier_save::TierSaveButton;
 use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar};
 use crate::adapters::I18nEntity;
 use crate::overlays::{
@@ -40,6 +42,7 @@ pub struct ControlGallery {
     slider: f64,
     segment: usize,
     tab: usize,
+    tier_save: [Tier; 2],
     search: Entity<InputState>,
     filled: Entity<InputState>,
     disabled_field: Entity<InputState>,
@@ -96,6 +99,7 @@ impl ControlGallery {
             slider: 40.0,
             segment: 0,
             tab: 0,
+            tier_save: [Tier::Project, Tier::Mine],
             search,
             filled,
             disabled_field,
@@ -230,6 +234,55 @@ impl Render for ControlGallery {
             .child(ToolButton::new("g-tool-on", "help", t("main-window-details")).checked(true))
             .child(ToolButton::new("g-tool-off", "tab-close", close.clone()).disabled(true))
             .child(LinkButton::new("g-link", t("main-window-open-the-log")).icon("log"));
+        let save = t("main-window-save-eb22fb70");
+        let tier_saves = Self::row("TierSaveButton", &c)
+            .child(
+                TierSaveButton::new(
+                    "g-tier-project",
+                    &self.i18n,
+                    save.clone(),
+                    self.tier_save[0],
+                    true,
+                )
+                .on_tier_change({
+                    let entity = entity.clone();
+                    move |tier, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.tier_save[0] = tier;
+                            cx.notify();
+                        })
+                    }
+                }),
+            )
+            .child(
+                TierSaveButton::new(
+                    "g-tier-mine",
+                    &self.i18n,
+                    save.clone(),
+                    self.tier_save[1],
+                    true,
+                )
+                .on_tier_change({
+                    let entity = entity.clone();
+                    move |tier, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.tier_save[1] = tier;
+                            cx.notify();
+                        })
+                    }
+                }),
+            )
+            .child(TierSaveButton::new(
+                "g-tier-plain",
+                &self.i18n,
+                save.clone(),
+                Tier::Mine,
+                false,
+            ))
+            .child(
+                TierSaveButton::new("g-tier-icon", &self.i18n, save, self.tier_save[0], true)
+                    .icon("save"),
+            );
 
         let checks = Self::row("CheckBox", &c)
             .child(
@@ -578,6 +631,7 @@ impl Render for ControlGallery {
             .child(buttons)
             .child(primaries)
             .child(tools)
+            .child(tier_saves)
             .child(checks)
             .child(radios)
             .child(text_fields)
