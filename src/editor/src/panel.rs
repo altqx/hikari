@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -9,7 +10,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
 };
-use hikari_document::SaveOptions;
+use hikari_document::{DocumentId, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
@@ -21,14 +22,14 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle,
-    HotkeyWindow, I18nEntity, InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan,
-    LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged,
-    SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences, TextMenuAction,
-    TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
-    clipboard_has_text, colour_to_rgba, menu_is_open, show_context_menu, window_spell_checker,
+    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
+    EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle, HotkeyWindow, I18nEntity,
+    InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText, LocaleChanged,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, TextMenuAction, TextMenuCapabilities, WindowDocumentChanged, WindowSpelling,
+    WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
+    menu_is_open, shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -37,9 +38,9 @@ use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey}
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
-    MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
-    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
-    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+    MaskedTimeFieldState, NumberFieldState, TagStripFoldState, alignment_icon_role,
+    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    pending_field_text,
 };
 use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
@@ -199,10 +200,11 @@ impl EditorPanel {
     pub fn new(i18n: Entity<I18nEntity>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let shared = cx.global::<SharedSessionHandle>().0.clone();
         let media = cx.global::<MediaSessionHandle>().0.clone();
         let editor_focus = cx.global::<EditorFocusHandle>().0.clone();
-        let settings_window = WindowId(0);
+        let settings_window =
+            shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
+        let shared = shared_session(settings_window, cx).expect("the workspace is installed");
 
         let original_label = SharedString::from(i18n.read(cx).get("editor-line-text").into_owned());
         let translation_label =
@@ -316,13 +318,15 @@ impl EditorPanel {
             _subscriptions: Vec::new(),
         };
 
-        let initial_session = workspace.read(cx).active_session_entity();
+        let initial_session = workspace.read(cx).active_session_in(settings_window);
         panel.attach_session(initial_session, cx);
         panel.load_settings(cx);
         panel.sync_timebase_from_media(cx);
 
-        let sub_ws = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
-            this.attach_session(event.session.clone(), cx);
+        let sub_ws = cx.subscribe(&workspace, |this, _, event: &WindowDocumentChanged, cx| {
+            if event.window == this.settings_window {
+                this.attach_session(event.session.clone(), cx);
+            }
         });
         let sub_shared = cx.subscribe(&shared, |this, _, _diff, cx| {
             this.reload_from_active(cx);
@@ -2198,7 +2202,7 @@ impl EditorPanel {
     fn pane_name(&self, cx: &App) -> SharedString {
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
         let i18n = self.i18n.read(cx);
-        let Some(doc) = workspace.active_document() else {
+        let Some(doc) = workspace.active_in(self.settings_window) else {
             return SharedString::from(i18n.get("editor-line-editor-e316c392").into_owned());
         };
         let name = workspace
@@ -2226,7 +2230,7 @@ impl EditorPanel {
             return None;
         }
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-        let document = workspace.active_document()?;
+        let document = workspace.active_in(self.settings_window)?;
         if workspace.session_entity(document) != self.active_session {
             return None;
         }
@@ -3257,28 +3261,6 @@ impl EditorPanel {
         editor_problem_text(self.i18n.read(cx).runtime(), self.state.problem())
     }
 
-    pub fn panel_options(&self, cx: &App) -> Vec<PanelOptionEntry> {
-        editor_panel_options(
-            self.i18n.read(cx).runtime(),
-            self.state.frames_available(),
-            self.state.show_frames(),
-        )
-    }
-
-    pub fn choose_panel_option(&mut self, option_id: &str, cx: &mut Context<Self>) -> bool {
-        match option_id {
-            "panelOptions_showTimes" => {
-                self.set_show_frames(false, cx);
-                true
-            }
-            "panelOptions_showFrames" if self.state.frames_available() => {
-                self.set_show_frames(true, cx);
-                true
-            }
-            _ => false,
-        }
-    }
-
     fn sync_fields_from_state(&mut self) {
         let form = self.state.time_form();
         let mouse_form = self.state.time_ctrl_form();
@@ -3783,6 +3765,14 @@ impl EditorPanel {
             return;
         }
         self.last_focus_seq = req.seq;
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let target = match req.document_id {
+            Some(document) => workspace.window_of(DocumentId(document)),
+            None => Some(workspace.active_window()),
+        };
+        if target != Some(self.settings_window) {
+            return;
+        }
         if let Some(line_id) = req.line
             && let Some(session_entity) = self.active_session.clone()
         {
@@ -4113,7 +4103,9 @@ impl Render for EditorPanel {
         };
         self.slot_minimums = self.measure_slots(window, cx);
         let minimum = self.body_minimum(window, cx);
-        if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
+        if self.reported_minimum != Some(minimum)
+            && report_body_minimum(self.settings_window, minimum, cx)
+        {
             self.reported_minimum = Some(minimum);
         }
         if self.review_strip.is_none() {
@@ -4208,18 +4200,29 @@ struct EditorDockBinding {
     window: AnyWindowHandle,
 }
 
-impl Global for EditorDockBinding {}
+#[derive(Default)]
+struct EditorDockBindings(HashMap<WindowId, EditorDockBinding>);
+
+impl Global for EditorDockBindings {}
 
 /// Lets the editor panel report its live minimum body size to `dock` in `window`.
 pub fn bind_editor_dock(dock: &Entity<DockWorkspace>, window: &Window, cx: &mut App) {
-    cx.set_global(EditorDockBinding {
-        dock: dock.downgrade(),
-        window: window.window_handle(),
-    });
+    let handle = window.window_handle();
+    let shell = shell_window_of(handle.window_id(), cx).unwrap_or(WindowId(0));
+    cx.default_global::<EditorDockBindings>().0.insert(
+        shell,
+        EditorDockBinding {
+            dock: dock.downgrade(),
+            window: handle,
+        },
+    );
 }
 
-fn report_body_minimum(minimum: Size<Pixels>, cx: &mut App) -> bool {
-    let Some(binding) = cx.try_global::<EditorDockBinding>() else {
+fn report_body_minimum(shell: WindowId, minimum: Size<Pixels>, cx: &mut App) -> bool {
+    let Some(binding) = cx
+        .try_global::<EditorDockBindings>()
+        .and_then(|bindings| bindings.0.get(&shell))
+    else {
         return false;
     };
     let dock = binding.dock.clone();
