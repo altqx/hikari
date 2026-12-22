@@ -79,7 +79,17 @@ mod platform {
         CONTEXT, EXCEPTION_POINTERS, RtlCaptureStackBackTrace,
     };
 
+    #[cfg(target_arch = "x86_64")]
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        System::Diagnostics::Debug::{CONTEXT_FULL_AMD64, GetThreadContext},
+    };
+
     use super::{ROOM, Stack};
+
+    /// `CONTEXT` with the alignment that Windows needs and `windows-sys` leaves out.
+    #[repr(C, align(16))]
+    struct Registers(CONTEXT);
 
     pub(crate) fn prepare() {}
 
@@ -108,16 +118,16 @@ mod platform {
     /// `exception` is what Windows passed to this process's exception filter, which is still running.
     pub(crate) unsafe fn of_exception(exception: *const EXCEPTION_POINTERS) -> Stack {
         // SAFETY: The caller vouches for the pointer, and Windows fills in the context.
-        let context = unsafe { *(*exception).ContextRecord };
+        let registers = Registers(unsafe { *(*exception).ContextRecord });
         // SAFETY: The thread is stopped in the filter, so its stack is there and doesn't change.
-        unsafe { unwind(context, |_| true) }
+        unsafe { unwind(registers, |_| true) }
     }
 
     /// # Safety
     ///
-    /// The stack that `context` describes can be read wherever `is_readable` says so.
+    /// The stack that `registers` describe can be read wherever `is_readable` says so.
     #[cfg(target_arch = "x86_64")]
-    unsafe fn unwind(mut context: CONTEXT, is_readable: impl Fn(u64) -> bool) -> Stack {
+    unsafe fn unwind(mut registers: Registers, is_readable: impl Fn(u64) -> bool) -> Stack {
         use windows_sys::Win32::System::Diagnostics::Debug::{
             RtlLookupFunctionEntry, RtlVirtualUnwind, UNW_FLAG_NHANDLER,
         };
@@ -126,6 +136,7 @@ mod platform {
             addresses: [0; ROOM],
             count: 0,
         };
+        let context = &mut registers.0;
         while stack.count < ROOM && context.Rip != 0 && is_readable(context.Rsp) {
             stack.addresses[stack.count] = context.Rip;
             stack.count += 1;
@@ -147,7 +158,7 @@ mod platform {
                     image,
                     context.Rip,
                     function,
-                    &mut context,
+                    context,
                     &mut handler,
                     &mut frame,
                     std::ptr::null_mut(),
@@ -158,12 +169,12 @@ mod platform {
     }
 
     #[cfg(not(target_arch = "x86_64"))]
-    unsafe fn unwind(context: CONTEXT, _is_readable: impl Fn(u64) -> bool) -> Stack {
+    unsafe fn unwind(registers: Registers, _is_readable: impl Fn(u64) -> bool) -> Stack {
         let mut stack = Stack {
             addresses: [0; ROOM],
             count: 1,
         };
-        stack.addresses[0] = context.Pc;
+        stack.addresses[0] = registers.0.Pc;
         stack
     }
 
@@ -171,55 +182,67 @@ mod platform {
     /// a lock that the stopped thread holds.
     #[cfg(target_arch = "x86_64")]
     pub(crate) struct Copied {
-        context: CONTEXT,
-        stack: Vec<u64>,
+        registers: Registers,
+        room: Vec<u64>,
+        first: usize,
+        words: usize,
     }
 
     #[cfg(target_arch = "x86_64")]
     impl Copied {
         const MOST: usize = 1024 * 1024 / size_of::<u64>();
 
-        pub(crate) fn with_room() -> Vec<u64> {
-            vec![0; Self::MOST]
+        pub(crate) fn with_room() -> Self {
+            Self {
+                registers: Registers(CONTEXT {
+                    ContextFlags: CONTEXT_FULL_AMD64,
+                    ..CONTEXT::default()
+                }),
+                room: vec![0; Self::MOST + 1],
+                first: 0,
+                words: 0,
+            }
         }
 
+        /// Doesn't allocate or free memory: the stopped thread can hold the heap's lock.
+        ///
         /// # Safety
         ///
-        /// The thread `context` belongs to is stopped, and `stack_base` is the base of its stack.
-        pub(crate) unsafe fn of_stopped_thread(
-            context: CONTEXT,
-            stack_base: u64,
-            mut room: Vec<u64>,
-        ) -> Self {
-            let words = stack_base.saturating_sub(context.Rsp) as usize / size_of::<u64>();
-            let words = words.min(room.len());
+        /// `thread` is stopped, and `stack_base` is the base of its stack.
+        pub(crate) unsafe fn copy_stopped(&mut self, thread: HANDLE, stack_base: u64) -> bool {
+            // SAFETY: The thread is stopped, and `Registers` is an aligned out structure.
+            if unsafe { GetThreadContext(thread, &mut self.registers.0) } == 0 {
+                return false;
+            }
+            let from = self.registers.0.Rsp;
+            let words = stack_base.saturating_sub(from) as usize / size_of::<u64>();
+            self.words = words.min(Self::MOST);
+            self.first = usize::from((self.room.as_ptr() as u64 ^ from) & 8 != 0);
+            let copy = &mut self.room[self.first..][..self.words];
             // SAFETY: The thread is stopped, so everything from its stack pointer to its base is readable.
             unsafe {
                 std::ptr::copy_nonoverlapping(
-                    context.Rsp as *const u8,
-                    room.as_mut_ptr().cast(),
-                    words * size_of::<u64>(),
+                    from as *const u8,
+                    copy.as_mut_ptr().cast(),
+                    size_of_val(copy),
                 );
             }
-            room.truncate(words);
-            Self {
-                context,
-                stack: room,
-            }
+            true
         }
 
         pub(crate) fn unwind(mut self) -> Stack {
-            let from = self.context.Rsp;
-            let size = (self.stack.len() * size_of::<u64>()) as u64;
-            let copy = self.stack.as_mut_ptr() as u64;
+            let context = &mut self.registers.0;
+            let copied = &mut self.room[self.first..][..self.words];
+            let from = context.Rsp;
+            let size = size_of_val(copied) as u64;
+            let copy = copied.as_mut_ptr() as u64;
             let moved = |value: u64| match value.checked_sub(from) {
                 Some(offset) if offset < size => copy + offset,
                 _ => value,
             };
-            for word in &mut self.stack {
+            for word in copied {
                 *word = moved(*word);
             }
-            let mut context = self.context;
             for register in [
                 &mut context.Rsp,
                 &mut context.Rbp,
@@ -241,8 +264,9 @@ mod platform {
                 *register = moved(*register);
             }
             let end = copy + size;
+            let is_readable = |at: u64| (copy..end.saturating_sub(7)).contains(&at);
             // SAFETY: Every pointer into the stack now points into the copy, and `is_readable` stays inside it.
-            unsafe { unwind(context, |at| (copy..end.saturating_sub(7)).contains(&at)) }
+            unsafe { unwind(self.registers, is_readable) }
         }
     }
 }

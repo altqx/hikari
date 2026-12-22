@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use hikari_crash_report::{CrashFrame, Module, NamedFolders, STRICT_MAX_FRAMES};
+use hikari_crash_report::{CrashFrame, NamedFolders, STRICT_MAX_FRAMES};
 
 /// What the addresses of this process's own code point into. Not for signal handlers.
 pub(crate) fn frames_at(addresses: &[u64]) -> Vec<CrashFrame> {

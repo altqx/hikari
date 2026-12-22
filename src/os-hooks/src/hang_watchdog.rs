@@ -588,10 +588,7 @@ mod platform {
         THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_SUSPEND_RESUME,
     };
     #[cfg(target_arch = "x86_64")]
-    use windows_sys::Win32::System::{
-        Diagnostics::Debug::{CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext},
-        Threading::{ResumeThread, SuspendThread},
-    };
+    use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
 
     #[cfg(target_arch = "x86_64")]
     use crate::{loaded::frames_at, stack::Copied};
@@ -691,24 +688,19 @@ mod platform {
 
     #[cfg(target_arch = "x86_64")]
     pub fn capture_stack(target: &ThreadHandle) -> Vec<CrashFrame> {
-        let room = Copied::with_room();
+        let mut copied = Copied::with_room();
         // SAFETY: The handle was opened with the right to suspend, and a null one only fails.
         if unsafe { SuspendThread(target.handle) } == u32::MAX {
             return Vec::new();
         }
-        let mut context = CONTEXT {
-            ContextFlags: CONTEXT_FULL_AMD64,
-            ..CONTEXT::default()
-        };
-        // SAFETY: The thread is stopped, and `context` is a live, aligned out structure.
-        let is_known = unsafe { GetThreadContext(target.handle, &mut context) } != 0;
-        let copied = is_known.then(|| {
-            // SAFETY: The context is the stopped thread's, and the base was read on that thread.
-            unsafe { Copied::of_stopped_thread(context, target.stack_base, room) }
-        });
+        // SAFETY: The thread is stopped, and its base was read on that thread.
+        let is_copied = unsafe { copied.copy_stopped(target.handle, target.stack_base) };
         // SAFETY: Every successful suspension is undone once.
         unsafe { ResumeThread(target.handle) };
-        copied.map_or_else(Vec::new, |copied| frames_at(copied.unwind().addresses()))
+        if !is_copied {
+            return Vec::new();
+        }
+        frames_at(copied.unwind().addresses())
     }
 
     #[cfg(not(target_arch = "x86_64"))]
