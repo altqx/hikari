@@ -1,0 +1,907 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, BorrowAppContext as _, ClickEvent, Context, Entity,
+    FocusHandle, Focusable, Global, KeyDownEvent, Modifiers, Pixels, ScrollHandle, SharedString,
+    Subscription, TextRun, Window, accesskit::Role, div, prelude::*, px,
+};
+use hikari_document::{
+    AttachmentFile, AttachmentKind, AttachmentRow, AttachmentWarning, AttachmentWindowModel,
+    DocumentId, DocumentSession, ExtractOutcome, attach_loaded_files, attachment_file_path,
+    attachment_rows, attachment_warnings, extract_attachment, load_attachment_files,
+    remove_attachments,
+};
+use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::controls::{Button, ControlColours, ScrollBar, rgba};
+use hikari_shell::{
+    ActiveDocumentChanged, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
+    DocumentSessionChanged, DocumentSessionEntity, FileDialogOutcome, FileDialogRole,
+    FileDialogService, FileFilter, I18nHandle, LastDirMemory, LogSeverity, MessageBoxSpec,
+    MessageChoice, MessageChoiceRole, MessageHost, Need, NoticeSeverity, OpenFileRequest,
+    OpenFolderRequest, SaveFileRequest, SettingsHandle, WorkspaceHandle, log_notice,
+    open_dialog_window,
+};
+use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
+use serde_json::json;
+
+pub const ATTACHMENTS_COMMAND_ID: &str = "GLOBAL_OPEN_ATTACHMENTS";
+
+const FONT_EXTENSIONS: [&str; 4] = ["ttf", "ttc", "otf", "otc"];
+const GRAPHIC_EXTENSIONS: [&str; 8] = ["bmp", "gif", "jpg", "jpeg", "ico", "png", "wmf", "emf"];
+const FONT_ROLE: FileDialogRole = FileDialogRole::Custom("attachmentFont");
+const GRAPHIC_ROLE: FileDialogRole = FileDialogRole::Custom("attachmentGraphic");
+const EXTRACT_ROLE: FileDialogRole = FileDialogRole::Custom("attachmentExtract");
+
+const LIST_WIDTH: f32 = 560.0;
+const LIST_HEIGHT: f32 = 300.0;
+const HEADER_HEIGHT: f32 = 26.0;
+const ROW_HEIGHT: f32 = 30.0;
+const COLUMN_WIDTH: f32 = 90.0;
+const COLUMN_GAP: f32 = 12.0;
+const PAD_LEFT: f32 = 10.0;
+const PAD_RIGHT: f32 = 14.0;
+
+struct AttachmentsWindowHandle(Entity<AttachmentsWindow>);
+
+impl Global for AttachmentsWindowHandle {}
+
+/// The Attachments window: the fonts and graphics in the active ASS subtitles (`Attachments.qml`).
+pub struct AttachmentsWindow {
+    model: Option<AttachmentWindowModel>,
+    document: Option<DocumentId>,
+    revision: u64,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    messages: Entity<MessageHost>,
+    dialog: Option<DialogWindowHandle>,
+    session_sub: Option<Subscription>,
+    _subs: Vec<Subscription>,
+}
+
+/// One attachment on its way to a file, held by name because rows can move while a picker is open.
+struct Extraction {
+    row: usize,
+    name: String,
+    target: Option<PathBuf>,
+}
+
+fn tr(cx: &App, id: &str) -> String {
+    cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
+}
+
+fn tr_args(cx: &App, id: &str, args: &[&str]) -> String {
+    let mut fluent = FluentArgs::new();
+    for (i, arg) in args.iter().enumerate() {
+        fluent.set(format!("arg{}", i + 1), FluentValue::from(*arg));
+    }
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
+    i18n.runtime().format(id, &fluent)
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.1}", bytes as f64 / (1024.0 * 1024.0))
+}
+
+/// A size as Qt's `QLocale::formattedDataSize(bytes, 1)` writes it.
+fn data_size(bytes: usize) -> String {
+    const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let power = bytes.checked_ilog2().unwrap_or(0) / 10;
+    match power.checked_sub(1) {
+        None => format!("{bytes} bytes"),
+        Some(unit) => format!(
+            "{:.1} {}",
+            bytes as f64 / 1024f64.powi(power as i32),
+            UNITS[unit as usize]
+        ),
+    }
+}
+
+fn warning_text(cx: &App, warning: &AttachmentWarning) -> String {
+    match warning {
+        AttachmentWarning::LargeFile { name, bytes } => tr_args(
+            cx,
+            "attachments-is-mb-over-10-mb",
+            &[name, &megabytes(*bytes)],
+        ),
+        AttachmentWarning::RestrictedLicence { name } => tr_args(
+            cx,
+            "attachments-the-licence-of-restricts-embedding",
+            &[name],
+        ),
+        AttachmentWarning::LargeTotal { bytes } => tr_args(
+            cx,
+            "attachments-the-attachments-would-total-mb",
+            &[&megabytes(*bytes)],
+        ),
+    }
+}
+
+fn elide_middle(text: &str, width: Pixels, window: &Window, cx: &App) -> SharedString {
+    let style = window.text_style();
+    let size = UiFont::current(cx).role_size(TypeRole::BODY);
+    let fits = |text: &str| {
+        let run = TextRun {
+            len: text.len(),
+            font: style.font(),
+            color: style.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.to_owned().into(), size, &[run], None);
+        line.width <= width
+    };
+    if width <= px(0.0) || fits(text) {
+        return text.to_owned().into();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let shortened = |kept: usize| -> String {
+        let head = kept.div_ceil(2);
+        let tail = chars.len() - (kept - head);
+        let mut out: String = chars[..head].iter().collect();
+        out.push('…');
+        out.extend(&chars[tail..]);
+        out
+    };
+    let (mut low, mut high) = (0, chars.len().saturating_sub(1));
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&shortened(middle)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    shortened(low).into()
+}
+
+fn start_folder(role: FileDialogRole, cx: &App) -> PathBuf {
+    let memory = cx
+        .try_global::<LastDirMemory>()
+        .cloned()
+        .unwrap_or_default();
+    let settings = cx.try_global::<SettingsHandle>().map(|s| s.0.read(cx));
+    memory.resolve(
+        role,
+        None,
+        None,
+        settings.and_then(|s| s.file_store()),
+        hikari_settings::WindowId(0),
+    )
+}
+
+/// Opens the Attachments window over `window`, or brings it to the front.
+pub fn open_attachments_window(window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<AttachmentsWindowHandle>() {
+        let view = cx.new(AttachmentsWindow::new);
+        cx.set_global(AttachmentsWindowHandle(view));
+    }
+    let view = cx.global::<AttachmentsWindowHandle>().0.clone();
+    view.update(cx, |this, cx| this.follow_active_document(cx));
+    if let Some(open) = view.read(cx).dialog.clone().filter(|d| d.is_open(cx)) {
+        open.raise(cx);
+        return;
+    }
+    let mut spec = DialogWindowSpec::new("attachments", tr(cx, "attachments-attachments-67eef1e3"));
+    spec.resizable = true;
+    spec.initial_focus = Some(view.read(cx).focus.clone());
+    let closing = view.downgrade();
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        closing.update(cx, |this, cx| this.close(cx)).ok();
+    }));
+    let dialog = open_dialog_window(window, cx, view.clone(), spec);
+    view.update(cx, |this, _| this.dialog = dialog);
+}
+
+pub(crate) fn register_attachments_command(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(ATTACHMENTS_COMMAND_ID, |_, window, cx| {
+            if let Some(window) = window {
+                open_attachments_window(window, cx);
+            } else if let Some(active) = cx.active_window() {
+                active
+                    .update(cx, |_, window, cx| open_attachments_window(window, cx))
+                    .ok();
+            }
+            Ok(json!({ "dialog": "attachments" }))
+        });
+        registry.set_needs(ATTACHMENTS_COMMAND_ID, &[Need::AssDocument]);
+    });
+}
+
+impl AttachmentsWindow {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let subs = vec![
+            cx.subscribe(&workspace, |this, _, _: &ActiveDocumentChanged, cx| {
+                this.follow_active_document(cx);
+            }),
+            cx.observe(&i18n, |this, _, cx| {
+                if let Some(dialog) = this.dialog.clone() {
+                    let title = tr(cx, "attachments-attachments-67eef1e3");
+                    cx.defer(move |cx| dialog.set_title(title, cx));
+                }
+                cx.notify();
+            }),
+        ];
+        Self {
+            model: None,
+            document: None,
+            revision: 0,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            messages: cx.new(|cx| MessageHost::new(i18n, cx)),
+            dialog: None,
+            session_sub: None,
+            _subs: subs,
+        }
+    }
+
+    fn session_of(document: DocumentId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        workspace.session_entity(document)
+    }
+
+    fn follow_active_document(&mut self, cx: &mut Context<Self>) {
+        let active = cx.global::<WorkspaceHandle>().0.read(cx).active_document();
+        let session = active.and_then(|id| Self::session_of(id, cx));
+        if active != self.document || session.is_none() {
+            self.model = None;
+        }
+        self.document = active;
+        self.session_sub = session.as_ref().map(|session| {
+            cx.subscribe(session, |this, session, _: &DocumentSessionChanged, cx| {
+                this.sync(session.read(cx).session(), false);
+                cx.notify();
+            })
+        });
+        if let Some(session) = session {
+            self.sync(session.read(cx).session(), true);
+        }
+        cx.notify();
+    }
+
+    fn sync(&mut self, session: &DocumentSession, force: bool) {
+        let can_attach = hikari_document::can_attach(session);
+        match self.model.as_mut() {
+            Some(model)
+                if !force
+                    && self.revision == session.revision()
+                    && model.can_attach() == can_attach => {}
+            Some(model) => model.sync(session),
+            None => self.model = Some(AttachmentWindowModel::from_session(session)),
+        }
+        self.revision = session.revision();
+    }
+
+    fn close(&self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.dialog.clone() {
+            cx.defer(move |cx| dialog.reject(cx));
+        }
+    }
+
+    fn rows(&self) -> &[AttachmentRow] {
+        self.model.as_ref().map_or(&[], |model| model.rows())
+    }
+
+    fn can_attach(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| model.can_attach())
+    }
+
+    fn can_extract(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| model.can_extract())
+    }
+
+    fn can_remove(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| model.can_remove())
+    }
+
+    fn with_session<R>(
+        &self,
+        document: Option<DocumentId>,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut DocumentSession) -> R,
+    ) -> Option<R> {
+        let session = Self::session_of(document?, cx)?;
+        Some(session.update(cx, |session, cx| session.update_session(cx, f)))
+    }
+
+    fn pick_files(&mut self, kind: AttachmentKind, cx: &mut Context<Self>) {
+        let (title, filter, role) = if kind == AttachmentKind::Font {
+            (
+                "attachments-attach-fonts",
+                FileFilter::new("attachments-font-files-ttf-ttc-otf", FONT_EXTENSIONS),
+                FONT_ROLE,
+            )
+        } else {
+            (
+                "attachments-attach-graphics",
+                FileFilter::new("attachments-graphics-bmp-gif-jpg-jpeg", GRAPHIC_EXTENSIONS),
+                GRAPHIC_ROLE,
+            )
+        };
+        let folder = start_folder(role, cx);
+        let request = OpenFileRequest {
+            role,
+            prompt_ftl: title.into(),
+            filters: vec![filter, FileFilter::new("attachments-all-files", ["*"])],
+            multiple: true,
+            initial_dir: Some(folder.clone()),
+        };
+        let prompt = tr(cx, title).into();
+        let document = self.document;
+        let this = cx.entity().downgrade();
+        let backend = Arc::clone(cx.global::<FileDialogService>().backend());
+        backend.open_files(
+            request,
+            folder,
+            prompt,
+            cx,
+            Box::new(move |outcome, cx| {
+                if let FileDialogOutcome::Selected(paths) = outcome {
+                    this.update(cx, |this, cx| this.load(document, kind, paths, cx))
+                        .ok();
+                }
+            }),
+        );
+    }
+
+    fn load(
+        &mut self,
+        document: Option<DocumentId>,
+        kind: AttachmentKind,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let reading = cx.background_spawn(async move { load_attachment_files(&paths) });
+        cx.spawn(async move |this, cx| {
+            let loaded = reading.await;
+            this.update(cx, |this, cx| match loaded {
+                Ok(files) => this.attach(document, kind, files, cx),
+                Err(name) => {
+                    let title = tr(cx, "attachments-attachments-67eef1e3");
+                    let text = tr_args(cx, "attachments-could-not-read-nothing-was", &[&name]);
+                    log_notice(cx, LogSeverity::Error, title, text);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn attach(
+        &mut self,
+        document: Option<DocumentId>,
+        kind: AttachmentKind,
+        files: Vec<AttachmentFile>,
+        cx: &mut Context<Self>,
+    ) {
+        let fonts = kind == AttachmentKind::Font;
+        let warnings: Vec<String> = document
+            .and_then(|id| Self::session_of(id, cx))
+            .map(|session| attachment_warnings(session.read(cx).session(), fonts, &files))
+            .unwrap_or_default()
+            .iter()
+            .map(|warning| warning_text(cx, warning))
+            .collect();
+        if warnings.is_empty() {
+            self.with_session(document, cx, |session| {
+                attach_loaded_files(session, kind, &files, false)
+            });
+            return;
+        }
+        let title = if fonts {
+            "attachments-attach-fonts"
+        } else {
+            "attachments-attach-graphics"
+        };
+        let spec = MessageBoxSpec {
+            title: tr(cx, title),
+            text: warnings.join("\n"),
+            detail: Some(tr(cx, "attachments-attach-them-anyway")),
+            severity: NoticeSeverity::Warning,
+            choices: vec![
+                MessageChoice::new(
+                    "attach",
+                    tr(cx, "attachments-attach"),
+                    MessageChoiceRole::Accept,
+                    false,
+                ),
+                MessageChoice::new(
+                    "cancel",
+                    tr(cx, "attachments-cancel"),
+                    MessageChoiceRole::Reject,
+                    true,
+                ),
+            ],
+            ..Default::default()
+        };
+        self.ask(spec, cx, move |this, choice, cx| {
+            if choice == "attach" {
+                this.with_session(document, cx, |session| {
+                    attach_loaded_files(session, kind, &files, false)
+                });
+            }
+        });
+    }
+
+    fn ask(
+        &mut self,
+        spec: MessageBoxSpec,
+        cx: &mut Context<Self>,
+        answer: impl FnOnce(&mut Self, &str, &mut Context<Self>) + 'static,
+    ) {
+        let this = cx.entity().downgrade();
+        self.messages.update(cx, |messages, cx| {
+            messages.ask(
+                spec,
+                Some(Box::new(move |outcome, _, cx| {
+                    cx.defer(move |cx| {
+                        this.update(cx, |this, cx| answer(this, &outcome.choice_id, cx))
+                            .ok();
+                    });
+                })),
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        if !self.can_remove() {
+            return;
+        }
+        let rows = self
+            .model
+            .as_ref()
+            .map_or_else(Vec::new, |model| model.selected_rows());
+        self.with_session(self.document, cx, |session| {
+            remove_attachments(session, &rows)
+        });
+    }
+
+    fn extract(&mut self, cx: &mut Context<Self>) {
+        let (Some(model), Some(document)) = (&self.model, self.document) else {
+            return;
+        };
+        let chosen: Vec<(usize, String)> = model
+            .selected_rows()
+            .into_iter()
+            .map(|row| (row, model.rows()[row].name.clone()))
+            .collect();
+        let folder = start_folder(EXTRACT_ROLE, cx);
+        let backend = Arc::clone(cx.global::<FileDialogService>().backend());
+        let this = cx.entity().downgrade();
+        match chosen.as_slice() {
+            [] => {}
+            [(row, name)] => {
+                let suggested_name = Self::session_of(document, cx)
+                    .and_then(|s| attachment_file_path(&folder, s.read(cx).session(), *row))
+                    .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
+                let request = SaveFileRequest {
+                    role: EXTRACT_ROLE,
+                    prompt_ftl: "attachments-extract-50747070".into(),
+                    filters: Vec::new(),
+                    suggested_name,
+                    default_extension: None,
+                    initial_dir: Some(folder.clone()),
+                };
+                let prompt = tr(cx, "attachments-extract-50747070").into();
+                let (row, name) = (*row, name.clone());
+                backend.save_file(
+                    request,
+                    folder,
+                    prompt,
+                    cx,
+                    Box::new(move |outcome, cx| {
+                        if let FileDialogOutcome::Selected(mut paths) = outcome {
+                            let target = paths.pop();
+                            let queue = vec![Extraction { row, name, target }];
+                            this.update(cx, |this, cx| {
+                                this.extract_all(document, queue, Vec::new(), cx);
+                            })
+                            .ok();
+                        }
+                    }),
+                );
+            }
+            _ => {
+                let request = OpenFolderRequest {
+                    role: EXTRACT_ROLE,
+                    prompt_ftl: "attachments-extract-to-folder".into(),
+                    multiple: false,
+                    initial_dir: Some(folder.clone()),
+                };
+                let prompt = tr(cx, "attachments-extract-to-folder").into();
+                backend.open_folders(
+                    request,
+                    folder,
+                    prompt,
+                    cx,
+                    Box::new(move |outcome, cx| {
+                        let FileDialogOutcome::Selected(folders) = outcome else {
+                            return;
+                        };
+                        let (Some(folder), Some(session)) =
+                            (folders.first(), Self::session_of(document, cx))
+                        else {
+                            return;
+                        };
+                        let queue = chosen
+                            .into_iter()
+                            .map(|(row, name)| Extraction {
+                                row,
+                                name,
+                                target: attachment_file_path(
+                                    folder,
+                                    session.read(cx).session(),
+                                    row,
+                                ),
+                            })
+                            .collect();
+                        this.update(cx, |this, cx| {
+                            this.extract_all(document, queue, Vec::new(), cx);
+                        })
+                        .ok();
+                    }),
+                );
+            }
+        }
+    }
+
+    fn write(
+        document: DocumentId,
+        extraction: &Extraction,
+        replace: bool,
+        cx: &App,
+    ) -> ExtractOutcome {
+        let (Some(session), Some(target)) =
+            (Self::session_of(document, cx), extraction.target.as_deref())
+        else {
+            return ExtractOutcome::Failed;
+        };
+        let session = session.read(cx).session();
+        let same = attachment_rows(session)
+            .get(extraction.row)
+            .is_some_and(|row| row.name == extraction.name);
+        if same {
+            extract_attachment(session, extraction.row, target, replace)
+        } else {
+            ExtractOutcome::Failed
+        }
+    }
+
+    fn extract_all(
+        &mut self,
+        document: DocumentId,
+        mut queue: Vec<Extraction>,
+        mut failed: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        while !queue.is_empty() {
+            let next = queue.remove(0);
+            match Self::write(document, &next, false, cx) {
+                ExtractOutcome::Written => {}
+                ExtractOutcome::Failed => failed.push(next.name),
+                ExtractOutcome::Exists => {
+                    self.ask_replace(document, next, queue, failed, cx);
+                    return;
+                }
+            }
+        }
+        if failed.is_empty() {
+            return;
+        }
+        let names: Vec<String> = failed.iter().map(|name| format!("“{name}”")).collect();
+        let spec = MessageBoxSpec {
+            title: tr(cx, "attachments-extract-50747070"),
+            text: tr_args(cx, "attachments-could-not-write", &[&names.join(", ")]),
+            severity: NoticeSeverity::Error,
+            ..Default::default()
+        };
+        self.ask(spec, cx, |_, _, _| {});
+    }
+
+    fn ask_replace(
+        &mut self,
+        document: DocumentId,
+        next: Extraction,
+        queue: Vec<Extraction>,
+        mut failed: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let file = next
+            .target
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let spec = MessageBoxSpec {
+            title: tr(cx, "attachments-extract-50747070"),
+            text: tr_args(cx, "attachments-already-exists-replace-it", &[&file]),
+            severity: NoticeSeverity::Warning,
+            choices: vec![
+                MessageChoice::new(
+                    "replace",
+                    tr(cx, "attachments-replace"),
+                    MessageChoiceRole::Destructive,
+                    false,
+                ),
+                MessageChoice::new(
+                    "cancel",
+                    tr(cx, "attachments-cancel"),
+                    MessageChoiceRole::Reject,
+                    true,
+                ),
+            ],
+            ..Default::default()
+        };
+        self.ask(spec, cx, move |this, choice, cx| {
+            if choice == "replace"
+                && Self::write(document, &next, true, cx) != ExtractOutcome::Written
+            {
+                failed.push(next.name);
+            }
+            this.extract_all(document, queue, failed, cx);
+        });
+    }
+
+    fn choose(&mut self, row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if let Some(model) = self.model.as_mut() {
+            model.choose(row, modifiers.shift, modifiers.secondary(cx));
+            cx.notify();
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            key @ ("up" | "down") => {
+                if let Some(model) = self.model.as_mut() {
+                    model.step(key == "down", modifiers.shift, modifiers.secondary(cx));
+                    if let Some(anchor) = model.anchor() {
+                        self.scroll.scroll_to_item(anchor);
+                    }
+                }
+            }
+            "delete" => self.remove(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn render_header(&self, c: &ControlColours, cx: &App) -> AnyElement {
+        let label = |id: &str| {
+            div()
+                .type_role(TypeRole::SMALL, cx)
+                .text_color(rgba(c.muted))
+                .child(tr(cx, id))
+        };
+        div()
+            .flex_none()
+            .w_full()
+            .h(px(HEADER_HEIGHT))
+            .pl(px(PAD_LEFT))
+            .pr(px(PAD_RIGHT))
+            .pt(px(1.0))
+            .flex()
+            .items_center()
+            .gap(px(COLUMN_GAP))
+            .bg(rgba(c.raised))
+            .border_b_1()
+            .border_color(rgba(c.line))
+            .child(label("attachments-name").flex_1())
+            .child(label("attachments-type").w(px(COLUMN_WIDTH)))
+            .child(label("attachments-size").w(px(COLUMN_WIDTH)))
+            .into_any_element()
+    }
+
+    fn render_row(
+        &self,
+        index: usize,
+        row: &AttachmentRow,
+        c: &ControlColours,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.is_selected(index));
+        let taken = PAD_LEFT + PAD_RIGHT + 2.0 * (COLUMN_GAP + COLUMN_WIDTH);
+        let name_width = self.scroll.bounds().size.width - px(taken);
+        let kind = if row.font {
+            "attachments-font"
+        } else {
+            "attachments-graphic"
+        };
+        div()
+            .id(("attachment-row", index))
+            .role(Role::ListItem)
+            .aria_label(row.name.clone())
+            .aria_selected(chosen)
+            .flex_none()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .pl(px(PAD_LEFT))
+            .pr(px(PAD_RIGHT))
+            .flex()
+            .items_center()
+            .gap(px(COLUMN_GAP))
+            .when(chosen, |row| row.bg(rgba(c.select)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(elide_middle(&row.name, name_width, window, cx)),
+            )
+            .child(div().w(px(COLUMN_WIDTH)).child(tr(cx, kind)))
+            .child(div().w(px(COLUMN_WIDTH)).child(data_size(row.size)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.choose(index, event.modifiers(), cx);
+            }))
+            .into_any_element()
+    }
+}
+
+impl DialogContent for AttachmentsWindow {
+    fn leading_actions(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("attachments-attach-font", tr(cx, "attachments-attach-font"))
+                .icon("attach")
+                .disabled(!self.can_attach())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.pick_files(AttachmentKind::Font, cx);
+                }))
+                .into_any_element(),
+            Button::new(
+                "attachments-attach-graphic",
+                tr(cx, "attachments-attach-graphic"),
+            )
+            .icon("attach")
+            .disabled(!self.can_attach())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.pick_files(AttachmentKind::Graphic, cx);
+            }))
+            .into_any_element(),
+            Button::new(
+                "attachments-extract",
+                tr(cx, "attachments-extract-f61e919d"),
+            )
+            .icon("export")
+            .disabled(!self.can_extract())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.extract(cx)))
+            .into_any_element(),
+            Button::new("attachments-remove", tr(cx, "attachments-remove"))
+                .icon("delete")
+                .disabled(!self.can_remove())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.remove(cx)))
+                .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![
+            Button::new("attachments-close", tr(cx, "attachments-close"))
+                .primary()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)))
+                .into_any_element(),
+        ]
+    }
+}
+
+impl Focusable for AttachmentsWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for AttachmentsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let rows = self.rows().to_vec();
+        let items: Vec<AnyElement> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| self.render_row(index, row, &c, window, cx))
+            .collect();
+        let empty = items.is_empty().then(|| {
+            let text = if self.can_attach() {
+                "attachments-these-subtitles-have-no-attachments"
+            } else {
+                "attachments-only-ass-subtitles-hold-attachments"
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .px(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .text_color(rgba(c.muted))
+                .child(tr(cx, text))
+        });
+        let list = div()
+            .id("attachments-list")
+            .role(Role::List)
+            .aria_label(tr(cx, "attachments-attachments-67eef1e3"))
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .on_key_down(cx.listener(Self::key_down))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(items);
+        let bar = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(ScrollBar::THICKNESS + 4.0))
+            .child(ScrollBar::vertical("attachments-scroll", &self.scroll));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(LIST_WIDTH))
+                    .min_h(px(LIST_HEIGHT))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(px(4.0))
+                    .bg(rgba(c.field))
+                    .border_1()
+                    .border_color(rgba(c.line))
+                    .child(self.render_header(&c, cx))
+                    .child(div().relative().flex_1().min_h_0().child(list).child(bar))
+                    .children(empty),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgba(c.muted))
+                    .child(tr(cx, "attachments-attached-fonts-are-used-to")),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .child(self.messages.read(cx).box_view().clone()),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::data_size;
+
+    #[test]
+    fn sizes_read_like_qt_formatted_data_size() {
+        for (bytes, text) in [
+            (0, "0 bytes"),
+            (1023, "1023 bytes"),
+            (1024, "1.0 KiB"),
+            (1_151, "1.1 KiB"),
+            (10 * 1024 * 1024, "10.0 MiB"),
+        ] {
+            assert_eq!(data_size(bytes), text);
+        }
+    }
+}
