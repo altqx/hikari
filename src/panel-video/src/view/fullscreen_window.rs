@@ -612,6 +612,7 @@ mod tests {
             keystroke: Keystroke::parse("escape").expect("escape keystroke"),
             is_held: false,
             prefer_character_input: false,
+            numpad: false,
         };
         let _ = fs_handle.update(vcx, |_, win, cx| {
             view.update(cx, |v, cx| v.handle_key_down(&esc, win, cx));
