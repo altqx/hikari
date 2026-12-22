@@ -3644,6 +3644,18 @@ impl GridPanelView {
                 _ => {}
             },
         ));
+        self._subs.push(cx.subscribe_in(
+            &self.i18n,
+            window,
+            |this, i18n, _: &LocaleChanged, window, cx| {
+                let placeholder = i18n.read(cx).get("grid-filter").into_owned();
+                if let Some(input) = &this.filter_input {
+                    input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx);
+                    });
+                }
+            },
+        ));
         self.filter_input = Some(input.clone());
         input
     }
@@ -3820,7 +3832,7 @@ impl Render for GridPanelView {
         div()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .child(self.grid.clone())
     }
 }

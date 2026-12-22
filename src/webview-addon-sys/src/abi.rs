@@ -133,6 +133,14 @@ pub type SetVisibleFn =
     unsafe extern "C" fn(handle: *mut c_void, visible: u8, err: HikariErrSink) -> u8;
 pub type ParkOffscreenFn =
     unsafe extern "C" fn(handle: *mut c_void, rect: HikariRect, err: HikariErrSink) -> u8;
+pub type CutOutFn = unsafe extern "C" fn(
+    handle: *mut c_void,
+    places: *const HikariRect,
+    len: usize,
+    err: HikariErrSink,
+) -> u8;
+pub type SetScaleFn =
+    unsafe extern "C" fn(handle: *mut c_void, scale: f32, err: HikariErrSink) -> u8;
 pub type StringOpFn =
     unsafe extern "C" fn(handle: *mut c_void, text: HikariSlice, err: HikariErrSink) -> u8;
 pub type UnitOpFn = unsafe extern "C" fn(handle: *mut c_void, err: HikariErrSink) -> u8;
@@ -163,6 +171,8 @@ pub struct HikariWebViewAbiV1 {
     pub capture_snapshot: Option<CaptureSnapshotFn>,
     pub close: Option<CloseFn>,
     pub pump_events: Option<PumpEventsFn>,
+    pub cut_out: Option<CutOutFn>,
+    pub set_scale: Option<SetScaleFn>,
 }
 
 // SAFETY: `HikariWebViewAbiV1` contains only immutable POD metadata and static function pointers.
@@ -245,6 +255,8 @@ pub(crate) struct ValidatedVTable {
     pub(crate) capture_snapshot: CaptureSnapshotFn,
     pub(crate) close: CloseFn,
     pub(crate) pump_events: PumpEventsFn,
+    pub(crate) cut_out: CutOutFn,
+    pub(crate) set_scale: SetScaleFn,
 }
 
 /// Validates a raw ABI table pointer before any function pointer in the table may be called.
@@ -333,5 +345,11 @@ pub(crate) unsafe fn validate_abi_v1(
         pump_events: raw
             .pump_events
             .ok_or(AddonLoadError::MissingFunction("pump_events"))?,
+        cut_out: raw
+            .cut_out
+            .ok_or(AddonLoadError::MissingFunction("cut_out"))?,
+        set_scale: raw
+            .set_scale
+            .ok_or(AddonLoadError::MissingFunction("set_scale"))?,
     })
 }
