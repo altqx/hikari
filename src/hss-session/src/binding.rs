@@ -54,6 +54,7 @@ pub enum UnsupportedEdit {
     ProjectKeyNotKept { key: String },
     AttachmentsNotKept,
     SectionNotKept { header: String },
+    RecordNotKept { text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

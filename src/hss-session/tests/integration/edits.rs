@@ -4,7 +4,9 @@ use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, TextDirection, format_hss_time, parse_hss,
 };
 use hikari_hss_session::{FsIncludeResolver, HssSaveRefusal, UnsupportedEdit};
-use hikari_subtitle::{AttachmentKind, Extradata, Line, Record, SectionKind, SharedLine};
+use hikari_subtitle::{
+    AttachmentKind, Extradata, Line, OpaqueRecord, Record, SectionKind, SharedLine, SourceSpan,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 
@@ -265,6 +267,18 @@ const KEPT: [(&str, Edit); 15] = [
     }),
 ];
 
+fn add_text(doc: &mut SubtitleDocument, kind: SectionKind, text: &str) {
+    let mut parts = doc.parts().clone();
+    let at = parts.sections.iter().position(|s| s.kind == kind).unwrap();
+    parts.sections[at]
+        .records
+        .push(Record::Opaque(OpaqueRecord {
+            span: SourceSpan::default(),
+            inserted: Some(text.as_bytes().into()),
+        }));
+    *doc = SubtitleDocument::new(parts);
+}
+
 fn refused(edit: Edit) -> Vec<UnsupportedEdit> {
     let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
     let mut doc = open(EPISODE, &includes);
@@ -324,6 +338,19 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
     assert_eq!(
         refused(|d| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
         [project_key("Someone's Key")]
+    );
+    assert_eq!(
+        refused(|d| {
+            add_text(d, SectionKind::ScriptInfo, "; checked by Mika");
+            add_text(d, SectionKind::Styles, "  ");
+            add_text(d, SectionKind::Styles, "Stile: Sign");
+            add_text(d, SectionKind::Events, "; part B");
+        }),
+        ["; checked by Mika", "Stile: Sign", "; part B"].map(|text| {
+            UnsupportedEdit::RecordNotKept {
+                text: text.to_owned(),
+            }
+        })
     );
     assert_eq!(
         refused(|d| assert!(d.remove_style(b"Song"))),
