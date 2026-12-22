@@ -289,6 +289,7 @@ fn each_used_face_is_listed_with_its_status_file_and_lines() {
         .find(|f| f.family == "Nowhere")
         .expect("Nowhere");
     assert_eq!(nowhere.status, UsedFaceStatus::Missing);
+    assert_eq!(nowhere.bold, 400);
     assert_eq!(nowhere.lines, 1);
     assert_eq!(nowhere.first_use, (0, 3));
 }

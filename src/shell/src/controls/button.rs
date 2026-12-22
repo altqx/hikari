@@ -8,13 +8,14 @@ use hikari_a11y::ControlA11yExt;
 use hikari_theme::{Colour, IconBridge, IconColours};
 
 use super::focus::{
-    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+    control_focus, is_space_click, note_push_button, space_activates, space_held, tab_focused,
 };
 use super::style::{
-    CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker, focus_ring,
-    over, rgba, transparent, with_opacity,
+    CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker,
+    focus_outline, over, rgba, transparent, with_opacity,
 };
 use super::tooltip::with_tooltip;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -303,7 +304,7 @@ impl RenderOnce for Button {
         let mut face = div()
             .id("face")
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .justify_center()
             .gap(px(LABEL_SPACING))
@@ -365,7 +366,6 @@ impl RenderOnce for Button {
             face.child(self.label.clone())
         };
 
-        let ring = focus_ring(&colours);
         let mut button = div()
             .id(self.id)
             .group(group)
@@ -397,8 +397,9 @@ impl RenderOnce for Button {
             if let Some(index) = self.tab_index {
                 focus = focus.tab_index(index);
             }
-            if visual_focus(&focus, window, cx) {
-                button = button.shadow(ring);
+            if tab_focused(&focus, window, cx) {
+                let radius = if square_focus { 0.0 } else { RADIUS };
+                button = button.child(focus_outline(radius, 0.0, &colours));
             }
             note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
@@ -507,7 +508,6 @@ impl RenderOnce for ToolButton {
         } else {
             base
         };
-        let ring = focus_ring(&c);
         let mut button = div()
             .id(self.id)
             .a11y_button(self.label.clone())
@@ -549,8 +549,8 @@ impl RenderOnce for ToolButton {
         }
         if !self.disabled && self.focusable {
             let focus = control_focus(&focus_id, self.focus, true, window, cx);
-            if visual_focus(&focus, window, cx) {
-                button = button.shadow(ring);
+            if tab_focused(&focus, window, cx) {
+                button = button.child(focus_outline(RADIUS, 0.0, &c));
             }
             note_push_button(&focus, window, cx);
             button = button.track_focus(&focus);
@@ -610,20 +610,23 @@ impl LinkButton {
 impl RenderOnce for LinkButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
-        let ring = focus_ring(&c);
+        let focus = control_focus(&self.id, None, true, window, cx);
+        let ring = tab_focused(&focus, window, cx);
+        let space = space_held(&self.id, window, cx);
         let mut link = div()
             .id(self.id)
             .role(gpui::accesskit::Role::Link)
             .aria_label(self.label.clone())
+            .track_focus(&focus)
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .gap(px(6.0))
             .p(px(2.0))
             .text_color(rgba(c.accent))
             .cursor_pointer()
             .hover(|s| s.underline())
-            .focus_visible(move |s| s.shadow(ring));
+            .when(ring, |link| link.child(focus_outline(0.0, 0.0, &c)));
         if let Some(role) = &self.icon
             && let Some(icon) = icon_element(role, 14.0, c.accent, false, window, cx)
         {
@@ -631,7 +634,17 @@ impl RenderOnce for LinkButton {
         }
         link = link.child(self.label);
         if let Some(handler) = self.on_click {
-            link = link.on_click(move |event, window, cx| handler(event, window, cx));
+            let on_space = Rc::clone(&handler);
+            link = space_activates(
+                link,
+                space,
+                Rc::new(move |window, cx| on_space(&keyboard_click(), window, cx)),
+            )
+            .on_click(move |event, window, cx| {
+                if !is_space_click(event) {
+                    handler(event, window, cx);
+                }
+            });
         }
         link
     }

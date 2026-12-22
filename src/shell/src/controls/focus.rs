@@ -86,12 +86,8 @@ fn mark_tab_focus(focus: &FocusHandle, by_key: bool, window: &mut Window, cx: &m
     });
 }
 
-/// Qt's `visualFocus`: focused by the keyboard or by [`focus_as_tab`], not by the mouse.
-pub fn visual_focus(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window) && (window.last_input_was_keyboard() || tab_focused(focus, window, cx))
-}
-
-/// Focused by Tab, Shift+Tab or [`focus_as_tab`]: the reasons qt-final's `TextField` rings.
+/// Focused by Tab, Shift+Tab or [`focus_as_tab`]: Qt's `visualFocus`, when a control shows its
+/// focus outline.
 pub fn tab_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     tab_mark(focus, window, cx).is_some()
 }

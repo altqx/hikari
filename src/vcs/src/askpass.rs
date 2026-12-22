@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ pub struct AskpassBridge {
     addr: SocketAddr,
     token: String,
     stop: Arc<AtomicBool>,
+    prompts_open: Arc<AtomicUsize>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -46,6 +47,8 @@ impl AskpassBridge {
         let expected_token = token.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let prompts_open = Arc::new(AtomicUsize::new(0));
+        let open = Arc::clone(&prompts_open);
 
         let handle = thread::spawn(move || {
             while !stop_flag.load(Ordering::SeqCst) {
@@ -64,12 +67,13 @@ impl AskpassBridge {
                         }
                         let response = match serde_json::from_str::<WireRequest>(&line) {
                             Ok(req) if ct_eq(req.token.as_bytes(), expected_token.as_bytes()) => {
-                                WireResponse {
-                                    answer: handler(AskpassPrompt {
-                                        prompt: req.prompt,
-                                        secret: req.secret,
-                                    }),
-                                }
+                                open.fetch_add(1, Ordering::SeqCst);
+                                let answer = handler(AskpassPrompt {
+                                    prompt: req.prompt,
+                                    secret: req.secret,
+                                });
+                                open.fetch_sub(1, Ordering::SeqCst);
+                                WireResponse { answer }
                             }
                             _ => WireResponse { answer: None },
                         };
@@ -91,6 +95,7 @@ impl AskpassBridge {
             addr,
             token,
             stop,
+            prompts_open,
             handle: Some(handle),
         })
     }
@@ -101,6 +106,11 @@ impl AskpassBridge {
 
     pub fn token(&self) -> &str {
         &self.token
+    }
+
+    /// How many prompts wait for an answer now.
+    pub fn prompts_open(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.prompts_open)
     }
 
     /// Environment pairs passed to the Git child process so the askpass helper reaches this bridge.
@@ -123,6 +133,8 @@ impl Drop for AskpassBridge {
 }
 
 /// Client side used by the `GIT_ASKPASS` / `SSH_ASKPASS` helper process to request an answer.
+///
+/// It waits as long as the person answering takes. The app closing ends the wait.
 pub fn askpass_client_exchange(
     addr: &str,
     token: &str,
@@ -130,7 +142,6 @@ pub fn askpass_client_exchange(
     secret: bool,
 ) -> std::io::Result<Option<String>> {
     let mut stream = TcpStream::connect(addr)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut req = serde_json::to_string(&WireRequest {
         token: token.to_owned(),
         prompt: prompt.to_owned(),
