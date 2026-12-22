@@ -15,7 +15,7 @@ use hikari_shell::{
     controls::{BODY_TEXT, Button, ButtonKind, TextField},
 };
 use hikari_subtitle::SharedLine;
-use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::shift_times::ShiftTimesSettings;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
