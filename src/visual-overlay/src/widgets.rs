@@ -5,10 +5,13 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EntityId,
     ImageSource, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage,
-    Rgba, SharedString, Stateful, Window, anchored, canvas, deferred, div, img, point, prelude::*,
-    px,
+    Rgba, SharedString, Stateful, Subscription, Window, anchored, canvas, deferred, div, img,
+    point, prelude::*, px,
 };
-use hikari_shell::{active_theme, colour_to_rgba};
+use hikari_shell::{
+    ContextMenuEvent, ContextMenuSpec, active_theme, colour_to_rgba, context_menu_for,
+    show_context_menu,
+};
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
 
 #[derive(Clone, Copy)]
@@ -388,6 +391,50 @@ pub(crate) fn popup_menu(
             .child(list),
     )
     .with_priority(2)
+}
+
+/// A button that opens the window's shared menu; pressing it again closes the menu.
+#[derive(Default)]
+pub(crate) struct MenuButton {
+    open: Option<Subscription>,
+    pressed_while_open: bool,
+}
+
+impl MenuButton {
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub(crate) fn press(&mut self) {
+        self.pressed_while_open = self.is_open();
+    }
+}
+
+pub(crate) fn click_menu_button<T: 'static>(
+    view: &mut T,
+    button: fn(&mut T) -> &mut MenuButton,
+    spec: ContextMenuSpec,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    if std::mem::take(&mut button(view).pressed_while_open) {
+        return;
+    }
+    let Some(host) = context_menu_for(window.window_handle().window_id(), cx) else {
+        return;
+    };
+    if !show_context_menu(window, cx, spec) {
+        return;
+    }
+    button(view).open = Some(
+        cx.subscribe(&host, move |view, _, event: &ContextMenuEvent, cx| {
+            if *event == ContextMenuEvent::Closed {
+                button(view).open = None;
+                cx.notify();
+            }
+        }),
+    );
+    cx.notify();
 }
 
 pub(crate) fn below(bounds: Bounds<Pixels>) -> Point<Pixels> {
