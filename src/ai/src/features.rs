@@ -619,9 +619,7 @@ pub struct AiFeatures {
 }
 
 impl AiFeatures {
-    /// Settles `ai.off` on first startup for profiles that never explicitly configured it:
-    /// stays on only if a sidecar component or enabled provider already exists; otherwise off.
-    /// Whether it turned AI on: the profile never chose, and has a provider or the AI component.
+    /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
     #[must_use]
     pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {
         if settings.is_set(setting_ids::AI_OFF) {
