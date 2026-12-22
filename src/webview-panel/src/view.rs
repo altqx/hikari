@@ -920,10 +920,6 @@ impl BasePanel for WebViewPanelView {
         "plugin-webview"
     }
 
-    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.leave_window(cx);
-    }
-
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.session.spec().dock_id.clone());
         state.info = PanelInfo::panel(json!({
@@ -961,7 +957,11 @@ impl Render for WebViewPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale_factor = window.scale_factor();
         let _ = self.session.set_scale(self.scale_factor);
-        self.window = gpui::Window::window_handle(window);
+        let drawn_in = gpui::Window::window_handle(window);
+        if self.window.window_id() != drawn_in.window_id() {
+            self.leave_window(cx);
+            self.window = drawn_in;
+        }
         self.note_drawn(window, cx);
         let resolved_theme = active_theme(cx);
         self.session
@@ -1262,7 +1262,12 @@ mod tests {
         assert_eq!(show(cx, Shown::Toast), (false, 1));
         assert_eq!(show(cx, Shown::Panel), (false, 0));
 
-        panel.update_in(cx, |panel, window, cx| panel.on_removed(window, cx));
+        show(cx, Shown::Home);
+        let (_, cx) = cx.add_window_view(|_, cx| Workspace {
+            panel: panel.clone(),
+            popup: cx.new(|_| Popup),
+            shown: Shown::Panel,
+        });
         for _ in 0..4 {
             next_tick(cx);
         }
