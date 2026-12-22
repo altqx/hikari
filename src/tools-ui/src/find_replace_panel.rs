@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px, size,
+    Focusable, Global, IntoElement, Pixels, SharedString, Size, Subscription, Task, Window, px,
+    size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -43,6 +44,14 @@ mod results;
 mod view;
 
 use results::ResultsList;
+
+/// Runs with the opened document, or `None` when the file wasn't opened.
+pub type OpenedFound = Box<dyn FnOnce(Option<DocumentId>, &mut App)>;
+
+/// How the app opens a file from the results list for a window.
+pub struct OpenFoundFile(pub fn(PathBuf, WindowId, OpenedFound, &mut App));
+
+impl Global for OpenFoundFile {}
 
 const COUNT_DELAY: Duration = Duration::from_millis(150);
 
@@ -187,6 +196,7 @@ struct WorkspaceFindHost {
     reference: Option<DocumentId>,
     order: Vec<DocumentId>,
     names: BTreeMap<DocumentId, Vec<u8>>,
+    destinations: Vec<(DocumentId, PathBuf)>,
     sessions: BTreeMap<DocumentId, DocumentSession>,
     dirty: BTreeSet<DocumentId>,
     shown_in_current: Option<HashSet<LineId>>,
@@ -202,10 +212,18 @@ struct FindOutcome {
     logs: Vec<FindLog>,
     recent_updated: bool,
     finished: bool,
+    open: Option<PathBuf>,
 }
 
 impl WorkspaceFindHost {
     fn take_from_workspace(workspace: &Entity<WorkspaceEntity>, cx: &mut App) -> Self {
+        let destinations = {
+            let ws = workspace.read(cx);
+            ws.documents()
+                .into_iter()
+                .filter_map(|id| Some((id, ws.destination(id)?.to_path_buf())))
+                .collect()
+        };
         let hidden_lines_count = cx.try_global::<SettingsHandle>().is_some_and(|settings| {
             settings
                 .0
@@ -251,6 +269,7 @@ impl WorkspaceFindHost {
             reference,
             order,
             names,
+            destinations,
             sessions,
             dirty: BTreeSet::new(),
             shown_in_current,
@@ -434,8 +453,19 @@ impl FindReplaceHost for WorkspaceFindHost {
         self.files.rewriting_damages(&path_of(path))
     }
 
-    fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
-        Some(None)
+    fn open_file(&mut self, path: &[u8]) -> Option<Option<DocumentId>> {
+        let path = path_of(path);
+        let wanted = path.canonicalize().ok();
+        let shown_in = wanted.and_then(|wanted| {
+            self.destinations
+                .iter()
+                .find(|(_, open)| open.canonicalize().is_ok_and(|open| open == wanted))
+        });
+        if let Some(&(document, _)) = shown_in {
+            return Some(Some(document));
+        }
+        self.outcome.open = Some(path);
+        None
     }
 }
 
@@ -1243,8 +1273,27 @@ impl FindReplacePanelView {
         if outcome.recent_updated {
             self.persist_recent(cx);
         }
+        if let Some(path) = outcome.open {
+            self.open_found_file(path, window, cx);
+        }
         self.refresh_probe(cx);
         cx.notify();
+    }
+
+    fn open_found_file(&self, path: PathBuf, window: WindowId, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let then: OpenedFound = Box::new(move |document, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.run_with_host(cx, |engine, host, _| {
+                    engine.complete_open_file(host, document);
+                });
+            });
+        });
+        let open = cx.try_global::<OpenFoundFile>().map(|open| open.0);
+        cx.defer(move |cx| match open {
+            Some(open) => open(path, window, then, cx),
+            None => then(None, cx),
+        });
     }
 
     fn remember_found_selection(&self, cx: &mut Context<Self>) {

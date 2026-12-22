@@ -870,7 +870,7 @@ impl Render for FindReplacePanelView {
             .when(self.options_shown, |d| d.child(self.options(window, cx)))
             .map(|d| match (wide, results) {
                 (true, true) => d
-                    .flex_grow()
+                    .flex_grow(1.0)
                     .flex_basis(half.min(px(460.0)))
                     .max_w(half.max(px(380.0)))
                     .min_w_0(),

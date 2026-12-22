@@ -120,7 +120,8 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
-    fn show_result(&mut self, row: usize, cx: &mut Context<Self>) {
+    /// Goes to the text of result `row`, opening its file first when it isn't open.
+    pub fn show_result(&mut self, row: usize, cx: &mut Context<Self>) {
         self.run_with_host(cx, |engine, host, _| engine.show_result(host, row));
     }
 

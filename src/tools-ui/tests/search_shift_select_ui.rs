@@ -3,6 +3,7 @@
 mod common;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
@@ -16,8 +17,8 @@ use hikari_tools::find_replace::{
 use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::document_styles;
 use hikari_tools_ui::{
-    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, ProblemsPanelView,
-    RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
+    EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, OpenFoundFile, OpenedFound,
+    ProblemsPanelView, RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
     STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines,
     StyleManagerView, StyleStep,
 };
@@ -90,6 +91,60 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
         std::fs::read_to_string(&secret).expect("outside untouched"),
         "needle outside\n"
     );
+}
+
+fn open_in_tests(path: PathBuf, _: WindowId, then: OpenedFound, cx: &mut App) {
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    let content = std::fs::read_to_string(&path).expect("a found file");
+    let dir = path.parent().expect("a folder");
+    let name = path.file_name().expect("a name").to_string_lossy();
+    let (document, _) = open_ass_in_workspace(&workspace, dir, &name, &content, cx);
+    then(Some(document), cx);
+}
+
+#[gpui::test]
+fn a_result_in_a_closed_file_opens_it_once_at_the_found_line(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-open-result");
+    std::fs::write(dir.join("found.ass"), K_EPISODE).expect("found file");
+    let (env, panel) = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        cx.set_global(OpenFoundFile(open_in_tests));
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.set_find_text("two", cx);
+            p.set_scope(FindScope::Folder, cx);
+            p.set_folder(&dir.to_string_lossy(), cx);
+            p.set_filters("*.ass", cx);
+            p.find_all(cx);
+        });
+        (env, panel)
+    });
+    let row = panel.read_with(cx, |p, _| p.results().iter().position(|r| !r.header));
+    let row = row.expect("a result");
+
+    for _ in 0..2 {
+        panel.update(cx, |p, cx| p.show_result(row, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!panel.read(cx).busy());
+            let workspace = env.workspace.read(cx);
+            assert_eq!(workspace.open_documents().len(), 1);
+            let session = workspace.active_session(cx).expect("the found file");
+            let active = session
+                .selection()
+                .active
+                .and_then(|id| session.document().line(id));
+            assert_eq!(active.map(|line| line.text.clone()), Some(b"two".to_vec()));
+        });
+    }
 }
 
 fn all_but_the_last_line(cx: &App) -> Option<HashSet<LineId>> {

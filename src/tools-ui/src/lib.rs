@@ -87,7 +87,8 @@ pub use external_problems::{
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
-    FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID,
+    FindReplacePanelRegistration, FindReplacePanelView, OpenFoundFile, OpenedFound,
+    SEARCH_COMMAND_ID,
 };
 pub use hikari_shell::{ShownLines, shown_lines};
 pub use problems_panel::{
