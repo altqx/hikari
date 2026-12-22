@@ -1,13 +1,10 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global};
 use hikari_audio_core::AudioBox;
 use hikari_document::DocumentId;
 use hikari_panel_video::{VideoFrameSource as _, active_video_panel};
-use hikari_shell::{
-    ActiveDocumentChanged, MediaSessionHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
-};
+use hikari_shell::{ActiveDocumentChanged, MediaSessionHandle, WorkspaceEntity, WorkspaceHandle};
 use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
 
 use crate::audio_wiring::{
@@ -30,7 +27,6 @@ struct MediaTabs {
     /// The shown tab's keyframes file is to replace the keyframes of the next video it opens.
     keyframes_wait: bool,
     asked_by_user: bool,
-    launch_videos: HashMap<PathBuf, PathBuf>,
 }
 
 impl Global for MediaTabs {}
@@ -41,16 +37,6 @@ pub(crate) fn install_media_tabs(cx: &mut App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    cx.subscribe(&workspace, |workspace, event: &WorkspaceChanged, cx| {
-        if let WorkspaceChanged::Opened(document) = event {
-            let path = workspace.read(cx).destination(*document).map(PathBuf::from);
-            let videos = &mut cx.default_global::<MediaTabs>().launch_videos;
-            if let Some(video) = path.and_then(|path| videos.remove(&path)) {
-                give_tab_video(*document, video, cx);
-            }
-        }
-    })
-    .detach();
     cx.subscribe(&workspace, |_, _: &ActiveDocumentChanged, cx| {
         follow_current_tab(cx);
     })
@@ -114,22 +100,7 @@ pub(crate) fn document_for_media(cx: &mut App) -> Option<DocumentId> {
     media_document(cx)
 }
 
-/// Gives a subtitle file that is still being opened the video it was started with.
-pub(crate) fn pair_launch_video(subtitles: PathBuf, video: PathBuf, cx: &mut App) {
-    cx.default_global::<MediaTabs>()
-        .launch_videos
-        .insert(subtitles, video);
-}
-
-pub(crate) fn open_video_in_new_tab(video: PathBuf, cx: &mut App) {
-    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let document = workspace.update(cx, WorkspaceEntity::create_new);
-    give_tab_video(document, video, cx);
-}
-
-fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
+pub(crate) fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
     let video = media_path(video).to_string_lossy().into_owned();
     update_tab_media(document, cx, |media| media.set_video(video));
     reopen_tab_media(document, MediaFile::Video, cx);
