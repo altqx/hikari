@@ -304,8 +304,6 @@ const BINDINGS: &[OptionsBinding] = &[
     OptionsBinding::number("video.drawingSmoothing", Video, 0, 100),
     OptionsBinding::simple("grid.splitKaraokeKeepLayout", Check, Grid),
     OptionsBinding::simple("editor.showAsItWas", Check, LineEditor),
-    #[cfg(windows)]
-    OptionsBinding::choice("audio.outputHostApi", Audio, 2),
 ];
 
 const PAGE_IDS: &[(OptionsPage, &str)] = &[

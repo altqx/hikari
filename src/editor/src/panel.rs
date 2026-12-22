@@ -1603,7 +1603,7 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
                 if advance {
-                    state.commit_and_advance(session)
+                    state.next_line(session, true)
                 } else {
                     state.commit(session)
                 }
@@ -2899,13 +2899,13 @@ impl EditorPanel {
         ok
     }
 
-    pub fn next_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+    pub fn next_line(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.next_line(session, delta))
+            doc.update_session(cx, |session| state.next_line(session, forward))
         });
         self.sync_inputs(cx);
         cx.notify();
