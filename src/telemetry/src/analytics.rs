@@ -70,19 +70,19 @@ const LAYOUTS: [&str; 6] = [
 ];
 
 const PANELS: [(&str, &str); 13] = [
-    ("Video", "video"),
-    ("Audio", "audio"),
+    ("video", "video"),
+    ("audio", "audio"),
     ("Editor", "editor"),
-    ("Grid", "grid"),
-    ("Reference", "reference"),
-    ("Timing", "timing"),
-    ("Search", "search"),
-    ("Automation", "automation"),
-    ("Original", "original"),
+    ("grid", "grid"),
+    ("reference", "reference"),
+    ("timing", "timing"),
+    ("search", "search"),
+    ("hikari.automation", "automation"),
+    ("original", "original"),
     ("Log", "log"),
-    ("Styles", "styles"),
-    ("Template", "template"),
-    ("Spellchecker", "spellchecker"),
+    ("styles", "styles"),
+    ("hikari.templateEditor", "template"),
+    ("spellchecker", "spellchecker"),
 ];
 
 const DIALOGS: [&str; 46] = [

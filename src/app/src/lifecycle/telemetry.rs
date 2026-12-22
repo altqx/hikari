@@ -5,8 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, Global, Subscription, Window};
+use gpui::{App, AsyncApp, Entity, Global, Subscription, Window};
 use hikari_crash_report::{ReportEvents, TelemetrySink};
+use hikari_dock::{DockWorkspace, DockWorkspaceEvent};
 use hikari_settings::{
     Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder,
     UserFolderEnv, WindowId,
@@ -286,6 +287,15 @@ pub(crate) fn dialog_opened(id: &str, cx: &mut App) {
     with_analytics(cx, |a| a.dialog_opened(id));
 }
 
+pub(crate) fn follow_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    cx.subscribe(dock, |_, event, cx| {
+        if let DockWorkspaceEvent::PanelShown { panel_name } = event {
+            with_analytics(cx, |a| a.panel_opened(panel_name));
+        }
+    })
+    .detach();
+}
+
 pub(crate) fn app_started(window: &Window, startup: Duration, cx: &mut App) {
     let facts = StartFacts {
         package: super::crash_window::usage_package().to_owned(),
@@ -469,4 +479,28 @@ pub(crate) fn finish_report_sink(
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_telemetry::panel_id;
+
+    #[test]
+    fn every_reported_panel_is_known_by_its_dock_name() {
+        for (dock_name, reported) in [
+            (hikari_panel_video::PANEL_VIDEO, "video"),
+            (hikari_audio_panel::AUDIO_PANEL_ID, "audio"),
+            (hikari_editor::EDITOR_PANEL_NAME, "editor"),
+            (hikari_panel_grid::PANEL_GRID, "grid"),
+            (hikari_tools_ui::SHIFT_TIMES_PANEL_NAME, "timing"),
+            (hikari_tools_ui::FIND_PANEL_NAME, "search"),
+            (hikari_tools_ui::STYLE_MANAGER_PANEL_NAME, "styles"),
+            (hikari_automation_ui::PANEL_AUTOMATION, "automation"),
+            (hikari_automation_ui::PANEL_TEMPLATE_EDITOR, "template"),
+            (hikari_panel_workspace::PANEL_LOG, "log"),
+            (hikari_spelling_ui::SPELLCHECKER_PANEL_NAME, "spellchecker"),
+        ] {
+            assert_eq!(panel_id(dock_name), Some(reported), "{dock_name}");
+        }
+    }
 }
