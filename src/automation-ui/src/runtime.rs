@@ -213,6 +213,9 @@ impl AutomationRuntime {
                 let _ = service_tx.unbounded_send(Wake::Service(request, reply));
             }
         })));
+        for folder in config.folders().made {
+            let _ = std::fs::create_dir_all(folder);
+        }
         let listed = Listed::new(&config, &mut manager);
         if let Some(user) = &config.user_dir {
             manager.set_compile_cache(user.join("cache").join("lua").to_string_lossy());

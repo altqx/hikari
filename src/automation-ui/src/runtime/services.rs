@@ -241,16 +241,20 @@ impl ScriptResolutionPort for Later {
 }
 
 fn path_context(config: &AutomationRuntimeConfig, cx: &App) -> AutomationPathContext {
-    let user = config.user_dir.as_deref().map(|dir| dir.join("automation"));
+    let shipped = &config.shipped_dir;
+    let dictionaries = [shipped.parent().unwrap_or(shipped), shipped]
+        .map(|dir| dir.join("Dictionary"))
+        .into_iter()
+        .find(|dir| dir.is_dir());
     AutomationPathContext {
         subtitle_path: path_text(subtitle_path(cx).as_deref()),
         video_path: Media(cx)
             .project()
             .map(|project| project.video_file)
             .unwrap_or_default(),
-        automation_dir: path_text(Some(&config.shipped_dir.join("automation"))),
-        dictionary_dir: path_text(Some(&config.shipped_dir.join("Dictionary"))),
-        user_automation_dir: path_text(user.as_deref()),
+        automation_dir: path_text(Some(&config.shipped_dir)),
+        dictionary_dir: path_text(dictionaries.as_deref()),
+        user_automation_dir: path_text(config.user_dir.as_deref()),
         windows: cfg!(windows),
         ..AutomationPathContext::default()
     }
@@ -590,13 +594,14 @@ mod tests {
 
     #[gpui::test]
     fn a_script_reaches_the_video_the_files_and_the_clipboard(cx: &mut TestAppContext) {
+        let user = std::env::temp_dir().join(format!("hikari-services-{}", std::process::id()));
         let runtime = cx.update(|cx| {
             let media = cx.new(|_| MediaSessionEntity::new());
             cx.set_global(MediaSessionHandle(media));
             let config = AutomationRuntimeConfig {
                 helper_path: "/nowhere/helper".into(),
                 shipped_dir: "/app".into(),
-                user_dir: Some("/home/me/HikariSub".into()),
+                user_dir: Some(user.clone()),
             };
             cx.new(|cx| AutomationRuntime::new(config, None, cx))
         });
@@ -652,19 +657,18 @@ mod tests {
         assert_eq!(properties.strings, ["", "/v/ep1.mkv"]);
         assert!(properties.numbers.is_empty());
 
-        let path = ask(
-            &runtime,
-            HostService::DecodePath,
-            "?video/logo.png",
-            &[],
-            cx,
-        );
-        let logo = if cfg!(windows) {
-            "/v\\logo.png"
-        } else {
-            "/v/logo.png"
-        };
-        assert_eq!(path.expect("decoded").strings, [logo]);
+        let separator = std::path::MAIN_SEPARATOR;
+        for (asked, folder) in [
+            ("?video/logo.png", "/v"),
+            ("?user/logo.png", &user.to_string_lossy()),
+            ("?data/logo.png", "/app"),
+        ] {
+            let path = ask(&runtime, HostService::DecodePath, asked, &[], cx);
+            let expected = format!("{folder}{separator}logo.png");
+            assert_eq!(path.expect("decoded").strings, [expected]);
+        }
+        assert!(user.join("automation").join("autoload").is_dir());
+        std::fs::remove_dir_all(&user).unwrap();
 
         ask(&runtime, HostService::ClipboardSet, "copied", &[], cx).expect("set");
         let held = ask(&runtime, HostService::ClipboardGet, "", &[], cx);
