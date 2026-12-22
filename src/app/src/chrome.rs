@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
+use crate::panels::layout_rows;
 use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
@@ -33,7 +34,7 @@ use hikari_shell::{
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
     WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, keep_shell_keys_reachable,
-    layout_menu_items, text_tooltip, type_role_size,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -521,7 +522,7 @@ impl WindowChrome {
         } else {
             Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
         };
-        let spec = ContextMenuSpec::new(anchor, layout_menu_items());
+        let spec = ContextMenuSpec::new(anchor, layout_rows(cx));
         self.context_menu
             .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
     }

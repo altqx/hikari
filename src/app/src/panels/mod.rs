@@ -10,6 +10,8 @@ mod status;
 mod timing_tools;
 mod view_menu;
 
+pub(crate) use view_menu::layout_rows;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -569,9 +571,6 @@ pub(crate) fn show_panel(
     let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
         return;
     };
-    if name == ids::HISTORY {
-        timing_tools::add_history(dock, window, cx);
-    }
     if !timing_tools::has_place(dock, name, cx) {
         open_at_first_place(dock, &entry, window, cx);
     }

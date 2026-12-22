@@ -410,13 +410,12 @@ impl RenderOnce for SegmentedButtons {
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .px(px(10.0))
                 .bg(base.map_or_else(transparent, rgba))
                 .text_color(rgba(if enabled { c.text } else { c.disabled }));
             cell = if self.wraps_labels {
                 cell.min_w_0().py(px(3.0))
             } else {
-                cell.whitespace_nowrap()
+                cell.px(px(10.0)).whitespace_nowrap()
             };
             if index == 0 {
                 cell = cell.rounded_l(corner);

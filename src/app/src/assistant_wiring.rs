@@ -1,6 +1,6 @@
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription,
-    WeakEntity, Window, px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, SharedString,
+    Subscription, WeakEntity, Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -199,12 +199,34 @@ fn host_original_field(dock: &Entity<DockWorkspace>, cx: &mut App) {
     let Some(editor) = editor else {
         return;
     };
+    title_line_editor(dock, shown, cx);
     let field = editor.update(cx, |editor, cx| {
         editor.set_original_panel_shown(shown, cx);
         shown.then(|| editor.original_input().clone().into())
     });
     if let Some(panel) = panel {
         panel.update(cx, |panel, cx| panel.set_original_input(field, cx));
+    }
+}
+
+fn title_line_editor(dock: &Entity<DockWorkspace>, original_shown: bool, cx: &mut App) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let title: SharedString = i18n
+        .read(cx)
+        .get(if original_shown {
+            "editor-line-editor-translated"
+        } else {
+            "editor-line-editor-e316c392"
+        })
+        .into_owned()
+        .into();
+    let entry = dock.read(cx).catalog().get(EDITOR_PANEL_NAME);
+    if entry.is_some_and(|entry| entry.meta().title != title) {
+        dock.update(cx, |dock, cx| {
+            dock.set_panel_title(EDITOR_PANEL_NAME, title, cx)
+        });
     }
 }
 

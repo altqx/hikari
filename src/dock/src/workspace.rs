@@ -1032,9 +1032,7 @@ impl DockWorkspace {
         }
         let both_fit = self.both_side_bars_fit(window, cx);
         if self.sidebars.show_panel(panel_name, both_fit).is_some() {
-            let handle = entry.focus_handle(cx);
-            window.focus(&handle, cx);
-            cx.notify();
+            self.focus_panel(panel_name, window, cx);
             return Ok(());
         }
         if self.floating_host.read(cx).is_floating(panel_name) {
@@ -1053,9 +1051,7 @@ impl DockWorkspace {
                 area.add_panel_view(entry.panel_view(), placement, None, window, cx);
             });
         }
-        let handle = entry.focus_handle(cx);
-        window.focus(&handle, cx);
-        cx.notify();
+        self.focus_panel(panel_name, window, cx);
         Ok(())
     }
 

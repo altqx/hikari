@@ -15,6 +15,12 @@ pub(super) fn show_timing_tools(dock: &Entity<DockWorkspace>, window: &mut Windo
     }
 }
 
+/// qt-final's `showHistory`, which the History command runs.
+pub(super) fn show_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    add_history(dock, window, cx);
+    show_panel(dock, ids::HISTORY, window, cx);
+}
+
 pub(super) fn has_place(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
     let dock = dock.read(cx);
     let docked = || {
@@ -31,7 +37,7 @@ fn is_floating(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> bool {
 }
 
 /// qt-final's `addHistory`: History beside the Timing postprocessor, unless it has a place already.
-pub(super) fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+fn add_history(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
     if dock.read(cx).is_locked(cx) || has_place(dock, ids::HISTORY, cx) {
         return;
     }

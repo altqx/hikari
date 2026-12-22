@@ -124,8 +124,9 @@ fn forget_settings_changed_by_others(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use hikari_shell::install_shell_globals;
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::{SettingsEntity, install_shell_globals};
 
     use super::*;
     use crate::panels::PRESET_EDITING;
@@ -139,6 +140,8 @@ mod tests {
     fn leaving_karaoke_undoes_only_what_it_turned_on(cx: &mut TestAppContext) {
         cx.update(|cx| {
             install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
             set(ids::GRID_FOLD_GENERATED, SettingValue::Bool(true), cx);
             set(ids::AUDIO_KARAOKE, SettingValue::Bool(false), cx);
             bind_layout_modes(cx);

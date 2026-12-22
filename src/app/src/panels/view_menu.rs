@@ -82,7 +82,7 @@ fn panel_rows(panel: &'static str, cx: &mut App) -> Vec<MenuItem> {
     ]
 }
 
-fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
+pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
     let current = current_saved_layout(cx);
     let locked = is_locked(cx);
     let (rows, has_project) = saved_layout_rows(cx);

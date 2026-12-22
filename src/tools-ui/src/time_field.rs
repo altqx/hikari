@@ -12,6 +12,9 @@ use hikari_editor_core::{
 use hikari_shell::controls::TextField;
 
 const DRAG_DISTANCE: f64 = 10.0;
+/// gpui reports three lines for one notch of a mouse wheel.
+const LINES_PER_NOTCH: f32 = 3.0;
+const PIXELS_PER_NOTCH: f32 = 15.0;
 
 /// The user changed the field to a text its form holds, or finished with it.
 pub struct TimeFieldChanged;
@@ -22,6 +25,7 @@ pub struct TimeField {
     frames: bool,
     label: SharedString,
     right_press: Option<RightPress>,
+    part_of_notch: f32,
     _input: Subscription,
 }
 
@@ -67,6 +71,7 @@ impl TimeField {
             frames: false,
             label: SharedString::default(),
             right_press: None,
+            part_of_notch: 0.0,
             _input: changes,
         }
     }
@@ -165,13 +170,19 @@ impl TimeField {
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let notches = match event.delta {
-            ScrollDelta::Lines(lines) => lines.y,
-            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
-        } as i32;
+        let turned = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH,
+            ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / PIXELS_PER_NOTCH,
+        };
+        if turned * self.part_of_notch < 0.0 {
+            self.part_of_notch = 0.0;
+        }
+        self.part_of_notch += turned;
+        let notches = self.part_of_notch.trunc();
+        self.part_of_notch -= notches;
         let column = self.character_under(event.position, cx);
         let text = to_utf16(&self.text(cx));
-        if let Some(text) = wheel_time_field(self.mouse(), &text, column, notches) {
+        if let Some(text) = wheel_time_field(self.mouse(), &text, column, notches as i32) {
             self.step_to(text, window, cx);
         }
         cx.stop_propagation();

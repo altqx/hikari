@@ -20,10 +20,11 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
-    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, UiFont, WorkspaceHandle,
-    open_clash_review, show_context_menu, show_dialog, update_context_menu,
+    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, WorkspaceHandle, open_clash_review,
+    show_context_menu, show_dialog, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
+use hikari_theme::UiFontStyled as _;
 use hikari_tools::shift_times::shift_rule;
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
 
@@ -872,7 +873,6 @@ fn preview_row(
     const NUMBER_WIDTH: f32 = 36.0;
     let c = ControlColours::active(cx);
     let line = &row.line;
-    let mono = UiFont::mono_family(cx);
     let texts = [
         change_text(line.start_before, line.start),
         change_text(line.end_before, line.end),
@@ -908,12 +908,7 @@ fn preview_row(
                 .flex()
                 .flex_wrap()
                 .gap(px(GAP))
-                .children(texts.map(|text| {
-                    div()
-                        .font_family(mono.clone())
-                        .whitespace_nowrap()
-                        .child(text)
-                }))
+                .children(texts.map(|text| div().mono_font(cx).whitespace_nowrap().child(text)))
                 .child(
                     div()
                         .max_w(px(words_width(times, width - NUMBER_WIDTH - GAP)))
