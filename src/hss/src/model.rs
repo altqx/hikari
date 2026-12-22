@@ -382,8 +382,12 @@ pub struct LineBlock {
 pub(crate) const RUN_ORDER_VERSION: &str = "1;";
 
 impl LineBlock {
-    /// Projects this `.hss` Line onto a [`hikari_subtitle::Line`].
+    /// Projects this `.hss` Line onto a [`hikari_subtitle::Line`], whose `text` is the original when it has a translation.
     pub fn to_subtitle_line(&self, line_id: LineId) -> Line {
+        let (text, translation) = match &self.source {
+            Some(source) => (source.as_str(), self.text.as_str()),
+            None => (self.text.as_str(), ""),
+        };
         let mut extra = Vec::new();
         if let Some(order) = &self.run_order {
             extra.push(Extradata {
@@ -433,14 +437,11 @@ impl LineBlock {
                 value: self.margin_vertical,
             },
             effect: self.effect.as_bytes().to_vec(),
-            text: self.text.as_bytes().to_vec(),
+            text: text.as_bytes().to_vec(),
             span: self.meta.span,
             edited: true,
             inserted: true,
-            translation: self
-                .source
-                .as_ref()
-                .map_or_else(Vec::new, |s| s.as_bytes().to_vec()),
+            translation: translation.as_bytes().to_vec(),
             extra,
             ..Line::default()
         }

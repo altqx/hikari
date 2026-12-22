@@ -923,7 +923,7 @@ function Change:set_info(key, value) end
 ---@field version string
 ---@field change "install"|"update"|"reinstall"|"downgrade"
 ---@field installedVersion string
----@field tier "restricted"|"unrestricted" unrestricted runs outside the sandbox and needs the user's full trust.
+---@field tier "restricted"|"unrestricted" unrestricted may show web view panels and needs the user's full trust.
 ---@field needsRetrust boolean The signing key changed, or an unsigned package replaces a signed one.
 ---@field keyId string The signing key; empty when unsigned.
 ---@field pinnedKeyId string
@@ -944,7 +944,7 @@ function Change:set_info(key, value) end
 ---@field version string
 ---@field change "install"|"update"|"reinstall"|"downgrade"
 ---@field installedVersion string
----@field tier "restricted"|"unrestricted" unrestricted runs outside the sandbox and needs the user's full trust.
+---@field tier "restricted"|"unrestricted" unrestricted may show web view panels and needs the user's full trust.
 ---@field needsRetrust boolean The signing key changed, or an unsigned package replaces a signed one.
 ---@field keyId string The signing key; empty when unsigned.
 ---@field pinnedKeyId string

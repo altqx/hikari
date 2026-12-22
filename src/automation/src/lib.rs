@@ -85,7 +85,7 @@ pub use language_servers::{
 };
 pub use lsp_connection::{
     GONE as LSP_GONE, LspAnswer, LspCallbacks, LspConnection, LspFailure, LspHandler, LspLimits,
-    LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
+    METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
 pub use lua_trust::{LuaTrust, SharedLuaTrust, template_holds_lua};

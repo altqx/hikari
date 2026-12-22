@@ -1,10 +1,8 @@
-use crate::lsp_connection::{
-    LspCallbacks, LspConnection, LspFailure, LspLimits, LspProcessSpec, METHOD_NOT_FOUND,
-};
+use crate::lsp_connection::{LspCallbacks, LspConnection, LspFailure, LspLimits, METHOD_NOT_FOUND};
 use hikari_document::SubtitleDocument;
 use hikari_seams::{
     EditorField, ProblemFix as SeamProblemFix, ProblemMarker, ProblemMarkersStore,
-    ProblemSeverity as SeamProblemSeverity,
+    ProblemSeverity as SeamProblemSeverity, StartedProcess,
 };
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Map, Value as JsonValue, json};
@@ -374,7 +372,7 @@ impl Default for LanguageServerLimits {
 }
 
 pub type StartServerFn =
-    Arc<dyn Fn(&str, &str) -> Result<LspProcessSpec, String> + Send + Sync + 'static>;
+    Arc<dyn Fn(&str, &str) -> Result<StartedProcess, String> + Send + Sync + 'static>;
 pub type ServersListFn = Arc<dyn Fn() -> Vec<RegisteredLanguageServer> + Send + Sync + 'static>;
 pub type SettingsFn = Arc<dyn Fn(&str) -> JsonValue + Send + Sync + 'static>;
 pub type LogFn = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
@@ -1235,12 +1233,12 @@ impl RunnerShared {
             )
         };
 
-        let spec = match start_fn {
+        let started = match start_fn {
             Some(f) => f(&key.0, &key.1),
             None => Err("language servers aren’t available here".to_owned()),
         };
-        let spec = match spec {
-            Ok(s) => s,
+        let process = match started {
+            Ok(process) => process,
             Err(reason) => {
                 let changed = {
                     let mut st = self.lock();
@@ -1309,8 +1307,8 @@ impl RunnerShared {
                 });
         });
 
-        let conn = match LspConnection::spawn(
-            &spec,
+        let conn = Arc::new(LspConnection::new(
+            process,
             conn_limits,
             LspCallbacks {
                 handler: Some(handler),
@@ -1318,26 +1316,7 @@ impl RunnerShared {
                 on_error_line: Some(on_error_line),
                 on_ended: Some(on_ended),
             },
-        ) {
-            Ok(c) => Arc::new(c),
-            Err(reason) => {
-                let changed = {
-                    let mut st = self.lock();
-                    if let Some(s) = st.servers.get_mut(&key) {
-                        let diff = s.state != LanguageServerState::Stopped || s.reason != reason;
-                        s.state = LanguageServerState::Stopped;
-                        s.reason = reason;
-                        diff
-                    } else {
-                        false
-                    }
-                };
-                if changed {
-                    self.emit_states_changed();
-                }
-                return;
-            }
-        };
+        ));
 
         let installed = {
             let mut st = self.lock();
