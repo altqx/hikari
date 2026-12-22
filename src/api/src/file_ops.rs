@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::folder::{
     AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside, weakly_canonical,
 };
-use crate::guarded_places::guarded_path;
+use crate::guarded_places::{GuardedPath, guarded_path};
 use crate::host::{ApiHost, FileHost, StagedFile};
 use crate::registry::{
     Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err,
@@ -372,15 +372,12 @@ pub(crate) enum Written {
     Staged,
 }
 
-/// How every operation writes a file: AI callers' bytes wait in the review, and plugins never reach
-/// a place the app reads settings or runs code from.
-pub(crate) fn write_or_stage(
-    host: &mut ApiHost<'_>,
+fn open_place(
+    host: &ApiHost<'_>,
     caller: &Caller,
     path: &str,
     name: &str,
-    bytes: &[u8],
-) -> Result<Written, Box<ApiError>> {
+) -> Result<Option<GuardedPath>, Box<ApiError>> {
     let places = host
         .files
         .as_deref()
@@ -399,6 +396,30 @@ pub(crate) fn write_or_stage(
             json!({ "path": name, "reason": "user_only" }),
         ));
     }
+    Ok(guarded)
+}
+
+/// Refuses `path` when `caller` may not change anything there. Services outside the registry ask
+/// this before they create a file or folder; operations write with `write_or_stage`.
+pub fn check_write_place(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    path: &str,
+    name: &str,
+) -> Result<(), Box<ApiError>> {
+    open_place(host, caller, path, name).map(|_| ())
+}
+
+/// How every operation writes a file: AI callers' bytes wait in the review, and plugins never reach
+/// a place the app reads settings or runs code from.
+pub(crate) fn write_or_stage(
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    path: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Written, Box<ApiError>> {
+    let guarded = open_place(host, caller, path, name)?;
     if caller.reviewed {
         let Some(review) = host.review.as_deref_mut() else {
             return Err(err(errors::READ_ONLY, "AI writes require a review host."));
