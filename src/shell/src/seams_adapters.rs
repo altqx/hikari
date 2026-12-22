@@ -8,10 +8,10 @@ use gpui::{Context, Entity, EventEmitter, Global};
 use hikari_document::LineId;
 use hikari_seams::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, EditorField, EditorFocusChannel,
-    EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, PlaybackRangeUs,
-    ProblemCounts, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity,
-    RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes,
-    VideoMetadata, VideoPreviewOverride,
+    EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, ProblemCounts,
+    ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark,
+    RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes, VideoMetadata,
+    VideoPreviewOverride,
 };
 use hikari_task_pool::TaskPool;
 
@@ -35,15 +35,28 @@ pub struct MediaSessionChanged {
     pub timeline_generation: u64,
 }
 
+/// What another panel asks of the video. The Video panel carries it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoRequest {
+    /// Play this time over and over until a pause or a seek.
+    LoopSpan {
+        start_ms: i64,
+        end_ms: i64,
+    },
+    Pause,
+}
+
 /// Thin GPUI [`Entity`] adapter over `hikari-seams` [`PlaybackClock`] and [`MediaTimeline`].
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
+    video_loops: bool,
     preview_override: VideoPreviewOverride,
     font_environment: FontEnvironment,
 }
 
 impl EventEmitter<MediaSessionChanged> for MediaSessionEntity {}
+impl EventEmitter<VideoRequest> for MediaSessionEntity {}
 
 /// Whether karaoke tap timing is on in the Audio panel.
 pub struct TapTimingOn(pub bool);
@@ -61,6 +74,7 @@ impl MediaSessionEntity {
         Self {
             clock: PlaybackClock::default(),
             timeline: MediaTimeline::new(),
+            video_loops: false,
             preview_override: VideoPreviewOverride::default(),
             font_environment: FontEnvironment::default(),
         }
@@ -178,12 +192,16 @@ impl MediaSessionEntity {
         self.update_clock(|clock| clock.set_rate(rate, now), cx)
     }
 
-    pub fn set_loop_range_us(
-        &mut self,
-        range: Option<PlaybackRangeUs>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.update_clock(|clock| clock.set_loop_range_us(range), cx)
+    /// Whether the video plays one span over and over.
+    pub fn video_loops(&self) -> bool {
+        self.video_loops
+    }
+
+    pub fn set_video_loops(&mut self, loops: bool, cx: &mut Context<Self>) {
+        if self.video_loops != loops {
+            self.video_loops = loops;
+            cx.notify();
+        }
     }
 
     pub fn sync_audio_master_us(
