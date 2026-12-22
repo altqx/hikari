@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
+    AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
     ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, Task,
     WeakFocusHandle, Window, WindowId, canvas, div, px,
@@ -89,6 +89,7 @@ pub struct DockWorkspace {
     sidebar_resize: Option<(SideBarEdge, f32)>,
     painted_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
+    center_overlay: Option<AnyView>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -197,6 +198,7 @@ impl DockWorkspace {
             sidebar_resize: None,
             painted_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
+            center_overlay: None,
         }
     }
 
@@ -258,6 +260,12 @@ impl DockWorkspace {
                 let _ = self.ensure_entry(&active, window, cx);
             }
         }
+    }
+
+    /// Covers the docked panels between the side bars with `overlay` (the Home page), or uncovers them.
+    pub fn set_center_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
+        self.center_overlay = overlay;
+        cx.notify();
     }
 
     pub fn dock_area(&self) -> &Entity<DockArea> {
@@ -1960,10 +1968,16 @@ impl Render for DockWorkspace {
             .child(left_sb)
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.dock_area.clone()),
+                    .child(self.dock_area.clone())
+                    .children(
+                        self.center_overlay
+                            .clone()
+                            .map(|overlay| div().absolute().inset_0().child(overlay)),
+                    ),
             )
             .child(right_sb)
             .child({
