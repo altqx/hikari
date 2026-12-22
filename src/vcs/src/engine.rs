@@ -17,8 +17,8 @@ use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::GitProgress;
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
 use crate::types::{
-    GitLimits, GitVersion, IndexStages, PushOptions, RemoteInfo, RepoLocation, RepoOperation,
-    RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
+    GitLimits, GitVersion, IndexStages, PushOptions, RefName, RemoteInfo, RepoLocation,
+    RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 
 const MOST_REFS: usize = 500;
@@ -640,6 +640,19 @@ impl GitEngine {
         Ok(String::from_utf8_lossy(&rev.stdout).trim().to_owned())
     }
 
+    /// Commits `path` and leaves everything else that is staged as it is.
+    pub(crate) fn commit_only(
+        &self,
+        repo: &Path,
+        message: &str,
+        path: &str,
+    ) -> Result<(), VcsFailure> {
+        self.stage_files(repo, &[path])?;
+        let args = svec(&["commit", "-q", "--only", "-F", "-", "--", path]);
+        let out = self.run_trusted(repo, &args, message.as_bytes(), TimeLimit::Write)?;
+        self.check_write(&out, repo)
+    }
+
     /// Soft-resets `HEAD` to `HEAD~1`, leaving the last commit's changes staged.
     pub fn undo_last_commit(&self, repo: &Path) -> Result<(), VcsFailure> {
         self.write(repo, &svec(&["reset", "--soft", "HEAD~1"]))
@@ -650,13 +663,12 @@ impl GitEngine {
         &self,
         repo: &Path,
         name: &str,
-        start_point: Option<&str>,
+        start_point: Option<RefName<'_>>,
     ) -> Result<(), VcsFailure> {
         validate_ref_syntax(name)?;
         let mut args = svec(&["branch", "--", name]);
         if let Some(sp) = start_point {
-            validate_ref_syntax(sp)?;
-            args.push(sp.to_owned());
+            args.push(self.name_for_git(repo, sp)?);
         }
         self.write(repo, &args)
     }
@@ -713,27 +725,27 @@ impl GitEngine {
     }
 
     /// Merges `branch` into the current one. [`VcsProblem::Conflict`] leaves the merge open.
-    pub fn merge(&self, repo: &Path, branch: &str) -> Result<(), VcsFailure> {
-        validate_ref_syntax(branch)?;
-        let full_name = format!("refs/heads/{branch}");
-        let shares_its_name_with_a_tag = self.has_ref(repo, &full_name)?
-            && self.has_ref(repo, &format!("refs/tags/{branch}"))?;
-        let target = if shares_its_name_with_a_tag {
-            &full_name
-        } else {
-            branch
-        };
+    pub fn merge(&self, repo: &Path, branch: RefName<'_>) -> Result<(), VcsFailure> {
+        let target = self.name_for_git(repo, branch)?;
         self.write_that_merges(
             repo,
-            &svec(&["merge", "--no-edit", target]),
+            &svec(&["merge", "--no-edit", &target]),
             TimeLimit::Write,
         )
     }
 
-    fn has_ref(&self, repo: &Path, full_name: &str) -> Result<bool, VcsFailure> {
-        let args = svec(&["rev-parse", "-q", "--verify", full_name]);
+    /// The short name when Git reads it as `name`, and the full one when another ref shares it.
+    fn name_for_git(&self, repo: &Path, name: RefName<'_>) -> Result<String, VcsFailure> {
+        let (short, full) = name.short_and_full();
+        validate_ref_syntax(short)?;
+        let args = svec(&["rev-parse", "--symbolic-full-name", short]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
-        Ok(out.started && out.exit_code == 0)
+        let is_what_git_reads = String::from_utf8_lossy(&out.stdout).trim() == full;
+        Ok(if is_what_git_reads {
+            short.to_owned()
+        } else {
+            full
+        })
     }
 
     /// The merge or rebase that waits for its conflicts, if there is one.

@@ -3,11 +3,11 @@ use std::path::Path;
 
 use crate::ass_diff::{ChangeKind, LineDiffKind, diff_ass};
 use crate::ass_merge::merge_ass_three_way;
+use crate::attributes::LineEndsKept;
 use crate::engine::GitEngine;
 use crate::error::{VcsFailure, VcsProblem};
 
-const ASS_ATTR_LINE: &str = "*.ass merge=hikarisub diff=hikarisub";
-const HSS_ATTR_LINE: &str = "*.hss merge=hikarisub diff=hikarisub";
+const ATTRIBUTES_FILE: &str = ".gitattributes";
 
 /// Status of HikariSub's Git merge and diff drivers in a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +144,7 @@ pub fn check_driver_setup(
     engine: &GitEngine,
     repo: &Path,
 ) -> Result<DriverSetupStatus, VcsFailure> {
-    let attrs_path = repo.join(".gitattributes");
+    let attrs_path = repo.join(ATTRIBUTES_FILE);
     let has_attrs = fs::read_to_string(&attrs_path)
         .map(|s| s.contains("merge=hikarisub"))
         .unwrap_or(false);
@@ -184,40 +184,51 @@ pub fn install_local_drivers(
     Ok(())
 }
 
-/// Enables `.gitattributes` driver entries and local `.git/config`, optionally committing `.gitattributes`.
+/// What became of the new `.gitattributes` lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttributesCommit {
+    NotNeeded,
+    Done,
+    /// The file already had changes of the user's own, so it isn't committed.
+    LeftWithOtherChanges,
+    Failed(VcsFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DriversInstalled {
+    pub line_ends: LineEndsKept,
+    pub commit: AttributesCommit,
+}
+
+/// Names the drivers in `.gitattributes`, defines them in this clone's `.git/config`, stops Git
+/// from converting subtitle files' line endings, and commits `.gitattributes` alone.
+///
+/// `has_unsaved_edits` is asked right before a file is checked out again.
 pub fn install_gitattributes_and_drivers(
     engine: &GitEngine,
     repo: &Path,
     executable: &Path,
-    commit_gitattributes: bool,
-) -> Result<(), VcsFailure> {
+    has_unsaved_edits: &dyn Fn(&Path) -> bool,
+) -> Result<DriversInstalled, VcsFailure> {
+    if engine.open_operation(repo)?.is_some() {
+        return Err(VcsFailure::new(
+            VcsProblem::Conflict,
+            "A merge or rebase is open. Finish or abort it first.",
+        ));
+    }
+    let changed = engine.changed_files(repo)?;
     install_local_drivers(engine, repo, executable)?;
-    let attrs_path = repo.join(".gitattributes");
-    let mut content = fs::read_to_string(&attrs_path).unwrap_or_default();
-    let mut changed = false;
-    for line in [ASS_ATTR_LINE, HSS_ATTR_LINE] {
-        if !content.lines().any(|l| l.trim() == line) {
-            if !content.is_empty() && !content.ends_with('\n') {
-                content.push('\n');
-            }
-            content.push_str(line);
-            content.push('\n');
-            changed = true;
-        }
-    }
-    if changed {
-        fs::write(&attrs_path, content).map_err(|e| {
-            VcsFailure::new(
-                VcsProblem::Failed,
-                format!("Failed to write .gitattributes: {e}"),
-            )
-        })?;
-    }
-    if commit_gitattributes && changed {
-        engine.stage_files(repo, &[".gitattributes"])?;
-        let _ = engine.commit(repo, "Merge subtitle files with HikariSub", false)?;
-    }
-    Ok(())
+    let line_ends = engine.keep_line_ends(repo, true, &changed, has_unsaved_edits)?;
+    let commit = if line_ends.added_rules.is_empty() {
+        AttributesCommit::NotNeeded
+    } else if changed.contains(ATTRIBUTES_FILE) {
+        AttributesCommit::LeftWithOtherChanges
+    } else {
+        engine
+            .commit_only(repo, "Merge subtitle files with HikariSub", ATTRIBUTES_FILE)
+            .map_or_else(AttributesCommit::Failed, |()| AttributesCommit::Done)
+    };
+    Ok(DriversInstalled { line_ends, commit })
 }
 
 fn read_driver_file(path: &Path) -> Result<Vec<u8>, VcsFailure> {

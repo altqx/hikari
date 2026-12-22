@@ -48,7 +48,7 @@ impl Repo {
         assert!(done.unwrap().success());
     }
 
-    fn read(&self, name: &str) -> String {
+    pub(crate) fn read(&self, name: &str) -> String {
         fs::read_to_string(self.root.join(name)).unwrap()
     }
 
@@ -57,12 +57,12 @@ impl Repo {
         self.engine.commit(&self.root, "Work", false).unwrap();
     }
 
-    fn entry(&self, name: &str) -> Option<FileStatus> {
+    pub(crate) fn entry(&self, name: &str) -> Option<FileStatus> {
         let entries = self.engine.status(&self.root).unwrap().entries;
         entries.into_iter().find(|entry| entry.path == name)
     }
 
-    fn is_staged(&self, name: &str) -> bool {
+    pub(crate) fn is_staged(&self, name: &str) -> bool {
         self.entry(name)
             .is_some_and(|entry| !matches!(entry.index_status, '.' | '?'))
     }

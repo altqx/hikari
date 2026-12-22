@@ -332,7 +332,7 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
 
     let fake_exe = tmp.path.join("hikarisub-fake");
     fs::write(&fake_exe, b"bin").unwrap();
-    install_gitattributes_and_drivers(&engine, &repo, &fake_exe, true).unwrap();
+    install_gitattributes_and_drivers(&engine, &repo, &fake_exe, &|_| false).unwrap();
     assert_eq!(
         check_driver_setup(&engine, &repo).unwrap(),
         DriverSetupStatus::Configured

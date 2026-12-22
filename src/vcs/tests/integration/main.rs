@@ -3,4 +3,5 @@ mod git_engine_tests;
 mod git_reader_parity;
 mod guards_tests;
 mod hosts_tests;
+mod line_ends_tests;
 mod snapshot_tests;

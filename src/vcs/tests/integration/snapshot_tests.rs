@@ -1,5 +1,6 @@
 use hikari_vcs::{
-    LocalBranch, OpenOperation, RepoOperation, TrustMode, Upstream, UpstreamDistance, VcsProblem,
+    LocalBranch, OpenOperation, RefName, RepoOperation, TrustMode, Upstream, UpstreamDistance,
+    VcsProblem,
 };
 
 use crate::guards_tests::Repo;
@@ -22,12 +23,12 @@ fn a_snapshot_shows_branches_stashes_and_an_open_merge_even_when_untrusted() {
     git.add_remote(&root, "origin", &origin.root.to_string_lossy())
         .unwrap();
     git.fetch(&root, Some("origin")).unwrap();
-    git.create_branch(&root, "main2", Some("origin/main"))
+    git.create_branch(&root, "main2", Some(RefName::RemoteBranch("origin/main")))
         .unwrap();
     git.switch_branch(&root, "main2").unwrap();
     repo.write("ep01.ass", "ours");
     repo.commit(&["ep01.ass"]);
-    git.create_branch(&root, "signs", Some("origin/main"))
+    git.create_branch(&root, "signs", Some(RefName::RemoteBranch("origin/main")))
         .unwrap();
     git.switch_branch(&root, "signs").unwrap();
     repo.write("ep01.ass", "theirs");
@@ -35,7 +36,10 @@ fn a_snapshot_shows_branches_stashes_and_an_open_merge_even_when_untrusted() {
     git.switch_branch(&root, "main2").unwrap();
     repo.write("ep01.ass", "later");
     git.stash_push(&root, Some("Karaoke"), false).unwrap();
-    let problem = git.merge(&root, "signs").unwrap_err().problem;
+    let problem = git
+        .merge(&root, RefName::Branch("signs"))
+        .unwrap_err()
+        .problem;
     assert_eq!(problem, VcsProblem::Conflict);
 
     repo.engine.set_trust(TrustMode::Untrusted);
@@ -65,7 +69,7 @@ fn a_snapshot_shows_branches_stashes_and_an_open_merge_even_when_untrusted() {
 }
 
 #[test]
-fn merging_a_branch_never_takes_the_tag_with_its_name() {
+fn a_branch_is_never_mistaken_for_the_tag_with_its_name() {
     let repo = Repo::new();
     repo.write("ep01.ass", "base");
     repo.commit(&["ep01.ass"]);
@@ -76,6 +80,17 @@ fn merging_a_branch_never_takes_the_tag_with_its_name() {
     repo.commit(&["ep02.ass"]);
     repo.engine.switch_branch(&repo.root, "main").unwrap();
 
-    repo.engine.merge(&repo.root, "v1").unwrap();
+    let from_branch = Some(RefName::Branch("v1"));
+    let made = repo.engine.create_branch(&repo.root, "next", from_branch);
+    made.unwrap();
+    let branches = repo.engine.snapshot(&repo.root).unwrap().branches;
+    assert_eq!(
+        branch(&branches, "next").commit,
+        branch(&branches, "v1").commit
+    );
+
+    repo.engine
+        .merge(&repo.root, RefName::Branch("v1"))
+        .unwrap();
     assert!(repo.root.join("ep02.ass").exists());
 }

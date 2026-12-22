@@ -140,7 +140,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 ## Clone, start and publish
 
 - **Clone repository…** (Global 5378). It is in the File menu after Open folder…, and on Home in More's menu, first (Q838). The dialog has a URL field, or **From github.com ▸** for each Host instance with an Account, which lists that Account's repositories with a filter. It also has the parent folder and the new folder's name, plus **Clone** (primary). The clone runs as a job card with progress and Cancel, then opens the folder as a Project in a new window, or in this one if it is empty. Its **Trust this folder** box is off by default, so a clone opens untrusted, as any folder does, and commit waits for Trust folder (Q877).
-- **Start a repository** (Global 5379, Q856) runs `git init` in the Project folder with the default branch the user's Git gives. It offers a `.gitignore` in a dialog that shows its lines: video and audio files, the media index files (`*.lwi`, `*.ffindex`), and the private files in `.hikari/` (`project.local.toml`, `credentials.toml`), which `.hikari/.gitignore` already lists ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). **Start** writes both. **Start without .gitignore** writes only the repository.
+- **Start a repository** (Global 5379, Q856) runs `git init` in the Project folder with the default branch the user's Git gives. It offers a `.gitignore` in a dialog that shows its lines: video and audio files, the media index files (`*.lwi`, `*.ffindex`), and the private files in `.hikari/` (`project.local.toml`, `credentials.toml`), which `.hikari/.gitignore` already lists ([ADR 0030](../adr/0030-open-a-folder-as-a-project.md)). **Start** writes both. **Start without .gitignore** leaves the `.gitignore` out. Either way it writes the `.gitattributes` lines that [keep line endings](#line-endings).
 - **Publish to…** (Global 5380) is offered in Source control while the Repository has no remote. It asks which signed-in Host instance, the owner (you or one of your organisations or groups), the name (the folder's), **Private** or **Public**, and an optional description. It creates the repository on the Host, adds it as `origin`, and pushes the current branch with its upstream set.
 
 ## Accounts and hosts
@@ -250,12 +250,29 @@ Q844, with [Trusted folders](../adr/0030-open-a-folder-as-a-project.md):
 Q855:
 
 - **The opt-in.** It is a per-Repository choice in Source control's ⋯: **Merge subtitles with HikariSub…**. The dialog shows what it writes and commits:
-  - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git));
+  - `.gitattributes` lines that name the `hikarisub` drivers for `.hss` and `.ass` files (`merge=hikarisub diff=hikarisub`; [hss.md](../formats/hss.md#git)) and [keep their line endings](#line-endings);
   - this clone's `.git/config` definition of the merge driver, which runs this HikariSub without a window and merges per Line as the [Merge tab](#the-merge-tab) does. On conflicts it leaves Git's markers around the conflicting Lines only.
 
-  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub".
+  The same opt-in also defines a diff driver, so `git diff` in a terminal shows changes per Line. The `.gitattributes` change is committed alone, with the message "Merge subtitle files with HikariSub". If `.gitattributes` already had changes, it isn't committed, and the app says so. The opt-in waits while a merge or rebase is open.
 - **One-click setup.** A clone whose `.gitattributes` names the driver, but whose `.git/config` doesn't define it (or points at a HikariSub that no longer exists), gets the driver bar: "This repository merges subtitles with HikariSub. Set it up for this clone." with **Set up**. Setup writes only `.git/config`.
 - **The Merge tab doesn't need the driver.** It reads the index stages, so conflicts in the app work with or without it.
+
+### Line endings
+
+Git for Windows converts line endings by default, so a checkout, merge or discard could change every line of a subtitle file. Two `.gitattributes` lines stop that:
+
+```
+*.ass -text
+*.hss text eol=lf linguist-language=HikariSub-Source
+```
+
+An `.ass` file keeps the line endings it has. An `.hss` file always has LF, as [its format](../formats/hss.md) says.
+
+- **A new repository** gets the lines from the start.
+- **An existing repository** gets them only with the driver opt-in. Its dialog says that Git will stop converting the line endings of subtitle files, and that unchanged files are checked out again. Without the second step, every file Git had converted would show as changed.
+- **Only unchanged files are checked out again.** Which ones those are is worked out before `.gitattributes` is written. A changed, staged or untracked file, or one open with unsaved edits, is never touched.
+- **What is left is named.** The result lists each file that still has the old line endings and why: it has changes, it has unsaved edits, or it couldn't be replaced.
+- **The user's own rules win.** The lines are added to an existing `.gitattributes`. A line that already sets line endings or drivers for these files stays, HikariSub adds nothing against it, and the result names it. A rule for all files, such as `* text=auto`, doesn't count.
 
 ## Settings
 

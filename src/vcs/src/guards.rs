@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 use std::{fs, str};
 
+use crate::attributes::write_line_end_rules;
 use crate::engine::{GitEngine, TimeLimit, check_output, svec};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::types::{FileStatus, FileStatusKind, TrustMode};
@@ -222,6 +223,7 @@ impl GitEngine {
     /// Creates a repository in `dir`, with the default branch the user's Git gives (Q856).
     pub fn start_repository(&self, dir: &Path, gitignore: Option<&str>) -> Result<(), VcsFailure> {
         self.write(dir, &svec(&["init", "-q"]))?;
+        write_line_end_rules(dir)?;
         let Some(text) = gitignore else {
             return Ok(());
         };
@@ -331,7 +333,7 @@ fn ignore_line(path: &str) -> Option<String> {
     Some(line)
 }
 
-fn append_lines(file: &Path, lines: &[String]) -> io::Result<()> {
+pub(crate) fn append_lines(file: &Path, lines: &[String]) -> io::Result<()> {
     let old = match fs::read(file) {
         Ok(old) => old,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),

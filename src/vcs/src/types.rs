@@ -58,6 +58,25 @@ pub struct VcsRef {
     pub current: bool,
 }
 
+/// A branch or tag to start from or merge. Each kind can hold the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefName<'a> {
+    Branch(&'a str),
+    RemoteBranch(&'a str),
+    Tag(&'a str),
+}
+
+impl<'a> RefName<'a> {
+    pub(crate) fn short_and_full(self) -> (&'a str, String) {
+        let (short, folder) = match self {
+            Self::Branch(name) => (name, "heads"),
+            Self::RemoteBranch(name) => (name, "remotes"),
+            Self::Tag(name) => (name, "tags"),
+        };
+        (short, format!("refs/{folder}/{short}"))
+    }
+}
+
 /// One commit summary reported by `VcsPort::refs` and `GitEngine::log`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VcsCommit {

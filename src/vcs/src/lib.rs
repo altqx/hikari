@@ -4,6 +4,7 @@ pub mod api;
 pub mod askpass;
 pub mod ass_diff;
 pub mod ass_merge;
+pub mod attributes;
 pub mod drivers;
 pub mod engine;
 pub mod env;
@@ -33,10 +34,11 @@ pub use ass_merge::{
     AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
     merge_ass_three_way,
 };
+pub use attributes::{LeftBecause, LeftFile, LineEndsKept};
 pub use drivers::{
-    DriverSetupStatus, check_driver_setup, format_ass_diff_for_terminal,
-    install_gitattributes_and_drivers, install_local_drivers, run_git_diff_driver,
-    run_git_merge_driver,
+    AttributesCommit, DriverSetupStatus, DriversInstalled, check_driver_setup,
+    format_ass_diff_for_terminal, install_gitattributes_and_drivers, install_local_drivers,
+    run_git_diff_driver, run_git_merge_driver,
 };
 pub use engine::GitEngine;
 pub use env::{
@@ -54,7 +56,7 @@ pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
-    RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
-    VcsPort, VcsRef, VcsRefs,
+    RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,
+    VcsFile, VcsPort, VcsRef, VcsRefs,
 };
 pub use watch::RepoWatcher;
