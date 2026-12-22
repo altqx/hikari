@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 mod chooser;
 
+use crate::background_open::load_options;
 use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
@@ -295,8 +296,8 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     let Some((id, path)) = active(cx) else {
         return Ok(Value::Null);
     };
-    let staged =
-        reload_target(id, cx).and_then(|target| load_subtitle_file_sync(&path, Some(target)).ok());
+    let staged = reload_target(id, cx)
+        .and_then(|target| load_subtitle_file_sync(&path, Some(target), &load_options()).ok());
     let Some(staged) = staged else {
         warn(
             "documents-reload-subtitles",
@@ -376,7 +377,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     let Some(target) = reload_target(id, cx) else {
         return Ok(Value::Null);
     };
-    let Ok(loaded) = parse_subtitle_file(&utf8, &path) else {
+    let Ok(loaded) = parse_subtitle_file(&utf8, &path, &load_options()) else {
         warn(TITLE, "documents-could-not-reload-the-subtitles", cx);
         return Ok(Value::Null);
     };
@@ -525,7 +526,7 @@ mod tests {
             cx.set_global(WorkspaceHandle(ws.clone()));
             install(cx);
         });
-        let opened = load_subtitle_file_sync(&path, None).expect("opens");
+        let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
         let id = cx.update(|cx| activate(opened, cx).expect("tab"));
         let run = |command: &str, args: Value, cx: &mut TestAppContext| {
             cx.update(|cx| CommandRegistry::dispatch_global(command, &args, None, cx))
@@ -561,6 +562,39 @@ mod tests {
         let (format, lines, _) = shown(cx);
         assert_eq!(format, SubtitleFormat::Srt);
         assert_eq!(lines, [(before[0].0, before[0].1, b"third".to_vec())]);
+
+        let imports: [(&str, &[u8], &str); 2] = [
+            (
+                "song.lrc",
+                b"[00:01.00]\x82\xb1\x82\xf1\x82\xc9\x82\xbf\x82\xcd\x90\xa2\x8a\x45\n",
+                "こんにちは世界",
+            ),
+            (
+                "clip.ytt",
+                br#"<timedtext format="3"><body><p t="1000" d="2000">Hello</p></body></timedtext>"#,
+                "Hello",
+            ),
+        ];
+        for (name, bytes, text) in imports {
+            let path = folder.join(name);
+            fs::write(&path, bytes).expect("import");
+            let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
+            let id = cx.update(|cx| activate(opened, cx).expect("tab"));
+            let first_line = |cx: &mut TestAppContext| {
+                ws.read_with(cx, |ws, cx| {
+                    let session = ws.session(id, cx).expect("session");
+                    let line = session.document().lines().next().expect("line");
+                    (session.is_dirty(), line.text.to_vec())
+                })
+            };
+            let (dirty, before) = first_line(cx);
+            assert!(dirty && String::from_utf8_lossy(&before).contains(text));
+            ws.update(cx, |ws, cx| ws.set_destination(id, Some(path), cx));
+            run(RELOAD, Value::Null, cx);
+            assert_eq!(first_line(cx), (false, before));
+            run(REOPEN_ENCODING, json!({ "encoding": "Shift_JIS" }), cx);
+            assert!(String::from_utf8_lossy(&first_line(cx).1).contains(text));
+        }
         let _ = fs::remove_dir_all(&folder);
     }
 }

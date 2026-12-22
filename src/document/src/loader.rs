@@ -169,22 +169,27 @@ pub fn load_ass_file_sync(
 pub fn load_subtitle_file_sync(
     path: &Path,
     replaces: Option<ReloadTarget>,
+    options: &BackgroundLoadOptions,
 ) -> Result<StagedOpen, LoadError> {
     let file_bytes = fs::read(path).map_err(map_read_error)?;
     Ok(StagedOpen {
         path: path.to_path_buf(),
-        loaded: parse_subtitle_file(&file_bytes, path)?,
+        loaded: parse_subtitle_file(&file_bytes, path, options)?,
         file_bytes,
         replaces,
     })
 }
 
 /// Parses `bytes` as the content of the subtitle file `path`.
-pub fn parse_subtitle_file(bytes: &[u8], path: &Path) -> Result<Loaded, LoadError> {
+pub fn parse_subtitle_file(
+    bytes: &[u8],
+    path: &Path,
+    options: &BackgroundLoadOptions,
+) -> Result<Loaded, LoadError> {
     parse_loaded_bytes(
         bytes,
         &lowercase_extension(path),
-        &BackgroundLoadOptions::default(),
+        options,
         &LoadShared::default(),
     )
 }
