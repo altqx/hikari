@@ -103,8 +103,7 @@ pub struct VisualToolsController {
     tool: Box<dyn LogicVisualTool>,
     shelf: ToolShelf,
     host: VisualHostState,
-    viewport_generation: u64,
-    viewport_valid: bool,
+    viewport: VideoViewport,
     viewport_needs_reset: bool,
     left_down: bool,
     right_down: bool,
@@ -130,8 +129,7 @@ impl VisualToolsController {
             tool,
             shelf: ToolShelf::default(),
             host: VisualHostState::default(),
-            viewport_generation: 0,
-            viewport_valid: false,
+            viewport: VideoViewport::default(),
             viewport_needs_reset: false,
             left_down: false,
             right_down: false,
@@ -357,7 +355,7 @@ impl VisualToolsController {
     }
 
     pub fn video_rect_logical(&self) -> Option<(f32, f32, f32, f32)> {
-        if !self.viewport_valid {
+        if !self.viewport.is_valid() {
             return None;
         }
         let r = self.host.view.frame_rect();
@@ -614,6 +612,9 @@ impl VisualToolsController {
 
     pub fn warning(&mut self, cx: &mut Context<Self>) -> LineWarning {
         self.sync_session(cx);
+        if self.host.warnings_off {
+            return LineWarning::None;
+        }
         let bridge = VisualHostBridge::new(&mut self.host, cx);
         compute_warning(self.family, self.tool.as_ref(), &bridge)
     }
@@ -673,14 +674,14 @@ impl VisualToolsController {
     }
 
     pub fn sync_viewport(&mut self, viewport: &VideoViewport) {
-        let valid = viewport.is_valid();
-        if viewport.generation != self.viewport_generation || valid != self.viewport_valid {
-            sync_video_view(&mut self.host.view, viewport);
-            self.viewport_generation = viewport.generation;
-            self.viewport_valid = valid;
-            self.viewport_needs_reset = true;
-            self.host.dirty_overlay = true;
+        let before = std::mem::replace(&mut self.viewport, *viewport);
+        if before == *viewport {
+            return;
         }
+        sync_video_view(&mut self.host.view, viewport);
+        self.viewport_needs_reset |= picture_changed(&before, viewport)
+            || zoom_changed(&before, viewport) && !keeps_its_work_while_zooming(self.family);
+        self.host.dirty_overlay = true;
     }
 
     fn switch_tool(&mut self, family: Family, cx: &mut Context<Self>) -> bool {
@@ -1336,11 +1337,7 @@ fn compute_warning(
     tool: &dyn LogicVisualTool,
     bridge: &VisualHostBridge<'_>,
 ) -> LineWarning {
-    if bridge.state.warnings_off
-        || family == Family::Crosshair
-        || !tool.warns_outside_line()
-        || !bridge.state.has_video
-    {
+    if family == Family::Crosshair || !tool.warns_outside_line() || !bridge.state.has_video {
         return LineWarning::None;
     }
     if let Some(w) = tool.warning(bridge) {
@@ -1352,10 +1349,36 @@ fn compute_warning(
     let Some(active) = bridge.active_line() else {
         return LineWarning::None;
     };
-    let Some(line) = session.document().line(active) else {
+    let draft = session.draft_record().filter(|draft| draft.id == active);
+    let saved = session.document().line(active).map(|line| &**line);
+    let Some(line) = draft.as_ref().or(saved) else {
         return LineWarning::None;
     };
     line_warning(family, line, bridge.video_time_ms())
+}
+
+fn picture_changed(before: &VideoViewport, now: &VideoViewport) -> bool {
+    let layout = |v: &VideoViewport| {
+        (
+            v.is_valid(),
+            (v.stage_rect.width, v.stage_rect.height, v.scale_factor),
+            (v.video_width, v.video_height, v.sar_num, v.sar_den),
+            (v.script_width, v.script_height),
+        )
+    };
+    layout(before) != layout(now)
+}
+
+fn zoom_changed(before: &VideoViewport, now: &VideoViewport) -> bool {
+    let shown = |v: &VideoViewport| (v.zoom, v.pan, v.image_rect.width, v.image_rect.height);
+    shown(before) != shown(now)
+}
+
+fn keeps_its_work_while_zooming(family: Family) -> bool {
+    matches!(
+        family,
+        Family::RectangleClip | Family::VectorClip | Family::Drawing
+    )
 }
 
 impl Default for VisualToolsController {
@@ -1799,10 +1822,68 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     ctrl.update(cx, |c, cx| c.warning(cx)),
                     super::LineWarning::None
                 );
+                let press = super::VideoPointerEvent {
+                    kind: super::VideoPointerKind::Down,
+                    position: super::Point2D::new(100.0, 200.0),
+                    button: Some(gpui::MouseButton::Left),
+                    modifiers: gpui::Modifiers::none(),
+                };
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.handle_pointer(&press, &shown(), cx)),
+                    super::VideoOverlayOutcome::Ignored
+                );
             });
             Ok(())
         })
         .expect("headless visual overlay settings test");
+    }
+
+    fn shown() -> super::VideoViewport {
+        let picture = hikari_seams::Rect2D::new(0.0, 0.0, 640.0, 480.0);
+        super::VideoViewport {
+            script_width: 640.0,
+            script_height: 480.0,
+            video_width: 640,
+            video_height: 480,
+            stage_rect: picture,
+            image_rect: picture,
+            ..super::VideoViewport::default()
+        }
+    }
+
+    #[test]
+    fn a_new_frame_keeps_the_tools_unapplied_work() {
+        let next_frame = super::VideoViewport {
+            frame: Some(1),
+            pts_ms: 42,
+            generation: 2,
+            ..shown()
+        };
+        let zoomed = super::VideoViewport {
+            zoom: 2.0,
+            image_rect: hikari_seams::Rect2D::new(-320.0, -240.0, 1280.0, 960.0),
+            generation: 2,
+            ..shown()
+        };
+        let hd = super::VideoViewport {
+            script_width: 1920.0,
+            script_height: 1080.0,
+            generation: 2,
+            ..shown()
+        };
+        for (family, now, resets) in [
+            (Family::Position, next_frame, false),
+            (Family::Position, zoomed, true),
+            (Family::Drawing, zoomed, false),
+            (Family::Drawing, hd, true),
+        ] {
+            let mut tools = VisualToolsController::new();
+            tools.sync_viewport(&shown());
+            tools.viewport_needs_reset = false;
+            tools.family = family;
+            tools.sync_viewport(&now);
+            assert_eq!(tools.viewport_needs_reset, resets, "{family:?}");
+        }
     }
 
     struct Folder(PathBuf);
