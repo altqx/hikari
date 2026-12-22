@@ -585,7 +585,7 @@ pub fn install(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
     use hikari_document::SubtitleFormat;
     use hikari_shell::{I18nEntity, WorkspaceEntity, install_shell_globals};
 
@@ -676,6 +676,51 @@ mod tests {
             run(REOPEN_ENCODING, json!({ "encoding": "Shift_JIS" }), cx);
             assert!(String::from_utf8_lossy(&first_line(cx).1).contains(text));
         }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn only_tabs_without_unsaved_changes_take_what_git_wrote(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-git-reload-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            install(cx);
+        });
+        let write = |name: &str, text: &str| {
+            let path = folder.join(name);
+            let cue = format!("1\n00:00:01,000 --> 00:00:02,500\n{text}\n\n");
+            fs::write(&path, cue).expect("subtitles");
+            path
+        };
+        let [clean, edited, edited_late, shown] =
+            ["clean.srt", "edited.srt", "late.srt", "shown.srt"].map(|name| {
+                let path = write(name, "main");
+                let opened = load_subtitle_file_sync(&path, None, &load_options()).expect("opens");
+                let id = cx.update(|cx| activate(opened, cx).expect("tab"));
+                write(name, "signs");
+                id
+            });
+        cx.update(|cx| {
+            mark_unsaved(edited, cx);
+            reload_changed(vec![clean, edited, edited_late], cx);
+            mark_unsaved(edited_late, cx);
+        });
+        cx.run_until_parked();
+        let text = |id: DocumentId, cx: &mut TestAppContext| {
+            ws.read_with(cx, |ws, cx| {
+                let document = ws.session(id, cx).expect("session").document();
+                let line = document.lines().next().expect("line");
+                String::from_utf8_lossy(&line.text).into_owned()
+            })
+        };
+        assert_eq!(text(clean, cx), "signs");
+        assert_eq!([text(edited, cx), text(edited_late, cx)], ["main", "main"]);
+        assert_eq!(ws.read_with(cx, |ws, _| ws.active_document()), Some(shown));
         let _ = fs::remove_dir_all(&folder);
     }
 }

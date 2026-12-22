@@ -217,12 +217,12 @@ fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
     let mut windows: BTreeMap<WindowId, (Vec<Tab>, Option<DocumentId>)> = source_control
         .read(cx)
         .windows()
-        .map(|window| (window, (Vec::new(), workspace.active_in(window))))
+        .map(|window| (window, (Vec::new(), workspace.last_document_in(window))))
         .collect();
     for &document in workspace.open_documents() {
         let window = workspace.window_of(document);
         if let (Some(window), Some(path)) = (window, workspace.destination(document)) {
-            let of_window = || (Vec::new(), workspace.active_in(window));
+            let of_window = || (Vec::new(), workspace.last_document_in(window));
             let (tabs, _) = windows.entry(window).or_insert_with(of_window);
             let path = path.to_path_buf();
             tabs.push(Tab { document, path });

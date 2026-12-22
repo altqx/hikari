@@ -12,7 +12,7 @@ use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 use hikari_vcs::{
     ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
-    RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
+    RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem, watch_for_repository,
 };
 
 use super::app::{SourceControlApp, UnsavedDocument};
@@ -106,6 +106,8 @@ pub struct SourceControl {
     /// The commit messages of repositories that aren't open.
     drafts: HashMap<PathBuf, String>,
     was_shown: bool,
+    /// Watches folders without a repository, which `git init` could make one.
+    waiting: BTreeMap<PathBuf, Task<()>>,
     _check: Task<()>,
 }
 
@@ -121,6 +123,7 @@ impl SourceControl {
             chosen: HashSet::new(),
             drafts: HashMap::new(),
             was_shown: false,
+            waiting: BTreeMap::new(),
             _check: Task::ready(()),
         };
         this.check_git(cx);
@@ -296,6 +299,8 @@ impl SourceControl {
             new.retain(|folder| !self.folders.contains_key(folder));
             self.look_up(new, cx);
             self.open_and_close_repositories(cx);
+        } else {
+            self.wait_for_repositories(cx);
         }
     }
 
@@ -432,7 +437,25 @@ impl SourceControl {
                 self.repositories.push(repository);
             }
         }
+        self.wait_for_repositories(cx);
         cx.notify();
+    }
+
+    fn wait_for_repositories(&mut self, cx: &mut Context<Self>) {
+        let is_ready = matches!(self.git, GitState::Ready(_));
+        let places = self.places.values().filter(|place| place.roots.is_empty());
+        let folders: BTreeSet<PathBuf> = places
+            .filter(|_| is_ready && self.was_shown)
+            .filter_map(|place| match (&place.project, &place.found) {
+                (Some(_), found) => Some(found.as_ref()?.folder.clone()),
+                (None, _) => Some(self.known_folder(place.current_tab()?)?.real.clone()),
+            })
+            .collect();
+        self.waiting.retain(|folder, _| folders.contains(folder));
+        for folder in folders {
+            let wait = || wait_for_repository(folder.clone(), cx);
+            self.waiting.entry(folder.clone()).or_insert_with(wait);
+        }
     }
 
     fn open_repository(
@@ -639,4 +662,23 @@ impl SourceControl {
             Ok(())
         })
     }
+}
+
+fn wait_for_repository(folder: PathBuf, cx: &mut Context<SourceControl>) -> Task<()> {
+    let (found, mut finds) = mpsc::unbounded();
+    let watching = cx.background_spawn(async move {
+        watch_for_repository(&folder, move || {
+            let _ = found.unbounded_send(());
+        })
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok(_watcher) = watching.await else {
+            return;
+        };
+        while finds.next().await.is_some() {
+            if this.update(cx, |this, cx| this.search_all(cx)).is_err() {
+                break;
+            }
+        }
+    })
 }

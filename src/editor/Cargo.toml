@@ -17,6 +17,7 @@ hikari-a11y.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
+hikari-grammar = { path = "../grammar" }
 hikari-i18n.workspace = true
 hikari-seams.workspace = true
 hikari-settings.workspace = true
