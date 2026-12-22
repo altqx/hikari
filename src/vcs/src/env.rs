@@ -65,6 +65,10 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// A name no Git transport has. A repository can allow one protocol over `protocol.allow=never`,
+/// but it can't override `GIT_ALLOW_PROTOCOL`, and Git before 2.45 ignores `GIT_NO_LAZY_FETCH`.
+const NO_PROTOCOL: &str = "none";
+
 /// Environment for untrusted Git reads: strips all `GIT_*` variables and disables config/prompts/locks.
 pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
@@ -76,6 +80,7 @@ pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
         ("GIT_ASKPASS", ""),
         ("GIT_OPTIONAL_LOCKS", "0"),
         ("GIT_NO_LAZY_FETCH", "1"),
+        ("GIT_ALLOW_PROTOCOL", NO_PROTOCOL),
         ("GIT_NO_REPLACE_OBJECTS", "1"),
         ("LC_ALL", "C"),
         ("LANGUAGE", ""),
@@ -87,15 +92,58 @@ pub fn clean_untrusted_env() -> Vec<(OsString, OsString)> {
     env
 }
 
+/// Variables that point Git at another repository, set when HikariSub itself was started by Git.
+const REPOSITORY_VARIABLES: [&str; 8] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
 /// Environment for trusted Git runs: keeps user config, SSH agent, hooks, and credential helpers.
 pub fn trusted_env(extra: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let defaults = [("GIT_TERMINAL_PROMPT", "0"), ("LC_ALL", "C")];
+    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(k, _)| {
+            !REPOSITORY_VARIABLES
+                .iter()
+                .any(|name| k.to_string_lossy().eq_ignore_ascii_case(name))
+        })
+        .collect();
+    let defaults = [
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_EDITOR", ":"),
+        ("LC_ALL", "C"),
+    ];
     for (k, v) in defaults.into_iter().chain(extra.iter().copied()) {
         env.retain(|(ek, _)| !ek.to_string_lossy().eq_ignore_ascii_case(k));
         env.push((OsString::from(k), OsString::from(v)));
     }
     env
+}
+
+/// Turns the `filter.*` settings named in `keys` (from `git config -z --name-only`) off through
+/// `GIT_CONFIG_COUNT`, which takes any name; `-c` can't carry one that holds an `=`.
+/// `None` when a name isn't UTF-8 and so can't be turned off.
+pub fn filters_off_env(keys: &[u8]) -> Option<Vec<(OsString, OsString)>> {
+    let mut env = Vec::new();
+    let mut count = 0;
+    for key in keys.split(|&b| b == 0).filter(|key| !key.is_empty()) {
+        let key = std::str::from_utf8(key).ok()?;
+        let value = if key.ends_with(".required") {
+            "false"
+        } else {
+            ""
+        };
+        env.push((format!("GIT_CONFIG_KEY_{count}").into(), key.into()));
+        env.push((format!("GIT_CONFIG_VALUE_{count}").into(), value.into()));
+        count += 1;
+    }
+    env.push(("GIT_CONFIG_COUNT".into(), count.to_string().into()));
+    Some(env)
 }
 
 /// Prepends untrusted safety `-c` flags before `args` so repository/global configs cannot execute code.

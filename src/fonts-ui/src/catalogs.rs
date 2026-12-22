@@ -250,6 +250,20 @@ impl FontWorker {
         }
     }
 
+    fn is_busy(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        lock.lock()
+            .map(|g| {
+                g.scan_active
+                    || g.pending_scan.is_some()
+                    || g.resolve_active
+                    || g.pending_resolve.is_some()
+                    || !g.pending_checks.is_empty()
+                    || !g.outputs.is_empty()
+            })
+            .unwrap_or(false)
+    }
+
     fn is_scanning(&self) -> bool {
         let (lock, _) = &*self.shared;
         lock.lock()
@@ -552,6 +566,7 @@ pub struct FontCatalogsEntity {
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
     active_doc_sub: Option<Subscription>,
+    worker_polling: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -613,6 +628,7 @@ impl FontCatalogsEntity {
             workspace: workspace.clone(),
             media,
             active_doc_sub: None,
+            worker_polling: false,
             _subs: subs,
         };
 
@@ -763,6 +779,36 @@ impl FontCatalogsEntity {
         sorted_unique_families(&covered)
     }
 
+    /// [`Self::families_matching_characters`] with `extra`'s faces listed and checked too.
+    pub fn families_with(&self, extra: &FolderFonts, characters: &str) -> Vec<String> {
+        if extra.faces.is_empty() {
+            return self.families_matching_characters(characters);
+        }
+        let chars = filter_characters(characters, FontListPlatform::default());
+        if chars.is_empty() {
+            let mut names = self.all_fonts();
+            for family in sorted_unique_families(&extra.faces) {
+                if !names.contains(&family) {
+                    names.push(family);
+                }
+            }
+            let lower = default_lower();
+            names.sort_by(|a, b| compare_no_case(a, b, lower.as_ref()));
+            return names;
+        }
+        let faces: Vec<SystemFace> = self.faces.iter().chain(&extra.faces).cloned().collect();
+        let mut env = self.environment();
+        env.external_fonts.extend(extra.fonts.iter().cloned());
+        let coverage = self.service.faces_cover(&faces, &env, &chars);
+        let covered: Vec<SystemFace> = faces
+            .into_iter()
+            .zip(coverage)
+            .filter(|&(_, ok)| ok)
+            .map(|(face, _)| face)
+            .collect();
+        sorted_unique_families(&covered)
+    }
+
     pub fn catalog_names(&self) -> Vec<String> {
         self.catalogs.names().to_vec()
     }
@@ -799,6 +845,11 @@ impl FontCatalogsEntity {
             .and_then(|idx| self.catalogs.names().get(idx))
             .map(String::as_str)
             .unwrap_or("");
+        self.catalog_view_of(choice, value, installed)
+    }
+
+    /// Fonts of `installed` shown for `choice`; any choice past "Without catalogue" lists catalogue `value`.
+    pub fn catalog_view_of(&self, choice: usize, value: &str, installed: &[String]) -> Vec<String> {
         let mut scratch = FontCatalogs::with_default_order(default_lower());
         scratch.load(self.catalogs.catalogs());
         catalog_view(choice, value, installed, &mut scratch)
@@ -1139,6 +1190,13 @@ impl FontCatalogsEntity {
         }
     }
 
+    /// Starts the first system font scan; once any scan has started this does nothing.
+    pub fn scan_fonts_once(&mut self, cx: &mut Context<Self>) {
+        if self.generation == 0 {
+            self.refresh_fonts_inner(false, cx);
+        }
+    }
+
     pub fn refresh_fonts(&mut self, cx: &mut Context<Self>) {
         self.refresh_fonts_inner(true, cx);
     }
@@ -1150,6 +1208,7 @@ impl FontCatalogsEntity {
         self.generation += 1;
         self.sample_key += 1;
         self.worker.enqueue_scan(self.environment());
+        self.poll_worker_while_busy(cx);
         cx.emit(FontCatalogsEvent::FontsChanged(self.generation));
         cx.emit(FontCatalogsEvent::PreviewChanged {
             preview_key: self.preview_key,
@@ -1178,6 +1237,7 @@ impl FontCatalogsEntity {
         bold: bool,
         italic: bool,
         text: impl Into<String>,
+        cx: &mut Context<Self>,
     ) -> u64 {
         let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         self.worker.enqueue_resolve(ResolveJob {
@@ -1188,16 +1248,18 @@ impl FontCatalogsEntity {
             text: text.into(),
             environment: self.environment(),
         });
+        self.poll_worker_while_busy(cx);
         id
     }
 
-    pub fn check_families(&mut self, families: Vec<String>) -> u64 {
+    pub fn check_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) -> u64 {
         let id = self.next_request_id.fetch_add(1, Ordering::Relaxed);
         self.worker.enqueue_check(CheckJob {
             id,
             families,
             environment: self.environment(),
         });
+        self.poll_worker_while_busy(cx);
         id
     }
 
@@ -1213,6 +1275,29 @@ impl FontCatalogsEntity {
 
     pub fn checked_families_for(&self, request_id: u64) -> Option<&BTreeMap<String, FamilyCheck>> {
         self.last_checks.get(&request_id)
+    }
+
+    fn poll_worker_while_busy(&mut self, cx: &mut Context<Self>) {
+        if self.worker_polling {
+            return;
+        }
+        self.worker_polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let busy = this.update(cx, |this, cx| {
+                    this.poll_worker(cx);
+                    this.worker_polling = this.worker.is_busy();
+                    this.worker_polling
+                });
+                if !matches!(busy, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Drains finished background scan/resolve/check results and emits GPUI events.
@@ -1482,6 +1567,39 @@ fn directory_font_signature(dir: &Path) -> Vec<(String, u64)> {
     }
     out.sort();
     out
+}
+
+/// The font files in a Project's font folders and their faces.
+#[derive(Clone, Debug, Default)]
+pub struct FolderFonts {
+    pub folders: Vec<PathBuf>,
+    pub fonts: Vec<FontAttachment>,
+    pub faces: Vec<SystemFace>,
+}
+
+impl FolderFonts {
+    /// Loads `folders` the way the external fonts folder is loaded; folders that can't be read add nothing.
+    pub fn load(folders: Vec<PathBuf>) -> Self {
+        let mut fonts = Vec::new();
+        for folder in &folders {
+            let prefix = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
+            let loaded = load_external_fonts(
+                &prefix,
+                default_lower().as_ref(),
+                FontListPlatform::default(),
+            );
+            fonts.extend(loaded.fonts);
+        }
+        let faces = fonts
+            .iter()
+            .flat_map(hikari_fonts::external_faces)
+            .collect();
+        Self {
+            folders,
+            fonts,
+            faces,
+        }
+    }
 }
 
 fn sorted_unique_families(faces: &[SystemFace]) -> Vec<String> {

@@ -29,6 +29,8 @@ pub enum TrustMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitLimits {
     pub timeout_ms: u64,
+    /// Longer than `timeout_ms`, because a commit or a switch runs the user's own hooks.
+    pub write_timeout_ms: u64,
     pub network_stall_ms: u64,
     pub file_bytes: usize,
     pub list_bytes: usize,
@@ -39,6 +41,7 @@ impl Default for GitLimits {
     fn default() -> Self {
         Self {
             timeout_ms: 10_000,
+            write_timeout_ms: 600_000,
             network_stall_ms: 60_000,
             file_bytes: 16 << 20,
             list_bytes: 1 << 20,
@@ -144,6 +147,21 @@ pub struct RemoteInfo {
     pub name: String,
     pub fetch_url: String,
     pub push_url: String,
+}
+
+/// How [`crate::GitEngine::push`] treats the remote branch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PushOptions<'a> {
+    pub set_upstream: bool,
+    /// Pushes `--force-with-lease`. It names the remote's default branch, which is never forced.
+    pub force_unless_default: Option<&'a str>,
+}
+
+/// A merge or rebase that stopped on conflicts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoOperation {
+    Merge,
+    Rebase,
 }
 
 /// Three-way index stages for a conflicted file (`:1:` base, `:2:` ours, `:3:` theirs).
