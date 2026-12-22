@@ -57,10 +57,6 @@ pub(crate) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn optional_text(bytes: &[u8]) -> Option<String> {
-    (!bytes.is_empty()).then(|| text(bytes))
-}
-
 #[derive(Default)]
 struct LineExtras {
     run_order: Option<String>,
@@ -179,9 +175,18 @@ pub(crate) fn apply_line(
     problems: &mut Vec<UnsupportedEdit>,
 ) {
     check_groups(line, problems);
-    if line.text != shown.text {
-        block.text = text(&line.text);
-        block.origin = None;
+    if line.text != shown.text || line.translation != shown.translation {
+        let (written, source) = if line.translation.is_empty() {
+            (&line.text, None)
+        } else {
+            (&line.translation, Some(text(&line.text)))
+        };
+        let written = text(written);
+        if block.text != written {
+            block.text = written;
+            block.origin = None;
+        }
+        block.source = source;
     }
     if line.style != shown.style {
         block.style = styles.stored(&line.style);
@@ -191,9 +196,6 @@ pub(crate) fn apply_line(
     }
     if line.effect != shown.effect {
         block.effect = text(&line.effect);
-    }
-    if line.translation != shown.translation {
-        block.source = optional_text(&line.translation);
     }
     if !same_extradata(&line.extra, &shown.extra) {
         let extras = line_extras(line);

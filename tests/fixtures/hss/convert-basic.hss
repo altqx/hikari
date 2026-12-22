@@ -31,12 +31,18 @@ style: Default
 comment
 > TODO: check this against the script
 
-[karaoke converte] 1:20 1:23.5
+@converte 0 0
 style: OP
-tag: kf
-~ 0 ki
-~ 32 mi
-~ 51 no
+effect: template syl
+comment
+> {\fad(100,0)}
+
+@convertf 1:20 1:23.5
+style: OP
+> {\kf32}ki{\kf19}mi{\kf299}no
 
 [ass]
 info: Custom Key: kept
+info: TLMode: Yes
+info: TLMode Style: JP
+info: Karaoke Templater: karaok

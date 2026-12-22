@@ -529,7 +529,7 @@ fn ass_uu_codec_and_embedded_fonts_graphics_roundtrip() {
         &compiled.ass_bytes,
         &ImportOptions {
             source_filename: Some("Show S01E07 1080p.ass"),
-            seed: None,
+            ..ImportOptions::default()
         },
     )
     .unwrap();
@@ -597,6 +597,8 @@ Karaoke Templater: karaok
 Hikari QC 1: 1:15.5|Signs|1|Fix kerning
 Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000
 Extra Info Key: Preserve Me
+TLMode: Yes
+TLMode Style: JP
 Last Style Storage: Default
 Active Line: 3
 Export Encoding: Unicode (UTF-8)
@@ -631,9 +633,11 @@ Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,template syl noblank loop 2 customtok
 Comment: 0,0:00:00.00,0:00:00.00,OP,,0,0,0,graph Sparkles,{\"nodes\":[]}
 Comment: 0,0:00:01.00,0:00:01.00,Default,[tree_description],0,0,0,,Cold open
 Dialogue: 0,0:00:02.00,0:00:04.00,Default,[tree_opened]Hana,0,0,0,,{=1=2=3}Tracked line
-Comment: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Original Japanese
+Comment: 0,0:00:05.00,0:00:07.00,JP,,0,0,0,,Original Japanese
 Dialogue: 0,0:00:05.00,0:00:07.00,Default,[bookmark]Hana,0,0,0,,Translated English
 Comment: 0,0:00:08.00,0:00:09.00,Default,,0,0,0,,Ordinary comment
+Comment: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Earlier wording
+Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Later wording
 Dialogue: 0,0:00:10.00,0:00:13.00,OP,,0,0,0,karaoke,{\\kf40\\-lead}hi{\\kf60}ka{\\kf50}#|ri{\\kf150}no
 Dialogue: 0,0:00:14.00,0:00:16.00,Default,,0,0,0,,{=4=5}Folded line
 
@@ -653,6 +657,7 @@ alpha=beta
         &ImportOptions {
             source_filename: Some("Show - 04 [1080p].ass"),
             seed: Some(HssId::parse("a2b3c4d5").unwrap()),
+            ..ImportOptions::default()
         },
     )
     .unwrap();
@@ -774,6 +779,12 @@ alpha=beta
         lines
             .iter()
             .any(|l| l.text == "Ordinary comment" && l.comment)
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Earlier wording" && l.comment),
+        "a comment above a Line with the same times is no original outside TLMode"
     );
     assert!(
         lines

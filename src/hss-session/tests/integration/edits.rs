@@ -182,7 +182,7 @@ const KEPT: [(&str, Edit); 15] = [
     }),
     ("translation source and plane", |d| {
         change(d, "k3m5x2qa", |l| {
-            l.translation = "どこ？".as_bytes().to_vec();
+            l.translation = std::mem::replace(&mut l.text, "どこ？".as_bytes().to_vec());
             l.extra = vec![Extradata {
                 key: b"_aegi_perspective_ambient_plane".to_vec(),
                 value: b"1;2;3;4".to_vec(),
@@ -392,6 +392,9 @@ fn an_edit_keeps_what_the_document_cant_show() {
     assert_eq!(save.local_paths[0].path, "/home/me/ep04.flac");
     assert!(!String::from_utf8_lossy(&save.bytes).contains("/home/me"));
 
+    let hana = line_of(&doc, "p7d4n2ce", 0);
+    assert_eq!(text(&hana.text), "どこへ行くの？");
+    assert_eq!(text(&hana.translation), "To the shrine.");
     let hss = parse_hss(&save.bytes).document;
     let style = hss
         .blocks
@@ -402,6 +405,7 @@ fn an_edit_keeps_what_the_document_cant_show() {
         })
         .unwrap();
     let written = String::from_utf8_lossy(&save.bytes);
+    assert!(written.contains("\nsource: どこへ行くの？\n> To the shrine.\n"));
     assert!(written.contains("\ndata: p7d4n2ce _tool e1#3Astrip\ndata: x2b6t7mq _odd zraw\n"));
     assert_eq!(style.srv3.as_deref(), Some("glow - #FFE45C - -"));
     assert_eq!(style.direction, TextDirection::Rtl);

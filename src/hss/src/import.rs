@@ -26,6 +26,8 @@ use std::sync::Arc;
 pub struct ImportOptions<'a> {
     pub source_filename: Option<&'a str>,
     pub seed: Option<HssId>,
+    /// Keeps karaoke, template, code and graph Lines as Lines instead of making blocks of them.
+    pub generators_as_lines: bool,
 }
 
 /// Kind of binary attachment decoded from `[Fonts]` or `[Graphics]`.
@@ -207,6 +209,9 @@ pub fn import_ass(
                                 "hikari" => TemplaterKind::Hikari,
                                 _ => TemplaterKind::Aegisub,
                             };
+                            if options.generators_as_lines {
+                                ass_block.info.push(format!("{key}: {val}"));
+                            }
                         } else if key.starts_with("Hikari QC ") {
                             let id = next_unique_id(&mut used_ids)?;
                             notes.push(parse_hikari_qc_note(id, &val));
@@ -386,9 +391,7 @@ pub fn import_ass(
     let mut template_blocks: Vec<TemplateBlock> = Vec::new();
     let mut graph_blocks: Vec<GraphBlock> = Vec::new();
 
-    let mut idx = 0usize;
-    while idx < raw_lines.len() {
-        let line = raw_lines[idx];
+    for line in raw_lines {
         let v = line.view();
         let effect = String::from_utf8_lossy(v.effect).trim().to_owned();
         let style = String::from_utf8_lossy(v.style).into_owned();
@@ -411,11 +414,11 @@ pub fn import_ass(
                 meta: BlockMeta::edited_default(),
             });
             current_group = Some(gid);
-            idx += 1;
             continue;
         }
 
-        if v.comment
+        if !options.generators_as_lines
+            && v.comment
             && (effect == "template"
                 || effect.starts_with("template ")
                 || effect == "code"
@@ -431,11 +434,11 @@ pub fn import_ass(
                 &text,
                 default_templater,
             ));
-            idx += 1;
             continue;
         }
 
-        if v.comment
+        if !options.generators_as_lines
+            && v.comment
             && let Some(gname) = effect.strip_prefix("graph ")
         {
             let gid = next_unique_id(&mut used_ids)?;
@@ -448,37 +451,7 @@ pub fn import_ass(
                 body,
                 meta: BlockMeta::edited_default(),
             });
-            idx += 1;
             continue;
-        }
-
-        if let Some(next_line) = raw_lines.get(idx + 1) {
-            let nv = next_line.view();
-            if v.comment
-                && !nv.comment
-                && v.start == nv.start
-                && v.end == nv.end
-                && !text.is_empty()
-                && !nv.text.is_empty()
-                && effect.is_empty()
-                && nv.effect.is_empty()
-                && !has_karaoke_tags(&text)
-                && !has_karaoke_tags(&String::from_utf8_lossy(nv.text))
-            {
-                let mut tr_block = line_from_ass(
-                    next_unique_id(&mut used_ids)?,
-                    next_line,
-                    current_group.as_ref(),
-                    &mut group_blocks,
-                    &mut fold_groups_by_id,
-                    &mut ass_block.data,
-                    &mut used_ids,
-                )?;
-                tr_block.source = Some(text);
-                content_blocks.push(HssBlock::Line(tr_block));
-                idx += 2;
-                continue;
-            }
         }
 
         let is_karaoke_dialogue = !v.comment
@@ -490,7 +463,7 @@ pub fn import_ass(
                 || template_styles.contains(&style)
                 || graph_styles.contains(&style));
 
-        if is_karaoke_dialogue || is_karaoke_comment {
+        if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
             let kid = next_unique_id(&mut used_ids)?;
             let (tag, syllables) = parse_ass_karaoke_syllables(&text);
             let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
@@ -520,7 +493,6 @@ pub fn import_ass(
                 translation: None,
                 meta: BlockMeta::edited_default(),
             }));
-            idx += 1;
             continue;
         }
 
@@ -538,7 +510,6 @@ pub fn import_ass(
                 &mut used_ids,
             )?;
             content_blocks.push(HssBlock::Line(block));
-            idx += 1;
             continue;
         }
 
@@ -553,7 +524,6 @@ pub fn import_ass(
             &mut used_ids,
         )?;
         content_blocks.push(HssBlock::Line(block));
-        idx += 1;
     }
 
     let mut blocks: Vec<HssBlock> = Vec::new();
