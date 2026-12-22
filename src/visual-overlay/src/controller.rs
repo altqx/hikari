@@ -422,8 +422,7 @@ impl VisualToolsController {
         self.options_changed(cx);
     }
 
-    /// Sets the open project's list files, or clears them when no project is open.
-    pub fn set_project_list_files(
+    pub(crate) fn set_project_list_files(
         &mut self,
         shapes: Option<Arc<ListFile>>,
         tags: Option<Arc<ListFile>>,
@@ -1933,6 +1932,19 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     reopened.read(cx).host.shape_presets.visible(),
                     [shapes[0].clone(), shapes[2].clone()]
                 );
+
+                reopened.update(cx, |tools, cx| {
+                    tools.set_project_list_files(None, None, cx);
+                    tools.apply_shape_edition(tools.shape_presets().to_vec(), &[], cx);
+                });
+                assert_eq!(
+                    reopened.read(cx).shape_presets(),
+                    [
+                        shape("star", "m 0 0 l 5 0 5 5", Tier::Mine, false),
+                        shapes[2].clone()
+                    ]
+                );
+                assert_eq!(open(cx).read(cx).shape_presets(), shapes);
             });
             Ok(())
         })

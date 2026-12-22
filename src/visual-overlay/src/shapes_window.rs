@@ -34,6 +34,15 @@ struct OpenShapesEditor(DialogWindowHandle);
 
 impl Global for OpenShapesEditor {}
 
+pub(crate) fn close_shapes_editor(cx: &mut App) {
+    if let Some(open) = cx
+        .try_global::<OpenShapesEditor>()
+        .map(|open| open.0.clone())
+    {
+        open.reject(cx);
+    }
+}
+
 fn current_edition(cx: &mut App) -> Option<ShapesEdition> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
     Some(tools.0.update(cx, |c, cx| {

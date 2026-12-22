@@ -127,6 +127,7 @@ impl<T: PresetItem> PresetList<T> {
     }
 
     pub(crate) fn set_project_file(&mut self, file: Option<Arc<ListFile>>) {
+        self.flush();
         self.project_file = file;
         self.load();
     }

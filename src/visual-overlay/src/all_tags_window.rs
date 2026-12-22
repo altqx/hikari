@@ -48,6 +48,18 @@ pub(crate) fn open_editor(cx: &App) -> Option<Entity<AllTagsWindow>> {
     open.then_some(editor)
 }
 
+pub(crate) fn close_all_tags_editor(cx: &mut App) {
+    if let Some(editor) = open_editor(cx) {
+        editor.update(cx, |editor, cx| editor.leave(cx));
+    }
+    if let Some(open) = cx
+        .try_global::<OpenAllTagsEditor>()
+        .map(|open| open.0.clone())
+    {
+        open.reject(cx);
+    }
+}
+
 fn current_state(cx: &mut App) -> Option<AllTagsEditorState> {
     let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
     let row = tools.0.update(cx, |ctrl, cx| ctrl.tags_editor_row(cx));

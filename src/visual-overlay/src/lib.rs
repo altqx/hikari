@@ -56,9 +56,29 @@ pub use views::{
     option_tooltip_text, translate, translate_count, warning_text,
 };
 
+use std::sync::Arc;
+
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity};
 use hikari_shell::{SettingsHandle, VideoOverlayRegistry};
 use hikari_visual_tools::{Family, rail_order};
+use hikari_workspace::list_files::ListFile;
+
+/// Sets the list files of the project being worked in, or clears them outside a project.
+///
+/// Closes the Shapes and Tags editors first: they hold the lists of the project they opened in.
+pub fn set_project_list_files(
+    shapes: Option<Arc<ListFile>>,
+    tags: Option<Arc<ListFile>>,
+    cx: &mut App,
+) {
+    let tools = visual_tools(cx);
+    shapes_window::close_shapes_editor(cx);
+    all_tags_window::close_all_tags_editor(cx);
+    fullscreen_typesetting::clear_tool(cx);
+    tools.update(cx, |tools, cx| {
+        tools.set_project_list_files(shapes, tags, cx)
+    });
+}
 
 /// The app's visual tools, created on first use.
 pub fn visual_tools(cx: &mut App) -> Entity<VisualToolsController> {
