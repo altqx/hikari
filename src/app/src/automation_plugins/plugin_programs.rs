@@ -43,8 +43,8 @@ use hikari_plugins_ui::{
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    I18nHandle, LogSeverity, ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle,
-    ToastLevel, WorkspaceHandle, log_line, window_project,
+    I18nHandle, LogSeverity, ProblemsHandle, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, active_settings_window, log_line, window_project,
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
@@ -502,13 +502,6 @@ fn tell_documents_changed(
                 cx,
             );
         }
-    }
-}
-
-fn active_settings_window(cx: &App) -> WindowId {
-    match (cx.active_window(), cx.try_global::<ProjectsHandle>()) {
-        (Some(handle), Some(projects)) => projects.0.read(cx).settings_window(handle.window_id()),
-        _ => WindowId(0),
     }
 }
 
