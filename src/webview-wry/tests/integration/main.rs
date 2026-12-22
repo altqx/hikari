@@ -98,11 +98,10 @@ impl<'a> Panel<'a> {
                 self.session
                     .handle_ipc_raw(&raw, Instant::now(), &LineCount)
             });
-            match event {
-                Some(event @ (SessionEvent::PanelMessage(_) | SessionEvent::LimitsChecked(_))) => {
-                    return event;
-                }
-                Some(_) | None => {}
+            if let Some(event @ (SessionEvent::PanelMessage(_) | SessionEvent::LimitsChecked(_))) =
+                event
+            {
+                return event;
             }
         }
     }
