@@ -2206,6 +2206,18 @@ mod tests {
             show(first);
             settle().await;
             assert_eq!(preset(), "Timing");
+
+            session.update(|cx| {
+                let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                workspace.update(cx, |ws, cx| {
+                    let window = ws.window_of(first).expect("a tab");
+                    ws.close(first, cx);
+                    let fresh = ws.create_new_in(window, cx);
+                    ws.set_active(fresh, cx);
+                });
+            });
+            settle().await;
+            assert_eq!(preset(), "Timing", "a replaced document leaves its layout");
             Ok(())
         })
         .expect("tabs switch layouts in a headless window");
