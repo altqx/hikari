@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 hashbrown.workspace = true
 hikari-document.workspace = true
+hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-task-pool.workspace = true
 unicode-segmentation.workspace = true
