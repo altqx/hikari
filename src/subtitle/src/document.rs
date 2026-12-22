@@ -1,6 +1,7 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
 use crate::chunked::{ChunkSet, Chunked};
 use crate::line::{Line, LineFields, LineId, SharedLine, same_line};
+use crate::native::NativeSource;
 use crate::parts::DocumentParts;
 use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
@@ -365,6 +366,10 @@ impl<L: LinePayload> Document<L> {
 
     pub fn set_format(&mut self, format: SubtitleFormat) {
         self.parts.format = format;
+    }
+
+    pub fn set_native(&mut self, native: Option<NativeSource>) {
+        self.parts.native = native;
     }
 
     /// Only the rate: callers re-time the Lines authored in frames.
