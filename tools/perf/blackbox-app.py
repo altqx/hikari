@@ -873,7 +873,7 @@ def run_selected(
             bulk_count = 5000 if samples_override is None else 50
             cmds = [
                 {"id": "grid.select", "args": {"row": 0}, "settle_frames": 0},
-                {"id": "GRID_DUPLICATE_LINES", "args": {"count": bulk_count}, "settle_frames": 1},
+                {"id": "grid.duplicate_bulk", "args": {"count": bulk_count}, "settle_frames": 1},
                 *[
                     {
                         "id": "GLOBAL_UNDO" if i % 2 == 0 else "GLOBAL_REDO",

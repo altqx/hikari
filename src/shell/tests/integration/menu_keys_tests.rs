@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, Modifiers, ParentElement, Render, Styled, TestAppContext, Window, actions, div,
-    point, px,
+    KeyBinding, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext,
+    Window, actions, div, point, px, size,
 };
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
@@ -317,4 +317,66 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
             Some(&("OPEN_RECENT".to_owned(), Some(expected)))
         );
     }
+}
+
+#[gpui::test]
+fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let model = MenuBarModel::new(Vec::new());
+        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
+        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Root {
+            bar,
+            menu,
+            focus,
+            panel_keys: Arc::default(),
+        }
+    });
+    vcx.simulate_resize(size(px(600.0), px(400.0)));
+
+    let row = |n: usize| -> MenuItem {
+        LiteralMenuItem::new(format!("ROW_{n}"), format!("Row {n}"))
+            .enabled(true)
+            .into()
+    };
+    let clicked = Arc::new(std::sync::Mutex::new(None));
+    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+        let clicked_cb = clicked.clone();
+        let items = (0..=40).map(row).collect();
+        vcx.update(|window, cx| {
+            let spec = ContextMenuSpec::new(point(px(10.0), px(0.0)), items).on_activate(
+                move |id, _, _, _| {
+                    *clicked_cb.lock().unwrap() = Some(id.to_owned());
+                    true
+                },
+            );
+            hikari_shell::show_context_menu(window, cx, spec);
+        });
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.simulate_click(point(px(40.0), px(y)), Modifiers::default());
+        vcx.run_until_parked();
+        clicked.lock().unwrap().take()
+    };
+
+    let (top, bottom) = (6.0, 394.0);
+    assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
+    assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
+    assert_eq!(row_at(vcx, "up", bottom).as_deref(), Some("ROW_40"));
+    assert_eq!(row_at(vcx, "end home", top).as_deref(), Some("ROW_0"));
+    assert_eq!(row_at(vcx, "end down", top).as_deref(), Some("ROW_0"));
+    let thirty_downs = vec!["down"; 30].join(" ");
+    assert_eq!(
+        row_at(vcx, &thirty_downs, bottom).as_deref(),
+        Some("ROW_29"),
+        "Down scrolls only as far as the highlighted row"
+    );
 }

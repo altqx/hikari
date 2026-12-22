@@ -52,10 +52,11 @@ pub use line_editor_state::{
 };
 pub use lua_pattern::{LuaMatch, LuaPatternError, LuaReplaced};
 pub use screen_sampler::{
-    PointerButton, PointerButtons, PointerEvent, PointerEventKind, PortalEvent, PortalFailure,
-    PortalPickResult, REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE, SAMPLE_MAGNIFICATION,
-    ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute, ScreenSamplerState,
-    ScreenSamplerUnavailableReason, ScreenSize, move_to_pointer_origin, route_for,
+    PointerButton, PointerButtons, PointerEvent, PointerEventKind, PointerSample, PortalEvent,
+    PortalFailure, PortalPickResult, REGRAB_INTERVAL_MS, REGRAB_MAX_TRIES, SAMPLE_GRID_SIZE,
+    SAMPLE_MAGNIFICATION, ScreenPoint, ScreenRect, ScreenSamplerBackend, ScreenSamplerRoute,
+    ScreenSamplerState, ScreenSamplerUnavailableReason, ScreenSize, move_to_pointer_origin,
+    route_for,
 };
 pub use snippet::{Expansion, MirroredEdit, Place, SnippetWalk, Stop, Walk, WalkAfter};
 pub use style_values::{

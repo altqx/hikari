@@ -1,4 +1,6 @@
-use hikari_settings::{SettingDefinition, SettingValue, SettingsStorage, find_setting};
+use hikari_settings::{
+    Defaults, Hub, SettingDefinition, SettingValue, SettingsStorage, WindowId, find_setting,
+};
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 use hikari_workspace::toml_file::{patch_toml_path, patch_toml_setting};
 use std::fs;
@@ -259,6 +261,31 @@ fn the_local_file_wins_over_the_shared_one() {
             .read(setting("translation.autoMoveTagsFromOriginal"))
             .is_none()
     );
+}
+
+#[test]
+fn a_project_window_reads_its_tier_over_yours_and_widening_values_wait_for_trust() {
+    let root = TempProject::new("tier");
+    root.write(
+        ".hikari/project.toml",
+        "version = 1\n[editor]\nspellchecker = false\ndictionaryLanguage = \"en_AU\"\n\
+         [translation]\ntranslator = \"team-model\"\n",
+    );
+    root.write(
+        ".hikari/project.local.toml",
+        "version = 1\n[editor]\ndictionaryLanguage = \"en_GB\"\n",
+    );
+    let tier = ProjectFile::open(root.path()).settings_tier();
+    let mut hub = Hub::new(Defaults::default());
+    hub.set("editor.spellchecker", true).expect("set yours");
+    let project = WindowId(1);
+    hub.open_window(project, Some(tier.clone()), false);
+    assert!(!hub.boolean("editor.spellchecker", project));
+    assert_eq!(hub.text("editor.dictionaryLanguage", project), "en_GB");
+    assert_eq!(hub.text("translation.translator", project), "");
+    assert!(hub.boolean("editor.spellchecker", WindowId(0)));
+    hub.open_window(project, Some(tier), true);
+    assert_eq!(hub.text("translation.translator", project), "team-model");
 }
 
 #[test]

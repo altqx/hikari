@@ -1,6 +1,6 @@
 [package]
 name = "hikari-text-services"
-description = "Locale-free Unicode case mapping, UAX #14/grapheme line breaking, and furigana reading alignment"
+description = "Locale-free Unicode case mapping, UAX #14/grapheme line breaking, system-locale collation, and furigana reading alignment"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,10 @@ layer = "L0"
 
 [dependencies]
 hikari-seams.workspace = true
+icu_collator.workspace = true
+icu_locale_core.workspace = true
 icu_segmenter = { workspace = true, features = ["auto"] }
+sys-locale.workspace = true
 
 [lints]
 workspace = true

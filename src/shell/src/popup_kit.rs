@@ -16,12 +16,13 @@ use crate::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
     ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
 };
 use crate::theme_bridge::active_theme;
-use crate::window_frame::frame_mode;
+use crate::window_frame::{frame_mode, granted_frame};
 
 /// Maximum height in logical pixels for expandable details in [`MessageBoxView`].
 pub const MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX: f32 = 220.0;
@@ -450,15 +451,17 @@ impl MessageBoxView {
     ) -> Option<(SharedString, AnyElement)> {
         let spec = self.spec().cloned()?;
         let c = ControlColours::active(cx);
-        let (details_label, dont_ask_label, copy_label) = {
+        let (details_label, dont_ask_label, copy_label, close_label) = {
             let i18n = self.i18n.read(cx);
             let runtime = i18n.runtime();
             (
                 runtime.get("main-window-details").into_owned(),
                 runtime.get("main-window-don-t-ask-again").into_owned(),
                 runtime.get("main-window-copy-details").into_owned(),
+                runtime.get("main-window-close").into_owned(),
             )
         };
+        let dir = self.i18n.read(cx).direction();
         let choices = self.effective_choices(cx);
         let default_id = self.default_choice_id(cx);
         let entity = cx.entity();
@@ -472,6 +475,7 @@ impl MessageBoxView {
             .flex_1()
             .min_w_0()
             .mt(px(4.0))
+            .text_align_for(dir)
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -499,14 +503,19 @@ impl MessageBoxView {
         if let Some(icon) = message_icon(spec.severity, ink, window, cx) {
             icon_slot = icon_slot.child(icon);
         }
+        let closer = entity.clone();
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
-            .windowed(frame_mode(cx))
+            .windowed(granted_frame(window, cx))
+            .direction(dir)
+            .on_close(close_label, move |_, _, cx| {
+                closer.update(cx, |this, cx| this.press_escape(cx));
+            })
             .body(
                 div()
                     .mt(px(8.0))
                     .w(px(420.0))
                     .flex()
-                    .flex_row()
+                    .flex_row_for(dir)
                     .gap(px(16.0))
                     .child(icon_slot)
                     .child(column),
@@ -548,11 +557,14 @@ impl MessageBoxView {
             }
             disclosure = disclosure.child(details_label);
             let mut section = div()
-                .ml(px(48.0))
+                .map(|section| match dir {
+                    LayoutDirection::Ltr => section.ml(px(48.0)),
+                    LayoutDirection::Rtl => section.mr(px(48.0)),
+                })
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().flex().child(disclosure));
+                .child(div().flex().flex_row_for(dir).child(disclosure));
             if expanded {
                 let copied = details.clone();
                 section = section.child(
