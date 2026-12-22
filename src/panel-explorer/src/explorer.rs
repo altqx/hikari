@@ -1,13 +1,15 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, anchored,
-    deferred, div, prelude::*, px, size,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, canvas,
+    div, prelude::*, px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::DocumentId;
@@ -18,10 +20,11 @@ use hikari_shell::qt_controls::{
     button as qt_button, icon as qt_icon, primary_button, window_modal,
 };
 use hikari_shell::{
-    CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, I18nEntity, I18nHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
+    CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, HotkeyWindow, I18nEntity,
+    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
     PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, register_panel_menu, window_project,
+    WorkspaceHandle, active_theme, colour_to_rgba, register_panel_menu, show_context_menu,
+    window_project,
 };
 use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -38,6 +41,8 @@ pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
 
 const MAIN_WINDOW: SettingsWindowId = SettingsWindowId(0);
 const PANEL_ACTION_COMMAND: &str = "explorer.panel_action";
+const GROUP_BY_NAME_COMMAND: &str = "explorer.group_by_name";
+const ALL_FILES_COMMAND: &str = "explorer.all_files";
 const TOOLBAR_GAP: f32 = 2.0;
 const TOOLBAR_WIDTH: f32 = 4.0 * CONTROL_HEIGHT + 3.0 * TOOLBAR_GAP;
 
@@ -1150,8 +1155,6 @@ impl ExplorerPanelController {
 
 const ROW_MIN_HEIGHT: f32 = 24.0;
 const ROW_INDENT: f32 = 14.0;
-const MENU_ROW_HEIGHT: f32 = 28.0;
-const MENU_MIN_WIDTH: f32 = 200.0;
 
 fn kind_icon(kind: ExplorerRowKind) -> &'static str {
     match kind {
@@ -1189,17 +1192,12 @@ fn row_menu_shortcut(id: &str) -> Option<&'static str> {
     }
 }
 
-struct RowMenu {
-    row: usize,
-    position: Point<Pixels>,
-}
-
 /// GPUI view of the project Explorer (Qt `ExplorerPanel.qml`): folder tree, row menu, inline
 /// rename/new file, trash confirmation. Activations open files through the app commands.
 pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     focus_handle: FocusHandle,
-    row_menu: Option<RowMenu>,
+    current_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
     _project_sub: Option<Subscription>,
@@ -1247,7 +1245,7 @@ impl ExplorerPanelView {
         Self {
             controller,
             focus_handle: cx.focus_handle(),
-            row_menu: None,
+            current_row_bounds: Rc::default(),
             _i18n_sub,
             _settings_sub,
             _project_sub,
@@ -1277,7 +1275,6 @@ impl ExplorerPanelView {
             }
             None => self.controller.close_project(),
         }
-        self.row_menu = None;
         cx.notify();
     }
 
@@ -1335,7 +1332,6 @@ impl ExplorerPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.row_menu = None;
         let Some(entry) = self.controller.row_at(row).cloned() else {
             return;
         };
@@ -1379,15 +1375,9 @@ impl ExplorerPanelView {
                     }
                     return;
                 }
+                "menu" => return self.open_current_row_menu(window, cx),
                 "f10" if event.keystroke.modifiers.shift => {
-                    if let Some(row) = self.controller.model().current_row() {
-                        self.row_menu = Some(RowMenu {
-                            row,
-                            position: window.mouse_position(),
-                        });
-                        cx.notify();
-                    }
-                    return;
+                    return self.open_current_row_menu(window, cx);
                 }
                 _ => {}
             }
@@ -1556,13 +1546,20 @@ impl ExplorerPanelView {
             .when(!dir.is_rtl(), |d| d.pl(indent).pr(px(4.0)))
             .when(current, |d| d.bg(colour_to_rgba(roles.select())))
             .when(!current, |d| d.hover(move |s| s.bg(raised)))
+            .when(current, |d| {
+                let bounds = self.current_row_bounds.clone();
+                d.relative().child(
+                    canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+            })
             .child(chevron)
             .child(qt_icon(kind_icon(row.kind), 16.0, true, window, cx))
             .child(body)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.row_menu = None;
                     this.controller.click_row(idx);
                     window.focus(&this.focus_handle, cx);
                     if event.click_count == 2 {
@@ -1576,99 +1573,43 @@ impl ExplorerPanelView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.controller.click_row(idx);
                     window.focus(&this.focus_handle, cx);
-                    this.row_menu = Some(RowMenu {
-                        row: idx,
-                        position: event.position,
-                    });
+                    this.open_row_menu(idx, event.position, None, window, cx);
                     cx.notify();
                 }),
             )
             .into_any_element()
     }
 
-    fn render_row_menu(
-        &self,
-        menu: &RowMenu,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let row = menu.row;
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let items = self.controller.row_menu_for(row);
-        let mut list = div()
-            .id("explorerRowMenu")
-            .occlude()
-            .min_w(px(MENU_MIN_WIDTH))
-            .py(px(4.0))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .bg(colour_to_rgba(roles.panel()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .shadow_md()
-            .text_color(colour_to_rgba(roles.text()))
-            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                this.row_menu = None;
-                cx.notify();
-            }));
-        for item in items {
-            if item.separator {
-                list = list.child(
-                    div()
-                        .my(px(2.0))
-                        .mx(px(4.0))
-                        .h(px(1.0))
-                        .bg(colour_to_rgba(roles.line())),
-                );
-                continue;
-            }
-            let enabled = item.enabled;
-            let id = item.id.clone();
-            let icon = row_menu_icon(&item.id)
-                .map(|role| qt_icon(role, 16.0, enabled, window, cx))
-                .unwrap_or_else(|| div().size(px(16.0)).into_any_element());
-            let shortcut = row_menu_shortcut(&item.id);
-            let ink = if enabled {
-                roles.text()
-            } else {
-                roles.disabled()
-            };
-            list = list.child(
-                div()
-                    .id(SharedString::from(item.id.clone()))
-                    .h(px(MENU_ROW_HEIGHT))
-                    .mx(px(4.0))
-                    .px(px(8.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_color(colour_to_rgba(ink))
-                    .child(icon)
-                    .child(div().flex_1().whitespace_nowrap().child(item.label))
-                    .children(shortcut.map(|keys| {
-                        div()
-                            .pl(px(16.0))
-                            .text_color(colour_to_rgba(roles.muted()))
-                            .child(keys)
-                    }))
-                    .when(enabled, |d| {
-                        d.hover(move |s| s.bg(accent).text_color(on_accent))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.row_menu_action(row, &id, window, cx);
-                            }))
-                    }),
-            );
+    fn open_current_row_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.controller.model().current_row() {
+            let bounds = self.current_row_bounds.get();
+            self.open_row_menu(row, bounds.origin, Some(bounds), window, cx);
         }
-        deferred(
-            anchored()
-                .position(menu.position)
-                .snap_to_window_with_margin(px(8.0))
-                .child(list),
-        )
-        .with_priority(1)
-        .into_any_element()
+    }
+
+    fn open_row_menu(
+        &self,
+        row: usize,
+        anchor: Point<Pixels>,
+        below: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.controller.row_menu_for(row);
+        let explorer = cx.entity().downgrade();
+        let spec = ContextMenuSpec::new(anchor, items.into_iter().map(row_menu_row).collect())
+            .on_activate(move |id, _, window, cx| {
+                explorer
+                    .update(cx, |view, cx| view.row_menu_action(row, id, window, cx))
+                    .is_ok()
+            });
+        let spec = match below {
+            Some(bounds) => spec.below(bounds),
+            None => spec,
+        };
+        cx.defer_in(window, move |_, window, cx| {
+            show_context_menu(window, cx, spec);
+        });
     }
 
     fn render_trash_prompt(
@@ -1959,9 +1900,6 @@ impl Render for ExplorerPanelView {
             );
         }
 
-        if let Some(menu) = &self.row_menu {
-            root = root.child(self.render_row_menu(menu, window, cx));
-        }
         if let Some(prompt) = self.controller.trash_prompt() {
             root = root.child(self.render_trash_prompt(prompt, window, cx));
         }
@@ -2006,6 +1944,30 @@ pub fn register_explorer_menu(cx: &mut App) {
             Ok(serde_json::Value::Null)
         },
     );
+    for (command, action, checked) in [
+        (
+            GROUP_BY_NAME_COMMAND,
+            "panelOptions_explorerGroupByName",
+            ExplorerModel::group_by_name as fn(&ExplorerModel) -> bool,
+        ),
+        (
+            ALL_FILES_COMMAND,
+            "panelOptions_explorerAllFiles",
+            ExplorerModel::all_files,
+        ),
+    ] {
+        let registry = cx.global_mut::<CommandRegistry>();
+        registry.register_handler(command, move |_, _, cx| {
+            if let Some(explorer) = cx.try_global::<ExplorerPanelHandle>().map(|h| h.0.clone()) {
+                explorer.update(cx, |view, cx| view.panel_action(action, cx));
+            }
+            Ok(serde_json::Value::Null)
+        });
+        registry.set_checked(command, move |cx| {
+            cx.try_global::<ExplorerPanelHandle>()
+                .is_some_and(|explorer| checked(explorer.0.read(cx).controller.model()))
+        });
+    }
     register_panel_menu(cx, EXPLORER_PANEL_NAME, |cx| {
         let Some(explorer) = cx.try_global::<ExplorerPanelHandle>() else {
             return Vec::new();
@@ -2021,15 +1983,30 @@ pub fn register_explorer_menu(cx: &mut App) {
 }
 
 fn panel_menu_row(item: ExplorerMenuItem, has_project: bool) -> MenuItem {
-    let row = MenuItem::literal(PANEL_ACTION_COMMAND, item.label)
-        .args(json!(item.id))
-        .enabled(has_project);
-    match item.id.as_str() {
-        _ if item.checkable => row.checked(item.checked),
-        "panelOptions_explorerNewFile" => row.icon("new-subtitle-file"),
-        _ => row.icon("refresh"),
+    let row = match item.id.as_str() {
+        "panelOptions_explorerGroupByName" => MenuItem::literal(GROUP_BY_NAME_COMMAND, item.label),
+        "panelOptions_explorerAllFiles" => MenuItem::literal(ALL_FILES_COMMAND, item.label),
+        id => MenuItem::literal(PANEL_ACTION_COMMAND, item.label)
+            .args(json!(id))
+            .icon(match id {
+                "panelOptions_explorerNewFile" => "new-subtitle-file",
+                _ => "refresh",
+            }),
+    };
+    row.enabled(has_project).into()
+}
+
+fn row_menu_row(item: ExplorerMenuItem) -> MenuItem {
+    if item.separator {
+        return MenuItem::Separator;
     }
-    .into()
+    let icon = row_menu_icon(&item.id).unwrap_or_default();
+    let shortcut = row_menu_shortcut(&item.id).unwrap_or_default();
+    MenuItem::literal(item.id, item.label)
+        .icon(icon)
+        .shortcut(shortcut)
+        .enabled(item.enabled)
+        .into()
 }
 
 /// [`PanelRegistration`] for the Explorer (Qt minimum body 180×160, opens in the end side bar).

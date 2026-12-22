@@ -6,12 +6,12 @@ use gpui::{
 };
 use hikari_dock::{BasePanel, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_panel_reference::{
-    COMPARE_WITH_REFERENCE_COMMAND_ID, PANEL_REFERENCE, ReferenceToolbar, TOOLBAR_BUTTON_COMMAND,
-    ToolbarState, dock_title, file_title, toolbar_button_action,
+    COMPARE_WITH_REFERENCE_COMMAND_ID, PANEL_REFERENCE, ReferenceAction, ReferenceToolbar,
+    TOOLBAR_COMMANDS, ToolbarState, dock_title, file_title,
 };
 use hikari_shell::{
-    CommandDescriptor, CommandError, CommandRegistry, DockPanelEntry, HotkeyWindow, I18nEntity,
-    I18nHandle, MenuItem, PanelDescriptor, PanelRegistration, register_panel_menu,
+    CommandRegistry, DockPanelEntry, I18nEntity, I18nHandle, MenuItem, PanelDescriptor,
+    PanelRegistration, register_panel_menu,
 };
 use serde_json::Value;
 
@@ -115,20 +115,19 @@ fn reference_toolbar(cx: &App) -> Option<Entity<ReferenceToolbar>> {
 
 pub(super) fn install_menu(cx: &mut App) {
     let registry = cx.global_mut::<CommandRegistry>();
-    registry.register(CommandDescriptor::custom(
-        TOOLBAR_BUTTON_COMMAND,
-        HotkeyWindow::Global,
-    ));
-    registry.register_handler(TOOLBAR_BUTTON_COMMAND, |name, _, cx| {
-        let action = name
-            .as_str()
-            .and_then(toolbar_button_action)
-            .ok_or_else(|| CommandError::InvalidArgs("a Reference toolbar button".into()))?;
-        if let Some(toolbar) = reference_toolbar(cx) {
-            toolbar.update(cx, |_, cx| cx.emit(action));
+    for (command, action) in TOOLBAR_COMMANDS {
+        registry.register_handler(command, move |_, _, cx| {
+            if let Some(toolbar) = reference_toolbar(cx) {
+                toolbar.update(cx, |_, cx| cx.emit(action));
+            }
+            Ok(Value::Null)
+        });
+        if let ReferenceAction::SetLinked(linked) = action {
+            registry.set_checked(command, move |cx| {
+                reference_toolbar(cx).is_some_and(|toolbar| toolbar.read(cx).linked() == linked)
+            });
         }
-        Ok(Value::Null)
-    });
+    }
     register_panel_menu(cx, PANEL_REFERENCE, |cx| {
         let mut rows = reference_toolbar(cx)
             .map(|toolbar| toolbar.read(cx).hidden_buttons(cx))

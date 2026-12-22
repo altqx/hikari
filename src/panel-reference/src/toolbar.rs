@@ -3,33 +3,26 @@ use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{CONTROL_HEIGHT, Segment, SegmentedButtons, ToolButton};
 use hikari_shell::{I18nEntity, MenuItem, active_theme, colour_to_rgba};
-use serde_json::json;
 
 use crate::navigation::ReferenceNavigation;
 use crate::panel::ReferenceAction;
 
 const SPACING: f32 = 4.0;
 
-/// Runs the header button named by its argument, for the rows of [`ReferenceToolbar::hidden_buttons`].
-pub const TOOLBAR_BUTTON_COMMAND: &str = "reference.toolbar_button";
+const INDEPENDENT: &str = "reference.independent";
+const LINKED: &str = "reference.linked";
+const NEAREST: &str = "reference.nearest";
+const PREVIOUS: &str = "reference.previous_match";
+const NEXT: &str = "reference.next_match";
 
-const INDEPENDENT: &str = "independent";
-const LINKED: &str = "linked";
-const NEAREST: &str = "nearest";
-const PREVIOUS: &str = "previous";
-const NEXT: &str = "next";
-
-/// The action of the header button `name`.
-pub fn toolbar_button_action(name: &str) -> Option<ReferenceAction> {
-    match name {
-        INDEPENDENT => Some(ReferenceAction::SetLinked(false)),
-        LINKED => Some(ReferenceAction::SetLinked(true)),
-        NEAREST => Some(ReferenceAction::ShowNearest),
-        PREVIOUS => Some(ReferenceAction::StepMatch(-1)),
-        NEXT => Some(ReferenceAction::StepMatch(1)),
-        _ => None,
-    }
-}
+/// The command of each header button, for the rows of [`ReferenceToolbar::hidden_buttons`].
+pub const TOOLBAR_COMMANDS: [(&str, ReferenceAction); 5] = [
+    (INDEPENDENT, ReferenceAction::SetLinked(false)),
+    (LINKED, ReferenceAction::SetLinked(true)),
+    (NEAREST, ReferenceAction::ShowNearest),
+    (PREVIOUS, ReferenceAction::StepMatch(-1)),
+    (NEXT, ReferenceAction::StepMatch(1)),
+];
 
 /// What the header row shows, read from [`ReferenceNavigation`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -97,6 +90,10 @@ impl ReferenceToolbar {
         }
     }
 
+    pub fn linked(&self) -> bool {
+        self.state.linked
+    }
+
     /// Hides the toolbar when the header has less than its least `room`; returns whether it shows.
     pub fn fit(&mut self, room: f32, window: &Window, cx: &App) -> bool {
         let buttons = if self.state.has_nearest { 3.0 } else { 2.0 };
@@ -113,14 +110,12 @@ impl ReferenceToolbar {
             return Vec::new();
         }
         let state = self.state;
-        let row = |name: &str, label_id: &str| {
-            MenuItem::literal(TOOLBAR_BUTTON_COMMAND, self.text(label_id, cx))
-                .args(json!(name))
-                .enabled(true)
+        let row = |command: &'static str, label_id: &str| {
+            MenuItem::literal(command, self.text(label_id, cx)).enabled(true)
         };
         let mut rows = vec![
-            row(INDEPENDENT, "reference-independent").checked(!state.linked),
-            row(LINKED, "reference-linked").checked(state.linked),
+            row(INDEPENDENT, "reference-independent"),
+            row(LINKED, "reference-linked"),
         ];
         if state.has_nearest {
             rows.push(row(NEAREST, "reference-show-nearest-line").icon("go-to-selection"));
