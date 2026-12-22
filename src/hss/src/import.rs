@@ -4,13 +4,11 @@ use crate::id::{HssId, IdError};
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
+    KaraokeTag, LineBlock, NoteBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
+    TemplateKind, TemplateLoop, TemplaterKind,
 };
 use crate::script_paths::{script_paths_of, unmarked_script_paths};
-use crate::time::{
-    canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
-};
+use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss_number};
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{

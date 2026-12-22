@@ -722,7 +722,7 @@ alpha=beta
     assert_eq!(notes[0].section.as_deref(), Some("Signs"));
     assert!(notes[0].done);
     assert_eq!(notes[0].text_lines, ["Fix kerning, please", "Twice"]);
-    assert_eq!(notes[0].time.unwrap().as_microseconds(), 75_500_000);
+    assert_eq!(notes[0].time.unwrap().microseconds(), 75_500_000);
 
     let templates: Vec<_> = reparsed
         .document

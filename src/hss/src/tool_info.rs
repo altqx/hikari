@@ -48,7 +48,7 @@ pub fn qc_note_value(note: &NoteBlock) -> Option<String> {
     let state = if note.done { "done" } else { "open" };
     Some(format!(
         "{},{},{state},{}",
-        ass_time_text(time.as_microseconds() / 1000),
+        ass_time_text(time.microseconds() / 1000),
         section.replace(',', " "),
         note.text_lines.join("\\N")
     ))
