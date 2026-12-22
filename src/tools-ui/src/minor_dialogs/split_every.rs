@@ -5,7 +5,7 @@ use gpui::{
     Window, div, px,
 };
 use hikari_grid_core::{SplitUnit, split_every};
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::DialogContent;
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use serde_json::{Value, json};
@@ -17,19 +17,22 @@ const DIALOG_ID: &str = "splitEvery";
 const MAX_COUNT: i64 = 100_000;
 const DEFAULT_COUNT: i64 = 10;
 
-pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, cx, SplitEveryDialog::new);
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
+        SplitEveryDialog::new(shell, window, cx)
+    });
 }
 
 struct SplitEveryDialog {
+    shell: WindowId,
     focus: FocusHandle,
     count: Entity<SpinBox>,
     seconds: bool,
     _count_sub: gpui::Subscription,
 }
 
-fn remembered(cx: &App) -> (i64, bool) {
-    let raw = setting_text(ids::GRID_SPLIT_EVERY, cx);
+fn remembered(shell: WindowId, cx: &App) -> (i64, bool) {
+    let raw = setting_text(ids::GRID_SPLIT_EVERY, shell, cx);
     let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&raw) else {
         return (DEFAULT_COUNT, false);
     };
@@ -43,13 +46,14 @@ fn remembered(cx: &App) -> (i64, bool) {
 }
 
 impl SplitEveryDialog {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (count, seconds) = remembered(cx);
+    fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (count, seconds) = remembered(shell, cx);
         let count = cx.new(|cx| SpinBox::new(count, 1, MAX_COUNT, window, cx));
         let piece_length = tr(cx, "grid-piece-length");
         count.update(cx, |count, cx| count.set_aria_label(piece_length, cx));
         let sub = cx.subscribe(&count, |_, _, _: &SpinBoxEvent, cx| cx.notify());
         Self {
+            shell,
             focus: cx.focus_handle(),
             count,
             seconds,
@@ -79,7 +83,7 @@ impl SplitEveryDialog {
             cx,
         );
         let timebase = video_timebase(cx).unwrap_or_default();
-        if let Some((_, session)) = active_session(cx) {
+        if let Some((_, session)) = active_session(self.shell, cx) {
             session
                 .update(cx, |s, cx| {
                     s.update_session(cx, |session| {
@@ -88,7 +92,7 @@ impl SplitEveryDialog {
                 })
                 .ok();
         }
-        kit::finish(DIALOG_ID, true, cx);
+        kit::finish(DIALOG_ID, self.shell, true, cx);
     }
 }
 
@@ -118,6 +122,7 @@ impl DialogBody for SplitEveryDialog {
 
 impl DialogContent for SplitEveryDialog {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         let usable = self.usable(cx);
         vec![
             button(
@@ -133,7 +138,7 @@ impl DialogContent for SplitEveryDialog {
                 tr(cx, "grid-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

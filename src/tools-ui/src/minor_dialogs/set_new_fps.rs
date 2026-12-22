@@ -8,6 +8,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_document::DocumentId;
 use hikari_grid_core::set_new_fps;
 use hikari_i18n::FluentValue;
+use hikari_settings::WindowId;
 use hikari_shell::DialogContent;
 
 use super::active_session;
@@ -18,8 +19,10 @@ use super::kit::{
 const DIALOG_ID: &str = "setNewFps";
 const PRESETS: [&str; 6] = ["23.976", "24", "25", "29.97", "30", "60"];
 
-pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, cx, SetNewFpsWindow::new);
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
+        SetNewFpsWindow::new(shell, window, cx)
+    });
 }
 
 fn rate(text: &str) -> Option<f64> {
@@ -35,6 +38,7 @@ fn rate(text: &str) -> Option<f64> {
 }
 
 struct SetNewFpsWindow {
+    shell: WindowId,
     focus: FocusHandle,
     default_button: FocusHandle,
     opened_for: Option<DocumentId>,
@@ -44,7 +48,7 @@ struct SetNewFpsWindow {
 }
 
 impl SetNewFpsWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let digits = |window: &mut Window, cx: &mut Context<Self>, value: &'static str| {
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -65,9 +69,10 @@ impl SetNewFpsWindow {
             .into_iter()
             .collect();
         Self {
+            shell,
             focus: cx.focus_handle(),
             default_button: cx.focus_handle().tab_stop(true),
-            opened_for: active_session(cx).map(|(id, _)| id),
+            opened_for: active_session(shell, cx).map(|(id, _)| id),
             old_fps,
             new_fps,
             _subs: subs,
@@ -85,19 +90,19 @@ impl SetNewFpsWindow {
         let (Some(old), Some(new)) = self.rates(cx) else {
             return;
         };
-        let Some((id, session)) = active_session(cx) else {
-            kit::finish(DIALOG_ID, false, cx);
+        let Some((id, session)) = active_session(self.shell, cx) else {
+            kit::finish(DIALOG_ID, self.shell, false, cx);
             return;
         };
         if Some(id) != self.opened_for {
-            kit::finish(DIALOG_ID, false, cx);
+            kit::finish(DIALOG_ID, self.shell, false, cx);
             return;
         }
         let done = session.update(cx, |s, cx| {
             s.update_session(cx, |session| set_new_fps(session, old, new))
         });
         if done.is_ok() {
-            kit::finish(DIALOG_ID, true, cx);
+            kit::finish(DIALOG_ID, self.shell, true, cx);
         }
     }
 
@@ -145,6 +150,7 @@ impl DialogBody for SetNewFpsWindow {
 
 impl DialogContent for SetNewFpsWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         let (old, new) = self.rates(cx);
         let usable = old.is_some() && new.is_some();
         vec![
@@ -162,7 +168,7 @@ impl DialogContent for SetNewFpsWindow {
                 tr(cx, "conversion-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]
@@ -233,5 +239,52 @@ impl Render for SetNewFpsWindow {
                     .child(new_column),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext};
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_shell::{WorkspaceEntity, WorkspaceHandle, install_shell_globals};
+
+    use super::*;
+
+    const LINE: &[u8] = b"[Events]\nFormat: Start, End, Text\nDialogue: 0:01:00.00,0:01:02.00,a\n";
+
+    #[gpui::test]
+    fn retimes_its_own_windows_document_while_another_window_is_active(cx: &mut TestAppContext) {
+        const OWN: WindowId = WindowId(0);
+        const OTHER: WindowId = WindowId(1);
+        let workspace = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            workspace
+        });
+        let [own, other] = [OWN, OTHER].map(|shell| {
+            let document = SubtitleDocument::new(load_ass(LINE).document);
+            workspace.update(cx, |ws, cx| ws.create_unsaved_in(shell, document, cx))
+        });
+        let window = cx.add_window(|_, _| Empty);
+        let dialog = window
+            .update(cx, |_, window, cx| {
+                cx.new(|cx| SetNewFpsWindow::new(OWN, window, cx))
+            })
+            .expect("window");
+
+        workspace.update(cx, |ws, cx| ws.activate_window(OTHER, cx));
+        dialog.update(cx, |dialog, cx| dialog.change(cx));
+
+        let start = |id| {
+            workspace.read_with(cx, |ws, cx| {
+                let session = ws.session(id, cx).expect("open");
+                let line = session.document().lines().next().expect("line");
+                line.start.value.microseconds()
+            })
+        };
+        assert_ne!(start(own), 60_000_000);
+        assert_eq!(start(other), 60_000_000);
     }
 }

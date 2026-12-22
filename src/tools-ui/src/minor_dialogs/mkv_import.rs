@@ -20,7 +20,7 @@ use hikari_shell::{
     BarCommand, CommandAvailability, DialogContent, InlineBarAction, InlineBarProgress,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, MediaSessionHandle,
     PickRequest, PushButtonKind, QuickPickItem, ToastHandle, ToastLevel, WorkspaceHandle,
-    command_window, pick_from, post_notice, save_document_then,
+    pick_from, post_notice, save_document_then,
 };
 use serde_json::Value;
 
@@ -116,10 +116,7 @@ pub(super) fn availability(cx: &App) -> CommandAvailability {
     }
 }
 
-pub(super) fn begin(args: &Value, window: Option<&Window>, cx: &mut App) {
-    let Some(shell) = command_window(window, cx) else {
-        return;
-    };
+pub(super) fn begin(args: &Value, shell: WindowId, cx: &mut App) {
     let file = args.get("file").and_then(Value::as_str).unwrap_or_default();
     if !file.is_empty() {
         begin_mkv_import(file.into(), shell, cx);
@@ -147,12 +144,14 @@ fn ask(path: PathBuf, window: WindowId, new_tab: bool, cx: &mut App) {
         start(path, window, new_tab, cx);
         return;
     };
-    kit::open_dialog(SAVE_QUESTION_ID, true, cx, move |_, cx| SaveQuestion {
-        focus: cx.focus_handle(),
-        default_button: cx.focus_handle().tab_stop(true),
-        title,
-        path,
-        window,
+    kit::open_dialog(SAVE_QUESTION_ID, true, window, cx, move |_, cx| {
+        SaveQuestion {
+            focus: cx.focus_handle(),
+            default_button: cx.focus_handle().tab_stop(true),
+            title,
+            path,
+            window,
+        }
     });
 }
 
@@ -425,8 +424,8 @@ struct SaveQuestion {
 
 impl SaveQuestion {
     fn answer(&mut self, save: Option<bool>, cx: &mut App) {
-        kit::finish(SAVE_QUESTION_ID, save.is_some(), cx);
         let (path, window) = (self.path.clone(), self.window);
+        kit::finish(SAVE_QUESTION_ID, window, save.is_some(), cx);
         match save {
             Some(true) => save_and_start(path, window, cx),
             Some(false) => start(path, window, false, cx),

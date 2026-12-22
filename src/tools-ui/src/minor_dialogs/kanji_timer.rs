@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use hikari_shell::controls::{ComboBox, ScrollBar, TextField, ToolButton};
 use hikari_shell::{
     DialogContent, DocumentSessionChanged, I18nHandle, MessageBoxSpec, MessageChoice,
     MessageChoiceRole, MessageHost, NoticeSeverity, ServiceRegistryGlobal, SettingsHandle,
-    UnappliedWork, WorkspaceChanged, WorkspaceHandle, colour_to_rgba,
+    UnappliedWork, WindowDocumentChanged, WorkspaceChanged, WorkspaceHandle, colour_to_rgba,
 };
 use hikari_theme::{Colour, TypeRole, UiFont, UiFontStyled as _};
 
@@ -49,15 +50,16 @@ const PAIR_KANJI_TEXT: TypeRole = TypeRole::new(14.0, FontWeight::NORMAL);
 const TYPED_READING: TypeRole = TypeRole::new(11.0, FontWeight::BOLD);
 const KEYCAP: TypeRole = TypeRole::pixel_factor(0.8, FontWeight::BOLD);
 
-/// The timer's state for every document, which outlives its window as in qt-final.
+/// One shell window's timer for every document, which outlives its dialog as in qt-final.
 struct KanjiTimerModel {
     controller: KanjiTimerController,
     _workspace: Option<Subscription>,
 }
 
-struct KanjiTimerHandle(Entity<KanjiTimerModel>);
+#[derive(Default)]
+struct KanjiTimers(BTreeMap<WindowId, Entity<KanjiTimerModel>>);
 
-impl Global for KanjiTimerHandle {}
+impl Global for KanjiTimers {}
 
 fn dictionary(cx: &App) -> Option<DictionaryFactory> {
     let analyzer = Arc::clone(cx.try_global::<ServiceRegistryGlobal>()?.morph_analyzer());
@@ -81,9 +83,9 @@ fn dictionary(cx: &App) -> Option<DictionaryFactory> {
     }))
 }
 
-fn model(cx: &mut App) -> Entity<KanjiTimerModel> {
-    if let Some(handle) = cx.try_global::<KanjiTimerHandle>() {
-        return handle.0.clone();
+fn model(shell: WindowId, cx: &mut App) -> Entity<KanjiTimerModel> {
+    if let Some(model) = cx.default_global::<KanjiTimers>().0.get(&shell) {
+        return model.clone();
     }
     let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone());
     let controller = KanjiTimerController::new(dictionary(cx));
@@ -101,42 +103,48 @@ fn model(cx: &mut App) -> Entity<KanjiTimerModel> {
             )
         }),
     });
-    cx.set_global(KanjiTimerHandle(model.clone()));
+    let timers = &mut cx.default_global::<KanjiTimers>().0;
+    timers.insert(shell, model.clone());
     model
 }
 
-fn open_model(cx: &App) -> Option<Entity<KanjiTimerModel>> {
-    cx.try_global::<KanjiTimerHandle>().map(|h| h.0.clone())
+fn models(cx: &App) -> Vec<Entity<KanjiTimerModel>> {
+    cx.try_global::<KanjiTimers>()
+        .map(|timers| timers.0.values().cloned().collect())
+        .unwrap_or_default()
 }
 
 pub(super) struct AcceptedTiming;
 
 impl UnappliedWork for AcceptedTiming {
     fn has_pending(&self, document: DocumentId, cx: &App) -> bool {
-        open_model(cx).is_some_and(|model| model.read(cx).controller.pending_for(document.0) > 0)
+        models(cx)
+            .iter()
+            .any(|model| model.read(cx).controller.pending_for(document.0) > 0)
     }
 
     fn apply(&self, document: DocumentId, cx: &mut App) -> bool {
-        let Some(model) = open_model(cx) else {
-            return true;
-        };
         let Some(session) = cx
             .try_global::<WorkspaceHandle>()
             .and_then(|h| h.0.read(cx).session_entity(document))
         else {
             return false;
         };
-        model.update(cx, |model, cx| {
-            let applied = session.update(cx, |entity, cx| {
-                entity.update_session(cx, |session| model.controller.apply_to(document.0, session))
-            });
-            cx.notify();
-            applied.is_ok()
+        models(cx).into_iter().all(|model| {
+            model.update(cx, |model, cx| {
+                let applied = session.update(cx, |entity, cx| {
+                    entity.update_session(cx, |session| {
+                        model.controller.apply_to(document.0, session)
+                    })
+                });
+                cx.notify();
+                applied.is_ok()
+            })
         })
     }
 
     fn discard(&self, document: DocumentId, cx: &mut App) {
-        if let Some(model) = open_model(cx) {
+        for model in models(cx) {
             model.update(cx, |model, cx| {
                 model.controller.forget(document.0);
                 cx.notify();
@@ -145,12 +153,12 @@ impl UnappliedWork for AcceptedTiming {
     }
 }
 
-fn saved_options(cx: &App) -> KanjiTimerOptions {
+fn saved_options(shell: WindowId, cx: &App) -> KanjiTimerOptions {
     let Some(settings) = cx.try_global::<SettingsHandle>() else {
         return KanjiTimerOptions::default();
     };
     let settings = settings.0.read(cx);
-    let on = |id| settings.boolean(id, WindowId(0));
+    let on = |id| settings.boolean(id, shell);
     KanjiTimerOptions {
         suggest: on(SETTING_KANJI_TIMER_SUGGEST),
         multi: on(SETTING_KANJI_TIMER_MULTI),
@@ -158,14 +166,17 @@ fn saved_options(cx: &App) -> KanjiTimerOptions {
     }
 }
 
-pub(super) fn open(cx: &mut App) {
-    if kit::raise_if_open(DIALOG_ID, cx) {
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    if kit::raise_if_open(DIALOG_ID, shell, cx) {
         return;
     }
-    kit::open_dialog(DIALOG_ID, false, cx, KanjiTimerDialog::new);
+    kit::open_dialog(DIALOG_ID, false, shell, cx, move |window, cx| {
+        KanjiTimerDialog::new(shell, window, cx)
+    });
 }
 
 struct KanjiTimerDialog {
+    shell: WindowId,
     model: Entity<KanjiTimerModel>,
     strip: FocusHandle,
     reading: Entity<InputState>,
@@ -180,10 +191,10 @@ struct KanjiTimerDialog {
 }
 
 impl KanjiTimerDialog {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = model(cx);
-        let options = saved_options(cx);
-        let session = active_session(cx);
+    fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let model = model(shell, cx);
+        let options = saved_options(shell, cx);
+        let session = active_session(shell, cx);
         model.update(cx, |model, cx| {
             model.controller.set_options(options);
             if let Some((id, session)) = &session {
@@ -206,12 +217,15 @@ impl KanjiTimerDialog {
         ];
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             subs.push(
-                cx.subscribe(&workspace, |this, _, _: &WorkspaceChanged, cx| {
-                    this.follow(cx);
+                cx.subscribe(&workspace, |this, _, event: &WindowDocumentChanged, cx| {
+                    if event.window == this.shell {
+                        this.follow(cx);
+                    }
                 }),
             );
         }
         let mut this = Self {
+            shell,
             model,
             strip: cx.focus_handle().tab_stop(true),
             reading,
@@ -229,7 +243,7 @@ impl KanjiTimerDialog {
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let Some((id, session)) = active_session(cx) else {
+        let Some((id, session)) = active_session(self.shell, cx) else {
             self.session = None;
             cx.notify();
             return;
@@ -328,7 +342,7 @@ impl KanjiTimerDialog {
                 let _ = store.set(id, SettingValue::Bool(on), cx);
             });
         }
-        let options = saved_options(cx);
+        let options = saved_options(self.shell, cx);
         self.model.update(cx, |model, cx| {
             model.controller.set_options(options);
             cx.notify();
@@ -336,7 +350,7 @@ impl KanjiTimerDialog {
     }
 
     fn set_styles(&mut self, romaji: &str, kanji: &str, cx: &mut Context<Self>) {
-        let Some((id, session)) = active_session(cx) else {
+        let Some((id, session)) = active_session(self.shell, cx) else {
             return;
         };
         self.model.update(cx, |model, cx| {
@@ -348,7 +362,7 @@ impl KanjiTimerDialog {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) -> bool {
-        let applied = active_session(cx).is_some_and(|(id, session)| {
+        let applied = active_session(self.shell, cx).is_some_and(|(id, session)| {
             self.model.update(cx, |model, cx| {
                 let applied = session.update(cx, |entity, cx| {
                     entity.update_session(cx, |session| model.controller.apply(id.0, session))
@@ -397,6 +411,7 @@ impl KanjiTimerDialog {
             ..MessageBoxSpec::default()
         };
         let this = cx.weak_entity();
+        let shell = self.shell;
         self.messages.update(cx, |host, cx| {
             host.ask(
                 spec,
@@ -406,7 +421,7 @@ impl KanjiTimerDialog {
                             .update(cx, |this, cx| this.answer_close(&outcome.choice_id, cx))
                             .unwrap_or(false);
                         if close {
-                            kit::finish(DIALOG_ID, false, cx);
+                            kit::finish(DIALOG_ID, shell, false, cx);
                         }
                     });
                 })),
@@ -419,7 +434,7 @@ impl KanjiTimerDialog {
         let close = match choice {
             "apply" => self.apply(cx),
             "discard" => {
-                if let Some((id, session)) = active_session(cx) {
+                if let Some((id, session)) = active_session(self.shell, cx) {
                     self.model.update(cx, |model, cx| {
                         model.controller.discard(id.0, session.read(cx).session());
                         cx.notify();
@@ -1678,6 +1693,7 @@ impl DialogContent for KanjiTimerDialog {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pending = self.model.read(cx).controller.pending();
         let this = cx.weak_entity();
+        let shell = self.shell;
         vec![
             button(
                 "kanjiApply",
@@ -1697,7 +1713,7 @@ impl DialogContent for KanjiTimerDialog {
                 true,
                 move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.commit_reading(window, cx));
-                    kit::finish(DIALOG_ID, false, cx);
+                    kit::finish(DIALOG_ID, shell, false, cx);
                 },
             )
             .into_any_element(),

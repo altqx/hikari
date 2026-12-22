@@ -10,14 +10,14 @@ mod set_new_fps;
 mod split_every;
 mod text_import;
 
-use gpui::{App, BorrowAppContext as _, Entity};
+use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_document::{DocumentId, DocumentSession};
 use hikari_grid_core::LegacyTimebase;
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, inline_bar_order,
-    register_inline_bar_source, register_unapplied_work,
+    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, command_window,
+    inline_bar_order, register_inline_bar_source, register_unapplied_work,
 };
 use serde_json::{Value, json};
 
@@ -36,20 +36,27 @@ pub const SET_NEW_FPS_COMMAND_ID: &str = "GRID_SET_NEW_FPS";
 pub const COPY_COLUMNS_COMMAND_ID: &str = "GRID_COPY_COLUMNS";
 pub const PASTE_COLUMNS_COMMAND_ID: &str = "GRID_PASTE_COLUMNS";
 
-pub(crate) fn active_session(cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
+pub(crate) fn active_session(
+    shell: WindowId,
+    cx: &App,
+) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let id = ws.active_document()?;
+    let id = ws.active_in(shell)?;
     Some((id, ws.session_entity(id)?))
 }
 
-pub(crate) fn with_active_session<R>(cx: &App, f: impl FnOnce(&DocumentSession) -> R) -> Option<R> {
-    let (_, entity) = active_session(cx)?;
+pub(crate) fn with_active_session<R>(
+    shell: WindowId,
+    cx: &App,
+    f: impl FnOnce(&DocumentSession) -> R,
+) -> Option<R> {
+    let (_, entity) = active_session(shell, cx)?;
     Some(f(entity.read(cx).session()))
 }
 
-pub(crate) fn setting_text(id: &str, cx: &App) -> String {
+pub(crate) fn setting_text(id: &str, shell: WindowId, cx: &App) -> String {
     cx.try_global::<SettingsHandle>()
-        .map(|h| h.0.read(cx).text(id, WindowId(0)))
+        .map(|h| h.0.read(cx).text(id, shell))
         .unwrap_or_default()
 }
 
@@ -80,8 +87,18 @@ pub(crate) fn video_timebase(cx: &App) -> Option<LegacyTimebase> {
     Some(LegacyTimebase::new(pts, fps))
 }
 
+fn active_shell(cx: &App) -> Option<WindowId> {
+    Some(
+        cx.try_global::<WorkspaceHandle>()?
+            .0
+            .read(cx)
+            .active_window(),
+    )
+}
+
 fn require_selection(cx: &App) -> CommandAvailability {
-    if with_active_session(cx, |s| !s.selection().selected.is_empty()).unwrap_or(false) {
+    let selected = |shell| with_active_session(shell, cx, |s| !s.selection().selected.is_empty());
+    if active_shell(cx).and_then(selected).unwrap_or(false) {
         CommandAvailability::Enabled
     } else {
         CommandAvailability::Disabled(Some("no-selection"))
@@ -89,11 +106,16 @@ fn require_selection(cx: &App) -> CommandAvailability {
 }
 
 fn require_open_document(cx: &App) -> CommandAvailability {
-    if active_session(cx).is_some() {
+    if active_shell(cx).is_some_and(|shell| active_session(shell, cx).is_some()) {
         CommandAvailability::Enabled
     } else {
         CommandAvailability::Disabled(Some("no-open-document"))
     }
+}
+
+fn opening_window(window: Option<&Window>, cx: &mut App) -> Result<WindowId, CommandError> {
+    command_window(window, cx)
+        .ok_or_else(|| CommandError::Execution("the command came from no shell window".into()))
 }
 
 /// Registers the command handlers that open the minor editing dialogs.
@@ -102,7 +124,11 @@ pub fn register_minor_dialogs(cx: &mut App) {
         return;
     }
     register_unapplied_work(kanji_timer::AcceptedTiming, cx);
-    type Opener = (&'static str, fn(&mut App), fn(&App) -> CommandAvailability);
+    type Opener = (
+        &'static str,
+        fn(WindowId, &mut App),
+        fn(&App) -> CommandAvailability,
+    );
     let openers: [Opener; 8] = [
         (
             COPY_COLUMNS_COMMAND_ID,
@@ -150,13 +176,16 @@ pub fn register_minor_dialogs(cx: &mut App) {
             if reg.descriptor(id).is_none() {
                 reg.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
             }
-            reg.register_handler(id, move |_args: &Value, _window, cx| {
-                open(cx);
+            reg.register_handler(id, move |_args: &Value, window, cx| {
+                open(opening_window(window.as_deref(), cx)?, cx);
                 Ok::<_, CommandError>(json!({ "dialog": id }))
             });
             reg.set_availability(id, availability);
         }
-        type FileOpener = (fn(std::path::PathBuf, &mut App), fn(&mut App));
+        type FileOpener = (
+            fn(std::path::PathBuf, WindowId, &mut App),
+            fn(WindowId, &mut App),
+        );
         let importers: [(&'static str, FileOpener); 2] = [
             (
                 IMPORT_TEXT_COMMAND_ID,
@@ -171,10 +200,11 @@ pub fn register_minor_dialogs(cx: &mut App) {
             if reg.descriptor(id).is_none() {
                 reg.register(CommandDescriptor::custom(id, HotkeyWindow::Global));
             }
-            reg.register_handler(id, move |args: &Value, _window, cx| {
+            reg.register_handler(id, move |args: &Value, window, cx| {
+                let shell = opening_window(window.as_deref(), cx)?;
                 match args.get("file").and_then(Value::as_str) {
-                    Some(file) if !file.is_empty() => open_path(file.into(), cx),
-                    _ => pick(cx),
+                    Some(file) if !file.is_empty() => open_path(file.into(), shell, cx),
+                    _ => pick(shell, cx),
                 }
                 Ok(json!({ "dialog": id }))
             });
@@ -186,7 +216,8 @@ pub fn register_minor_dialogs(cx: &mut App) {
             ));
         }
         reg.register_handler(SUBS_FROM_MKV_COMMAND_ID, |args: &Value, window, cx| {
-            mkv_import::begin(args, window.as_deref(), cx);
+            let shell = opening_window(window.as_deref(), cx)?;
+            mkv_import::begin(args, shell, cx);
             Ok(json!({ "dialog": SUBS_FROM_MKV_COMMAND_ID }))
         });
         reg.set_availability(SUBS_FROM_MKV_COMMAND_ID, mkv_import::availability);

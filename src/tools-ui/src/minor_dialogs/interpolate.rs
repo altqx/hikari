@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_document::{DocumentId, LineId};
 use hikari_i18n::FluentValue;
+use hikari_settings::WindowId;
 use hikari_shell::{DialogContent, DocumentSessionChanged};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::interpolate::{self, Change, Options, Plan, Problem, Skip};
@@ -25,8 +26,10 @@ use super::kit::{
 const DIALOG_ID: &str = "interpolateLines";
 const MONO_CHAR_PX: f32 = 7.8;
 
-pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, false, cx, InterpolateLinesWindow::new);
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    kit::open_dialog(DIALOG_ID, false, shell, cx, move |window, cx| {
+        InterpolateLinesWindow::new(shell, window, cx)
+    });
 }
 
 #[derive(Default)]
@@ -41,6 +44,7 @@ struct PlanView {
 }
 
 struct InterpolateLinesWindow {
+    shell: WindowId,
     focus: FocusHandle,
     document: Option<DocumentId>,
     accel: Entity<InputState>,
@@ -86,14 +90,14 @@ fn swatch(value: &str) -> Option<Hsla> {
 }
 
 impl InterpolateLinesWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let accel = new_input("1", None, window, cx);
         let mut subs = vec![cx.subscribe(&accel, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.replan(cx);
             }
         })];
-        let active = active_session(cx);
+        let active = active_session(shell, cx);
         if let Some((_, entity)) = &active {
             subs.push(
                 cx.subscribe(entity, |this, _, _: &DocumentSessionChanged, cx| {
@@ -102,6 +106,7 @@ impl InterpolateLinesWindow {
             );
         }
         let mut this = Self {
+            shell,
             focus: cx.focus_handle(),
             document: active.map(|(id, _)| id),
             accel,
@@ -134,7 +139,7 @@ impl InterpolateLinesWindow {
 
     fn replan(&mut self, cx: &mut Context<Self>) {
         let options = self.options(cx);
-        let Some((id, entity)) = active_session(cx) else {
+        let Some((id, entity)) = active_session(self.shell, cx) else {
             self.plan = PlanView::default();
             cx.notify();
             return;
@@ -195,7 +200,7 @@ impl InterpolateLinesWindow {
             return;
         }
         let options = self.options(cx);
-        let Some((id, entity)) = active_session(cx) else {
+        let Some((id, entity)) = active_session(self.shell, cx) else {
             return;
         };
         if Some(id) != self.document {
@@ -211,7 +216,7 @@ impl InterpolateLinesWindow {
             })
         });
         match outcome {
-            Ok(()) => kit::finish(DIALOG_ID, true, cx),
+            Ok(()) => kit::finish(DIALOG_ID, self.shell, true, cx),
             Err(Some(problem)) => self.failure = Some(problem_text(problem, cx)),
             Err(None) => self.failure = Some(tr(cx, "interpolate-nothing-would-change-with-these")),
         }
@@ -420,6 +425,7 @@ impl DialogBody for InterpolateLinesWindow {
 
 impl DialogContent for InterpolateLinesWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "interpolateLinesApply",
@@ -434,7 +440,7 @@ impl DialogContent for InterpolateLinesWindow {
                 tr(cx, "interpolate-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

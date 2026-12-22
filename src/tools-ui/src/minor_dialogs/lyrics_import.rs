@@ -14,7 +14,7 @@ use hikari_ass::lyrics_import::{
 use hikari_audio_core::lyrics_insert::add_lyrics_lines;
 use hikari_document::SubtitleDocument;
 use hikari_i18n::FluentValue;
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{SpinBox, SpinBoxEvent};
 use hikari_shell::{DialogContent, FileDialogRole, lyrics_filters};
 use hikari_text_encoding::{LyricsEncoding, detect_lyrics_encoding, lyrics_utf8};
@@ -44,17 +44,18 @@ const ENCODINGS: [(LyricsEncoding, &str); 7] = [
     (LyricsEncoding::EucKr, "EUC-KR"),
 ];
 
-pub(super) fn pick_and_open(cx: &mut App) {
+pub(super) fn pick_and_open(shell: WindowId, cx: &mut App) {
     choose_file(
         "documents-import-lyrics",
         FileDialogRole::Custom("lyrics"),
         lyrics_filters(),
+        shell,
         cx,
         open_path,
     );
 }
 
-pub(super) fn open_path(path: PathBuf, cx: &mut App) {
+pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
     let format = path
         .extension()
         .and_then(|e| lyrics_format_of(&e.to_string_lossy().to_lowercase()));
@@ -63,9 +64,9 @@ pub(super) fn open_path(path: PathBuf, cx: &mut App) {
         could_not_read("documents-import-lyrics", &path, cx);
         return;
     };
-    kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, cx, move |window, cx| {
-        LyricsImportDialog::new(path, format, bytes, window, cx)
+    kit::close_dialog(DIALOG_ID, shell, cx);
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
+        LyricsImportDialog::new(path, format, bytes, shell, window, cx)
     });
 }
 
@@ -164,6 +165,7 @@ fn seconds_box(name: &str, ms: i64, window: &mut Window, cx: &mut App) -> Entity
 }
 
 struct LyricsImportDialog {
+    shell: WindowId,
     focus: FocusHandle,
     default_button: FocusHandle,
     file_name: SharedString,
@@ -190,11 +192,13 @@ impl LyricsImportDialog {
         path: PathBuf,
         format: LyricsFormat,
         bytes: Vec<u8>,
+        shell: WindowId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let saved: Map<String, Value> =
-            serde_json::from_str(&setting_text(ids::LYRICS_IMPORT_OPTIONS, cx)).unwrap_or_default();
+            serde_json::from_str(&setting_text(ids::LYRICS_IMPORT_OPTIONS, shell, cx))
+                .unwrap_or_default();
         let gap_ms = saved
             .get("gap")
             .and_then(Value::as_i64)
@@ -217,8 +221,9 @@ impl LyricsImportDialog {
         ];
         let encrypted = lyrics_encrypted(&bytes, format);
         let detected = detect_lyrics_encoding(&bytes);
-        let target = import_target(cx);
+        let target = import_target(shell, cx);
         let mut this = Self {
+            shell,
             focus: cx.focus_handle(),
             default_button: cx.focus_handle().tab_stop(true),
             file_name: path
@@ -374,7 +379,7 @@ impl LyricsImportDialog {
                 .cloned()
                 .unwrap_or_else(|| "Default".into());
             let document = SubtitleDocument::new(lyrics.load.document.clone());
-            let Some((_, entity)) = active_session(cx) else {
+            let Some((_, entity)) = active_session(self.shell, cx) else {
                 return;
             };
             let added = entity.update(cx, |s, cx| {
@@ -386,9 +391,13 @@ impl LyricsImportDialog {
                 return;
             }
         } else {
-            open_as_new_file(SubtitleDocument::new(lyrics.load.document.clone()), cx);
+            open_as_new_file(
+                SubtitleDocument::new(lyrics.load.document.clone()),
+                self.shell,
+                cx,
+            );
         }
-        kit::finish(DIALOG_ID, true, cx);
+        kit::finish(DIALOG_ID, self.shell, true, cx);
     }
 }
 
@@ -418,15 +427,16 @@ impl DialogBody for LyricsImportDialog {
 
 impl DialogContent for LyricsImportDialog {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "lyricsImportChooseAnother",
                 tr(cx, "documents-choose-another-file"),
                 false,
                 true,
-                |_, _, cx| {
-                    kit::finish(DIALOG_ID, false, cx);
-                    pick_and_open(cx);
+                move |_, _, cx| {
+                    kit::finish(DIALOG_ID, shell, false, cx);
+                    pick_and_open(shell, cx);
                 },
             )
             .into_any_element(),
@@ -434,6 +444,7 @@ impl DialogContent for LyricsImportDialog {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "lyricsImportImport",
@@ -449,7 +460,7 @@ impl DialogContent for LyricsImportDialog {
                 tr(cx, "documents-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

@@ -8,13 +8,14 @@ use gpui::{
     SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
+use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, FieldError, Segment, SegmentedButtons, SpinBox,
     TextField,
 };
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, active_theme, colour_to_rgba,
-    open_dialog_window,
+    open_dialog_window, shell_window_of,
 };
 use hikari_theme::{Colour, IconBridge, Roles, TypeRole, UiFont, UiFontStyled as _};
 
@@ -118,33 +119,33 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
 }
 
 #[derive(Default)]
-struct OpenDialogs(HashMap<&'static str, DialogWindowHandle>);
+struct OpenDialogs(HashMap<(WindowId, &'static str), DialogWindowHandle>);
 
 impl Global for OpenDialogs {}
 
-pub(crate) fn is_open(id: &str, cx: &App) -> bool {
+pub(crate) fn is_open(id: &'static str, shell: WindowId, cx: &App) -> bool {
     cx.try_global::<OpenDialogs>()
-        .and_then(|d| d.0.get(id))
+        .and_then(|d| d.0.get(&(shell, id)))
         .is_some_and(|h| h.is_open(cx))
 }
 
-pub(crate) fn raise_if_open(id: &'static str, cx: &mut App) -> bool {
-    if !is_open(id, cx) {
+pub(crate) fn raise_if_open(id: &'static str, shell: WindowId, cx: &mut App) -> bool {
+    if !is_open(id, shell, cx) {
         return false;
     }
-    let handle = cx.global::<OpenDialogs>().0[id].clone();
+    let handle = cx.global::<OpenDialogs>().0[&(shell, id)].clone();
     handle.raise(cx);
     true
 }
 
-pub(crate) fn close_dialog(id: &'static str, cx: &mut App) {
-    finish(id, false, cx);
+pub(crate) fn close_dialog(id: &'static str, shell: WindowId, cx: &mut App) {
+    finish(id, shell, false, cx);
 }
 
-pub(crate) fn finish(id: &'static str, accepted: bool, cx: &mut App) {
+pub(crate) fn finish(id: &'static str, shell: WindowId, accepted: bool, cx: &mut App) {
     let handle = cx
         .try_global::<OpenDialogs>()
-        .and_then(|d| d.0.get(id).cloned());
+        .and_then(|d| d.0.get(&(shell, id)).cloned());
     if let Some(handle) = handle {
         if accepted {
             handle.accept(cx);
@@ -157,20 +158,22 @@ pub(crate) fn finish(id: &'static str, accepted: bool, cx: &mut App) {
 pub(crate) fn open_dialog<V: DialogBody + 'static>(
     id: &'static str,
     modal: bool,
+    shell: WindowId,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {
-    cx.defer(move |cx| open_deferred(id, modal, cx, build));
+    cx.defer(move |cx| open_deferred(id, modal, shell, cx, build));
 }
 
 // MUST KILL: commands run inside the opener's update, which leaves that window unborrowable until it returns
 fn open_deferred<V: DialogBody + 'static>(
     id: &'static str,
     modal: bool,
+    shell: WindowId,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {
-    if raise_if_open(id, cx) {
+    if raise_if_open(id, shell, cx) {
         return;
     }
     let mut candidates: Vec<AnyWindowHandle> = Vec::new();
@@ -182,6 +185,7 @@ fn open_deferred<V: DialogBody + 'static>(
             candidates.push(window);
         }
     }
+    candidates.retain(|window| shell_window_of(window.window_id(), cx) == Some(shell));
     let mut build = Some(build);
     let mut built: Option<(Entity<V>, DialogWindowSpec)> = None;
     let mut opened: Option<DialogWindowHandle> = None;
@@ -228,7 +232,9 @@ fn open_deferred<V: DialogBody + 'static>(
         }
     }
     if let Some(handle) = opened {
-        cx.default_global::<OpenDialogs>().0.insert(id, handle);
+        cx.default_global::<OpenDialogs>()
+            .0
+            .insert((shell, id), handle);
     }
 }
 

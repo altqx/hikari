@@ -30,18 +30,18 @@ fn grid_column(natural_width: f32) -> Div {
         .flex_col()
 }
 
-pub(super) fn open_copy(cx: &mut App) {
-    open(false, cx);
+pub(super) fn open_copy(shell: WindowId, cx: &mut App) {
+    open(false, shell, cx);
 }
 
-pub(super) fn open_paste(cx: &mut App) {
-    open(true, cx);
+pub(super) fn open_paste(shell: WindowId, cx: &mut App) {
+    open(true, shell, cx);
 }
 
-fn open(paste: bool, cx: &mut App) {
-    kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, cx, move |window, cx| {
-        ColumnsWindow::new(paste, window, cx)
+fn open(paste: bool, shell: WindowId, cx: &mut App) {
+    kit::close_dialog(DIALOG_ID, shell, cx);
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
+        ColumnsWindow::new(paste, shell, window, cx)
     });
 }
 
@@ -83,9 +83,9 @@ fn rows_for(format: SubtitleFormat, paste: bool, translating: bool) -> Vec<(&'st
     }
 }
 
-fn setting_int(id: &str, cx: &App) -> i64 {
+fn setting_int(id: &str, shell: WindowId, cx: &App) -> i64 {
     cx.try_global::<SettingsHandle>()
-        .map(|h| h.0.read(cx).integer(id, WindowId(0)))
+        .map(|h| h.0.read(cx).integer(id, shell))
         .unwrap_or(0)
 }
 
@@ -107,6 +107,7 @@ fn tag_name_list(names: &str) -> Vec<Vec<u8>> {
 }
 
 struct ColumnsWindow {
+    shell: WindowId,
     focus: FocusHandle,
     default_button: FocusHandle,
     paste: bool,
@@ -118,8 +119,8 @@ struct ColumnsWindow {
 }
 
 impl ColumnsWindow {
-    fn new(paste: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (format, translating, line_count) = with_active_session(cx, |s| {
+    fn new(paste: bool, shell: WindowId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (format, translating, line_count) = with_active_session(shell, cx, |s| {
             (
                 s.document().parts().format,
                 translation_mode(s),
@@ -132,9 +133,9 @@ impl ColumnsWindow {
         } else {
             (ids::GRID_COPY_COLUMNS, ids::GRID_COPY_COLUMN_TAGS)
         };
-        let chosen =
-            (setting_int(plain_id, cx) as u32) | (setting_int(tags_id, cx) as u32 & column::TAGS);
-        let names = super::setting_text(ids::GRID_COLUMN_TAG_NAMES, cx);
+        let chosen = (setting_int(plain_id, shell, cx) as u32)
+            | (setting_int(tags_id, shell, cx) as u32 & column::TAGS);
+        let names = super::setting_text(ids::GRID_COLUMN_TAG_NAMES, shell, cx);
         let tag_names = new_input(
             names,
             Some(SharedString::new_static("\\blur, \\bord, \\3c")),
@@ -142,10 +143,11 @@ impl ColumnsWindow {
             cx,
         );
         Self {
+            shell,
             focus: cx.focus_handle(),
             default_button: cx.focus_handle().tab_stop(true),
             paste,
-            asked_for: active_session(cx).map(|(id, _)| id),
+            asked_for: active_session(shell, cx).map(|(id, _)| id),
             rows: rows_for(format, paste, translating),
             chosen,
             line_count,
@@ -189,12 +191,12 @@ impl ColumnsWindow {
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
         let names = input_text(&self.tag_names, cx);
-        let Some((id, session)) = active_session(cx) else {
-            kit::finish(DIALOG_ID, false, cx);
+        let Some((id, session)) = active_session(self.shell, cx) else {
+            kit::finish(DIALOG_ID, self.shell, false, cx);
             return;
         };
         if Some(id) != self.asked_for {
-            kit::finish(DIALOG_ID, false, cx);
+            kit::finish(DIALOG_ID, self.shell, false, cx);
             return;
         }
         self.remember(&names, cx);
@@ -202,7 +204,7 @@ impl ColumnsWindow {
         let tags = tag_name_list(&names);
         if self.paste {
             let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-                kit::finish(DIALOG_ID, false, cx);
+                kit::finish(DIALOG_ID, self.shell, false, cx);
                 return;
             };
             let shown = crate::shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
@@ -224,7 +226,7 @@ impl ColumnsWindow {
             let copied = {
                 let session = session.read(cx).session();
                 if session.selection().selected.is_empty() {
-                    kit::finish(DIALOG_ID, false, cx);
+                    kit::finish(DIALOG_ID, self.shell, false, cx);
                     return;
                 }
                 copy_columns(session, bits, &tags)
@@ -233,7 +235,7 @@ impl ColumnsWindow {
                 String::from_utf8_lossy(&copied).into_owned(),
             ));
         }
-        kit::finish(DIALOG_ID, true, cx);
+        kit::finish(DIALOG_ID, self.shell, true, cx);
     }
 
     fn box_for(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -319,6 +321,7 @@ impl DialogBody for ColumnsWindow {
 
 impl DialogContent for ColumnsWindow {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "columnsOk",
@@ -341,7 +344,7 @@ impl DialogContent for ColumnsWindow {
                 tr(cx, "grid-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

@@ -9,6 +9,7 @@ use hikari_audio_core::karaoke_check_controller::{
     KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
 };
 use hikari_i18n::FluentValue;
+use hikari_settings::WindowId;
 use hikari_shell::controls::{Button, pressed_button_colour};
 use hikari_shell::{DialogContent, colour_to_rgba};
 
@@ -18,12 +19,13 @@ use super::kit::{self, DialogBody, Palette, button, list_frame, tr, tr_args};
 const DIALOG_ID: &str = "karaokeCheck";
 const LIST_HEADERS: usize = 1;
 
-pub(super) fn open(cx: &mut App) {
-    if kit::raise_if_open(DIALOG_ID, cx) {
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    if kit::raise_if_open(DIALOG_ID, shell, cx) {
         return;
     }
-    kit::open_dialog(DIALOG_ID, false, cx, |_, cx| {
+    kit::open_dialog(DIALOG_ID, false, shell, cx, move |_, cx| {
         let mut this = KaraokeCheckDialog {
+            shell,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             rows: Vec::new(),
@@ -42,6 +44,7 @@ struct Row {
 }
 
 struct KaraokeCheckDialog {
+    shell: WindowId,
     focus: FocusHandle,
     scroll: ScrollHandle,
     rows: Vec<Row>,
@@ -110,7 +113,7 @@ fn describe(problem: &KaraokeProblem, cx: &App) -> (SharedString, SharedString) 
 
 impl KaraokeCheckDialog {
     fn recheck(&mut self, cx: &mut Context<Self>) {
-        let report = active_session(cx)
+        let report = active_session(self.shell, cx)
             .map(|(id, entity)| check_session_karaoke(id.0, entity.read(cx).session()))
             .unwrap_or_default();
         self.rows = report
@@ -137,7 +140,7 @@ impl KaraokeCheckDialog {
         self.current = Some(index);
         self.scroll.scroll_to_item(index + LIST_HEADERS);
         let (document, line) = (row.source.document_id, row.source.line_id);
-        let shown = active_session(cx).is_some_and(|(id, entity)| {
+        let shown = active_session(self.shell, cx).is_some_and(|(id, entity)| {
             entity.update(cx, |s, cx| {
                 s.update_session(cx, |session| {
                     show_karaoke_line(id.0, session, document, line)
@@ -211,13 +214,14 @@ impl DialogContent for KaraokeCheckDialog {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "karaokeClose",
                 tr(cx, "main-window-close"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

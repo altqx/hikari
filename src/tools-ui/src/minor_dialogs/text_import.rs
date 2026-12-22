@@ -13,7 +13,7 @@ use hikari_ass::{
 };
 use hikari_document::{SubtitleDocument, SubtitleFormat, add_text_lines, text_import_file};
 use hikari_i18n::FluentValue;
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DialogContent, FileDialogOutcome, FileDialogRole, FileDialogService, LastDirMemory,
     OpenFileRequest, ToastHandle, ToastLevel, WorkspaceHandle, text_filters,
@@ -32,11 +32,12 @@ const DIALOG_ID: &str = "textImport";
 const PREVIEW_ROWS: usize = 20;
 const MAX_OPTION_LENGTH: usize = 16;
 
-pub(super) fn pick_and_open(cx: &mut App) {
+pub(super) fn pick_and_open(shell: WindowId, cx: &mut App) {
     choose_file(
         "documents-import-text",
         FileDialogRole::Custom("text"),
         text_filters(),
+        shell,
         cx,
         open_path,
     );
@@ -46,8 +47,9 @@ pub(super) fn choose_file(
     prompt_ftl: &'static str,
     role: FileDialogRole,
     filters: Vec<hikari_shell::FileFilter>,
+    shell: WindowId,
     cx: &mut App,
-    then: fn(PathBuf, &mut App),
+    then: fn(PathBuf, WindowId, &mut App),
 ) {
     let Some(backend) = cx
         .try_global::<FileDialogService>()
@@ -84,7 +86,7 @@ pub(super) fn choose_file(
                 cx.default_global::<LastDirMemory>()
                     .remember_directory(role, dir.to_path_buf());
             }
-            then(path, cx);
+            then(path, shell, cx);
         }),
     );
 }
@@ -106,14 +108,14 @@ pub(super) fn could_not_read(title_ftl: &str, path: &Path, cx: &mut App) {
     }
 }
 
-pub(super) fn open_path(path: PathBuf, cx: &mut App) {
+pub(super) fn open_path(path: PathBuf, shell: WindowId, cx: &mut App) {
     let Ok(bytes) = read_capped(&path) else {
         could_not_read("documents-import-text", &path, cx);
         return;
     };
-    kit::close_dialog(DIALOG_ID, cx);
-    kit::open_dialog(DIALOG_ID, true, cx, move |window, cx| {
-        TextImportDialog::new(path, bytes, window, cx)
+    kit::close_dialog(DIALOG_ID, shell, cx);
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |window, cx| {
+        TextImportDialog::new(path, bytes, shell, window, cx)
     });
 }
 
@@ -132,8 +134,8 @@ pub(super) struct ImportTarget {
     pub style: usize,
 }
 
-pub(super) fn import_target(cx: &App) -> ImportTarget {
-    let Some((_, entity)) = active_session(cx) else {
+pub(super) fn import_target(shell: WindowId, cx: &App) -> ImportTarget {
+    let Some((_, entity)) = active_session(shell, cx) else {
         return ImportTarget {
             open_file_available: false,
             styles: Vec::new(),
@@ -177,8 +179,13 @@ pub(super) fn import_target(cx: &App) -> ImportTarget {
     }
 }
 
-pub(super) fn add_into_open_file(lines: &[TextImportLine], style: &str, cx: &mut App) -> bool {
-    let Some((_, entity)) = active_session(cx) else {
+pub(super) fn add_into_open_file(
+    lines: &[TextImportLine],
+    style: &str,
+    shell: WindowId,
+    cx: &mut App,
+) -> bool {
+    let Some((_, entity)) = active_session(shell, cx) else {
         return false;
     };
     entity.update(cx, |s, cx| {
@@ -188,15 +195,16 @@ pub(super) fn add_into_open_file(lines: &[TextImportLine], style: &str, cx: &mut
     })
 }
 
-pub(super) fn open_as_new_file(document: SubtitleDocument, cx: &mut App) {
+pub(super) fn open_as_new_file(document: SubtitleDocument, shell: WindowId, cx: &mut App) {
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         ws.update(cx, |ws, cx| {
-            ws.create_unsaved(document, cx);
+            ws.create_unsaved_in(shell, document, cx);
         });
     }
 }
 
 struct TextImportDialog {
+    shell: WindowId,
     focus: FocusHandle,
     default_button: FocusHandle,
     file_name: SharedString,
@@ -214,9 +222,16 @@ struct TextImportDialog {
 }
 
 impl TextImportDialog {
-    fn new(path: PathBuf, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        path: PathBuf,
+        bytes: Vec<u8>,
+        shell: WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let saved: Map<String, Value> =
-            serde_json::from_str(&setting_text(ids::TEXT_IMPORT_OPTIONS, cx)).unwrap_or_default();
+            serde_json::from_str(&setting_text(ids::TEXT_IMPORT_OPTIONS, shell, cx))
+                .unwrap_or_default();
         let mut options = TextImportOptions::default();
         let text_opt = |key: &str, fallback: &str| {
             saved
@@ -257,8 +272,9 @@ impl TextImportDialog {
         } else {
             suggested_encoding(&bytes).unwrap_or_else(|| "UTF-8".to_owned())
         };
-        let target = import_target(cx);
+        let target = import_target(shell, cx);
         let mut this = Self {
+            shell,
             focus: cx.focus_handle(),
             default_button: cx.focus_handle().tab_stop(true),
             file_name: path
@@ -369,14 +385,14 @@ impl TextImportDialog {
                 .get(self.target.style)
                 .cloned()
                 .unwrap_or_else(|| "Default".into());
-            if !add_into_open_file(&self.lines, &style, cx) {
+            if !add_into_open_file(&self.lines, &style, self.shell, cx) {
                 return;
             }
         } else {
             let loaded = text_import_file(&self.lines);
-            open_as_new_file(SubtitleDocument::new(loaded.document), cx);
+            open_as_new_file(SubtitleDocument::new(loaded.document), self.shell, cx);
         }
-        kit::finish(DIALOG_ID, true, cx);
+        kit::finish(DIALOG_ID, self.shell, true, cx);
     }
 }
 
@@ -406,15 +422,16 @@ impl DialogBody for TextImportDialog {
 
 impl DialogContent for TextImportDialog {
     fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         vec![
             button(
                 "textImportChooseAnother",
                 tr(cx, "documents-choose-another-file"),
                 false,
                 true,
-                |_, _, cx| {
-                    kit::finish(DIALOG_ID, false, cx);
-                    pick_and_open(cx);
+                move |_, _, cx| {
+                    kit::finish(DIALOG_ID, shell, false, cx);
+                    pick_and_open(shell, cx);
                 },
             )
             .into_any_element(),
@@ -422,6 +439,7 @@ impl DialogContent for TextImportDialog {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         let can_import = !self.lines.is_empty();
         vec![
             button(
@@ -438,7 +456,7 @@ impl DialogContent for TextImportDialog {
                 tr(cx, "documents-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]

@@ -12,7 +12,7 @@ use hikari_editor_core::tag_cleanup::{
     BlockScope, CleanupOptions, TagCleanupOptions, TagFamilies, TagFamily, apply,
 };
 use hikari_i18n::FluentValue;
-use hikari_settings::ids;
+use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::ComboBox;
 use hikari_shell::{DialogContent, DocumentSessionChanged};
 use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
@@ -98,8 +98,10 @@ const CLEANUPS: [(Cleanup, &str, &str); 5] = [
 
 const SCOPES: [&str; 3] = ["all", "start", "inline"];
 
-pub(super) fn open(cx: &mut App) {
-    kit::open_dialog(DIALOG_ID, true, cx, RemoveTagsDialog::new);
+pub(super) fn open(shell: WindowId, cx: &mut App) {
+    kit::open_dialog(DIALOG_ID, true, shell, cx, move |_, cx| {
+        RemoveTagsDialog::new(shell, cx)
+    });
 }
 
 #[derive(Default)]
@@ -111,6 +113,7 @@ struct Preview {
 }
 
 struct RemoveTagsDialog {
+    shell: WindowId,
     focus: FocusHandle,
     lines_focus: FocusHandle,
     document: Option<DocumentId>,
@@ -123,9 +126,10 @@ struct RemoveTagsDialog {
 }
 
 impl RemoveTagsDialog {
-    fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(shell: WindowId, cx: &mut Context<Self>) -> Self {
         let remembered: Map<String, Value> =
-            serde_json::from_str(&setting_text(ids::TAGS_REMOVE_OPTIONS, cx)).unwrap_or_default();
+            serde_json::from_str(&setting_text(ids::TAGS_REMOVE_OPTIONS, shell, cx))
+                .unwrap_or_default();
         let families = remembered
             .get("families")
             .and_then(Value::as_array)
@@ -154,13 +158,14 @@ impl RemoveTagsDialog {
             .and_then(Value::as_str)
             .and_then(|s| SCOPES.iter().position(|x| *x == s))
             .unwrap_or(0);
-        let active = active_session(cx);
+        let active = active_session(shell, cx);
         let sub = active.as_ref().map(|(_, entity)| {
             cx.subscribe(entity, |this, _, _: &DocumentSessionChanged, cx| {
                 this.refresh(cx);
             })
         });
         let mut this = Self {
+            shell,
             focus: cx.focus_handle(),
             lines_focus: cx.focus_handle().tab_stop(true),
             document: active.map(|(id, _)| id),
@@ -210,7 +215,7 @@ impl RemoveTagsDialog {
         let options = self.options();
         let lines = self.lines();
         let shown = crate::shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
-        let changes = active_session(cx)
+        let changes = active_session(self.shell, cx)
             .filter(|(id, _)| Some(*id) == self.document)
             .map(|(_, entity)| {
                 tag_removal_changes_with(
@@ -261,7 +266,7 @@ impl RemoveTagsDialog {
         if self.changes() == 0 {
             return;
         }
-        let Some((id, entity)) = active_session(cx) else {
+        let Some((id, entity)) = active_session(self.shell, cx) else {
             return;
         };
         if Some(id) != self.document {
@@ -283,7 +288,7 @@ impl RemoveTagsDialog {
         });
         self.remember(cx);
         if done.is_ok() {
-            kit::finish(DIALOG_ID, true, cx);
+            kit::finish(DIALOG_ID, self.shell, true, cx);
         }
     }
 
@@ -546,6 +551,7 @@ impl DialogContent for RemoveTagsDialog {
     }
 
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shell = self.shell;
         let changes = self.changes();
         vec![
             button(
@@ -561,7 +567,7 @@ impl DialogContent for RemoveTagsDialog {
                 tr(cx, "tags-cancel"),
                 false,
                 true,
-                |_, _, cx| kit::finish(DIALOG_ID, false, cx),
+                move |_, _, cx| kit::finish(DIALOG_ID, shell, false, cx),
             )
             .into_any_element(),
         ]
