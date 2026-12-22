@@ -36,6 +36,7 @@ use hikari_dock::{
     SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_node_panel::NodeEffects;
+use hikari_panel_video::active_video_panel;
 use hikari_settings::{ClashChoice, Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
@@ -1280,7 +1281,22 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
 
 fn arrangement_shown(shell: WindowId, cx: &mut App) {
     crate::reference_wiring::follow_layout(cx);
+    pause_video_without_panel(shell, cx);
     arrangement_swapped(shell, cx);
+}
+
+fn pause_video_without_panel(shell: WindowId, cx: &mut App) {
+    let shown = dock(shell, cx).is_none_or(|dock| dock.read(cx).is_panel_shown(ids::VIDEO, cx));
+    if shown || shell != active_shell_window(cx) {
+        return;
+    }
+    if let Some(video) = active_video_panel(cx) {
+        video.update(cx, |video, cx| {
+            if video.is_playing() {
+                video.toggle_play_pause_opt(None, cx);
+            }
+        });
+    }
 }
 
 fn lock(dock: &Entity<DockWorkspace>, locked: bool, window: &mut Window, cx: &mut App) {
