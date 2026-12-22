@@ -2,7 +2,6 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::controls::{Button, CheckBox, Segment, SegmentedButtons, TextField};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,9 +19,9 @@ use hikari_seams::{EditorField, NoopRegexEngine, RegexEngine, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
-    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _, WorkspaceEntity,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    LogNoticeRequest, LogSeverity, PanelDescriptor, PanelRegistration, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
+    UiFontStyled as _, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, post_notice,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
@@ -31,6 +30,8 @@ use hikari_tools::find_replace::{
 };
 use hikari_tools::find_replace::{FindInText, FindMatchAt};
 use serde_json::json;
+
+use crate::find_files::{FindFiles, is_regular_file};
 
 pub const FIND_PANEL_NAME: &str = "search";
 pub const SEARCH_COMMAND_ID: &str = "GLOBAL_SEARCH";
@@ -203,6 +204,7 @@ struct WorkspaceFindHost {
     shows: Vec<PendingShowLine>,
     recent_updated: bool,
     auto_answer: Option<FindAnswer>,
+    files: FindFiles,
 }
 
 impl WorkspaceFindHost {
@@ -251,6 +253,7 @@ impl WorkspaceFindHost {
             shows: Vec::new(),
             recent_updated: false,
             auto_answer,
+            files: FindFiles::new(replace_backup_folder(cx)),
         }
     }
 
@@ -392,40 +395,20 @@ impl FindReplaceHost for WorkspaceFindHost {
     }
 
     fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>> {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        let bytes = read_regular_file_bounded(&p)?;
-        let text = String::from_utf8(bytes).ok()?;
-        Some(text.encode_utf16().collect())
+        Some(self.files.read(&path_of(path))?.encode_utf16().collect())
     }
 
     fn file_exists(&mut self, path: &[u8]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        fs::symlink_metadata(&p)
-            .ok()
-            .is_some_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        is_regular_file(&path_of(path))
     }
 
     fn backup_file(&mut self, path: &[u8]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        let backup = p.with_extension("bak");
-        if is_symlink_path(&backup) {
-            return false;
-        }
-        let Some(bytes) = read_regular_file_bounded(&p) else {
-            return false;
-        };
-        fs::write(&backup, bytes).is_ok()
+        self.files.back_up(&path_of(path))
     }
 
     fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool {
-        let p = PathBuf::from(String::from_utf8_lossy(path).into_owned());
-        if let Ok(meta) = fs::symlink_metadata(&p)
-            && (meta.file_type().is_symlink() || meta.is_dir())
-        {
-            return false;
-        }
-        let content = String::from_utf16_lossy(text);
-        fs::write(&p, content).is_ok()
+        self.files
+            .write(&path_of(path), &String::from_utf16_lossy(text))
     }
 
     fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
@@ -435,28 +418,51 @@ impl FindReplaceHost for WorkspaceFindHost {
 
 const MAX_SEARCH_DEPTH: usize = 64;
 const MAX_SEARCH_FILES: usize = 50_000;
-const MAX_SEARCH_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-fn is_symlink_path(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|meta| meta.file_type().is_symlink())
+fn path_of(bytes: &[u8]) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
-fn read_regular_file_bounded(path: &Path) -> Option<Vec<u8>> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return None;
-    }
-    let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::new();
-    file.take(MAX_SEARCH_FILE_BYTES + 1)
-        .read_to_end(&mut buf)
-        .ok()?;
-    if buf.len() as u64 > MAX_SEARCH_FILE_BYTES {
-        return None;
-    }
-    Some(buf)
+fn replace_backup_folder(cx: &App) -> Option<PathBuf> {
+    let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
+    Some(
+        settings
+            .settings_file_path()?
+            .with_file_name("ReplaceBackup"),
+    )
+}
+
+fn log_notice(log: &FindLog, cx: &App) -> Option<LogNoticeRequest> {
+    let (severity, title, text) = match log.kind {
+        FindLogKind::InvalidRegex => (
+            LogSeverity::Error,
+            "search-find",
+            "search-invalid-regular-expression",
+        ),
+        FindLogKind::MatchError => (
+            LogSeverity::Warning,
+            "search-find",
+            "search-failed-to-find-match-for",
+        ),
+        FindLogKind::LineEdited => (
+            LogSeverity::Warning,
+            "search-find",
+            "search-line-cannot-be-replaced-because",
+        ),
+        FindLogKind::CannotBackUp => (LogSeverity::Warning, "search-find", "search-cannot-back-up"),
+        FindLogKind::CannotWrite => (
+            LogSeverity::Error,
+            "search-replace-in-files-0680b145",
+            "search-cannot-write-file-it-was",
+        ),
+        FindLogKind::ReplaceHidden => return None,
+    };
+    let mut args = FluentArgs::new();
+    args.set("arg1", String::from_utf8_lossy(&log.first).into_owned());
+    args.set("arg2", String::from_utf8_lossy(&log.second).into_owned());
+    Some(crate::with_app_i18n(cx, |i18n| {
+        LogNoticeRequest::new(severity, i18n.get(title), i18n.format(text, &args))
+    }))
 }
 
 fn collect_folder_files(
@@ -1099,10 +1105,14 @@ impl FindReplacePanelView {
             self.questions.push(formatted);
         }
         for log in logs {
+            if let Some(notice) = log_notice(&log, cx) {
+                post_notice(cx, notice);
+            }
             match log.kind {
-                FindLogKind::InvalidRegex | FindLogKind::MatchError | FindLogKind::CannotBackUp => {
-                    self.error_log_count += 1
-                }
+                FindLogKind::InvalidRegex
+                | FindLogKind::MatchError
+                | FindLogKind::CannotBackUp
+                | FindLogKind::CannotWrite => self.error_log_count += 1,
                 FindLogKind::LineEdited | FindLogKind::ReplaceHidden => self.info_log_count += 1,
             }
         }

@@ -260,6 +260,7 @@ pub enum FindLogKind {
     MatchError,
     LineEdited,
     CannotBackUp,
+    CannotWrite,
     ReplaceHidden,
 }
 
@@ -743,6 +744,31 @@ fn ass_events_start(text: &[u16]) -> Option<usize> {
         (Some(a), None) | (None, Some(a)) => Some(a),
         (None, None) => None,
     }
+}
+
+fn log_file(host: &mut dyn FindReplaceHost, kind: FindLogKind, message: &str, path: &[u8]) {
+    host.log_line(FindLog {
+        kind,
+        text: [message.as_bytes(), path, b"."].concat(),
+        first: path.to_vec(),
+        second: Vec::new(),
+    });
+}
+
+fn backed_up(host: &mut dyn FindReplaceHost, path: &[u8]) -> bool {
+    let copied = host.backup_file(path);
+    if !copied {
+        log_file(host, FindLogKind::CannotBackUp, "Cannot back up ", path);
+    }
+    copied
+}
+
+fn written(host: &mut dyn FindReplaceHost, path: &[u8], text: &[u16]) -> bool {
+    let written = host.write_file(path, text);
+    if !written {
+        log_file(host, FindLogKind::CannotWrite, "Cannot write ", path);
+    }
+    written
 }
 
 fn lines_of(w: &FindReplaceSettings) -> FindLines {
@@ -3111,18 +3137,10 @@ impl FindReplace {
             }
         }
         if file_replacements > 0 {
-            if !host.backup_file(path) {
-                let mut msg = b"Cannot back up ".to_vec();
-                msg.extend_from_slice(path);
-                msg.push(b'.');
-                host.log_line(FindLog {
-                    kind: FindLogKind::CannotBackUp,
-                    text: msg,
-                    first: path.to_vec(),
-                    second: Vec::new(),
-                });
+            if !backed_up(host, path) {
+                return 0;
             }
-            host.write_file(path, &replaced_text);
+            written(host, path, &replaced_text);
         }
         file_replacements
     }
@@ -3342,18 +3360,7 @@ impl FindReplace {
         if num_of_changes == 0 {
             return 0;
         }
-        if !host.backup_file(&path) {
-            let mut msg = b"Cannot back up ".to_vec();
-            msg.extend_from_slice(&path);
-            msg.push(b'.');
-            host.log_line(FindLog {
-                kind: FindLogKind::CannotBackUp,
-                text: msg,
-                first: path.clone(),
-                second: Vec::new(),
-            });
-        }
-        if host.write_file(&path, &replaced_text) {
+        if backed_up(host, &path) && written(host, &path, &replaced_text) {
             num_of_changes
         } else {
             0

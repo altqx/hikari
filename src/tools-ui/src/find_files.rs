@@ -1,0 +1,127 @@
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use hikari_document::atomic_write;
+use hikari_text_encoding::{CURRENT_LEGACY_TEXT_PLATFORM, decode_legacy_text};
+
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
+pub(crate) struct FindFiles {
+    backup_folder: Option<PathBuf>,
+    copies_of_this_run: BTreeSet<String>,
+}
+
+impl FindFiles {
+    pub fn new(backup_folder: Option<PathBuf>) -> Self {
+        Self {
+            backup_folder,
+            copies_of_this_run: BTreeSet::new(),
+        }
+    }
+
+    pub fn read(&self, path: &Path) -> Option<String> {
+        decode_legacy_text(&regular_file_bytes(path)?, CURRENT_LEGACY_TEXT_PLATFORM)
+    }
+
+    pub fn back_up(&mut self, path: &Path) -> bool {
+        let Some(folder) = self.backup_folder.clone() else {
+            return true;
+        };
+        let (Some(bytes), Some(name)) = (regular_file_bytes(path), path.file_name()) else {
+            return false;
+        };
+        let copy = folder.join(self.unused_copy_name(name));
+        atomic_write(&copy, &bytes, Some(path)).is_ok()
+    }
+
+    pub fn write(&self, path: &Path, text: &str) -> bool {
+        is_regular_file(path)
+            && OpenOptions::new().write(true).open(path).is_ok()
+            && atomic_write(path, &[UTF8_BOM, text.as_bytes()].concat(), None).is_ok()
+    }
+
+    fn unused_copy_name(&mut self, name: &OsStr) -> String {
+        let name = Path::new(name);
+        let stem = name.file_stem().unwrap_or_default().to_string_lossy();
+        let extension = name
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        let mut copy = format!("{stem}{extension}");
+        let mut number = 2;
+        while !self.copies_of_this_run.insert(copy.to_lowercase()) {
+            copy = format!("{stem} ({number}){extension}");
+            number += 1;
+        }
+        copy
+    }
+}
+
+pub(crate) fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn regular_file_bytes(path: &Path) -> Option<Vec<u8>> {
+    if !is_regular_file(path) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utf16_with_bom(text: &str) -> Vec<u8> {
+        let units = std::iter::once(0xFEFF).chain(text.encode_utf16());
+        units.flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn every_replaced_file_keeps_its_original_bytes_in_the_backup_folder() {
+        let root = std::env::temp_dir().join(format!("hikari-find-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let backups = root.join("ReplaceBackup");
+        let originals = [
+            ("one/a.ass", "a.ass", utf16_with_bom("Zażółć 字幕")),
+            ("two/A.ass", "A (2).ass", b"second".to_vec()),
+            ("two/a.srt", "a.srt", b"third".to_vec()),
+        ];
+        for (path, _, bytes) in &originals {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            fs::write(path, bytes).expect("original");
+        }
+        fs::create_dir_all(&backups).expect("backups");
+        fs::write(backups.join("a.ass"), "from an earlier run").expect("old copy");
+
+        let mut files = FindFiles::new(Some(backups.clone()));
+        for (path, copy, bytes) in &originals {
+            let path = root.join(path);
+            let text = files.read(&path).expect("text");
+            assert!(files.back_up(&path));
+            assert!(files.write(&path, &format!("{text}!")));
+            assert_eq!(&fs::read(backups.join(copy)).expect("copy"), bytes);
+        }
+        assert_eq!(
+            fs::read(root.join("one/a.ass")).expect("written"),
+            "\u{FEFF}Zażółć 字幕!".as_bytes()
+        );
+
+        let missing = root.join("gone.ass");
+        assert!(!files.back_up(&missing));
+        assert!(!files.write(&missing, "text"));
+        assert!(!missing.exists());
+        fs::remove_dir_all(&root).expect("clean up");
+    }
+}

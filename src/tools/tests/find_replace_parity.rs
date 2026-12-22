@@ -63,6 +63,7 @@ struct TestHost {
     writes: Vec<(Vec<u8>, Vec<u16>)>,
     opened: Vec<Vec<u8>>,
     unwritable: BTreeSet<Vec<u8>>,
+    not_copied: BTreeSet<Vec<u8>>,
     hold: bool,
     finished_count: usize,
     open_answer: Option<DocumentId>,
@@ -87,6 +88,7 @@ impl Default for TestHost {
             writes: Vec::new(),
             opened: Vec::new(),
             unwritable: BTreeSet::new(),
+            not_copied: BTreeSet::new(),
             hold: false,
             finished_count: 0,
             open_answer: None,
@@ -258,6 +260,9 @@ impl FindReplaceHost for TestHost {
     }
 
     fn backup_file(&mut self, path: &[u8]) -> bool {
+        if self.not_copied.contains(path) {
+            return false;
+        }
         self.backups.push(path.to_vec());
         true
     }
@@ -463,4 +468,37 @@ fn translation_mode_marks_the_original_or_the_translation() {
     let line = host.session_at(1).document().lines().next().unwrap();
     assert_eq!(s(&line.text), "aaa orig");
     assert_eq!(s(&line.translation), "translated b");
+}
+
+#[test]
+fn replace_in_files_changes_only_files_with_a_backup() {
+    let (mut host, mut fr, mut window) = setup_find();
+    let line =
+        |text| format!("[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{text}\r\n");
+    let [first, second, third] =
+        [b"/subs/a.ass", b"/subs/b.ass", b"/subs/c.ass"].map(|p| p.to_vec());
+    for path in [&first, &second, &third] {
+        let text = line("cat").encode_utf16().collect();
+        host.files.insert(path.clone(), text);
+        host.listed.push(path.clone());
+    }
+    host.not_copied.insert(second.clone());
+    host.unwritable.insert(third.clone());
+    host.answers = VecDeque::from([FindAnswer::Yes]);
+    window.folder = b"/subs".to_vec();
+    window.find = b"cat".to_vec();
+    window.replace = b"dog".to_vec();
+    window.replace_shown = true;
+
+    fr.replace_in_files(&mut host, &window);
+
+    let dog = line("dog").encode_utf16().collect();
+    assert_eq!(host.backups, [first.clone(), third]);
+    assert_eq!(host.writes, [(first, dog)]);
+    assert_eq!(
+        host.logs,
+        ["Cannot back up /subs/b.ass.", "Cannot write /subs/c.ass."]
+    );
+    let replaced = host.questions.last().expect("result");
+    assert_eq!(s(&replaced.argument), "2");
 }

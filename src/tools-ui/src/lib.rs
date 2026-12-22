@@ -4,6 +4,7 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
+mod find_files;
 pub mod find_replace_panel;
 mod original_text_tools;
 pub mod problems_panel;
