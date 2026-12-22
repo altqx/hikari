@@ -420,9 +420,7 @@ impl VideoPanelView {
         let has_video = meta.is_some();
 
         let mut stage_wrap = self.render_stage_wrap(&pal, has_video, cx);
-        if self.slider_drag.is_some() {
-            root = root.child(self.slider_drag_tracker(cx));
-        }
+        root = root.child(self.slider_drag_tracker(cx));
 
         let fs_bar_shown = self.fullscreen_bar_shown();
         let fs_bar_over = self.fullscreen_bar_over_video();

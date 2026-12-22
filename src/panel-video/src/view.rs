@@ -2832,7 +2832,7 @@ impl Render for VideoPanelView {
             .text_color(colour_to_rgba(pal.text))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_key_up(cx.listener(Self::handle_key_up));
-        if !self.fullscreen && self.slider_drag.is_some() {
+        if !self.fullscreen {
             panel = panel.child(self.slider_drag_tracker(cx));
         }
 
@@ -3488,12 +3488,15 @@ impl VideoPanelView {
                     self.set_volume(video_volume_gain(self.volume_steps) as f32, cx);
                 }
             }
-            None => {}
+            None => return,
         }
         cx.notify();
     }
 
     fn end_slider_drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        if self.slider_drag.is_none() {
+            return;
+        }
         self.apply_slider_drag(x, cx);
         if self.slider_drag.take() == Some(SliderDrag::Volume)
             && let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone())
@@ -3513,7 +3516,7 @@ impl VideoPanelView {
             move |_, _, window, _| {
                 let on_move = entity.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
-                    if phase == gpui::DispatchPhase::Bubble {
+                    if phase == gpui::DispatchPhase::Bubble && ev.dragging() {
                         let _ = on_move
                             .update(cx, |this, cx| this.apply_slider_drag(ev.position.x, cx));
                     }
@@ -3641,7 +3644,10 @@ mod tests {
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
 
-    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+    use gpui::{
+        AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+        PlatformInput, TestAppContext, VisualTestContext,
+    };
     use hikari_settings::{Defaults, SettingValue, ids};
     use hikari_shell::{
         I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
@@ -3782,6 +3788,43 @@ mod tests {
             assert_eq!(v.current_frame(), 7);
             assert!(!v.is_playing());
         });
+    }
+
+    #[gpui::test]
+    fn a_tap_on_the_seek_bar_released_before_the_next_frame_ends_the_drag(cx: &mut TestAppContext) {
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::new(RecordingSource::new())), cx);
+        });
+        vcx.run_until_parked();
+        let bounds = view
+            .read_with(vcx, |v, _| v.seek_bounds.bounds())
+            .expect("the seek bar is drawn");
+        let tapped = bounds.center();
+        vcx.update(|window, cx| {
+            let press = MouseDownEvent {
+                button: MouseButton::Left,
+                position: tapped,
+                click_count: 1,
+                ..Default::default()
+            };
+            let release = MouseUpEvent {
+                button: MouseButton::Left,
+                position: tapped,
+                click_count: 1,
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            window.dispatch_event(PlatformInput::MouseUp(release), cx);
+        });
+        vcx.run_until_parked();
+        let shown = view.read_with(vcx, |v, _| {
+            assert_eq!(v.slider_drag, None);
+            v.current_frame()
+        });
+        assert!((499..=500).contains(&shown), "{shown}");
+        vcx.simulate_mouse_move(bounds.origin, None, Modifiers::default());
+        view.read_with(vcx, |v, _| assert_eq!(v.current_frame(), shown));
     }
 
     #[gpui::test]

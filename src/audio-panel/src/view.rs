@@ -1973,10 +1973,8 @@ impl Render for AudioPanelView {
             let ink = buttons::Ink::from_app(cx);
             root = root
                 .child(self.render_scroll_track(&ink, cx))
-                .child(self.render_button_row(&ink, window, cx));
-        }
-        if self.scroll_drag.is_some() {
-            root = root.child(self.scroll_drag_tracker(cx));
+                .child(self.render_button_row(&ink, window, cx))
+                .child(self.scroll_drag_tracker(cx));
         }
         root
     }
@@ -2062,7 +2060,7 @@ impl AudioPanelView {
             move |_, _, window, _| {
                 let on_move = entity.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
-                    if phase == gpui::DispatchPhase::Bubble {
+                    if phase == gpui::DispatchPhase::Bubble && ev.dragging() {
                         let _ = on_move
                             .update(cx, |this, cx| this.scroll_to_track_x(ev.position.x, cx));
                     }
@@ -2071,8 +2069,9 @@ impl AudioPanelView {
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
                     if phase == gpui::DispatchPhase::Bubble {
                         let _ = on_up.update(cx, |this, cx| {
-                            this.scroll_drag = None;
-                            cx.notify();
+                            if this.scroll_drag.take().is_some() {
+                                cx.notify();
+                            }
                         });
                     }
                 });

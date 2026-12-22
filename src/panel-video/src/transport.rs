@@ -124,6 +124,11 @@ pub fn tool_separator(pal: &TransportPalette) -> Div {
 pub struct SliderBounds(Rc<Cell<Option<Bounds<Pixels>>>>);
 
 impl SliderBounds {
+    #[cfg(test)]
+    pub(crate) fn bounds(&self) -> Option<Bounds<Pixels>> {
+        self.0.get()
+    }
+
     pub fn ratio_at(&self, x: Pixels) -> Option<f32> {
         let b = self.0.get()?;
         let width = f32::from(b.size.width) - HANDLE_SIZE;
