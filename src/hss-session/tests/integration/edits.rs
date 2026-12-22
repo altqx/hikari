@@ -5,12 +5,15 @@ use hikari_automation::{
 };
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    HssBlock, IncludeError, IncludeResolver, TextDirection, format_hss_time, parse_hss,
+    HssBlock, IncludeError, IncludeResolver, TextDirection, attachment_file, format_hss_time,
+    parse_hss,
 };
-use hikari_hss_session::{FsIncludeResolver, HssSaveRefusal, UnsupportedEdit};
+use hikari_hss_session::{
+    AddedFile, FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit,
+};
 use hikari_subtitle::{
     AttachmentKind, Extradata, GroupMarker, Line, LineId, OpaqueRecord, Record, SectionKind,
-    SharedLine, SourceSpan,
+    SharedLine, SourceSpan, attached_files,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -335,10 +338,6 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
             name: "a]b".to_owned()
         }),
         "{style_break:?}"
-    );
-    assert_eq!(
-        refused(|d| assert!(d.add_attachment(AttachmentKind::Font, b"a.ttf", b"font"))),
-        [UnsupportedEdit::AttachmentsNotKept]
     );
     assert_eq!(
         refused(|d| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
@@ -781,4 +780,62 @@ fn qc_notes_and_srv3_options_are_the_properties_the_tools_read() {
     assert!(doc.remove_script_info(b"Hikari QC 2"));
     let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
     assert!(!written.contains("Typo") && written.contains("Not for QC"));
+}
+
+#[test]
+fn fonts_and_graphics_are_files_beside_the_hss() {
+    let hash = |bytes: &str| attachment_file(AttachmentKind::Font, "", bytes.as_bytes()).sha256;
+    let source = format!(
+        "HikariSub Source 1\nfont-file: fonts/Old Sans.ttf {}\nfont-file: fonts/gone.ttf {}\n\
+         graphic-file: art/logo.png {}\n\n[style Default]\nfont: 72 Old Sans\n",
+        hash("old"),
+        hash("gone"),
+        hash("logo"),
+    );
+    let includes = MemoryIncludes(HashMap::from([
+        ("fonts/Old Sans.ttf", "old"),
+        ("art/logo.png", "logo"),
+    ]));
+    let names = |doc: &SubtitleDocument| -> Vec<(String, String)> {
+        attached_files(doc.parts())
+            .into_iter()
+            .map(|file| (text(&file.name), text(&file.bytes)))
+            .collect()
+    };
+    let mut doc = open(&source, &includes);
+    assert_eq!(
+        names(&doc),
+        pairs(&[("Old Sans.ttf", "old"), ("logo.png", "logo")])
+    );
+    let missing = HssBinding::of(&doc).unwrap().missing_files();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].path, "fonts/gone.ttf");
+    let same = encode(&doc).unwrap();
+    assert_eq!(String::from_utf8(same.bytes).unwrap(), source);
+    assert_eq!(same.added_files, []);
+
+    assert!(doc.add_attachment(AttachmentKind::Font, b"GONE.ttf", b"other"));
+    assert!(doc.add_attachment(AttachmentKind::Font, b"../New.ttf", b"new"));
+    assert!(doc.remove_attachment(0));
+    let save = encode(&doc).unwrap();
+    let (other, new) = (hash("other"), hash("new"));
+    let renamed = format!("fonts/GONE-{}.ttf", &other[..8]);
+    let written = String::from_utf8(save.bytes).unwrap();
+    let expected = source.replace(
+        &format!("font-file: fonts/Old Sans.ttf {}\n", hash("old")),
+        "",
+    );
+    let expected = expected.replace(
+        "graphic-file:",
+        &format!("font-file: {renamed} {other}\nfont-file: fonts/New.ttf {new}\ngraphic-file:"),
+    );
+    assert_eq!(written, expected);
+    let added = |path: &str, bytes: &[u8]| AddedFile {
+        path: path.to_owned(),
+        bytes: bytes.to_vec(),
+    };
+    assert_eq!(
+        save.added_files,
+        [added(&renamed, b"other"), added("fonts/New.ttf", b"new")]
+    );
 }

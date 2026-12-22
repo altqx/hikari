@@ -14,7 +14,8 @@ use crate::time::{
 use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
 use hikari_subtitle::{
-    Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord, TextEncoding,
+    AttachmentKind, Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord,
+    TextEncoding,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -28,13 +29,6 @@ pub struct ImportOptions<'a> {
     pub seed: Option<HssId>,
     /// Keeps karaoke, template, code and graph Lines as Lines instead of making blocks of them.
     pub generators_as_lines: bool,
-}
-
-/// Kind of binary attachment decoded from `[Fonts]` or `[Graphics]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttachmentKind {
-    Font,
-    Graphic,
 }
 
 /// Decoded `[Fonts]` or `[Graphics]` attachment returned to the caller to persist outside L0.
@@ -245,7 +239,6 @@ pub fn import_ass(
                     &loaded.document.source,
                     AttachmentKind::Font,
                     "fontname:",
-                    "fonts",
                     &mut attachments,
                     &mut header.font_files,
                 );
@@ -256,7 +249,6 @@ pub fn import_ass(
                     &loaded.document.source,
                     AttachmentKind::Graphic,
                     "filename:",
-                    "graphics",
                     &mut attachments,
                     &mut header.graphic_files,
                 );
@@ -589,7 +581,6 @@ fn decode_embedded_section(
     source: &[u8],
     kind: AttachmentKind,
     prefix: &str,
-    dir: &str,
     attachments: &mut Vec<ImportedAttachment>,
     header_files: &mut Vec<HashedFile>,
 ) {
@@ -603,20 +594,15 @@ fn decode_embedded_section(
         if let Some(n) = name {
             let slices: Vec<&[u8]> = lines.iter().map(Vec::as_slice).collect();
             let decoded = ass_uu_decode(&slices);
-            let digest = hex_lower(&Sha256::digest(&decoded));
-            let safe_name = sanitize_attachment_filename(&n, &digest);
-            let rel_path = format!("{dir}/{safe_name}");
-            header_files.push(HashedFile {
-                path: rel_path.clone(),
-                sha256: digest.clone(),
-            });
+            let file = attachment_file(kind, &n, &decoded);
             attachments.push(ImportedAttachment {
                 kind,
-                name: safe_name,
-                rel_path,
-                sha256_hex: digest,
+                name: file.path.rsplit('/').next().unwrap_or_default().to_owned(),
+                rel_path: file.path.clone(),
+                sha256_hex: file.sha256.clone(),
                 bytes: decoded,
             });
+            header_files.push(file);
         }
         lines.clear();
     };
@@ -660,6 +646,19 @@ fn decode_embedded_section(
     );
 }
 
+/// Where a font or graphic goes beside the `.hss`, and its hash.
+pub fn attachment_file(kind: AttachmentKind, name: &str, bytes: &[u8]) -> HashedFile {
+    let folder = match kind {
+        AttachmentKind::Font => "fonts",
+        AttachmentKind::Graphic => "graphics",
+    };
+    let sha256 = hex_lower(&Sha256::digest(bytes));
+    HashedFile {
+        path: format!("{folder}/{}", sanitize_attachment_filename(name, &sha256)),
+        sha256,
+    }
+}
+
 fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
     let segment = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let invalid = segment.is_empty()
@@ -667,7 +666,7 @@ fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
         || segment == ".."
         || segment
             .bytes()
-            .any(|b| b < 0x20 || matches!(b, b'\0' | b':'));
+            .any(|b| b < 0x20 || b":<>\"|?*".contains(&b));
     if invalid {
         format!("attachment-{}", &digest[..12.min(digest.len())])
     } else {

@@ -231,9 +231,7 @@ pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdi
                 );
             }
             SectionKind::Hikari if keys().all(|key| key.eq_ignore_ascii_case("layout")) => {}
-            SectionKind::Fonts | SectionKind::Graphics if filled => {
-                out.push(UnsupportedEdit::AttachmentsNotKept);
-            }
+            SectionKind::Fonts | SectionKind::Graphics => {}
             _ if filled => out.push(UnsupportedEdit::SectionNotKept {
                 header: text(&section.header),
             }),

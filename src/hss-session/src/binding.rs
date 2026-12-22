@@ -1,3 +1,4 @@
+use crate::attachments::{AddedFile, Attachments, MissingFile, lost_files};
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
@@ -84,6 +85,7 @@ pub struct HssBinding {
     baseline_info: Vec<InfoPair>,
     baseline_styles: Vec<StyleRecord>,
     baseline_media: Media,
+    attachments: Attachments,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
     new_ids: Mutex<NewIds>,
@@ -96,31 +98,35 @@ struct NewIds {
     notes: HashMap<NewNote, HssId>,
 }
 
-/// The bytes to write, and the paths they leave out.
+/// The bytes to write, the paths they leave out, and the files to write beside them.
 #[derive(Debug, Clone)]
 pub struct HssSave {
     pub bytes: Vec<u8>,
     pub local_paths: Vec<LocalPath>,
+    pub added_files: Vec<AddedFile>,
 }
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
 pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
     let parsed = parse_hss(bytes);
-    let (included, include_problem) = resolve(&parsed.document, includes);
+    let (included, include_problem) = resolve(&parsed.document, includes.as_ref());
     let projection = project(&parsed.document, included.as_ref());
-    let media = Media::of(&SubtitleDocument::new(projection.parts.clone()));
+    let mut document = SubtitleDocument::new(projection.parts);
+    let attachments = Attachments::load(&parsed.document.header, includes.as_ref(), &mut document);
+    let media = Media::of(&document);
     let binding = HssBinding::new(
         parsed.document,
         included,
         projection.origins,
         media,
+        attachments,
         include_problem,
         parsed.diagnostics,
     );
     Loaded {
         document: DocumentParts {
             native: Some(NativeSource::new(binding)),
-            ..projection.parts
+            ..document.parts().clone()
         },
         diagnostics: Vec::new(),
     }
@@ -128,7 +134,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
 
 fn resolve(
     doc: &HssDocument,
-    includes: Option<IncludeSource<'_>>,
+    includes: Option<&IncludeSource<'_>>,
 ) -> (Option<IncludedContent>, Option<IncludeProblem>) {
     if doc.header.includes.is_empty() {
         return (None, None);
@@ -225,6 +231,7 @@ impl HssBinding {
         included: Option<IncludedContent>,
         origins: HashMap<LineId, Origin>,
         baseline_media: Media,
+        attachments: Attachments,
         include_problem: Option<IncludeProblem>,
         mut diagnostics: Vec<HssDiagnostic>,
     ) -> Self {
@@ -236,6 +243,7 @@ impl HssBinding {
             baseline_info: info_pairs(&hss, &styles),
             baseline_styles: style_records(&styles),
             baseline_media,
+            attachments,
             hss,
             included,
             origins,
@@ -260,6 +268,11 @@ impl HssBinding {
 
     pub fn include_problem(&self) -> Option<&IncludeProblem> {
         self.include_problem.as_ref()
+    }
+
+    /// The fonts and graphics the file names that couldn't be read.
+    pub fn missing_files(&self) -> &[MissingFile] {
+        &self.attachments.missing
     }
 
     pub fn read_only(&self) -> &[ReadOnlyReason] {
@@ -535,6 +548,7 @@ impl HssBinding {
         reconcile_srv3(&mut hss, &tools.srv3);
         let (media, local_paths) = Media::of(document).split_local();
         media.apply(&self.baseline_media, &mut hss.header);
+        let added_files = self.attachments.reconcile(&mut hss, document);
         problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
@@ -550,6 +564,7 @@ impl HssBinding {
             });
         }
         let Projection { parts, origins } = project(&read.document, self.included.as_ref());
+        problems.extend(lost_files(&hss.header, &read.document.header));
         let read_blocks = read.document.blocks;
         let read = SubtitleDocument::new(parts);
         let read_media = Media::of(&read);
@@ -571,6 +586,7 @@ impl HssBinding {
         Ok(HssSave {
             bytes: hss.encode(),
             local_paths,
+            added_files,
         })
     }
 }

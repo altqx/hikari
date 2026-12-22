@@ -19,9 +19,10 @@ pub use compile::{
     ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
+pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
-    AttachmentKind, ImportError, ImportOptions, ImportedAttachment, ImportedHss, has_karaoke_tags,
+    ImportError, ImportOptions, ImportedAttachment, ImportedHss, attachment_file, has_karaoke_tags,
     import_ass, is_view_state_key,
 };
 pub use includes::{

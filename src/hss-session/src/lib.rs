@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod attachments;
 mod binding;
 mod convert;
 mod draft;
@@ -13,6 +14,7 @@ mod save_as;
 mod styles;
 mod tool_info;
 
+pub use attachments::{AddedFile, MissingFile};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit,
     hss_import_hook, open_hss,
