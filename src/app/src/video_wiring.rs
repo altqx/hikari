@@ -71,26 +71,25 @@ struct SyncDedupe {
 struct FontsKey {
     document: Option<DocumentId>,
     attached: AttachedFontsKey,
-    external: Vec<(String, usize)>,
+    folders: Vec<(String, usize)>,
 }
 
-// MUST KILL: leaves out the project folder's fonts until W29's projects land
 fn sync_fonts(
     dedupe: &Mutex<SyncDedupe>,
     source: &LiveVideoFrameSource,
     document: Option<(DocumentId, &SubtitleDocument)>,
     cx: &App,
 ) {
-    let external = cx
+    let folders = cx
         .try_global::<FontCatalogsHandle>()
-        .map(|catalogs| catalogs.0.read(cx).external_font_leases())
+        .map(|catalogs| catalogs.0.read(cx).folder_font_leases())
         .unwrap_or_default();
     let key = FontsKey {
         document: document.map(|(id, _)| id),
         attached: document
             .map(|(_, document)| attached_fonts_key(document.parts()))
             .unwrap_or_default(),
-        external: external
+        folders: folders
             .iter()
             .map(|font| (font.name.clone(), font.bytes.as_ptr() as usize))
             .collect(),
@@ -108,7 +107,7 @@ fn sync_fonts(
             family: String::from_utf8_lossy(&font.name).into_owned(),
             bytes: Arc::new(font.bytes),
         })
-        .chain(external.iter().map(|font| FontLease {
+        .chain(folders.iter().map(|font| FontLease {
             family: font.name.clone(),
             bytes: Arc::new(font.bytes.to_vec()),
         }))
