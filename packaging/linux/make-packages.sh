@@ -142,8 +142,12 @@ if want appimage; then
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.desktop" "$appdir/"
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.metainfo.xml" \
         "$appdir/usr/share/metainfo/io.github.altqx.HikariSub.appdata.xml"
-    mkdir -p "$appdir/usr/share/applications"
+    mkdir -p "$appdir/usr/share/applications" "$appdir/usr/share/mime/packages" "$appdir/usr/share/icons"
     install -m 0644 "$gen_dir/io.github.altqx.HikariSub.desktop" "$appdir/usr/share/applications/"
+    install -m 0644 "$source_dir/packaging/linux/mime/hikarisub.xml" "$appdir/usr/share/mime/packages/"
+    cp -r "$source_dir/packaging/linux/icons/hicolor" "$appdir/usr/share/icons/"
+    find "$appdir/usr/share/icons" -type f ! -name '*.png' -delete
+    normalize_modes "$appdir/usr/share"
     install -m 0644 "$source_dir/packaging/linux/icons/hicolor/256x256/apps/hikarisub.png" "$appdir/hikarisub.png"
     ln -s hikarisub.png "$appdir/.DirIcon"
     "$here/check-payload.sh" --min-glibc "$min_glibc" --max-glibcxx "$max_glibcxx" "$appdir"

@@ -28,7 +28,9 @@ modules:
       - |
         for sz in 16x16 32x32 48x48 64x64 128x128 256x256; do
           install -Dm0644 "icons/hicolor/$sz/apps/hikarisub.png" "/app/share/icons/hicolor/$sz/apps/io.github.altqx.HikariSub.png"
+          install -Dm0644 "icons/hicolor/$sz/mimetypes/text-x-hikarisub-source.png" "/app/share/icons/hicolor/$sz/mimetypes/io.github.altqx.HikariSub.text-x-hikarisub-source.png"
         done
+      - sed -i 's/icon name="text-x-hikarisub-source"/icon name="io.github.altqx.HikariSub.text-x-hikarisub-source"/' /app/share/mime/packages/io.github.altqx.HikariSub.xml
       - sed -i 's/^Icon=hikarisub$/Icon=io.github.altqx.HikariSub/' /app/share/applications/io.github.altqx.HikariSub.desktop
       - install -m 0644 payload/LICENSE /app/share/licenses/hikarisub/LICENSE
     sources:

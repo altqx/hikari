@@ -97,8 +97,9 @@ pacman -U --noconfirm "$pkgfile" > /dev/null
 grep -q '^Exec=hikarisub %u$' /usr/share/applications/io.github.altqx.HikariSub.desktop || fail "Exec="
 desktop-file-validate /usr/share/applications/io.github.altqx.HikariSub.desktop || fail "desktop-file-validate"
 update-desktop-database -q /usr/share/applications
-[ "$(xdg-mime query default x-scheme-handler/hikarisub)" = io.github.altqx.HikariSub.desktop ] ||
-    fail "xdg-mime query default x-scheme-handler/hikarisub"
+for type in x-scheme-handler/hikarisub text/x-hikarisub-source; do
+    [ "$(xdg-mime query default $type)" = io.github.altqx.HikariSub.desktop ] || fail "xdg-mime query default $type"
+done
 appstreamcli validate --no-net /usr/share/metainfo/io.github.altqx.HikariSub.metainfo.xml || fail "appstreamcli"
 grep -q "webkit2gtk-4.1" "$work/pkg/PKGBUILD" || fail "PKGBUILD lacks webkit2gtk-4.1 optdepends"
 grep -q "gtk3" "$work/pkg/PKGBUILD" || fail "PKGBUILD lacks gtk3 optdepends"

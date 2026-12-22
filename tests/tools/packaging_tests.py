@@ -45,7 +45,7 @@ class LinuxPackagingTests(unittest.TestCase):
             desktop_text = desktop.read_text(encoding="utf-8")
             metainfo_text = metainfo.read_text(encoding="utf-8")
             self.assertIn("Exec=hikarisub %u", desktop_text)
-            self.assertIn("text/x-ssa;application/x-subrip;text/x-microdvd;application/x-hikarisub-session;", desktop_text)
+            self.assertIn("text/x-ssa;application/x-subrip;text/x-microdvd;text/x-hikarisub-source;application/x-hikarisub-session;", desktop_text)
             self.assertIn("x-scheme-handler/hikarisub;", desktop_text)
             self.assertIn("[Desktop Action open-folder]", desktop_text)
             self.assertNotIn("@HIKARISUB_", desktop_text)

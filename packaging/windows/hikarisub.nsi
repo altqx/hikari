@@ -295,6 +295,7 @@ Function ${UN}HsRemoveAssociations
   !insertmacro HS_ASSOC_REMOVE ssa
   !insertmacro HS_ASSOC_REMOVE srt
   !insertmacro HS_ASSOC_REMOVE sub
+  !insertmacro HS_ASSOC_REMOVE hss
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory" "%1"
   !insertmacro HS_FOLDER_VERB_REMOVE "Directory\Background" "%V"
   DeleteRegKey /ifempty SHCTX "${HS_CLASSES}\Applications\${HS_EXE}\SupportedTypes"
@@ -342,12 +343,16 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro HS_ASSOC_WRITE EXT DESC ICON
+!macro HS_ASSOC_WRITE EXT DESC ICON OWNER_IN
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}" "" "${DESC}"
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\DefaultIcon" "" '"$INSTDIR\${HS_EXE}",-${ICON}'
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\shell\open\command" "" '"$INSTDIR\${HS_EXE}" "%1"'
   WriteRegNone SHCTX "${HS_CLASSES}\.${EXT}\OpenWithProgids" "HikariSub.${EXT}"
-  ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
+  !if "${OWNER_IN}" == "any-hive"
+    ReadRegStr $0 HKCR ".${EXT}" ""
+  !else
+    ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
+  !endif
   ${If} $0 == ""
     WriteRegStr SHCTX "${HS_CLASSES}\.${EXT}" "" "HikariSub.${EXT}"
   ${EndIf}
@@ -1164,7 +1169,7 @@ Section "-Program files" SecCore
 SectionEnd
 
 !if "${HS_CODEBASE}" == "qt"
-  !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub) and folders"
+  !define HS_ASSOC_SECTION "Associate subtitle files (.hss, .ass, .ssa, .srt, .sub) and folders"
 !else
   !define HS_ASSOC_SECTION "Associate subtitle files (.ass, .ssa, .srt, .sub)"
 !endif
@@ -1182,11 +1187,12 @@ Section "-Finish" SecFinish
 
   StrCpy $1 ""
   ${If} ${SectionIsSelected} ${SecAssoc}
-    !insertmacro HS_ASSOC_WRITE ass "ASS subtitles" ${HS_ICON_ID_ass}
-    !insertmacro HS_ASSOC_WRITE ssa "SSA subtitles" ${HS_ICON_ID_ssa}
-    !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt}
-    !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub}
+    !insertmacro HS_ASSOC_WRITE ass "ASS subtitles" ${HS_ICON_ID_ass} this-hive
+    !insertmacro HS_ASSOC_WRITE ssa "SSA subtitles" ${HS_ICON_ID_ssa} this-hive
+    !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt} this-hive
+    !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub} this-hive
     !if "${HS_CODEBASE}" == "qt"
+      !insertmacro HS_ASSOC_WRITE hss "HikariSub Source File" ${HS_ICON_ID_hss} any-hive
       !insertmacro HS_FOLDER_VERB_WRITE "Directory" "%1"
       !insertmacro HS_FOLDER_VERB_WRITE "Directory\Background" "%V"
     !endif
