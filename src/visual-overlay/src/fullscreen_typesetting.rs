@@ -517,7 +517,6 @@ impl TopBar {
     fn zoom_readout(
         &mut self,
         state: &VideoFullscreenState,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !state.has_video {
@@ -645,7 +644,7 @@ impl Render for TopBar {
                     .text_color(p.muted)
                     .child(document_title(shell, cx)),
             )
-            .children(self.zoom_readout(&state, window, cx))
+            .children(self.zoom_readout(&state, cx))
             .child(exit)
     }
 }
