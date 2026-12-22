@@ -20,8 +20,8 @@ use hikari_shell::controls::{
 use hikari_shell::{
     ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewSpec, ClashRow,
     ContextMenuSpec, DialogButton, DialogButtonRole, DialogSpec, I18nEntity, LiteralMenuItem,
-    LocaleChanged, MenuItem, SettingsHandle, UiFont, WorkspaceHandle, open_clash_review,
-    show_context_menu, show_dialog, update_context_menu,
+    LocaleChanged, MenuItem, NoticeSeverity, SettingsHandle, UiFont, WorkspaceHandle,
+    open_clash_review, show_context_menu, show_dialog, update_context_menu,
 };
 use hikari_subtitle::decode_styles;
 use hikari_tools::shift_times::shift_rule;
@@ -391,6 +391,7 @@ impl ShiftPresetBar {
         let (state, tool) = (self.state.clone(), self.tool);
         let spec = DialogSpec::new("deleteShiftPreset", "time-shift-delete-preset-949189bf")
             .message(question)
+            .severity(NoticeSeverity::Warning)
             .buttons(vec![
                 DialogButton {
                     id: "delete".into(),
