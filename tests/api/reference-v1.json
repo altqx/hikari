@@ -4296,7 +4296,7 @@
               "restricted",
               "unrestricted"
             ],
-            "description": "unrestricted runs outside the sandbox and needs the user's full trust."
+            "description": "unrestricted may show web view panels and needs the user's full trust."
           },
           "needsRetrust": {
             "type": "boolean",
@@ -4422,7 +4422,7 @@
               "restricted",
               "unrestricted"
             ],
-            "description": "unrestricted runs outside the sandbox and needs the user's full trust."
+            "description": "unrestricted may show web view panels and needs the user's full trust."
           },
           "needsRetrust": {
             "type": "boolean",

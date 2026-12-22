@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import struct
@@ -19,6 +20,10 @@ TREE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(TREE / "tools" / "crash"))
 import posthog_symbols  # noqa: E402
 
+sys.path.insert(0, str(TREE / "packaging"))
+import language_data  # noqa: E402
+import notices  # noqa: E402
+
 
 def load_module(name: str, rel_path: str):
     spec = importlib.util.spec_from_file_location(name, TREE / rel_path)
@@ -30,6 +35,23 @@ def load_module(name: str, rel_path: str):
 
 STAGE_WIN = load_module("stage_windows_payload", "packaging/windows/stage-payload.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
+
+
+def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
+    sources = [root / "language" / path for path, _, _ in language_data.read_lock(platform)]
+    sources += [vcpkg / "share" / src for src, _ in language_data.VCPKG_FILES]
+    for src in sources:
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text(src.name, encoding="utf-8")
+    return root / "language"
+
+
+def fake_rust_notices(root: Path) -> Path:
+    folder = root / "rust-notices"
+    folder.mkdir()
+    for name in (notices.THIRD_PARTY, notices.STANDARD_LIBRARY):
+        (folder / name).write_text(name, encoding="utf-8")
+    return folder
 
 
 def synthetic_pe(guid: bytes, age: int, pdb: bytes) -> bytes:
@@ -114,6 +136,8 @@ class WindowsPackagingTests(unittest.TestCase):
             files = STAGE_WIN.stage_windows_payload(
                 bin_dir=bin_dir,
                 out_dir=payload_dir,
+                language_data_dir=fake_language_data("windows-x86_64", root, vcpkg),
+                rust_notices_dir=fake_rust_notices(root),
                 symbols_out=symbols_dir,
                 vcpkg_prefix=vcpkg,
                 crt_dir=root / "redist",
@@ -121,6 +145,7 @@ class WindowsPackagingTests(unittest.TestCase):
                 vsfiltermod=vsfm,
             )
 
+            CHECK_HELPERS.check_notices(payload_dir)
             self.assertIn("HikariSub.exe", files)
             self.assertIn("hikari-media-helper.exe", files)
             self.assertIn("hikari-plugin-host.exe", files)
@@ -128,6 +153,13 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikarisub-confine.exe", files)
             self.assertIn("automation-native/BM/BadMutex/BadMutex.dll", files)
             self.assertIn("bundled-files.sha256", files)
+            digest = hashlib.sha256((payload_dir / "Dictionary/en_US.dic").read_bytes()).hexdigest()
+            self.assertIn(
+                f"{digest} Dictionary/en_US.dic",
+                (payload_dir / "bundled-files.sha256").read_text(encoding="utf-8").splitlines(),
+            )
+            for path in ("harper-ls.exe", "Dictionary/ko_KR.dic", "Dictionary/unidic-lite/matrix.bin"):
+                self.assertIn(path, files)
             self.assertIn("vcruntime140.dll", files)
             self.assertIn("msvcp140.dll", files)
             self.assertIn("licenses/hikari-ffms2/LICENSE", files)

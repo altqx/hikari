@@ -51,8 +51,8 @@ impl WorkspaceEntity {
             },
         );
         self.document_windows.insert(id, self.active_window);
-        self.end_reference();
-        self.reference = Some(id);
+        self.end_reference(cx);
+        self.assign_reference(Some(id), cx);
         cx.emit(WorkspaceChanged::Reference(self.reference));
         cx.notify();
         Ok(id)
@@ -63,7 +63,7 @@ impl WorkspaceEntity {
         if self.reference.is_none() {
             return false;
         }
-        self.end_reference();
+        self.end_reference(cx);
         cx.emit(WorkspaceChanged::Reference(None));
         cx.notify();
         true
@@ -74,26 +74,38 @@ impl WorkspaceEntity {
         if self.active == Some(id) || !self.open_order.contains(&id) {
             return false;
         }
-        self.end_reference();
-        self.reference = Some(id);
+        self.end_reference(cx);
+        self.assign_reference(Some(id), cx);
         cx.emit(WorkspaceChanged::Reference(self.reference));
         cx.notify();
         true
     }
 
-    pub(super) fn end_reference(&mut self) {
-        let Some(id) = self.reference.take() else {
+    pub(super) fn assign_reference(&mut self, id: Option<DocumentId>, cx: &mut Context<Self>) {
+        let previous = std::mem::replace(&mut self.reference, id);
+        for (document, protected) in [(previous, false), (id, true)] {
+            if let Some(session) = document.and_then(|id| self.sessions.get(&id)) {
+                session.update(cx, |session, cx| {
+                    session.update_session(cx, |session| session.set_protected(protected));
+                });
+            }
+        }
+    }
+
+    pub(super) fn end_reference(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.reference else {
             return;
         };
+        self.assign_reference(None, cx);
         if self.open_order.contains(&id) || !self.sessions.contains_key(&id) {
             return;
         }
         let at = self
-            .open_order
+            .tab_order
             .iter()
-            .position(|&other| other > id)
-            .unwrap_or(self.open_order.len());
-        self.open_order.insert(at, id);
+            .position(|tab| tab.document().is_some_and(|other| other > id))
+            .unwrap_or(self.tab_order.len());
+        self.edit_tabs(|tabs| tabs.insert(at, id.into()));
     }
 
     pub(super) fn reference_lets_activate(
@@ -107,7 +119,7 @@ impl WorkspaceEntity {
         if !self.open_order.contains(&id) {
             return false;
         }
-        self.reference = None;
+        self.assign_reference(None, cx);
         cx.emit(WorkspaceChanged::Reference(None));
         true
     }
@@ -116,7 +128,7 @@ impl WorkspaceEntity {
         if self.reference == Some(closed)
             || (self.reference.is_some() && self.reference == self.active)
         {
-            self.reference = None;
+            self.assign_reference(None, cx);
             cx.emit(WorkspaceChanged::Reference(None));
         }
     }
@@ -136,7 +148,7 @@ mod tests {
             let reference = w.create_new(cx);
             let c = w.create_new(cx);
             w.set_active(a, cx);
-            w.open_order.retain(|&d| d != reference);
+            w.edit_tabs(|tabs| tabs.retain(|&tab| tab != reference.into()));
             w.reference = Some(reference);
             assert_eq!(w.open_order, vec![a, c]);
             assert!(!w.set_active(reference, cx));

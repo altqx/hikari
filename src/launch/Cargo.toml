@@ -1,6 +1,6 @@
 [package]
 name = "hikari-launch"
-description = "Launcher startup-look parsing, desktop hand-off guard/routing, and forwarded-launch orchestration, without GPUI"
+description = "Desktop hand-off guard/routing, and forwarded-launch orchestration, without GPUI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

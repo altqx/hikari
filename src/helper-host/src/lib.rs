@@ -568,7 +568,7 @@ impl HelperHost {
         };
 
         let mut command = Command::new(&self.inner.program);
-        command
+        hikari_tool_process::without_console(&mut command)
             .args(&self.inner.arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, Subscription,
-    TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
+    KeyBinding, KeyDownEvent, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled,
+    Subscription, TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -18,7 +18,8 @@ use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, TopMenu, ensure_theme_initialized, hotkey_id_of, install_shell_globals,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
+    ensure_theme_initialized, focus_stays, hotkey_id_of, install_shell_globals,
     keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
     update_context_menu,
 };
@@ -283,6 +284,21 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
 
+    let release_alt_after = |vcx: &mut VisualTestContext, clicked: bool| {
+        vcx.simulate_modifiers_change(Modifiers::alt());
+        if clicked {
+            vcx.simulate_click(point(px(300.0), px(300.0)), Modifiers::alt());
+        }
+        vcx.simulate_modifiers_change(Modifiers::default());
+        bar.read_with(vcx, |b, _| b.is_keyboard_active())
+    };
+    assert!(
+        !release_alt_after(vcx, true),
+        "Alt held for a click or drag is not an Alt tap"
+    );
+    assert!(release_alt_after(vcx, false));
+    vcx.simulate_keystrokes("escape");
+
     bar.update(vcx, |b, cx| b.set_trailing_stops(2, cx));
     vcx.simulate_keystrokes("f10 left");
     assert_eq!(
@@ -297,7 +313,41 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     vcx.simulate_keystrokes("enter");
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
-    bar.update(vcx, |b, cx| b.set_trailing_stops(0, cx));
+
+    bar.update(vcx, |b, cx| b.set_room(Some(px(0.0)), cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f10 right");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.keyboard_trailing_stop()),
+        Some(0),
+        "More is the only stop before the title-row stops when every menu folds"
+    );
+    vcx.simulate_keystrokes("left down");
+    assert!(bar.read_with(vcx, |b, _| b.is_more_open()));
+    vcx.simulate_keystrokes("right down enter");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "Enter in More opens the folded menu"
+    );
+    vcx.simulate_keystrokes("right up");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "a menu opened at More stays open on Right and Up, as qt-final's"
+    );
+    vcx.simulate_keystrokes("escape alt-e");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(1),
+        "Alt+letter opens a folded menu"
+    );
+    vcx.simulate_keystrokes("escape");
+    bar.update(vcx, |b, cx| {
+        b.set_room(None, cx);
+        b.set_trailing_stops(0, cx);
+    });
+    vcx.run_until_parked();
 
     i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
     vcx.simulate_keystrokes("f10 down left");
@@ -420,7 +470,7 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             .into()
     };
     let clicked = Arc::new(std::sync::Mutex::new(None));
-    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+    let open = |vcx: &mut VisualTestContext| {
         let clicked_cb = clicked.clone();
         let items = (0..=40).map(row).collect();
         vcx.update(|window, cx| {
@@ -433,6 +483,9 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             hikari_shell::show_context_menu(window, cx, spec);
         });
         vcx.run_until_parked();
+    };
+    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+        open(vcx);
         vcx.simulate_keystrokes(keys);
         vcx.run_until_parked();
         vcx.simulate_click(point(px(40.0), px(y)), Modifiers::default());
@@ -453,6 +506,68 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         Some("ROW_29"),
         "Down scrolls only as far as the highlighted row"
     );
+
+    let on_first_row = point(px(40.0), px(top));
+    vcx.simulate_mouse_down(on_first_row, MouseButton::Left, Modifiers::default());
+    open(vcx);
+    vcx.simulate_mouse_up(on_first_row, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(
+        clicked.lock().unwrap().take(),
+        None,
+        "releasing the press that opened the menu runs nothing"
+    );
+    vcx.simulate_click(on_first_row, Modifiers::default());
+    assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
+}
+
+#[gpui::test]
+fn keys_continue_in_a_submenu_opened_by_a_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let model = MenuBarModel::new(Vec::new());
+        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
+        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Root {
+            bar,
+            menu,
+            focus,
+            panel_keys: Arc::default(),
+            recording: false,
+        }
+    });
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ran_cb = ran.clone();
+    vcx.update(|window, cx| {
+        let row = |id: &'static str, enabled| LiteralMenuItem::new(id, id).enabled(enabled).into();
+        let items = vec![MenuItem::submenu(
+            "join",
+            "video-chapters",
+            vec![row("OFF", false), row("FIRST", true), row("SECOND", true)],
+        )];
+        let spec = ContextMenuSpec::new(point(px(10.0), px(10.0)), items).on_activate(
+            move |id, _, _, _| {
+                ran_cb.lock().unwrap().push(id.to_owned());
+                true
+            },
+        );
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+
+    let submenu_row = point(px(40.0), px(22.0));
+    vcx.simulate_mouse_move(submenu_row, None, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_click(submenu_row, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("right enter");
+    assert_eq!(*ran.lock().unwrap(), ["FIRST"]);
 }
 
 impl DialogContent for Note {}
@@ -592,6 +707,159 @@ fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     vcx.simulate_keystrokes("ctrl-s");
     assert_eq!(runs.load(Ordering::SeqCst), 4);
+}
+
+struct TextAndPanel {
+    text: FocusHandle,
+    panel: FocusHandle,
+    menu: Entity<ContextMenuHost>,
+}
+
+impl Render for TextAndPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(
+                div()
+                    .id("text")
+                    .size(px(50.0))
+                    .key_context(TEXT_INPUT_KEY_CONTEXT)
+                    .track_focus(&self.text),
+            )
+            .child(div().track_focus(&self.panel))
+            .child(self.menu.clone())
+    }
+}
+
+#[gpui::test]
+fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
+    let (root, vcx) = cx.add_window_view(|_, cx| TextAndPanel {
+        text: cx.focus_handle(),
+        panel: cx.focus_handle(),
+        menu,
+    });
+    vcx.update(|window, _| window.activate_window());
+    let (text, panel) = root.read_with(vcx, |root, _| (root.text.clone(), root.panel.clone()));
+    let stays_after_focus = |place: &FocusHandle, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| window.focus(place, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| focus_stays(window, cx))
+    };
+    let stays = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| focus_stays(window, cx))
+    };
+
+    assert!(!stays_after_focus(&panel, vcx));
+    vcx.simulate_keystrokes("s");
+    assert!(!stays(vcx));
+
+    assert!(!stays_after_focus(&text, vcx));
+    vcx.simulate_keystrokes("a");
+    assert!(stays(vcx), "typed in");
+    assert!(!stays_after_focus(&panel, vcx));
+    assert!(
+        !stays_after_focus(&text, vcx),
+        "typing before counts no more"
+    );
+
+    assert!(!stays_after_focus(&panel, vcx));
+    vcx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+    assert!(stays(vcx), "clicked");
+
+    vcx.deactivate_window();
+    assert!(stays(vcx), "window in the background");
+}
+
+struct NoticeRoot {
+    panels: Vec<FocusHandle>,
+    fallback: FocusHandle,
+    notices: Entity<ToastHost>,
+    _focus_lost: Subscription,
+}
+
+impl Render for NoticeRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(div().track_focus(&self.fallback))
+            .children(self.panels.iter().map(|panel| div().track_focus(panel)))
+            .child(self.notices.clone())
+    }
+}
+
+#[gpui::test]
+fn tab_leaves_a_notice_and_closing_it_gives_back_only_a_focus_it_held(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        install_shell_globals(cx);
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let fallback = cx.focus_handle();
+        let panel = cx.focus_handle().tab_stop(true);
+        window.focus(&panel, cx);
+        NoticeRoot {
+            panels: vec![panel, cx.focus_handle()],
+            _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
+            fallback,
+            notices: cx.new(|_| ToastHost::new(i18n)),
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    let (panel, other, fallback, notices) = root.read_with(vcx, |root, _| {
+        let [panel, other] = &root.panels[..] else {
+            unreachable!()
+        };
+        (
+            panel.clone(),
+            other.clone(),
+            root.fallback.clone(),
+            root.notices.clone(),
+        )
+    });
+    let has_focus = |place: &FocusHandle, vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, _| place.is_focused(window))
+    };
+    let notify = |vcx: &mut VisualTestContext| {
+        let id = notices.update(vcx, |notices, cx| {
+            notices.push_notice(ToastLevel::Warning, "Default settings in use", "", cx)
+        });
+        vcx.run_until_parked();
+        id
+    };
+
+    let notice = notify(vcx);
+    for keys in ["tab", "shift-tab"] {
+        vcx.simulate_keystrokes(keys);
+        assert!(!has_focus(&panel, vcx), "{keys} reaches the notice");
+        vcx.simulate_keystrokes(keys);
+        assert!(has_focus(&panel, vcx), "{keys} leaves the notice");
+    }
+    vcx.simulate_keystrokes("tab");
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&panel, vcx));
+
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    vcx.update(|window, cx| {
+        window.focus(&other, cx);
+        notices.update(cx, |notices, cx| notices.dismiss(notice, cx));
+    });
+    assert!(has_focus(&other, vcx), "the user moved on");
+
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    root.update(vcx, |root, cx| {
+        root.panels.clear();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&fallback, vcx), "the old place is gone");
 }
 
 #[gpui::test]

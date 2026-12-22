@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
@@ -9,7 +10,7 @@ use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
 };
-use hikari_document::SaveOptions;
+use hikari_document::{DocumentId, SaveOptions};
 use hikari_editor_core::{
     CycleTagKind, CycleValuesConfig, EditorOptions, EditorTextRole, LegacyTimebase,
     LineEditorState, MarginSlot, PluginSnippet, ReadingLimits, SplitTimeMode, TagButton,
@@ -19,14 +20,15 @@ use hikari_editor_core::{
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    EditedCaret, EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle,
-    LineSelection, LineSpan, LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences,
-    WindowSpelling, WorkspaceHandle, active_theme, colour_to_rgba, menu_is_open,
-    window_spell_checker,
+    CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, EditedCaret, EditorFocusHandle,
+    HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
+    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, TextMenuAction, TextMenuCapabilities, WindowDocumentChanged, WindowGrammar,
+    WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
+    colour_to_rgba, menu_is_open, shared_session, shell_window_of, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -35,10 +37,11 @@ use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey}
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
-    MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
-    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
-    editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
+    MaskedTimeFieldState, NumberFieldState, TagStripFoldState, alignment_icon_role,
+    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    pending_field_text,
 };
+use crate::grammar::ShownGrammar;
 use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
     save_remove_tags_options as persist_remove_tags_options,
@@ -48,10 +51,7 @@ use crate::tag_buttons::{
     visual_button_indices,
 };
 use crate::tag_popup::{TagListPopup, TagListPopupEvent};
-use crate::text_menu::{
-    EditorContextMenuState, FixSuggestionsState, TextMenuAction, TextMenuCapabilities,
-    build_text_menu_rows, check_spelling_label,
-};
+use crate::text_menu::{EditorContextMenuState, FixSuggestionsState, check_spelling_label};
 
 mod view;
 
@@ -103,8 +103,8 @@ pub struct EditorPanel {
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
-    active_session: Option<Entity<DocumentSessionEntity>>,
-    state: LineEditorState,
+    pub(crate) active_session: Option<Entity<DocumentSessionEntity>>,
+    pub(crate) state: LineEditorState,
     show_tags_pref: bool,
     show_frames_pref: bool,
     cycle_values: CycleValuesConfig,
@@ -123,6 +123,7 @@ pub struct EditorPanel {
     colour_popover: Entity<ColourPopover>,
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
+    pub(crate) shown_grammar: ShownGrammar,
     draft_undo: Vec<(EditorTextRole, String, usize)>,
     draft_redo: Vec<(EditorTextRole, String, usize)>,
     last_active_line: Option<LineId>,
@@ -199,10 +200,11 @@ impl EditorPanel {
     pub fn new(i18n: Entity<I18nEntity>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let shared = cx.global::<SharedSessionHandle>().0.clone();
         let media = cx.global::<MediaSessionHandle>().0.clone();
         let editor_focus = cx.global::<EditorFocusHandle>().0.clone();
-        let settings_window = WindowId(0);
+        let settings_window =
+            shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
+        let shared = shared_session(settings_window, cx).expect("the workspace is installed");
 
         let original_label = SharedString::from(i18n.read(cx).get("editor-line-text").into_owned());
         let translation_label =
@@ -270,6 +272,7 @@ impl EditorPanel {
             colour_popover: colour_popover.clone(),
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
+            shown_grammar: ShownGrammar::default(),
             draft_undo: Vec::new(),
             draft_redo: Vec::new(),
             last_active_line: None,
@@ -315,13 +318,15 @@ impl EditorPanel {
             _subscriptions: Vec::new(),
         };
 
-        let initial_session = workspace.read(cx).active_session_entity();
+        let initial_session = workspace.read(cx).active_session_in(settings_window);
         panel.attach_session(initial_session, cx);
         panel.load_settings(cx);
         panel.sync_timebase_from_media(cx);
 
-        let sub_ws = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
-            this.attach_session(event.session.clone(), cx);
+        let sub_ws = cx.subscribe(&workspace, |this, _, event: &WindowDocumentChanged, cx| {
+            if event.window == this.settings_window {
+                this.attach_session(event.session.clone(), cx);
+            }
         });
         let sub_shared = cx.subscribe(&shared, |this, _, _diff, cx| {
             this.reload_from_active(cx);
@@ -506,6 +511,7 @@ impl EditorPanel {
 
         panel._subscriptions = vec![
             cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
+            cx.observe_global::<WindowGrammar>(Self::refresh_grammar),
             sub_ws,
             sub_shared,
             sub_settings,
@@ -899,12 +905,13 @@ impl EditorPanel {
                 .active_session
                 .as_ref()
                 .is_some_and(|s| s.read(cx).session().can_redo());
-        let can_paste = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .is_some_and(|t| !t.is_empty());
+        let can_paste = clipboard_has_text(cx);
 
-        let (suggestions, word_range_utf16) = self.spelling_suggestions_at(role, offset_utf8, cx);
+        let grammar = self.shown_grammar.at(role, offset_utf8);
+        let (suggestions, word_range_utf16) = match &grammar {
+            Some(fix) => (fix.mark.suggestions.clone(), None),
+            None => self.spelling_suggestions_at(role, offset_utf8, cx),
+        };
         let spelling_toggle_visible = if self.state.translation_mode() {
             role == EditorTextRole::Translation
         } else {
@@ -931,6 +938,7 @@ impl EditorPanel {
             role,
             spelling_suggestions: suggestions,
             spelling_word_range_utf16: word_range_utf16,
+            grammar,
             spelling_toggle_visible,
             spelling_toggle_label: check_spelling_label(i18n),
             spelling_toggle_checked,
@@ -950,11 +958,14 @@ impl EditorPanel {
         let Some(replacement) = self.context_menu.spelling_suggestions.get(index).cloned() else {
             return false;
         };
+        let role = self.context_menu.role;
+        self.context_menu.close();
+        if let Some(fix) = self.context_menu.grammar.clone() {
+            return self.apply_grammar_fix(role, &fix, &replacement, window, cx);
+        }
         let Some(range) = self.context_menu.spelling_word_range_utf16.clone() else {
             return false;
         };
-        let role = self.context_menu.role;
-        self.context_menu.close();
         self.apply_spelling_fix(role, range.start, range.end, &replacement, window, cx)
     }
 
@@ -988,8 +999,6 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
@@ -997,12 +1006,18 @@ impl EditorPanel {
             })
         });
         if ok {
-            self.refresh_spell_marks(role, cx);
-            self.sync_inputs(cx);
+            self.show_fixed_text(role, cx);
             self.apply_pending_selection(Some(window), cx);
-            cx.notify();
         }
         ok
+    }
+
+    pub(crate) fn show_fixed_text(&mut self, role: EditorTextRole, cx: &mut Context<Self>) {
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        self.refresh_spell_marks(role, cx);
+        self.sync_inputs(cx);
+        cx.notify();
     }
 
     pub fn trigger_text_menu_action(
@@ -1602,12 +1617,15 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
                 if advance {
-                    state.commit_and_advance(session)
+                    state.next_line(session, true)
                 } else {
                     state.commit(session)
                 }
             })
         });
+        if ok && advance {
+            note_line_advanced(cx);
+        }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
@@ -2197,7 +2215,7 @@ impl EditorPanel {
     fn pane_name(&self, cx: &App) -> SharedString {
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
         let i18n = self.i18n.read(cx);
-        let Some(doc) = workspace.active_document() else {
+        let Some(doc) = workspace.active_in(self.settings_window) else {
             return SharedString::from(i18n.get("editor-line-editor-e316c392").into_owned());
         };
         let name = workspace
@@ -2225,7 +2243,7 @@ impl EditorPanel {
             return None;
         }
         let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
-        let document = workspace.active_document()?;
+        let document = workspace.active_in(self.settings_window)?;
         if workspace.session_entity(document) != self.active_session {
             return None;
         }
@@ -2838,10 +2856,7 @@ impl EditorPanel {
             EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
             _ => true,
         };
-        let can_paste = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .is_some_and(|t| !t.is_empty());
+        let can_paste = clipboard_has_text(cx);
         let caps = TextMenuCapabilities {
             read_only: !self.state.editable() || !self.state.has_line(),
             can_undo: false,
@@ -2855,6 +2870,7 @@ impl EditorPanel {
         self.context_menu.role = self.active_role;
         self.context_menu.spelling_suggestions.clear();
         self.context_menu.spelling_word_range_utf16 = None;
+        self.context_menu.grammar = None;
         self.context_menu.text_rows = build_text_menu_rows(i18n, caps);
         cx.notify();
     }
@@ -2895,13 +2911,13 @@ impl EditorPanel {
         ok
     }
 
-    pub fn next_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+    pub fn next_line(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.next_line(session, delta))
+            doc.update_session(cx, |session| state.next_line(session, forward))
         });
         self.sync_inputs(cx);
         cx.notify();
@@ -3259,28 +3275,6 @@ impl EditorPanel {
         editor_problem_text(self.i18n.read(cx).runtime(), self.state.problem())
     }
 
-    pub fn panel_options(&self, cx: &App) -> Vec<PanelOptionEntry> {
-        editor_panel_options(
-            self.i18n.read(cx).runtime(),
-            self.state.frames_available(),
-            self.state.show_frames(),
-        )
-    }
-
-    pub fn choose_panel_option(&mut self, option_id: &str, cx: &mut Context<Self>) -> bool {
-        match option_id {
-            "panelOptions_showTimes" => {
-                self.set_show_frames(false, cx);
-                true
-            }
-            "panelOptions_showFrames" if self.state.frames_available() => {
-                self.set_show_frames(true, cx);
-                true
-            }
-            _ => false,
-        }
-    }
-
     fn sync_fields_from_state(&mut self) {
         let form = self.state.time_form();
         let mouse_form = self.state.time_ctrl_form();
@@ -3587,6 +3581,7 @@ impl EditorPanel {
                             .or_else(|| view.last_bounds())
                             .unwrap_or_default()
                     });
+                    self.refresh_grammar(cx);
                     if self.state.show_tags() {
                         let typed_key = if effective_text.len() > prev_len && effective_caret > 0 {
                             let byte_end =
@@ -3785,6 +3780,14 @@ impl EditorPanel {
             return;
         }
         self.last_focus_seq = req.seq;
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        let target = match req.document_id {
+            Some(document) => workspace.window_of(DocumentId(document)),
+            None => Some(workspace.active_window()),
+        };
+        if target != Some(self.settings_window) {
+            return;
+        }
         if let Some(line_id) = req.line
             && let Some(session_entity) = self.active_session.clone()
         {
@@ -4025,6 +4028,7 @@ impl EditorPanel {
                 input.sync_from_state(&trans_text, &trans_runs, &trans_marks, cx);
             });
         }
+        self.refresh_grammar(cx);
         self.sync_fields_from_state();
     }
 
@@ -4083,7 +4087,9 @@ impl Render for EditorPanel {
         };
         self.slot_minimums = self.measure_slots(window, cx);
         let minimum = self.body_minimum(window, cx);
-        if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
+        if self.reported_minimum != Some(minimum)
+            && report_body_minimum(self.settings_window, minimum, cx)
+        {
             self.reported_minimum = Some(minimum);
         }
         let strip = self.render_strip(window, cx);
@@ -4169,18 +4175,29 @@ struct EditorDockBinding {
     window: AnyWindowHandle,
 }
 
-impl Global for EditorDockBinding {}
+#[derive(Default)]
+struct EditorDockBindings(HashMap<WindowId, EditorDockBinding>);
+
+impl Global for EditorDockBindings {}
 
 /// Lets the editor panel report its live minimum body size to `dock` in `window`.
 pub fn bind_editor_dock(dock: &Entity<DockWorkspace>, window: &Window, cx: &mut App) {
-    cx.set_global(EditorDockBinding {
-        dock: dock.downgrade(),
-        window: window.window_handle(),
-    });
+    let handle = window.window_handle();
+    let shell = shell_window_of(handle.window_id(), cx).unwrap_or(WindowId(0));
+    cx.default_global::<EditorDockBindings>().0.insert(
+        shell,
+        EditorDockBinding {
+            dock: dock.downgrade(),
+            window: handle,
+        },
+    );
 }
 
-fn report_body_minimum(minimum: Size<Pixels>, cx: &mut App) -> bool {
-    let Some(binding) = cx.try_global::<EditorDockBinding>() else {
+fn report_body_minimum(shell: WindowId, minimum: Size<Pixels>, cx: &mut App) -> bool {
+    let Some(binding) = cx
+        .try_global::<EditorDockBindings>()
+        .and_then(|bindings| bindings.0.get(&shell))
+    else {
         return false;
     };
     let dock = binding.dock.clone();

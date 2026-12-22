@@ -11,24 +11,26 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
+futures.workspace = true
 gpui.workspace = true
+gpui-component.workspace = true
 hikari-a11y.workspace = true
 hikari-ass.workspace = true
 hikari-automation.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
 hikari-editor-core = { path = "../editor-core" }
+hikari-helper-framing.workspace = true
 hikari-hotkeys.workspace = true
 hikari-i18n.workspace = true
 hikari-lua-protocol.workspace = true
-hikari-node-effects = { path = "../node-effects" }
 hikari-seams.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+sha1_smol.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

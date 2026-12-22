@@ -6,10 +6,10 @@ use hikari_audio_core::{
     kanji_output, kanji_syllables, kanji_text, snap_to_onset, suggest_groups, suggest_readings,
 };
 use hikari_automation::{
-    apply_macro_result, is_karaoke_line, karaoke_syllables, macro_snapshot_of,
-    template_preview_lines, template_preview_snapshot,
+    SharedLuaTrust, apply_macro_result, is_builtin_script, is_karaoke_line, karaoke_syllables,
+    macro_snapshot_of, template_preview_lines, template_preview_snapshot,
 };
-use hikari_document::{DocumentId, Selection, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Map, Value, json};
 
@@ -74,6 +74,53 @@ fn templater_failed(error: &str) -> ApiResult {
         format!("The templater stopped: {why}"),
         json!({ "reason": "templater_failed" }),
     )
+}
+
+fn lua_not_trusted() -> Box<ApiError> {
+    Box::new(ApiError::with_data(
+        errors::REFUSED,
+        "The Document's templates hold Lua code that the user hasn't allowed to run. The user can allow it in the Template editor.",
+        json!({ "reason": "lua_not_trusted" }),
+    ))
+}
+
+fn lua_trust(host: &ApiHost<'_>) -> SharedLuaTrust {
+    host.karaoke
+        .as_deref()
+        .map(|karaoke| karaoke.lua_trust())
+        .unwrap_or_default()
+}
+
+fn check_templater_may_run(
+    host: &ApiHost<'_>,
+    session: &DocumentSession,
+) -> Result<(), Box<ApiError>> {
+    if lua_trust(host).borrow().templater_may_run(session) {
+        Ok(())
+    } else {
+        Err(lua_not_trusted())
+    }
+}
+
+/// The built-in templater is also a macro, so running it as one follows the same rule.
+pub(crate) fn check_macro_may_run(host: &ApiHost<'_>, file: &str) -> Result<(), Box<ApiError>> {
+    if !is_builtin_script(file) {
+        return Ok(());
+    }
+    let target = host
+        .documents
+        .as_deref()
+        .and_then(|docs| docs.session(docs.editing_target()?));
+    match target {
+        Some(session)
+            if !lua_trust(host)
+                .borrow()
+                .templater_may_run_with_draft(session) =>
+        {
+            Err(lua_not_trusted())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn bad_param(pointer: impl Into<String>, why: impl Into<String>) -> ApiResult {
@@ -205,8 +252,8 @@ pub(crate) fn op_karaoke_split(host: &ApiHost<'_>, caller: &Caller, params: &Val
     let setting_bool = |key: &str| {
         host.settings
             .as_deref()
-            .and_then(|s| s.get(key, true))
-            .and_then(|v| v.as_bool())
+            .and_then(|settings| settings.find(key))
+            .and_then(|setting| setting.value.as_bool())
             .unwrap_or(false)
     };
     let rules = KaraokeSplitRules {
@@ -509,6 +556,7 @@ pub(crate) fn op_karaoke_template_preview(
                 json!({ "document": doc_id.0 }),
             );
         };
+        check_templater_may_run(host, session)?;
         let empty = BTreeMap::new();
         template_preview_snapshot(session.document(), source, &empty)
     };
@@ -591,6 +639,7 @@ pub(crate) fn op_karaoke_apply_template(
                 json!({ "reason": "no_karaoke_lines" }),
             );
         }
+        check_templater_may_run(host, session)?;
         selection.active = selection.selected.iter().next().copied();
         let mut snapshot = macro_snapshot_of(document, &selection);
         snapshot.revision = revision;

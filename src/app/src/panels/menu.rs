@@ -41,7 +41,7 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
     } else {
         dock.tab_position(name, cx).map_or(0, |(_, count)| count)
     };
-    let floating = dock.floating_host().read(cx).is_floating(name);
+    let floating = dock.floating_host().read(cx).floats_alone(name);
 
     let mut items = vec![MenuItem::command(
         PANEL_MENU_MOVE,
@@ -136,7 +136,11 @@ pub(super) fn open_panel_menu(
     }
     cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
-    let spec = ContextMenuSpec::new(anchor, items);
+    let target = name.to_owned();
+    let spec = ContextMenuSpec::new(anchor, items).on_activate(move |_, _, _, cx| {
+        cx.global_mut::<Panels>().menu_target = Some(target.clone());
+        false
+    });
     let spec = match button {
         Some(bounds) => spec.below(bounds),
         None => spec,

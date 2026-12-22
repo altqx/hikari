@@ -2,122 +2,97 @@ use gpui::{Context, Pixels, Point, Window};
 use hikari_editor_core::EditorTextRole;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
-use hikari_settings::ids;
+use hikari_settings::{Tier, ids};
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, add_spelling_word, show_context_menu,
+    ContextMenuSpec, LiteralMenuItem, LogNoticeRequest, LogSeverity, MenuItem, TEXT_MENU_ROW,
+    add_spelling_word, dictionary_tier, ignore_grammar_group, post_notice,
+    remember_dictionary_tier, show_context_menu, text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
+use crate::grammar::grammar_header;
 use crate::panel::EditorPanel;
-use crate::text_menu::{EditorContextMenuState, TextMenuAction};
+use crate::text_menu::EditorContextMenuState;
 
 const SUGGESTION: &str = "editor.menu.suggestion";
-const TEXT_ACTION: &str = "editor.menu.text";
+const IGNORE_RULE: &str = "editor.menu.ignoreRule";
 const ADD_WORD: &str = "editor.menu.addWord";
+const ADD_WORD_TO_PROJECT: &str = "editor.menu.addWordToProject";
 const SPELLCHECK: &str = "editor.menu.spellcheck";
 
-fn action_name(action: TextMenuAction) -> &'static str {
-    match action {
-        TextMenuAction::Undo => "undo",
-        TextMenuAction::Redo => "redo",
-        TextMenuAction::Cut => "cut",
-        TextMenuAction::Copy => "copy",
-        TextMenuAction::Paste => "paste",
-        TextMenuAction::Delete => "delete",
-        TextMenuAction::SelectAll => "selectAll",
+/// The rows that add `word`: with a project the dictionary used last comes first.
+fn add_word_rows(word: &str, tier: Option<Tier>, i18n: &I18n) -> Vec<MenuItem> {
+    let row = |command: &'static str, text: &str| -> MenuItem {
+        let mut args = FluentArgs::new();
+        args.set("arg1", word.to_owned());
+        LiteralMenuItem::new(command, i18n.format(text, &args))
+            .args(json!({ "word": word }))
+            .icon("dictionary-add")
+            .enabled(true)
+            .into()
+    };
+    let project = || {
+        row(
+            ADD_WORD_TO_PROJECT,
+            "spelling-add-to-project-dictionary-e8d39f52",
+        )
+    };
+    let mine = || row(ADD_WORD, "spelling-add-to-my-dictionary-47a1594c");
+    match tier {
+        None => vec![row(ADD_WORD, "spelling-add-to-dictionary-9899acc9")],
+        Some(Tier::Project) => vec![project(), mine()],
+        Some(Tier::Mine) => vec![mine(), project()],
     }
-}
-
-fn action_of(name: &str) -> Option<TextMenuAction> {
-    Some(match name {
-        "undo" => TextMenuAction::Undo,
-        "redo" => TextMenuAction::Redo,
-        "cut" => TextMenuAction::Cut,
-        "copy" => TextMenuAction::Copy,
-        "paste" => TextMenuAction::Paste,
-        "delete" => TextMenuAction::Delete,
-        "selectAll" => TextMenuAction::SelectAll,
-        _ => return None,
-    })
-}
-
-fn help_ftl(action: TextMenuAction) -> &'static str {
-    match action {
-        TextMenuAction::Undo => "text-menu-undoes-the-last-change-to",
-        TextMenuAction::Redo => "text-menu-redoes-the-last-change-you",
-        TextMenuAction::Cut => "text-menu-moves-the-selected-text-to",
-        TextMenuAction::Copy => "text-menu-copies-the-selected-text-to",
-        TextMenuAction::Paste => "text-menu-inserts-the-text-from-the",
-        TextMenuAction::Delete => "text-menu-deletes-the-selected-text",
-        TextMenuAction::SelectAll => "text-menu-selects-all-the-text-in",
-    }
-}
-
-fn text_rows(state: &EditorContextMenuState, i18n: &I18n) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    for row in &state.text_rows {
-        if matches!(row.action, TextMenuAction::Cut | TextMenuAction::SelectAll) {
-            items.push(MenuItem::Separator);
-        }
-        items.push(
-            LiteralMenuItem::new(TEXT_ACTION, row.label.clone())
-                .args(json!({ "action": action_name(row.action) }))
-                .shortcut(row.shortcut.clone())
-                .help(i18n.get(help_ftl(row.action)).into_owned())
-                .icon(match row.action {
-                    TextMenuAction::Undo => "undo",
-                    TextMenuAction::Redo => "redo",
-                    TextMenuAction::Cut => "edit-cut",
-                    TextMenuAction::Copy => "edit-copy",
-                    TextMenuAction::Paste => "edit-paste",
-                    TextMenuAction::Delete => "clear",
-                    TextMenuAction::SelectAll => "select-all",
-                })
-                .enabled(row.enabled)
-                .into(),
-        );
-    }
-    items
 }
 
 /// The `qt-final` Line editor / Original text menu (`tests/ui/context_menus.txt`, "Line editor text").
 pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
-    misspelled: Option<&str>,
+    grammar_header: Option<MenuItem>,
+    word: Option<&str>,
+    dictionary: Option<Tier>,
     show_as_it_was: bool,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
-    let mut items: Vec<MenuItem> = state
-        .spelling_suggestions
-        .iter()
-        .enumerate()
-        .map(|(index, word)| {
-            LiteralMenuItem::new(SUGGESTION, word.clone())
-                .args(json!({ "index": index }))
-                .enabled(true)
-                .strong()
-                .into()
-        })
-        .collect();
-    if let Some(word) = misspelled {
+    let mut items: Vec<MenuItem> = grammar_header.into_iter().collect();
+    items.extend(
+        state
+            .spelling_suggestions
+            .iter()
+            .enumerate()
+            .map(|(index, word)| {
+                MenuItem::from(
+                    LiteralMenuItem::new(SUGGESTION, word.clone())
+                        .args(json!({ "index": index }))
+                        .enabled(true)
+                        .strong(),
+                )
+            }),
+    );
+    if let Some(fix) = &state.grammar {
         let mut args = FluentArgs::new();
-        args.set("arg1", word.to_owned());
+        args.set("arg1", fix.mark.group_name.clone());
+        items.push(M::Separator);
         items.push(
             LiteralMenuItem::new(
-                ADD_WORD,
-                i18n.format("spelling-add-to-dictionary-9899acc9", &args),
+                IGNORE_RULE,
+                i18n.get("spelling-ignore-this-rule").into_owned(),
             )
-            .args(json!({ "word": word }))
-            .icon("dictionary-add")
+            .args(json!({ "group": fix.mark.group }))
+            .detail(i18n.format("spelling-turns-off", &args))
+            .icon("hide")
             .enabled(true)
             .into(),
         );
     }
+    if let Some(word) = word {
+        items.extend(add_word_rows(word, dictionary, i18n));
+    }
     if !items.is_empty() {
         items.push(M::Separator);
     }
-    items.extend(text_rows(state, i18n));
+    items.extend(text_menu_items(&state.text_rows));
     items.extend([
         M::Separator,
         M::submenu(
@@ -237,14 +212,23 @@ impl EditorPanel {
             window.mouse_position()
         };
         let state = self.context_menu().clone();
-        let misspelled = state
-            .spelling_word_range_utf16
-            .clone()
-            .and_then(|range| utf16_slice(input.content(), range))
-            .map(str::to_owned);
+        let word = match &state.grammar {
+            Some(fix) => fix.mark.word.then(|| fix.mark.text.clone()),
+            None => state
+                .spelling_word_range_utf16
+                .clone()
+                .and_then(|range| utf16_slice(input.content(), range))
+                .map(str::to_owned),
+        };
+        let header = state
+            .grammar
+            .as_ref()
+            .map(|fix| grammar_header(&fix.mark, cx));
         let items = line_editor_text_menu(
             &state,
-            misspelled.as_deref(),
+            header,
+            word.as_deref(),
+            dictionary_tier(self.settings_window, cx),
             self.state().show_as_it_was(),
             self.i18n_entity().read(cx).runtime(),
         );
@@ -260,7 +244,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         self.open_field_context_menu(cx);
-        let items = text_rows(self.context_menu(), self.i18n_entity().read(cx).runtime());
+        let items = text_menu_items(&self.context_menu().text_rows);
         self.show_menu(anchor, items, window, cx);
     }
 
@@ -281,6 +265,29 @@ impl EditorPanel {
         show_context_menu(window, cx, spec);
     }
 
+    fn add_word(&mut self, word: &str, tier: Tier, cx: &mut Context<Self>) {
+        let list = match tier {
+            Tier::Project => SpellWordTier::Project,
+            Tier::Mine => SpellWordTier::User,
+        };
+        if !add_spelling_word(self.settings_window, word, list, cx) {
+            let mut args = FluentArgs::new();
+            args.set("arg1", word.to_owned());
+            let i18n = self.i18n_entity().read(cx).runtime();
+            let notice = LogNoticeRequest::new(
+                LogSeverity::Error,
+                i18n.get("editor-add-word-to-dictionary"),
+                i18n.format("editor-was-not-added-to-the", &args),
+            );
+            post_notice(cx, notice);
+            return;
+        }
+        if dictionary_tier(self.settings_window, cx).is_some_and(|saved| saved != tier) {
+            remember_dictionary_tier(tier, cx);
+        }
+        self.refresh_spelling(cx);
+    }
+
     fn run_text_menu_row(
         &mut self,
         id: &str,
@@ -294,19 +301,24 @@ impl EditorPanel {
                     self.trigger_spelling_suggestion(index as usize, window, cx);
                 }
             }
-            TEXT_ACTION => {
-                if let Some(action) = args
-                    .get("action")
-                    .and_then(Value::as_str)
-                    .and_then(action_of)
-                {
+            TEXT_MENU_ROW => {
+                if let Some(action) = text_menu_action(args) {
                     self.trigger_text_menu_action(action, window, cx);
                 }
             }
-            ADD_WORD => {
+            ADD_WORD | ADD_WORD_TO_PROJECT => {
                 if let Some(word) = args.get("word").and_then(Value::as_str) {
-                    add_spelling_word(self.settings_window, word, SpellWordTier::User, cx);
-                    self.refresh_spelling(cx);
+                    let tier = if id == ADD_WORD_TO_PROJECT {
+                        Tier::Project
+                    } else {
+                        Tier::Mine
+                    };
+                    self.add_word(word, tier, cx);
+                }
+            }
+            IGNORE_RULE => {
+                if let Some(group) = args.get("group").and_then(Value::as_u64) {
+                    ignore_grammar_group(group as usize, cx);
                 }
             }
             SPELLCHECK => {

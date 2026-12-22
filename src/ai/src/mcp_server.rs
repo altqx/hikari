@@ -1,3 +1,4 @@
+use crate::policy::is_change;
 use crate::sidecar_host::WeakSidecarHost;
 use crate::{ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
@@ -112,6 +113,13 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+// Closing alone can leave the port busy: a process another thread is starting holds a copy of the
+// socket until its `exec`.
+#[cfg(unix)]
+fn stop_listening(listener: &TcpListener) {
+    let _ = rustix::net::shutdown(listener, rustix::net::Shutdown::Both);
 }
 
 pub type SidecarFor = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync>;
@@ -382,6 +390,8 @@ impl McpServer {
                     Err(_) => break,
                 }
             }
+            #[cfg(unix)]
+            stop_listening(&listener);
         });
         self.inner.lock().expect("mcp server mutex").http_join = Some(join);
         Ok(bound_port)
@@ -441,19 +451,6 @@ impl Drop for McpServer {
     }
 }
 
-fn is_mcp_write_op(operation: &str) -> bool {
-    matches!(
-        operation,
-        "document.apply"
-            | "commands.run"
-            | "settings.set"
-            | "workspace.open"
-            | "workspace.close"
-            | "workspace.save"
-            | "project.write"
-    )
-}
-
 fn caller_for_inner(
     inner: &Arc<Mutex<ServerInner>>,
     mcp: &Value,
@@ -469,7 +466,7 @@ fn caller_for_inner(
             "The call names no MCP connection.",
         ));
     };
-    if is_mcp_write_op(operation) && operation != "document.apply" {
+    if is_change(operation) && operation != "document.apply" {
         return Err(ApiError::new(
             api_errors::REFUSED,
             "Through MCP, only document.apply writes; its edits land in the review.",

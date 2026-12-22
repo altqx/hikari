@@ -936,12 +936,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "audio.outputHostApi",
-        section: "audio.output",
-        label_ftl: "options-api",
-        description_ftl: Some("options-applies-when-the-output-opens"),
-    },
-    CatalogueRow {
         setting: "audio.delay",
         section: "audio.playback",
         label_ftl: "options-audio-delay",
@@ -1566,6 +1560,16 @@ pub fn catalogue_page_of(setting: &str) -> &'static str {
         ""
     } else {
         page_id_of_section(section)
+    }
+}
+
+/// The tags and codes that a catalogued text names, as its Fluent arguments.
+pub fn catalogue_text_args(ftl: &str) -> &'static [(&'static str, &'static str)] {
+    match ftl {
+        "options-shift-enter-inserts-a-soft" => &[("arg1", "\\n")],
+        "options-long-syllables-for" => &[("arg1", "\\kf")],
+        "options-switch-long-syllables-between-and" => &[("arg1", "\\k"), ("arg2", "\\kf")],
+        _ => &[],
     }
 }
 

@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
     prelude::FluentBuilder as _, px, size,
 };
+use gpui_component::dock::PanelHandle;
 use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,9 @@ use crate::chrome::{DockLabels, DockPalette, focus_frame, panel_focus_mark};
 use crate::error::DockError;
 use crate::focus::mark_tab_focus;
 use crate::group_header::{HeaderState, activates_control, redraw_after_this_frame};
-use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
+use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom, ToolbarSpec};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
+use crate::tooltip::with_dock_tooltip;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.0;
@@ -427,6 +429,16 @@ impl SideBarFrameState {
         Some(edge)
     }
 
+    /// Puts `panel_name` on `edge`'s strip at `index` and shows it.
+    pub fn insert_panel(&mut self, panel_name: &str, edge: SideBarEdge, index: usize) {
+        self.remove_panel(panel_name);
+        let slot = self.slot_mut(edge);
+        slot.panels
+            .insert(index.min(slot.panels.len()), panel_name.to_owned());
+        slot.active = Some(panel_name.to_owned());
+        slot.open = true;
+    }
+
     /// Moves `panel_name` left (`-1`) or right (`+1`) in its side bar strip.
     pub fn step_panel(&mut self, panel_name: &str, delta: isize) -> bool {
         let Some(edge) = self.contains_panel(panel_name) else {
@@ -547,12 +559,11 @@ impl SideBarFrameState {
         catalog: &PanelCatalog,
         labels: &DockLabels,
         header: &Rc<HeaderState>,
-        active_toolbar: Option<&ToolbarSpec>,
         callbacks: SideBarCallbacks,
         resizing: bool,
         open_menu: Option<&str>,
-        window: &Window,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let slot = self.slot(edge);
         if !slot.open {
@@ -562,6 +573,18 @@ impl SideBarFrameState {
             };
             return div().id(closed_id).w(px(0.0)).into_any_element();
         }
+
+        let strip_layout =
+            compute_sidebar_strip_layout(&slot.panels, None, rendered_width.max(SIDEBAR_MIN_WIDTH));
+        let toolbar = slot
+            .active
+            .as_deref()
+            .and_then(|name| catalog.get(name))
+            .and_then(|entry| {
+                let panel = entry.panel_view();
+                cx.set_global(DockToolbarRoom(strip_layout.toolbar_room));
+                PanelHandle::of(&panel)?.title_suffix(window, cx)
+            });
 
         let palette = DockPalette::from_app(cx);
         let theme = HikariTheme::try_global(cx);
@@ -681,9 +704,7 @@ impl SideBarFrameState {
                     .rounded(palette.radius)
                     .when(is_active, |d| d.bg(palette.select))
                     .when(!is_active, |d| d.hover(|s| s.bg(palette.hover)))
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
-                    })
+                    .map(|icon| with_dock_tooltip(icon, title, cx))
                     .children(icon_el)
                     .when(by_keyboard && icon_focus[ix].is_focused(window), |icon| {
                         icon.child(
@@ -726,11 +747,6 @@ impl SideBarFrameState {
             );
         }
 
-        let strip_layout = compute_sidebar_strip_layout(
-            &slot.panels,
-            active_toolbar,
-            rendered_width.max(SIDEBAR_MIN_WIDTH),
-        );
         let menu_icon = bridge.zip(theme).and_then(|(bridge, theme)| {
             bridge.icon_element(
                 "panel-menu",
@@ -821,6 +837,29 @@ impl SideBarFrameState {
                     cx,
                 );
             });
+            if let Some(toolbar) = toolbar {
+                let beside_menu = px(2.0 * SIDEBAR_STRIP_MARGIN + DOCK_MENU_BUTTON_SIZE);
+                strip = strip.child(
+                    div()
+                        .id(("hikari-sb-toolbar", edge_ix))
+                        .absolute()
+                        .top_0()
+                        .h_full()
+                        .map(|d| {
+                            if self.rtl {
+                                d.left(beside_menu)
+                            } else {
+                                d.right(beside_menu)
+                            }
+                        })
+                        .max_w(px(strip_layout.toolbar_room))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(toolbar),
+                );
+            }
             if strip_layout.menu_button_visible {
                 strip = strip.child(
                     div()

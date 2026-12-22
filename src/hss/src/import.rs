@@ -4,14 +4,17 @@ use crate::id::{HssId, IdError};
 use crate::model::{
     AssBlock, AssExtraDataEntry, BlockMeta, CURRENT_VERSION, Collisions, GraphBlock, GroupBlock,
     HashedFile, HssBlock, HssDocument, HssHeader, KaraokeBlock, KaraokeHighlight, KaraokeSyllable,
-    KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
-    TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
+    KaraokeTag, LineBlock, NoteBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock, TemplateClass,
+    TemplateKind, TemplateLoop, TemplaterKind,
 };
-use crate::time::{
-    canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
-};
+use crate::script_paths::{script_paths_of, unmarked_script_paths};
+use crate::time::{canonical_ass_colour, extract_episode_from_filename, parse_hss_number};
+use crate::tool_info::{qc_note_of, srv3_of};
 use hikari_ass::{KARA_FROM_KEY, load_ass};
-use hikari_subtitle::{GroupMarker, LineFields, Record, SectionKind, StyleRecord, TextEncoding};
+use hikari_subtitle::{
+    AttachmentKind, Extradata, GroupMarker, LineFields, Record, SectionKind, StyleRecord,
+    TextEncoding,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -22,13 +25,8 @@ use std::sync::Arc;
 pub struct ImportOptions<'a> {
     pub source_filename: Option<&'a str>,
     pub seed: Option<HssId>,
-}
-
-/// Kind of binary attachment decoded from `[Fonts]` or `[Graphics]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttachmentKind {
-    Font,
-    Graphic,
+    /// Keeps karaoke, template, code and graph Lines as Lines instead of making blocks of them.
+    pub generators_as_lines: bool,
 }
 
 /// Decoded `[Fonts]` or `[Graphics]` attachment returned to the caller to persist outside L0.
@@ -203,14 +201,13 @@ pub fn import_ass(
                                 "hikari" => TemplaterKind::Hikari,
                                 _ => TemplaterKind::Aegisub,
                             };
-                        } else if key.starts_with("Hikari QC ") {
-                            let id = next_unique_id(&mut used_ids)?;
-                            notes.push(parse_hikari_qc_note(id, &val));
-                        } else if key.starts_with("Hikari srv3 ") {
-                            if let Some((style_name, opts)) = val.split_once('|') {
-                                srv3_by_style
-                                    .insert(style_name.trim().to_owned(), opts.trim().to_owned());
+                            if options.generators_as_lines {
+                                ass_block.info.push(format!("{key}: {val}"));
                             }
+                        } else if let Some((style, options)) = srv3_of(&key, &val) {
+                            srv3_by_style.insert(style, options);
+                        } else if let Some(note) = qc_note_of(&key, &val) {
+                            notes.push(note.into_block(next_unique_id(&mut used_ids)?));
                         } else {
                             ass_block.info.push(format!("{key}: {val}"));
                         }
@@ -240,7 +237,6 @@ pub fn import_ass(
                     &loaded.document.source,
                     AttachmentKind::Font,
                     "fontname:",
-                    "fonts",
                     &mut attachments,
                     &mut header.font_files,
                 );
@@ -251,7 +247,6 @@ pub fn import_ass(
                     &loaded.document.source,
                     AttachmentKind::Graphic,
                     "filename:",
-                    "graphics",
                     &mut attachments,
                     &mut header.graphic_files,
                 );
@@ -289,9 +284,15 @@ pub fn import_ass(
                         } else if k.eq_ignore_ascii_case("Timecodes File") {
                             header.timecodes = Some(normalize_rel_slashes(&v));
                         } else if k.eq_ignore_ascii_case("Automation Scripts") {
-                            for item in v.split('|').map(str::trim).filter(|s| !s.is_empty()) {
-                                header.automation.push(normalize_rel_slashes(item));
-                            }
+                            header.automation.extend(script_paths_of(&v));
+                            diagnostics.extend(unmarked_script_paths(&v).into_iter().map(|path| {
+                                HssDiagnostic {
+                                    severity: HssSeverity::Info,
+                                    pos: HssPosition::default(),
+                                    excerpt: path.clone(),
+                                    kind: HssDiagnosticKind::ScriptFoundByImport { path },
+                                }
+                            }));
                         } else if k.eq_ignore_ascii_case("Export Filters") {
                             for item in v.split('|').map(str::trim).filter(|s| !s.is_empty()) {
                                 header.export_steps.push(item.to_owned());
@@ -377,21 +378,21 @@ pub fn import_ass(
     }
 
     let mut group_blocks: Vec<GroupBlock> = Vec::new();
-    let mut current_group: Option<HssId> = None;
+    let mut open_groups: Vec<Option<HssId>> = Vec::new();
     let mut fold_groups_by_id: HashMap<String, HssId> = HashMap::new();
     let mut content_blocks: Vec<HssBlock> = Vec::new();
     let mut template_blocks: Vec<TemplateBlock> = Vec::new();
     let mut graph_blocks: Vec<GraphBlock> = Vec::new();
 
-    let mut idx = 0usize;
-    while idx < raw_lines.len() {
-        let line = raw_lines[idx];
+    for line in raw_lines {
         let v = line.view();
         let effect = String::from_utf8_lossy(v.effect).trim().to_owned();
         let style = String::from_utf8_lossy(v.style).into_owned();
         let actor = String::from_utf8_lossy(v.actor).into_owned();
         let text = String::from_utf8_lossy(v.text).into_owned();
 
+        open_groups.resize(line.group_depth(), None);
+        let current_group = open_groups.last().cloned().flatten();
         if v.group == GroupMarker::Description {
             let gid = next_unique_id(&mut used_ids)?;
             let gname = if !text.is_empty() {
@@ -404,15 +405,15 @@ pub fn import_ass(
             group_blocks.push(GroupBlock {
                 id: gid.clone(),
                 name: gname,
-                parent: None,
+                parent: current_group,
                 meta: BlockMeta::edited_default(),
             });
-            current_group = Some(gid);
-            idx += 1;
+            open_groups.push(Some(gid));
             continue;
         }
 
-        if v.comment
+        if !options.generators_as_lines
+            && v.comment
             && (effect == "template"
                 || effect.starts_with("template ")
                 || effect == "code"
@@ -428,11 +429,11 @@ pub fn import_ass(
                 &text,
                 default_templater,
             ));
-            idx += 1;
             continue;
         }
 
-        if v.comment
+        if !options.generators_as_lines
+            && v.comment
             && let Some(gname) = effect.strip_prefix("graph ")
         {
             let gid = next_unique_id(&mut used_ids)?;
@@ -445,37 +446,7 @@ pub fn import_ass(
                 body,
                 meta: BlockMeta::edited_default(),
             });
-            idx += 1;
             continue;
-        }
-
-        if let Some(next_line) = raw_lines.get(idx + 1) {
-            let nv = next_line.view();
-            if v.comment
-                && !nv.comment
-                && v.start == nv.start
-                && v.end == nv.end
-                && !text.is_empty()
-                && !nv.text.is_empty()
-                && effect.is_empty()
-                && nv.effect.is_empty()
-                && !has_karaoke_tags(&text)
-                && !has_karaoke_tags(&String::from_utf8_lossy(nv.text))
-            {
-                let mut tr_block = line_from_ass(
-                    next_unique_id(&mut used_ids)?,
-                    next_line,
-                    current_group.as_ref(),
-                    &mut group_blocks,
-                    &mut fold_groups_by_id,
-                    &mut ass_block.data,
-                    &mut used_ids,
-                )?;
-                tr_block.source = Some(text);
-                content_blocks.push(HssBlock::Line(tr_block));
-                idx += 2;
-                continue;
-            }
         }
 
         let is_karaoke_dialogue = !v.comment
@@ -487,7 +458,7 @@ pub fn import_ass(
                 || template_styles.contains(&style)
                 || graph_styles.contains(&style));
 
-        if is_karaoke_dialogue || is_karaoke_comment {
+        if !options.generators_as_lines && (is_karaoke_dialogue || is_karaoke_comment) {
             let kid = next_unique_id(&mut used_ids)?;
             let (tag, syllables) = parse_ass_karaoke_syllables(&text);
             let kanji_skip = line.extra().any(|(k, _)| k == b"_hikari_kanji_skip");
@@ -502,11 +473,7 @@ pub fn import_ass(
                 margin_left: v.margin_left,
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
-                group: if v.group != GroupMarker::None {
-                    current_group.clone()
-                } else {
-                    None
-                },
+                group: current_group,
                 comment: v.comment,
                 tag,
                 syllables,
@@ -517,7 +484,6 @@ pub fn import_ass(
                 translation: None,
                 meta: BlockMeta::edited_default(),
             }));
-            idx += 1;
             continue;
         }
 
@@ -535,7 +501,6 @@ pub fn import_ass(
                 &mut used_ids,
             )?;
             content_blocks.push(HssBlock::Line(block));
-            idx += 1;
             continue;
         }
 
@@ -550,7 +515,6 @@ pub fn import_ass(
             &mut used_ids,
         )?;
         content_blocks.push(HssBlock::Line(block));
-        idx += 1;
     }
 
     let mut blocks: Vec<HssBlock> = Vec::new();
@@ -623,7 +587,6 @@ fn decode_embedded_section(
     source: &[u8],
     kind: AttachmentKind,
     prefix: &str,
-    dir: &str,
     attachments: &mut Vec<ImportedAttachment>,
     header_files: &mut Vec<HashedFile>,
 ) {
@@ -637,20 +600,15 @@ fn decode_embedded_section(
         if let Some(n) = name {
             let slices: Vec<&[u8]> = lines.iter().map(Vec::as_slice).collect();
             let decoded = ass_uu_decode(&slices);
-            let digest = hex_lower(&Sha256::digest(&decoded));
-            let safe_name = sanitize_attachment_filename(&n, &digest);
-            let rel_path = format!("{dir}/{safe_name}");
-            header_files.push(HashedFile {
-                path: rel_path.clone(),
-                sha256: digest.clone(),
-            });
+            let file = attachment_file(kind, &n, &decoded);
             attachments.push(ImportedAttachment {
                 kind,
-                name: safe_name,
-                rel_path,
-                sha256_hex: digest,
+                name: file.path.rsplit('/').next().unwrap_or_default().to_owned(),
+                rel_path: file.path.clone(),
+                sha256_hex: file.sha256.clone(),
                 bytes: decoded,
             });
+            header_files.push(file);
         }
         lines.clear();
     };
@@ -694,6 +652,19 @@ fn decode_embedded_section(
     );
 }
 
+/// Where a font or graphic goes beside the `.hss`, and its hash.
+pub fn attachment_file(kind: AttachmentKind, name: &str, bytes: &[u8]) -> HashedFile {
+    let folder = match kind {
+        AttachmentKind::Font => "fonts",
+        AttachmentKind::Graphic => "graphics",
+    };
+    let sha256 = hex_lower(&Sha256::digest(bytes));
+    HashedFile {
+        path: format!("{folder}/{}", sanitize_attachment_filename(name, &sha256)),
+        sha256,
+    }
+}
+
 fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
     let segment = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let invalid = segment.is_empty()
@@ -701,7 +672,7 @@ fn sanitize_attachment_filename(raw: &str, digest: &str) -> String {
         || segment == ".."
         || segment
             .bytes()
-            .any(|b| b < 0x20 || matches!(b, b'\0' | b':'));
+            .any(|b| b < 0x20 || b":<>\"|?*".contains(&b));
     if invalid {
         format!("attachment-{}", &digest[..12.min(digest.len())])
     } else {
@@ -817,11 +788,7 @@ fn line_from_ass(
     used_ids: &mut HashSet<HssId>,
 ) -> Result<LineBlock, IdError> {
     let v = line.view();
-    let mut group = if v.group != GroupMarker::None {
-        current_group.cloned()
-    } else {
-        None
-    };
+    let mut group = current_group.cloned();
     let mut run_order = None;
     let mut plane = None;
     let mut motion_set = None;
@@ -863,11 +830,13 @@ fn line_from_ass(
                 }
             }
             _ => {
-                ass_data.push(AssExtraDataEntry {
-                    line_id: id.clone(),
-                    key: key_str,
-                    encoded_value: val_str,
-                });
+                ass_data.push(AssExtraDataEntry::encode(
+                    id.clone(),
+                    &Extradata {
+                        key: k.to_vec(),
+                        value: val.to_vec(),
+                    },
+                ));
             }
         }
     }
@@ -887,7 +856,8 @@ fn line_from_ass(
         group,
         comment: v.comment,
         bookmark: v.bookmark,
-        hidden: v.visibility == hikari_subtitle::LineVisibility::Hidden,
+        hidden: v.visibility == hikari_subtitle::LineVisibility::Hidden
+            && !line.is_in_closed_group(),
         forced: false,
         sound: false,
         status: None,
@@ -941,37 +911,6 @@ fn parse_fold_name(folddata: &str) -> Option<String> {
         Some(parts[2].to_owned())
     } else {
         None
-    }
-}
-
-fn parse_hikari_qc_note(id: HssId, value: &str) -> NoteBlock {
-    let mut parts = value.split('|');
-    let time = parts
-        .next()
-        .and_then(|t| parse_hss_time(t.trim(), false).ok());
-    let section = parts
-        .next()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let done = parts
-        .next()
-        .is_some_and(|d| matches!(d.trim(), "1" | "yes" | "true" | "done"));
-    let body_text = parts.collect::<Vec<_>>().join("|");
-    let body = if body_text.is_empty() {
-        vec![value.to_owned()]
-    } else {
-        body_text.split("\\N").map(ToOwned::to_owned).collect()
-    };
-    NoteBlock {
-        id,
-        time,
-        kind: NoteKind::Qc,
-        line: None,
-        section,
-        author: None,
-        done,
-        text_lines: body,
-        meta: BlockMeta::edited_default(),
     }
 }
 

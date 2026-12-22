@@ -14,9 +14,7 @@ fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
 }
 use hikari_shell::{StatusAlignment, StatusSegment};
 use hikari_subtitle::LineId;
-use hikari_vcs::ass_diff::{
-    AssDiff, LineDiffKind, LineDiffRow, build_patched_ass, diff_ass, publish_vcs_row_marks,
-};
+use hikari_vcs::ass_diff::{AssDiff, LineDiffKind, LineDiffRow, diff_ass, publish_vcs_row_marks};
 use hikari_vcs::ass_merge::{
     AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way,
 };
@@ -651,20 +649,6 @@ impl ChangesTabState {
         Some(changed[self.active_change_index])
     }
 
-    /// Builds a patched index ASS file that stages only the specified diff row index.
-    pub fn stage_single_line_text(&self, row_index: usize) -> Option<String> {
-        let row = self.diff.lines.get(row_index)?;
-        if row.kind == LineDiffKind::Unchanged {
-            return None;
-        }
-        let bytes = build_patched_ass(
-            self.left_text.as_bytes(),
-            self.right_text.as_bytes(),
-            &[row_index],
-        );
-        String::from_utf8(bytes).ok()
-    }
-
     pub fn row_at(&self, index: usize) -> Option<&LineDiffRow> {
         self.diff.lines.get(index)
     }
@@ -698,11 +682,11 @@ impl MergeTabState {
         base: &str,
         ours: &str,
         theirs: &str,
-    ) -> Self {
-        let result = merge_ass_three_way(base.as_bytes(), ours.as_bytes(), theirs.as_bytes());
+    ) -> Option<Self> {
+        let result = merge_ass_three_way(base.as_bytes(), ours.as_bytes(), theirs.as_bytes())?;
         let line_resolutions = vec![None; result.line_conflicts.len()];
         let header_resolutions = vec![None; result.header_conflicts.len()];
-        Self {
+        Some(Self {
             path,
             yours_label: yours_label.into(),
             theirs_label: theirs_label.into(),
@@ -711,7 +695,7 @@ impl MergeTabState {
             line_resolutions,
             header_resolutions,
             active_conflict_index: 0,
-        }
+        })
     }
 
     pub fn tab_title(&self) -> String {

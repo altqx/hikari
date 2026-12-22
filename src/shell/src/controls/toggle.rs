@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, TextRun,
-    Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
+    TextRun, Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
@@ -46,6 +46,7 @@ enum Shape {
 pub struct CheckBox {
     id: ElementId,
     label: SharedString,
+    content: Option<AnyElement>,
     state: CheckState,
     shape: Shape,
     wrap: bool,
@@ -64,6 +65,7 @@ impl CheckBox {
         Self {
             id: id.into(),
             label: label.into(),
+            content: None,
             state: CheckState::Unchecked,
             shape: Shape::Check,
             wrap: false,
@@ -85,6 +87,12 @@ impl CheckBox {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.state = checked.into();
+        self
+    }
+
+    /// Drawn in place of the label, which stays the control's name.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -239,14 +247,17 @@ impl RenderOnce for CheckBox {
             .child(indicator);
         if !self.label.is_empty() {
             let label = div().min_w_0();
+            let content = self
+                .content
+                .unwrap_or_else(|| self.label.into_any_element());
             row = row.child(if self.wrap {
-                label.child(self.label)
+                label.child(content)
             } else {
                 label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label)
+                    .child(content)
             });
         }
         if let Some(focus) = &focus {
@@ -361,24 +372,27 @@ impl RenderOnce for SegmentedButtons {
         let count = self.segments.len();
         let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
+        let dir = program_direction(cx);
         let mut strip = div()
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
             .aria_label(self.label.clone())
             .flex()
-            .flex_row()
-            .h(px(CONTROL_HEIGHT))
-            .min_w(px(least_width))
+            .flex_row_for(dir)
+            .size_full()
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))
             .overflow_hidden();
+        let mut focused = None;
         for (index, segment) in self.segments.into_iter().enumerate() {
             let enabled = segment.enabled && !self.disabled;
             let checked = index == self.current;
             let cell_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
+            if focus.as_ref().is_some_and(|f| tab_focused(f, window, cx)) {
+                focused = Some(index);
+            }
             let base = if checked { Some(c.select) } else { None };
             let mut cell = div()
                 .id(cell_id)
@@ -401,14 +415,18 @@ impl RenderOnce for SegmentedButtons {
                 .bg(base.map_or_else(transparent, rgba))
                 .text_color(rgba(if enabled { c.text } else { c.disabled }))
                 .whitespace_nowrap();
-            if index == 0 {
+            let (leftmost, rightmost) = if dir.is_rtl() {
+                (index + 1 == count, index == 0)
+            } else {
+                (index == 0, index + 1 == count)
+            };
+            if leftmost {
                 cell = cell.rounded_l(corner);
-            }
-            if index + 1 == count {
-                cell = cell.rounded_r(corner);
-            }
-            if index > 0 {
+            } else {
                 cell = cell.border_l_1().border_color(rgba(rule));
+            }
+            if rightmost {
+                cell = cell.rounded_r(corner);
             }
             if checked {
                 cell = cell.font_weight(FontWeight::SEMIBOLD).child(
@@ -426,10 +444,6 @@ impl RenderOnce for SegmentedButtons {
                 cell = cell
                     .hover(move |s| s.bg(rgba(hover)))
                     .active(move |s| s.bg(rgba(down)));
-            }
-            if ring {
-                let rule_width = if index > 0 { 1.0 } else { 0.0 };
-                cell = cell.child(focus_outline(0.0, 0.0, &c).left(px(-1.0 - rule_width)));
             }
             if let Some(role) = &segment.icon
                 && let Some(icon) =
@@ -450,7 +464,23 @@ impl RenderOnce for SegmentedButtons {
             }
             strip = strip.child(with_tooltip(cell, segment.tip));
         }
-        strip
+        let outline = focused.map(|focused| {
+            div()
+                .absolute()
+                .inset(px(1.0))
+                .flex()
+                .flex_row_for(dir)
+                .children((0..count).map(|index| {
+                    let cell = div().relative().flex_1().flex_basis(px(0.0));
+                    cell.when(index == focused, |d| d.child(focus_outline(0.0, 0.0, &c)))
+                }))
+        });
+        div()
+            .relative()
+            .h(px(CONTROL_HEIGHT))
+            .min_w(px(least_width))
+            .child(strip)
+            .children(outline)
     }
 }
 

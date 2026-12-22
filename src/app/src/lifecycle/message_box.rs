@@ -8,7 +8,8 @@ use hikari_shell::controls::FooterRole;
 use hikari_shell::{DialogContent, DialogWindowSpec, Modality};
 
 use super::dialog_window::{
-    accept, body_text, close, default_button, footer, icon, open_hosted, palette, plain_button,
+    accept, body_text, close, danger_button, default_button, footer, icon, open_hosted, palette,
+    plain_button,
 };
 use super::saving::Answered;
 
@@ -36,6 +37,7 @@ pub(super) struct Message {
     pub(super) accept: SharedString,
     pub(super) reject: Option<SharedString>,
     pub(super) default: DefaultButton,
+    pub(super) destructive: bool,
 }
 
 struct MessageView {
@@ -50,7 +52,7 @@ fn answer(view: &gpui::Entity<MessageView>, yes: bool, cx: &mut App) {
         accept(id, cx);
     }
     if let Some(answered) = view.update(cx, |view, _| view.answered.take()) {
-        answered(yes, cx);
+        cx.defer(move |cx| answered(yes, cx));
     }
 }
 
@@ -91,6 +93,8 @@ impl MessageView {
     ) -> AnyElement {
         if self.message.default == which {
             default_button(id, label, &self.default, move |_, _, cx| press(cx)).into_any_element()
+        } else if self.message.destructive && which == DefaultButton::Accept {
+            danger_button(id, label, cx, move |_, _, cx| press(cx)).into_any_element()
         } else {
             plain_button(id, label, true, cx, move |_, _, cx| press(cx)).into_any_element()
         }
@@ -118,6 +122,7 @@ impl Render for MessageView {
                     .gap(px(6.0))
                     .mt(px(4.0))
                     .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .text_size(px(14.0))
@@ -147,7 +152,11 @@ impl DialogContent for MessageView {
             move |cx| answer(&view, true, cx),
             cx,
         );
-        let mut buttons = vec![(FooterRole::Accept, accept)];
+        let role = match self.message.destructive {
+            true => FooterRole::Destructive,
+            false => FooterRole::Accept,
+        };
+        let mut buttons = vec![(role, accept)];
         if let Some(label) = self.message.reject.clone() {
             let reject = self.button(
                 DefaultButton::Reject,

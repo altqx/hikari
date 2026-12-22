@@ -419,6 +419,14 @@ impl VideoView {
         self.refresh_tool_transform();
     }
 
+    /// Shows the picture at `zoom`, `pan` device pixels away from the fitted place.
+    pub fn show_at(&mut self, zoom: f64, pan: PointD) {
+        self.set_zoom_model(ZoomModel::Aegisub35);
+        self.content_zoom = zoom;
+        self.pan = pan;
+        self.refresh_tool_transform();
+    }
+
     pub fn zoom_anchor(&self, x: f64, y: f64) -> PointD {
         let centre = self.picture_centre();
         PointD::new(

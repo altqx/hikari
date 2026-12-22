@@ -62,6 +62,7 @@
 
 # AI14: the skill fixtures are compared byte for byte.
 /tests/api/skills/** -text
+/src/api/tests/skills/** -text
 
 # AU23: the lyrics fixtures keep their encodings and line ends byte for byte.
 /tests/fixtures/lyrics/** -text
@@ -82,3 +83,5 @@
 /tests/fixtures/hss/** text eol=lf
 *.hss text eol=lf linguist-language=HikariSub-Source
 /docs/fixtures/approved-departures/** -text
+
+/fuzz/corpus/** -text

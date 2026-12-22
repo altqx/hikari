@@ -871,12 +871,11 @@ impl AgentController {
             .expect("settings")
             .list(setting_ids::AI_MODELS_RECENT);
         let mut request = ModelPickerRequest {
-            groups: Vec::new(),
             recent,
             current: current.to_owned(),
             filter: filter.to_owned(),
-            empty_choice: None,
             settings_row: true,
+            ..ModelPickerRequest::default()
         };
         let offered = self.ai.offered_agents();
         let st = self.state.lock().expect("agent ctrl");
@@ -1299,13 +1298,14 @@ impl AgentController {
     pub fn select_line(&self, document: u64, line: u64) {
         if let Some(api) = self.host.api() {
             let caller = ApiCaller::new("agent-panel", "Agent panel", true);
-            let _ = api.call(
+            api.submit(
                 &caller,
                 "selection.set",
                 json!({
                     "document": document,
                     "selected": [line],
                 }),
+                Box::new(|_| ()),
             );
         }
     }

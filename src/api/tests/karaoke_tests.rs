@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 
 use hikari_api::{
     AiReviewHost, AlignRequest, AlignResult, AlignedWord, Api, ApiHost, ApiResult, Caller,
-    DocumentHost, KaraokeHost, KaraokeTemplaterHost, TemplatePreviewOutcome, WorkspaceDocument,
-    errors, validate,
+    DocumentHost, KaraokeHost, KaraokeTemplaterHost, StagedFile, TemplatePreviewOutcome,
+    WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
+use hikari_automation::SharedLuaTrust;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_lua_protocol::{MacroResult, MacroSnapshot};
 use serde_json::{Value, json};
@@ -130,6 +131,7 @@ struct FakeKaraoke {
     templater: FakeTemplater,
     asked: Option<AlignRequest>,
     aligned: AlignResult,
+    trust: SharedLuaTrust,
 }
 
 impl KaraokeHost for FakeKaraoke {
@@ -139,6 +141,10 @@ impl KaraokeHost for FakeKaraoke {
 
     fn templater(&mut self) -> Option<&mut dyn KaraokeTemplaterHost> {
         Some(&mut self.templater)
+    }
+
+    fn lua_trust(&self) -> SharedLuaTrust {
+        self.trust.clone()
     }
 
     fn align(&mut self, request: &AlignRequest) -> AlignResult {
@@ -153,17 +159,10 @@ struct FakeReview {
 }
 
 impl AiReviewHost for FakeReview {
-    fn stage_file_write(&mut self, _path: &str, _bytes: &[u8]) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
-    }
+    fn stage_file(&mut self, _file: StagedFile<'_>) {}
 
-    fn stage_document_edit(
-        &mut self,
-        _document: DocumentId,
-        _edits: &Value,
-        _summary: &str,
-    ) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
+        None
     }
 
     fn record_document_edit(
@@ -437,6 +436,62 @@ fn applying_the_template_refuses_a_stale_revision_or_a_failed_run() {
         .call("karaoke.template_preview", json!({ "line": 3 }))
         .unwrap_err();
     assert_eq!(missing.data["reason"], json!("no_templater"));
+}
+
+fn song_with(lines: &str) -> Harness {
+    let mut h = Harness::new();
+    let mut song = SONG.to_vec();
+    song.extend_from_slice(lines.as_bytes());
+    h.docs.session = DocumentSession::from_loaded(load_ass(&song));
+    h
+}
+
+fn run_templater(h: &mut Harness) -> [ApiResult; 2] {
+    let preview = h.call("karaoke.template_preview", json!({ "line": 3 }));
+    let revision = h.docs.session.revision();
+    let apply = h.call(
+        "karaoke.apply_template",
+        json!({ "revision": revision, "lines": [3] }),
+    );
+    [preview, apply]
+}
+
+#[test]
+fn templates_with_lua_run_only_in_a_document_the_user_trusts() {
+    for lines in [
+        "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n",
+        "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\frz!syl.i!}\n",
+        "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,$actor\n\
+         Dialogue: 0,0:00:07.00,0:00:08.00,Default,!x!,0,0,0,,{\\k50}la\n",
+    ] {
+        let mut h = song_with(lines);
+        let revision = h.docs.session.revision();
+        for result in run_templater(&mut h) {
+            let refused = result.unwrap_err();
+            assert_eq!(refused.code, errors::REFUSED, "{lines}");
+            assert_eq!(refused.data["reason"], json!("lua_not_trusted"), "{lines}");
+        }
+        assert_eq!(h.karaoke.templater.previews, 0, "{lines}");
+        assert_eq!(h.docs.session.revision(), revision, "{lines}");
+
+        h.karaoke.trust.borrow_mut().trust(&h.docs.session);
+        for result in run_templater(&mut h) {
+            assert!(result.is_ok(), "{lines}: {result:?}");
+        }
+        assert_eq!(h.karaoke.templater.previews, 2, "{lines}");
+
+        h.docs.session = song_with(lines).docs.session;
+        assert!(run_templater(&mut h).iter().all(Result::is_err), "{lines}");
+    }
+}
+
+#[test]
+fn templates_without_lua_run_without_trust() {
+    let mut h =
+        song_with("Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\fad(9,9)}\n");
+    for result in run_templater(&mut h) {
+        assert!(result.is_ok(), "{result:?}");
+    }
 }
 
 #[test]

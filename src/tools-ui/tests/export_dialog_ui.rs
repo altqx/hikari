@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, TestAppContext, VisualTestContext, px};
+use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 use hikari_document::LineId;
 use hikari_document::document_files::ProjectGarbageEdit;
 use hikari_export::srv3_style_options;
@@ -42,7 +42,16 @@ Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\\clip(0,0,10,10)}second
 Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\fad(100,100)\\frz10}third
 ";
 
-#[cfg(unix)]
+fn run(dialog: &Entity<ExportDialogView>, cx: &mut TestAppContext) {
+    dialog.update(cx, |d, cx| d.run_export(cx));
+    cx.run_until_parked();
+}
+
+fn answer(dialog: &Entity<ExportDialogView>, answer: &str, cx: &mut TestAppContext) {
+    dialog.update(cx, |d, cx| d.answer_question(answer, cx));
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &mut TestAppContext) {
     let dir = temp_dir("export-symlink");
@@ -52,7 +61,7 @@ fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &m
     let link = dir.join("out.srt");
     std::os::unix::fs::symlink(&target, &link).expect("create symlink");
 
-    cx.update(|cx| {
+    let dialog = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
         let dialog = cx.new(|cx| {
@@ -66,15 +75,16 @@ fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &m
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srt", link.to_string_lossy(), cx);
-            assert!(!d.run_export(cx));
-            assert_eq!(
-                d.question().map(|q| q.kind),
-                Some(ExportQuestionKind::ReplaceExisting)
-            );
-            d.answer_question("replace", cx);
-            assert!(!d.write_failed());
         });
+        dialog
     });
+    run(&dialog, cx);
+    assert_eq!(
+        dialog.read_with(cx, |d, _| d.question().map(|q| q.kind)),
+        Some(ExportQuestionKind::ReplaceExisting)
+    );
+    answer(&dialog, "replace", cx);
+    assert!(!dialog.read_with(cx, |d, _| d.write_failed()));
     assert!(link.is_symlink());
     let written = fs::read_to_string(&target).expect("read target");
     assert!(written.contains("second"), "{written}");
@@ -119,7 +129,7 @@ fn a_refused_srv3_export_leaves_the_file_there_alone(cx: &mut TestAppContext) {
     let without_styles = "[Script Info]\nPlayResX: 640\n\n[Events]\n\
         Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
         Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n";
-    cx.update(|cx| {
+    let dialog = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", without_styles, cx);
         let dialog = cx.new(|cx| {
@@ -133,13 +143,18 @@ fn a_refused_srv3_export_leaves_the_file_there_alone(cx: &mut TestAppContext) {
         dialog.update(cx, |d, cx| {
             assert!(d.open_for_active_document(cx));
             d.choose("srv3", target.to_string_lossy(), cx);
-            assert!(!d.run_export(cx));
-            assert_eq!(d.question(), None);
-            assert!(
-                d.problem()
-                    .starts_with("YouTube timed text couldn’t be made")
-            );
         });
+        dialog
+    });
+    run(&dialog, cx);
+    dialog.read_with(cx, |d, _| {
+        assert_eq!(d.question(), None);
+        assert!(
+            d.problem()
+                .starts_with("YouTube timed text couldn’t be made")
+        );
+    });
+    cx.update(|cx| {
         let args = json!({ "path": target.to_string_lossy(), "format": "srv3" });
         assert!(CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).is_err());
     });
@@ -180,16 +195,18 @@ fn a_yes_to_replacing_a_file_counts_for_that_file_and_one_export(cx: &mut TestAp
         assert_eq!(d.destination(), picked.to_string_lossy());
         assert_ne!(d.problem(), "");
         d.set_language("en", cx);
-        for path in [&other, &picked] {
+    });
+    for path in [&other, &picked] {
+        dialog.update(cx, |d, cx| {
             d.set_destination(path.to_string_lossy(), cx);
             assert_eq!(d.question(), None);
-            assert!(!d.run_export(cx));
-            assert_eq!(
-                d.question().map(|q| q.kind),
-                Some(ExportQuestionKind::ReplaceExisting)
-            );
-        }
-    });
+        });
+        run(&dialog, cx);
+        assert_eq!(
+            dialog.read_with(cx, |d, _| d.question().map(|q| q.kind)),
+            Some(ExportQuestionKind::ReplaceExisting)
+        );
+    }
     assert_eq!([read(&picked), read(&other)], ["earlier", "earlier"]);
 
     dialog.update_in(cx, |d, window, cx| d.browse(window, cx));
@@ -206,7 +223,7 @@ fn an_export_holds_the_unfinished_line_and_saves_its_options_only_once_written(
     let dir = temp_dir("export-draft");
     let target = dir.join("episode.ytt");
     fs::write(&target, "earlier").expect("write an earlier export");
-    cx.update(|cx| {
+    let (dialog, session, line, before) = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
         let session = env.workspace.read(cx).active_session_entity().unwrap();
@@ -227,12 +244,15 @@ fn an_export_holds_the_unfinished_line_and_saves_its_options_only_once_written(
             assert!(d.open_for_active_document(cx));
             d.choose("srv3", target.to_string_lossy(), cx);
             d.toggle_srv3_karaoke(0, cx);
-            assert!(!d.run_export(cx));
         });
-        assert!(srv3_style_options(session.read(cx).document()).is_empty());
-
-        dialog.update(cx, |d, cx| d.answer_question("replace", cx));
-        let session = session.read(cx);
+        (dialog, session, line, before)
+    });
+    run(&dialog, cx);
+    session.read_with(cx, |session, _| {
+        assert!(srv3_style_options(session.document()).is_empty());
+    });
+    answer(&dialog, "replace", cx);
+    session.read_with(cx, |session, _| {
         assert_eq!(srv3_style_options(session.document()).len(), 1);
         assert_eq!(session.document().line(line), before.line(line));
         assert_eq!(session.draft_text(), Some(b"still typing".as_slice()));
@@ -246,8 +266,8 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
     cx: &mut TestAppContext,
 ) {
     let dir = temp_dir("export-filters");
-    cx.update(|cx| {
-        let env = setup_env(cx, dir.join("styles"));
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let (id, dialog, written) = cx.update(|cx| {
         let (id, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
         env.workspace.update(cx, |ws, _| {
             ws.set_project_garbage_source(Rc::new(|document, _, _, cx| {
@@ -260,14 +280,6 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
                     .collect()
             }));
         });
-        let filters_in_save = |cx: &mut App| {
-            let plan = env
-                .workspace
-                .update(cx, |ws, cx| ws.prepare_save(id, None, None, cx));
-            let edits = plan.expect("a save plan").project_garbage;
-            edits.first().and_then(|edit| edit.value.clone())
-        };
-        assert_eq!(filters_in_save(cx), None);
         let written = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&written);
         let session = env.workspace.read(cx).active_session_entity().unwrap();
@@ -276,7 +288,6 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
                 count.fetch_add(1, Ordering::Relaxed);
             }));
         });
-
         let dialog = cx.new(|cx| {
             ExportDialogView::new(
                 env.workspace.clone(),
@@ -285,31 +296,46 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
                 cx,
             )
         });
-        dialog.update(cx, |d, cx| {
-            assert!(d.open_for_active_document(cx));
-            d.choose("srt", dir.join("plain.srt").to_string_lossy(), cx);
-            assert!(d.run_export(cx), "{}", d.problem());
-            assert_eq!(written.load(Ordering::Relaxed), 0);
-
-            assert!(d.open_for_active_document(cx));
-            d.choose("srt", dir.join("clean.srt").to_string_lossy(), cx);
-            let steps = d.before_export_mut();
-            steps.add_steps();
-            let clean = steps
-                .available
-                .iter()
-                .find(|step| step.aegisub_name == "Clean Tags")
-                .map(|step| step.id.clone());
-            let at = steps
-                .steps
-                .iter()
-                .position(|step| Some(&step.id) == clean.as_ref());
-            assert!(steps.set_on(at.expect("the Clean Tags step"), true));
-            assert!(d.run_export(cx), "{}", d.problem());
-            assert_eq!(written.load(Ordering::Relaxed), 1);
-        });
-        assert_eq!(filters_in_save(cx), Some(b"Clean Tags".to_vec()));
+        (id, dialog, written)
     });
+    let filters_in_save = |cx: &mut TestAppContext| {
+        let plan = env
+            .workspace
+            .update(cx, |ws, cx| ws.prepare_save(id, None, None, cx));
+        let edits = plan.expect("a save plan").project_garbage;
+        edits.first().and_then(|edit| edit.value.clone())
+    };
+    let before_exports = written.load(Ordering::Relaxed);
+    dialog.update(cx, |d, cx| {
+        assert!(d.open_for_active_document(cx));
+        d.choose("srt", dir.join("plain.srt").to_string_lossy(), cx);
+    });
+    run(&dialog, cx);
+    assert!(dialog.read_with(cx, |d, _| d.reported()));
+    assert_eq!(written.load(Ordering::Relaxed), before_exports);
+
+    dialog.update(cx, |d, cx| {
+        assert!(d.open_for_active_document(cx));
+        d.choose("srt", dir.join("clean.srt").to_string_lossy(), cx);
+        let steps = d.before_export_mut();
+        steps.add_steps();
+        let clean = steps
+            .available
+            .iter()
+            .find(|step| step.aegisub_name == "Clean Tags")
+            .map(|step| step.id.clone());
+        let at = steps
+            .steps
+            .iter()
+            .position(|step| Some(&step.id) == clean.as_ref());
+        assert!(steps.set_on(at.expect("the Clean Tags step"), true));
+    });
+    assert_eq!(filters_in_save(cx), None);
+    let before_steps = written.load(Ordering::Relaxed);
+    run(&dialog, cx);
+    assert!(dialog.read_with(cx, |d, _| d.reported()));
+    assert_eq!(written.load(Ordering::Relaxed), before_steps + 1);
+    assert_eq!(filters_in_save(cx), Some(b"Clean Tags".to_vec()));
 }
 
 fn only_the_third_line(cx: &App) -> Option<HashSet<LineId>> {
@@ -326,7 +352,7 @@ fn only_the_third_line(cx: &App) -> Option<HashSet<LineId>> {
 fn export_shown_writes_the_lines_the_grid_showed_of_that_file(cx: &mut TestAppContext) {
     let dir = temp_dir("export-shown");
     let out = dir.join("shown.srt");
-    cx.update(|cx| {
+    let dialog = cx.update(|cx| {
         let env = setup_env(cx, dir.join("styles"));
         open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
         cx.set_global(ShownLines(only_the_third_line));
@@ -345,8 +371,9 @@ fn export_shown_writes_the_lines_the_grid_showed_of_that_file(cx: &mut TestAppCo
         });
         let one_line = K_SUBTITLES.split("Comment:").next().unwrap();
         open_ass_in_workspace(&env.workspace, &dir, "other.ass", one_line, cx);
-        dialog.update(cx, |d, cx| assert!(d.run_export(cx)));
+        dialog
     });
+    run(&dialog, cx);
     let text = fs::read_to_string(&out).expect("read export");
     assert!(text.contains("second"), "{text}");
     assert!(!text.contains("first") && !text.contains("third"), "{text}");
@@ -368,10 +395,70 @@ fn escape_closes_the_report_after_the_focused_control_is_gone(cx: &mut TestAppCo
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.simulate_keystrokes("tab");
     window
-        .update(&mut cx, |dialog, _, cx| assert!(dialog.run_export(cx)))
+        .update(&mut cx, |dialog, _, cx| dialog.run_export(cx))
         .expect("export");
     cx.run_until_parked();
 
     cx.simulate_keystrokes("escape");
     assert!(!cx.cx.update(|cx| is_dialog_open("export", cx)));
+}
+
+#[gpui::test]
+fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-background");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx));
+    let open = |cx: &mut TestAppContext| {
+        cx.update(|cx| open_export_window(None, cx))
+            .expect("open Export");
+        cx.run_until_parked();
+        cx.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<ExportDialogView>())
+            .expect("the Export window")
+    };
+    let out = dir.join("out.srt");
+
+    let window = open(cx);
+    window
+        .update(cx, |d, window, cx| {
+            d.choose("srt", out.to_string_lossy(), cx);
+            d.run_export(cx);
+            assert!(d.exporting() && !d.run_enabled());
+            window.remove_window();
+        })
+        .expect("start an export and close its window");
+    cx.run_until_parked();
+    assert!(
+        fs::read_to_string(&out)
+            .expect("read export")
+            .contains("second")
+    );
+
+    let window = open(cx);
+    window
+        .update(cx, |d, window, _| {
+            assert!(d.reported());
+            window.remove_window();
+        })
+        .expect("the export's report");
+    cx.run_until_parked();
+
+    let [stopped, next] = ["stopped.srt", "next.srt"].map(|name| dir.join(name));
+    let window = open(cx);
+    window
+        .update(cx, |d, _, cx| {
+            assert!(!d.reported());
+            d.choose("srt", stopped.to_string_lossy(), cx);
+            d.run_export(cx);
+            d.stop_export(cx);
+            assert!(!d.exporting() && d.run_enabled());
+            d.choose("srt", next.to_string_lossy(), cx);
+            d.run_export(cx);
+        })
+        .expect("stop an export and start another");
+    cx.run_until_parked();
+    assert!(!stopped.exists() && next.exists());
+    let destination = window.update(cx, |d, _, _| d.destination().to_owned());
+    assert_eq!(destination.expect("window"), next.to_string_lossy());
 }

@@ -11,7 +11,6 @@ use crate::env::{
     guarded_untrusted_args, parse_git_version, trusted_env,
 };
 use crate::error::{VcsFailure, VcsProblem};
-use crate::history::FileCommitRecord;
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::GitProgress;
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
@@ -25,7 +24,7 @@ const MOST_REFS: usize = 500;
 const NO_CONFIG_MATCH: i32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TimeLimit {
+pub(crate) enum TimeLimit {
     Read,
     Write,
     Network,
@@ -83,6 +82,18 @@ impl GitEngine {
 
     pub fn set_limits(&mut self, limits: GitLimits) {
         self.limits = limits;
+    }
+
+    pub(crate) fn list_bytes(&self) -> usize {
+        self.limits.list_bytes
+    }
+
+    pub(crate) fn file_bytes(&self) -> usize {
+        self.limits.file_bytes
+    }
+
+    pub fn trust(&self) -> TrustMode {
+        self.trust
     }
 
     pub fn set_trust(&mut self, trust: TrustMode) {
@@ -153,7 +164,7 @@ impl GitEngine {
         }
     }
 
-    fn run_untrusted(
+    pub(crate) fn run_untrusted(
         &self,
         cwd: &Path,
         args: &[String],
@@ -192,7 +203,7 @@ impl GitEngine {
     }
 
     /// Runs a read that compares working-tree files, which Git passes through `filter.*` programs.
-    fn run_untrusted_on_files(
+    pub(crate) fn run_untrusted_on_files(
         &self,
         repo: &Path,
         args: &[String],
@@ -216,19 +227,35 @@ impl GitEngine {
         self.run_untrusted_with(repo, args, stdout_cap, b"", &filters_off)
     }
 
-    fn run_trusted(
+    pub(crate) fn require_trust(&self) -> Result<(), VcsFailure> {
+        if self.trust == TrustMode::Trusted {
+            return Ok(());
+        }
+        Err(VcsFailure::new(
+            VcsProblem::Untrusted,
+            "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
+        ))
+    }
+
+    pub(crate) fn run_trusted(
         &self,
         cwd: &Path,
         args: &[String],
         stdin: &[u8],
         time: TimeLimit,
     ) -> Result<GitCommandOutput, VcsFailure> {
-        if self.trust != TrustMode::Trusted {
-            return Err(VcsFailure::new(
-                VcsProblem::Untrusted,
-                "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
-            ));
-        }
+        self.run_trusted_up_to(cwd, args, stdin, time, self.limits.list_bytes)
+    }
+
+    pub(crate) fn run_trusted_up_to(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        stdin: &[u8],
+        time: TimeLimit,
+        stdout_cap: usize,
+    ) -> Result<GitCommandOutput, VcsFailure> {
+        self.require_trust()?;
         let program = self.resolve_program()?;
         let mut extra: Vec<(&str, &str)> = self
             .askpass
@@ -249,7 +276,7 @@ impl GitEngine {
             args: &full_args,
             env: &env,
             stdin,
-            stdout_cap: self.limits.list_bytes,
+            stdout_cap,
             stderr_cap: self.limits.error_bytes,
             timeout_ms: match time {
                 TimeLimit::Read => self.limits.timeout_ms,
@@ -265,7 +292,7 @@ impl GitEngine {
         }))
     }
 
-    fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
+    pub(crate) fn write(&self, repo: &Path, args: &[String]) -> Result<(), VcsFailure> {
         check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
     }
 
@@ -284,7 +311,7 @@ impl GitEngine {
         self.run_trusted(repo, &args, stdin.as_bytes(), TimeLimit::Write)
     }
 
-    fn has_no_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
+    pub(crate) fn has_no_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
         let args = svec(&["rev-parse", "-q", "--verify", "HEAD"]);
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
         Ok(out.started && out.exit_code == 1)
@@ -393,54 +420,6 @@ impl GitEngine {
         let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
         check_output(&out, repo)?;
         Ok(parse_commits(&out.stdout))
-    }
-
-    /// Lists commits touching `rel_path` (newest first), following renames.
-    pub fn file_history_commits(
-        &self,
-        repo: &Path,
-        rel_path: &str,
-        limit: usize,
-    ) -> Result<Vec<FileCommitRecord>, VcsFailure> {
-        let args = svec(&[
-            "--literal-pathspecs",
-            "log",
-            "--follow",
-            "--no-show-signature",
-            "--no-notes",
-            "--no-decorate",
-            "--no-color",
-            "--encoding=UTF-8",
-            "--name-status",
-            "-z",
-            "-n",
-            &limit.to_string(),
-            "--format=COMMIT%x00%H%x00%an%x00%ct%x00%s",
-            "--",
-            rel_path,
-        ]);
-        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
-        check_output(&out, repo)?;
-        Ok(parse_follow_log_z(&out.stdout, rel_path))
-    }
-
-    /// Reads raw bytes of `rel_path` at `commit` under untrusted caps.
-    pub fn read_blob_at_commit(
-        &self,
-        repo: &Path,
-        commit: &str,
-        rel_path: &str,
-    ) -> Result<Vec<u8>, VcsFailure> {
-        validate_ref_syntax(commit)?;
-        let spec = format!("{commit}:{rel_path}");
-        let out = self.run_untrusted(
-            repo,
-            &svec(&["cat-file", "blob", &spec]),
-            self.limits.file_bytes,
-            b"",
-        )?;
-        check_output(&out, repo)?;
-        Ok(out.stdout)
     }
 
     /// Reads a local `.git/config` value, returning `Ok(None)` when unset.
@@ -1116,7 +1095,7 @@ fn subfolders(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
+pub(crate) fn svec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
@@ -1130,7 +1109,7 @@ fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
     ]
 }
 
-fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
+pub(crate) fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     if wanted.is_empty()
         || wanted.starts_with('-')
         || wanted.contains(':')
@@ -1145,7 +1124,7 @@ fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     Ok(())
 }
 
-fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
+pub(crate) fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
     if !o.started {
         return Err(VcsFailure::new(
             VcsProblem::NoGit,
@@ -1196,7 +1175,7 @@ fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), VcsFailure> {
     ))
 }
 
-fn split_lines(out: &[u8]) -> Vec<&[u8]> {
+pub(crate) fn split_lines(out: &[u8]) -> Vec<&[u8]> {
     let mut lines: Vec<&[u8]> = out
         .split(|&b| b == b'\n')
         .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
@@ -1262,66 +1241,6 @@ fn parse_commits(out: &[u8]) -> Vec<VcsCommit> {
         });
     }
     commits
-}
-
-fn parse_follow_log_z(out: &[u8], fallback_path: &str) -> Vec<FileCommitRecord> {
-    let tokens: Vec<&[u8]> = out.split(|&b| b == 0).collect();
-    let mut records = Vec::new();
-    let mut i = 0;
-    let mut current_path = fallback_path.to_owned();
-
-    while i < tokens.len() {
-        let tok = tokens[i];
-        let trimmed = tok.strip_prefix(b"\n").unwrap_or(tok);
-        if trimmed == b"COMMIT" && i + 4 < tokens.len() {
-            let commit = String::from_utf8_lossy(tokens[i + 1]).into_owned();
-            let author = String::from_utf8_lossy(tokens[i + 2]).into_owned();
-            let time = String::from_utf8_lossy(tokens[i + 3]).parse().unwrap_or(0);
-            let summary = String::from_utf8_lossy(tokens[i + 4]).into_owned();
-            i += 5;
-
-            let mut path_at_commit = current_path.clone();
-            let mut previous_path = None;
-            while i < tokens.len() {
-                let next = tokens[i].strip_prefix(b"\n").unwrap_or(tokens[i]);
-                if next == b"COMMIT" {
-                    break;
-                }
-                if next.is_empty() {
-                    i += 1;
-                    continue;
-                }
-                let status = String::from_utf8_lossy(next);
-                if (status.starts_with('R') || status.starts_with('C')) && i + 2 < tokens.len() {
-                    let old_p = String::from_utf8_lossy(tokens[i + 1]).into_owned();
-                    let new_p = String::from_utf8_lossy(tokens[i + 2]).into_owned();
-                    path_at_commit = new_p;
-                    previous_path = Some(old_p.clone());
-                    current_path = old_p;
-                    i += 3;
-                } else if i + 1 < tokens.len() {
-                    let p = String::from_utf8_lossy(tokens[i + 1]).into_owned();
-                    path_at_commit = p.clone();
-                    current_path = p;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-
-            records.push(FileCommitRecord {
-                commit,
-                author,
-                time,
-                summary,
-                path: path_at_commit,
-                previous_path,
-            });
-        } else {
-            i += 1;
-        }
-    }
-    records
 }
 
 fn native_separators(path: &str) -> String {

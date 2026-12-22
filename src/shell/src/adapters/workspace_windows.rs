@@ -3,8 +3,8 @@ use hikari_document::DocumentId;
 use hikari_settings::WindowId;
 
 use super::{
-    ActiveDocumentChanged, DocumentSessionEntity, WindowDocumentChanged, WorkspaceChanged,
-    WorkspaceEntity,
+    ActiveDocumentChanged, DocumentSessionEntity, TabId, ViewTabId, WindowDocumentChanged,
+    WorkspaceChanged, WorkspaceEntity,
 };
 
 /// qt-final's `Workspace` window rules: a document is in exactly one shell window, each window has
@@ -85,23 +85,96 @@ impl WorkspaceEntity {
         window: WindowId,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(from) = self.window_of(id).filter(|_| self.open_order.contains(&id)) else {
+        let index = if self.window_of(id) == Some(window) {
+            self.tab_index(id.into())
+        } else {
+            usize::MAX
+        };
+        self.move_tab(id, window, index, cx)
+    }
+
+    /// Moves `tab` to place `index` among `window`'s tabs, or last, and activates it there.
+    pub fn move_tab(
+        &mut self,
+        tab: impl Into<TabId>,
+        window: WindowId,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tab = tab.into();
+        let Some(from) = self
+            .tab_window(tab)
+            .filter(|_| self.tab_order.contains(&tab))
+        else {
             return false;
         };
-        if from != window {
-            let was_shown = self.active_in(from) == Some(id);
-            let at = self.tab_index(id);
-            self.open_order.retain(|&open| open != id);
-            self.open_order.push(id);
-            self.document_windows.insert(id, window);
-            if was_shown {
-                let next = self.tab_taking_place(from, at);
-                self.show_in(from, next, cx);
+        let was_shown = self.current_tab(from) == Some(tab);
+        let at = self.tab_index(tab);
+        self.edit_tabs(|tabs| tabs.retain(|&open| open != tab));
+        let place = self
+            .tabs_in(window)
+            .nth(index)
+            .and_then(|next| self.tab_order.iter().position(|&open| open == next))
+            .unwrap_or(self.tab_order.len());
+        self.edit_tabs(|tabs| tabs.insert(place, tab));
+        match tab {
+            TabId::Document(id) => {
+                self.document_windows.insert(id, window);
+            }
+            TabId::View(id) => {
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.window = window;
+                }
             }
         }
-        self.set_active(id, cx);
+        if from != window && was_shown {
+            let next = self.tab_taking_place(from, at);
+            self.show_tab(from, next, cx);
+        }
+        self.select_tab(tab, cx);
         cx.notify();
         true
+    }
+
+    /// Puts two tabs of one window in each other's place.
+    pub fn swap_tabs(
+        &mut self,
+        a: impl Into<TabId>,
+        b: impl Into<TabId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (a, b) = (a.into(), b.into());
+        let place = |tab| self.tab_order.iter().position(|&open| open == tab);
+        let (Some(first), Some(second)) = (place(a), place(b)) else {
+            return false;
+        };
+        if self.tab_window(a) != self.tab_window(b) {
+            return false;
+        }
+        self.edit_tabs(|tabs| tabs.swap(first, second));
+        cx.notify();
+        true
+    }
+
+    /// Closes `old` and gives the tab `new` of the same window its place.
+    pub fn replace_tab(
+        &mut self,
+        old: DocumentId,
+        new: DocumentId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if old == new || self.window_of(old) != self.window_of(new) {
+            return false;
+        }
+        let (old_tab, new_tab) = (TabId::from(old), TabId::from(new));
+        let Some(at) = self.tab_order.iter().position(|&tab| tab == old_tab) else {
+            return false;
+        };
+        self.edit_tabs(|tabs| {
+            tabs.retain(|&tab| tab != new_tab);
+            tabs.insert(at, new_tab);
+        });
+        self.close(old, cx)
     }
 
     /// Closes `window`'s documents and activates `heir` if `window` was active, unless some have
@@ -132,16 +205,23 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Vec<DocumentId> {
         let removed = self.all_documents_in(window);
-        let had_shown = self.active_in(window).is_some();
+        let had_shown = self.current_tab(window).is_some();
         for id in &removed {
             self.sessions.remove(id);
             self.meta.remove(id);
             self.titles.remove(id);
             self.document_windows.remove(id);
         }
-        self.open_order.retain(|id| !removed.contains(id));
+        self.views.retain(|_, tab| tab.window != window);
+        let views: Vec<ViewTabId> = self.views.keys().copied().collect();
+        self.edit_tabs(|tabs| {
+            tabs.retain(|tab| match tab {
+                TabId::Document(id) => !removed.contains(id),
+                TabId::View(id) => views.contains(id),
+            });
+        });
         if self.reference.is_some_and(|id| removed.contains(&id)) {
-            self.reference = None;
+            self.assign_reference(None, cx);
             cx.emit(WorkspaceChanged::Reference(None));
         }
         if window == self.active_window {
@@ -164,17 +244,17 @@ impl WorkspaceEntity {
             .collect()
     }
 
-    pub(super) fn tab_index(&self, id: DocumentId) -> usize {
-        self.window_of(id)
-            .and_then(|window| self.documents_in(window).position(|open| open == id))
+    pub(super) fn tab_index(&self, tab: TabId) -> usize {
+        self.tab_window(tab)
+            .and_then(|window| self.tabs_in(window).position(|open| open == tab))
             .unwrap_or(0)
     }
 
     /// The tab that takes the place of a removed one: the next, else the last.
-    pub(super) fn tab_taking_place(&self, window: WindowId, at: usize) -> Option<DocumentId> {
-        self.documents_in(window)
+    pub(super) fn tab_taking_place(&self, window: WindowId, at: usize) -> Option<TabId> {
+        self.tabs_in(window)
             .nth(at)
-            .or_else(|| self.documents_in(window).last())
+            .or_else(|| self.tabs_in(window).last())
     }
 
     pub(super) fn show_in(
@@ -183,6 +263,9 @@ impl WorkspaceEntity {
         current: Option<DocumentId>,
         cx: &mut Context<Self>,
     ) {
+        if self.shown_views.remove(&window).is_some() {
+            cx.emit(WorkspaceChanged::TabLabelsChanged);
+        }
         let previous = self.active_in(window);
         if window == self.active_window {
             self.active = current;
@@ -212,7 +295,7 @@ impl WorkspaceEntity {
 
     fn end_active_reference(&mut self, cx: &mut Context<Self>) {
         if self.reference.is_some() && self.reference == self.active {
-            self.end_reference();
+            self.end_reference(cx);
             cx.emit(WorkspaceChanged::Reference(None));
         }
     }
@@ -263,6 +346,36 @@ mod tests {
                 (Some(b), Some(a))
             );
             assert_eq!(w.active_window(), SECOND);
+
+            assert!(!w.replace_tab(b, a, cx));
+            let e = w.create_new_in(SECOND, cx);
+            assert!(w.replace_tab(d, e, cx));
+            assert_eq!(w.documents_in(SECOND).collect::<Vec<_>>(), vec![e, a]);
+            assert_eq!(w.active_in(SECOND), Some(e));
+        });
+    }
+
+    #[gpui::test]
+    fn tabs_change_places_only_within_their_window(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        workspace.update(cx, |w, cx| {
+            let a = w.create_new(cx);
+            let other = w.create_new_in(SECOND, cx);
+            let b = w.create_new(cx);
+            let c = w.create_new(cx);
+            let first = |w: &WorkspaceEntity| w.documents_in(FIRST).collect::<Vec<_>>();
+
+            assert!(w.move_tab(a, FIRST, 1, cx));
+            assert_eq!((first(w), w.active_document()), (vec![b, a, c], Some(a)));
+            assert!(w.move_tab(c, FIRST, 0, cx));
+            assert_eq!((first(w), w.active_document()), (vec![c, b, a], Some(c)));
+            assert!(w.swap_tabs(c, a, cx));
+            assert_eq!((first(w), w.active_document()), (vec![a, b, c], Some(c)));
+            assert!(!w.swap_tabs(a, other, cx));
+
+            assert!(w.move_tab(other, FIRST, 1, cx));
+            assert_eq!(first(w), vec![a, other, b, c]);
+            assert_eq!(w.active_in(SECOND), None);
         });
     }
 
@@ -298,7 +411,7 @@ mod tests {
             let kept = w.create_new(cx);
             let reference = w.create_new_in(SECOND, cx);
             let tab = w.create_new_in(SECOND, cx);
-            w.open_order.retain(|&id| id != reference);
+            w.edit_tabs(|tabs| tabs.retain(|&tab| tab != reference.into()));
             w.reference = Some(reference);
 
             assert!(!w.set_active_in(SECOND, reference, cx));

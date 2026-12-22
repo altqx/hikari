@@ -4,6 +4,7 @@ pub mod ass_input;
 pub mod commands;
 mod context_menu;
 pub mod fields;
+mod grammar;
 pub mod panel;
 pub mod remove_tags_options;
 pub mod tag_buttons;
@@ -17,10 +18,10 @@ pub use commands::register_editor_commands;
 pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
     InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState, NumberFieldState,
-    PanelOptionEntry, SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
-    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
-    editor_tab_order, field_base_tooltip, field_label_text, inspector_label_font_pt,
-    margin_hint_text, pending_field_text,
+    SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
+    alignment_icon_role, alignment_tooltip, editor_problem_text, editor_tab_order,
+    field_base_tooltip, field_label_text, inspector_label_font_pt, margin_hint_text,
+    pending_field_text,
 };
 pub use hikari_shell::colour_popover::{
     self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
@@ -45,7 +46,6 @@ pub use tag_popup::{
 };
 pub use text_menu::{
     EditorContextMenuState, FixSuggestionsState, GRID_ALIGN_DISTRIBUTE_ICON_ROLE,
-    PHANTOM_KEEP_END_ICON_ROLE, PHANTOM_KEEP_START_ICON_ROLE, TextMenuAction, TextMenuCapabilities,
-    TextMenuRow, add_tag_button_label, build_text_menu_rows, check_spelling_label,
-    folded_alignment_label, tag_strip_more_label,
+    PHANTOM_KEEP_END_ICON_ROLE, PHANTOM_KEEP_START_ICON_ROLE, add_tag_button_label,
+    check_spelling_label, folded_alignment_label, tag_strip_more_label,
 };

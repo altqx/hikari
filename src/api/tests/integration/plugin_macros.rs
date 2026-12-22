@@ -2,15 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
-    Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller, CommandHost, CommandState,
-    DialogAnswer, DocumentHost, KeyframesHost, LuaRun, MacroInfo, MacroRequest, MacroStart,
-    MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
-    ProblemStore, ScaffoldedPlugin, StatusItemChange, StatusItemSet, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument, errors,
+    Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
+    CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
+    MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview,
+    PluginRun, PluginState, Problems, RowMarks, ScaffoldedPlugin, SmallFrames, StatusItemChange,
+    StatusItemSet, VideoFrameData, VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
+use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
-use hikari_seams::RowMarksStore;
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value, json};
 
@@ -99,8 +99,6 @@ impl Default for FakeCommands {
         states.insert(
             "GLOBAL_SAVE_SUBS".to_owned(),
             CommandState {
-                name: "Save Subtitles".to_owned(),
-                window: "global".to_owned(),
                 enabled: true,
                 disabled_reason: String::new(),
                 keys: vec!["Ctrl+S".to_owned()],
@@ -109,8 +107,6 @@ impl Default for FakeCommands {
         states.insert(
             "GLOBAL_UNDO".to_owned(),
             CommandState {
-                name: "Undo".to_owned(),
-                window: "global".to_owned(),
                 enabled: true,
                 disabled_reason: String::new(),
                 keys: vec!["Ctrl+Z".to_owned()],
@@ -119,8 +115,6 @@ impl Default for FakeCommands {
         states.insert(
             "VIDEO_PLAY".to_owned(),
             CommandState {
-                name: "Play Video".to_owned(),
-                window: "video".to_owned(),
                 enabled: true,
                 disabled_reason: String::new(),
                 keys: vec!["Space".to_owned()],
@@ -134,10 +128,6 @@ impl Default for FakeCommands {
 }
 
 impl CommandHost for FakeCommands {
-    fn list_commands(&self) -> Vec<String> {
-        self.states.keys().cloned().collect()
-    }
-
     fn state(&self, command: &str) -> Option<CommandState> {
         self.states.get(command).cloned()
     }
@@ -226,7 +216,7 @@ impl Default for FakePlugins {
     fn default() -> Self {
         let mut status_items = HashMap::new();
         status_items.insert(
-            "plugin:org.example.word-count".to_owned(),
+            "org.example.word-count".to_owned(),
             vec!["words".to_owned()],
         );
         Self {
@@ -234,9 +224,8 @@ impl Default for FakePlugins {
                 id: "org.example.word-count".to_owned(),
                 name: "Word count".to_owned(),
                 version: "1.0.0".to_owned(),
-                tier: "restricted".to_owned(),
+                source: "file".to_owned(),
                 enabled: true,
-                running: true,
                 commands: vec![PluginCommandInfo {
                     id: "count".to_owned(),
                     title: "Count words".to_owned(),
@@ -244,14 +233,11 @@ impl Default for FakePlugins {
                     disabled_reason: String::new(),
                     keys: Vec::new(),
                 }],
+                ..Default::default()
             }],
             runs: Vec::new(),
             vias: Vec::new(),
-            next_run: PluginRun {
-                ok: true,
-                reason: None,
-                message: String::new(),
-            },
+            next_run: PluginRun::Ran,
             status_changes: Vec::new(),
             status_items,
         }
@@ -270,7 +256,7 @@ impl PluginHost for FakePlugins {
     fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun {
         self.runs.push(format!("{plugin}/{command}"));
         self.vias.push(via.to_owned());
-        self.next_run.clone()
+        self.next_run
     }
 
     fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet {
@@ -356,19 +342,16 @@ impl MediaHost for FakeMedia {
         (self.width, self.height)
     }
 
-    fn frame_count(&self) -> u64 {
-        self.frames
-    }
-
-    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>> {
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData> {
         self.last_with_subtitles = with_subtitles;
-        if frame >= self.frames {
-            return None;
-        }
-        Some(Self::synthetic_bgra(frame, self.width, self.height))
+        (frame < self.frames).then(|| VideoFrameData {
+            width: self.width,
+            height: self.height,
+            bgra: Self::synthetic_bgra(frame, self.width, self.height),
+        })
     }
 
-    fn small_frames(&mut self, req: VideoFrameRequest) -> Option<Vec<VideoFrameData>> {
+    fn small_frames(&mut self, req: VideoFrameRequest) -> Option<SmallFrames> {
         if !self.offer_small_frames {
             return None;
         }
@@ -376,42 +359,14 @@ impl MediaHost for FakeMedia {
         if self.small_frames_fail {
             return None;
         }
-        let mut out = Vec::new();
-        let mut idx = req.from;
-        while idx <= req.to {
-            let full = Self::synthetic_bgra(idx, self.width, self.height);
-            let mut bytes = Vec::with_capacity(
-                (req.width as usize) * (req.height as usize) * if req.luma { 1 } else { 4 },
-            );
-            for y in 0..req.height {
-                let sy = ((u64::from(y) * u64::from(self.height)) / u64::from(req.height)) as usize;
-                for x in 0..req.width {
-                    let sx =
-                        ((u64::from(x) * u64::from(self.width)) / u64::from(req.width)) as usize;
-                    let off = (sy * (self.width as usize) + sx) * 4;
-                    let b = full[off];
-                    let g = full[off + 1];
-                    let r = full[off + 2];
-                    let a = full[off + 3];
-                    if req.luma {
-                        let luma = ((77u32 * u32::from(r)
-                            + 150u32 * u32::from(g)
-                            + 29u32 * u32::from(b)
-                            + 128)
-                            >> 8) as u8;
-                        bytes.push(luma);
-                    } else {
-                        bytes.extend_from_slice(&[b, g, r, a]);
-                    }
-                }
-            }
-            out.push(VideoFrameData { frame: idx, bytes });
-            match idx.checked_add(req.stride) {
-                Some(next) => idx = next,
-                None => break,
-            }
-        }
-        Some(out)
+        Some(SmallFrames {
+            width: 3,
+            height: 2,
+            pixels: (req.from..=req.to)
+                .step_by(req.stride as usize)
+                .map(|frame| vec![frame as u8; 6])
+                .collect(),
+        })
     }
 }
 
@@ -423,24 +378,32 @@ struct FakeKeyframes {
 }
 
 impl KeyframesHost for FakeKeyframes {
-    fn set_keyframes(&mut self, frames: &[i64]) -> Result<(), String> {
+    fn set_keyframes(&mut self, frames: &[i64], file: Option<&str>) -> Result<(), String> {
         if let Some(p) = &self.problem {
             return Err(p.clone());
         }
         self.set = frames.to_vec();
-        Ok(())
-    }
-
-    fn write_keyframes(&mut self, path: &str, _frames: &[i64]) -> Result<(), String> {
-        if let Some(p) = &self.problem {
-            return Err(p.clone());
-        }
-        self.written = Some(path.to_owned());
+        self.written = file.map(str::to_owned);
         Ok(())
     }
 }
 
+struct OneFile(&'static str);
+
+impl FileHost for OneFile {
+    fn read(&self, path: &str, _at_most: usize) -> Option<Vec<u8>> {
+        (path == self.0).then(|| b"1".to_vec())
+    }
+    fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
+        false
+    }
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
+    }
+}
+
 struct Fixture {
+    files: OneFile,
     api: Api,
     docs: FakeDocs,
     commands: FakeCommands,
@@ -448,13 +411,14 @@ struct Fixture {
     plugins: FakePlugins,
     media: FakeMedia,
     keyframes: FakeKeyframes,
-    problems: ProblemStore,
-    marks: RowMarksStore,
+    problems: Problems,
+    marks: RowMarks,
 }
 
 impl Fixture {
     fn new() -> Self {
         Self {
+            files: OneFile("/kf/there.txt"),
             api: Api::new(),
             docs: FakeDocs::new(),
             commands: FakeCommands::default(),
@@ -462,13 +426,14 @@ impl Fixture {
             plugins: FakePlugins::default(),
             media: FakeMedia::default(),
             keyframes: FakeKeyframes::default(),
-            problems: ProblemStore::new(),
-            marks: RowMarksStore::new(),
+            problems: Problems::new(),
+            marks: RowMarks::new(),
         }
     }
 
     fn call(&mut self, caller: &Caller, op: &str, params: Value) -> ApiResult {
         let mut host = ApiHost {
+            files: Some(&mut self.files),
             documents: Some(&mut self.docs),
             commands: Some(&mut self.commands),
             automation: Some(&mut self.automation),
@@ -555,6 +520,41 @@ fn run_macro_is_for_plugins_only() {
 }
 
 #[test]
+fn no_caller_runs_the_templater_on_lua_the_user_has_not_trusted() {
+    let mut f = Fixture::new();
+    f.automation.list = vec![MacroInfo {
+        file: BUILTIN_KARAOKE_TEMPLATER.to_owned(),
+        enabled: true,
+        ..f.automation.list[0].clone()
+    }];
+    let command = format!("macro:{BUILTIN_KARAOKE_TEMPLATER}:0");
+    let calls = [
+        (
+            "automation.run_macro",
+            json!({ "file": BUILTIN_KARAOKE_TEMPLATER, "macro": "Apply karaoke template" }),
+        ),
+        ("commands.run", json!({ "command": command })),
+    ];
+    for (operation, params) in calls.clone() {
+        f.call(&chains(), operation, params).unwrap();
+    }
+    assert_eq!(f.automation.requests.len(), 2);
+
+    let with_code =
+        format!("{SAMPLE_ASS}Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n");
+    f.docs.sessions.insert(
+        DocumentId(1),
+        DocumentSession::from_loaded(load_ass(with_code.as_bytes())),
+    );
+    for (operation, params) in calls {
+        let res = f.call(&chains(), operation, params);
+        assert_eq!(err_code(&res), errors::REFUSED, "{operation}");
+        assert_eq!(err_reason(&res), "lua_not_trusted", "{operation}");
+    }
+    assert_eq!(f.automation.requests.len(), 2);
+}
+
+#[test]
 fn run_macro_passes_answers_and_returns_outcome() {
     let mut f = Fixture::new();
     f.automation.next_run = Ok(LuaRun {
@@ -583,6 +583,7 @@ fn run_macro_passes_answers_and_returns_outcome() {
         .unwrap();
     assert_eq!(res["outcome"], "applied");
     assert_eq!(res["log"], "3 lines");
+    assert_eq!(res["dialogs"], json!([]));
     assert_eq!(f.automation.requests.len(), 1);
     let req = &f.automation.requests[0];
     assert_eq!(req.file, "fade.lua");
@@ -626,14 +627,16 @@ fn run_macro_reports_start_failures() {
     );
 
     f.automation.next_run = Err(MacroStart::NotFound);
-    assert_eq!(
-        err_code(&f.call(
+    let unknown = f
+        .call(
             &chains(),
             "automation.run_macro",
-            json!({ "file": "fade.lua", "macro": "Fade" })
-        )),
-        errors::NOT_FOUND
-    );
+            json!({ "file": "fade.lua", "macro": "Fade" }),
+        )
+        .unwrap_err();
+    assert_eq!(unknown.code, errors::NOT_FOUND);
+    assert_eq!(unknown.message, "No loaded macro \"Fade\" in fade.lua.");
+    assert_eq!(unknown.data, json!({ "file": "fade.lua", "macro": "Fade" }));
 
     for (start, why) in [
         (MacroStart::NoDocument, "no_document"),
@@ -756,7 +759,9 @@ fn frames_rejects_overflow_and_truncating_bounds() {
         "video.frames",
         json!({ "from": 0, "to": u64::MAX, "stride": 1 }),
     );
-    assert_eq!(err_code(&overflow_range), errors::INVALID_PARAMS);
+    let refused = overflow_range.unwrap_err();
+    assert_eq!(refused.code, errors::INVALID_PARAMS);
+    assert_eq!(refused.data, json!({ "pointer": "/to" }));
 
     let truncating_edge = f.call(
         &chains(),
@@ -771,4 +776,177 @@ fn frames_rejects_overflow_and_truncating_bounds() {
         json!({ "from": 0, "to": 0, "stride": u64::MAX }),
     );
     assert!(max_stride.is_ok());
+}
+
+fn other_plugin() -> Caller {
+    Caller {
+        id: "plugin:example.other".to_owned(),
+        label: "Other".to_owned(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn marks_belong_to_the_calling_plugin_and_to_one_document() {
+    let mut f = Fixture::new();
+    let mark =
+        |line: u64, colour: &str| json!({ "line": line, "colour": colour, "tooltip": "Changed" });
+    let set = f.call(
+        &chains(),
+        "marks.set",
+        json!({ "marks": [mark(1, "warning"), mark(3, "danger")] }),
+    );
+    assert_eq!(set.unwrap(), json!({ "document": 1, "marked": 2 }));
+    f.call(
+        &other_plugin(),
+        "marks.set",
+        json!({ "marks": [mark(1, "accent")] }),
+    )
+    .unwrap();
+
+    f.call(&chains(), "marks.clear", json!({ "lines": [1] }))
+        .unwrap();
+    let list = f.call(&chains(), "marks.list", json!({})).unwrap();
+    assert_eq!(list["marks"], json!([mark(3, "danger")]));
+    let owners = |f: &Fixture, document| -> Vec<String> {
+        f.marks
+            .shown(DocumentId(document))
+            .map(|shown| shown.owner.to_owned())
+            .collect()
+    };
+    assert_eq!(
+        owners(&f, 1),
+        ["plugin:example.chains", "plugin:example.other"]
+    );
+    assert!(owners(&f, 2).is_empty());
+
+    let refused = f.call(&ai_caller(), "marks.list", json!({})).unwrap_err();
+    assert_eq!(refused.message, "Only plugins mark Grid rows.");
+    let gone = f
+        .call(
+            &chains(),
+            "marks.set",
+            json!({ "marks": [mark(99, "accent")] }),
+        )
+        .unwrap_err();
+    assert_eq!(gone.data, json!({ "line": 99, "pointer": "/marks/0" }));
+}
+
+#[test]
+fn problems_list_in_document_order_and_a_quick_fix_is_one_undo_step() {
+    let mut f = Fixture::new();
+    let revision = f.docs.target_session().revision();
+    f.call(
+        &chains(),
+        "problems.set",
+        json!({ "revision": revision, "problems": [
+            { "line": 3, "from": 0, "to": 7, "severity": "warning", "message": "Second" },
+            { "line": 1, "from": 6, "to": 11, "severity": "error", "message": "First",
+              "fixes": [{ "title": "Use here", "edits": [{ "from": 6, "to": 11, "insert": "here" }] }] },
+        ]}),
+    )
+    .unwrap();
+    f.call(
+        &other_plugin(),
+        "problems.set",
+        json!({ "revision": revision, "set": "style", "problems": [
+            { "line": 1, "severity": "hint", "message": "Other" },
+        ]}),
+    )
+    .unwrap();
+
+    let messages = |f: &mut Fixture, params: Value| -> Vec<Value> {
+        let list = f.call(&ai_caller(), "problems.list", params).unwrap();
+        list["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|problem| problem["message"].clone())
+            .collect()
+    };
+    assert_eq!(messages(&mut f, json!({})), ["Other", "First", "Second"]);
+    assert_eq!(
+        messages(&mut f, json!({ "severity": "warning" })),
+        ["First", "Second"]
+    );
+    assert_eq!(
+        messages(&mut f, json!({ "source": "example.other" })),
+        ["Other"]
+    );
+
+    let list = f.call(&ai_caller(), "problems.list", json!({})).unwrap();
+    let id = list["problems"][1]["id"].clone();
+    let steps = f.docs.target_session().history_size();
+    f.call(
+        &ai_caller(),
+        "problems.fix",
+        json!({ "problem": id, "fix": 0 }),
+    )
+    .unwrap();
+    let session = f.docs.target_session();
+    assert_eq!(
+        session.document().line(LineId(1)).unwrap().text,
+        b"Hello here"
+    );
+    assert_eq!(session.history_size(), steps + 1);
+    assert_eq!(
+        session.history_steps().last().unwrap().name,
+        b"Chains: Use here"
+    );
+    assert_eq!(messages(&mut f, json!({})), ["Second"]);
+
+    let gone = f.call(
+        &ai_caller(),
+        "problems.fix",
+        json!({ "problem": id, "fix": 0 }),
+    );
+    assert_eq!(err_code(&gone), errors::STALE_REVISION);
+}
+
+#[test]
+fn set_keyframes_sorts_them_and_writes_only_a_granted_writable_file() {
+    let mut f = Fixture::new();
+    let plain = f
+        .call(
+            &chains(),
+            "video.set_keyframes",
+            json!({ "frames": [30, 0, 12, 30] }),
+        )
+        .unwrap();
+    assert_eq!(plain, json!({ "count": 3 }));
+    assert_eq!(f.keyframes.set, [0, 12, 30]);
+    assert_eq!(f.keyframes.written, None);
+
+    let writable = f.api.grant_file(&chains().id, "/kf/ep01.txt", true);
+    let read_only = f.api.grant_file(&chains().id, "/kf/old.txt", false);
+    let into = |file: &str| json!({ "frames": [5], "file": file });
+    let written = f
+        .call(&chains(), "video.set_keyframes", into(&writable))
+        .unwrap();
+    assert_eq!(written, json!({ "count": 1, "file": writable }));
+    assert_eq!(f.keyframes.written.as_deref(), Some("/kf/ep01.txt"));
+
+    let refused = f
+        .call(&chains(), "video.set_keyframes", into(&read_only))
+        .unwrap_err();
+    assert_eq!(refused.code, errors::READ_ONLY);
+    assert_eq!(refused.data, json!({ "file": read_only }));
+    let ungranted = f.call(&chains(), "video.set_keyframes", into("/kf/ep01.txt"));
+    assert_eq!(err_code(&ungranted), errors::NOT_GRANTED);
+    assert_eq!(f.keyframes.set, [5]);
+
+    for (caller, path, reason) in [
+        (chains(), "/show/.hikari/project.toml", "user_only"),
+        (ai_caller(), "/show/.hikari/project.toml", "user_only"),
+        (ai_caller(), "/kf/there.txt", "not_reviewed"),
+        (chains(), "/kf/there.txt", ""),
+        (ai_caller(), "/kf/new.txt", ""),
+    ] {
+        f.keyframes.written = None;
+        let file = f.api.grant_file(&caller.id, path, true);
+        let answer = f.call(&caller, "video.set_keyframes", into(&file));
+        assert_eq!(err_reason(&answer), reason, "{path}");
+        let written = f.keyframes.written.as_deref();
+        assert_eq!(written, reason.is_empty().then_some(path));
+    }
 }
