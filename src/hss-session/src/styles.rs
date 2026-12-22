@@ -1,9 +1,8 @@
 use crate::binding::UnsupportedEdit;
+use crate::draft::{Draft, DraftBlock};
 use crate::project::shown_style_name;
 use crate::reconcile::text;
-use hikari_hss::{
-    BlockMeta, HssBlock, HssDocument, StyleBlock, canonical_ass_colour, parse_hss_number,
-};
+use hikari_hss::{BlockMeta, HssBlock, StyleBlock, canonical_ass_colour, parse_hss_number};
 use hikari_subtitle::StyleRecord;
 use std::collections::HashMap;
 
@@ -19,10 +18,10 @@ fn same_beyond_name(a: &StyleRecord, b: &StyleRecord) -> bool {
     a.fields.get(NAME + 1..) == b.fields.get(NAME + 1..)
 }
 
-fn own_index(hss: &HssDocument, shown: &str) -> Option<usize> {
+fn own_index(hss: &Draft, shown: &str) -> Option<usize> {
     hss.blocks
         .iter()
-        .position(|b| matches!(b, HssBlock::Style(s) if shown_style_name(&s.name) == shown))
+        .position(|b| matches!(&**b, HssBlock::Style(s) if shown_style_name(&s.name) == shown))
 }
 
 fn restyled(record: &StyleRecord, kept: Option<&StyleBlock>) -> StyleBlock {
@@ -77,9 +76,9 @@ fn renames(
     out
 }
 
-fn arrange(hss: &mut HssDocument, document: &[&StyleRecord]) {
+fn arrange(hss: &mut Draft, document: &[&StyleRecord]) {
     let slots: Vec<usize> = (0..hss.blocks.len())
-        .filter(|&i| matches!(hss.blocks[i], HssBlock::Style(_)))
+        .filter(|&i| matches!(*hss.blocks[i], HssBlock::Style(_)))
         .collect();
     let rank: HashMap<&[u8], usize> = document
         .iter()
@@ -88,21 +87,21 @@ fn arrange(hss: &mut HssDocument, document: &[&StyleRecord]) {
         .map(|(i, record)| (record.name.as_slice(), i))
         .collect();
     let mut order = slots.clone();
-    order.sort_by_key(|&i| match &hss.blocks[i] {
+    order.sort_by_key(|&i| match &*hss.blocks[i] {
         HssBlock::Style(s) => rank.get(shown_style_name(&s.name).as_bytes()).copied(),
         _ => None,
     });
     if order == slots {
         return;
     }
-    let ordered: Vec<HssBlock> = order.iter().map(|&i| hss.blocks[i].clone()).collect();
+    let ordered: Vec<DraftBlock> = order.iter().map(|&i| hss.blocks[i].clone()).collect();
     for (slot, block) in slots.into_iter().zip(ordered) {
         hss.blocks[slot] = block;
     }
 }
 
 pub(crate) fn reconcile_styles(
-    hss: &mut HssDocument,
+    hss: &mut Draft,
     document: &[&StyleRecord],
     baseline: &[StyleRecord],
     included: &[StyleBlock],
@@ -129,23 +128,23 @@ pub(crate) fn reconcile_styles(
         }
         let kept = renamed.get(&shown).unwrap_or(&shown);
         if let Some(index) = own_index(hss, kept) {
-            if let HssBlock::Style(old) = &hss.blocks[index] {
+            if let HssBlock::Style(old) = &*hss.blocks[index] {
                 let mut style = restyled(record, Some(old));
                 style.meta = BlockMeta {
                     edited: true,
                     ..old.meta.clone()
                 };
-                hss.blocks[index] = HssBlock::Style(style);
+                hss.blocks[index] = HssBlock::Style(style).into();
             }
         } else {
             let base = included.iter().find(|s| shown_style_name(&s.name) == *kept);
             let at = hss
                 .blocks
                 .iter()
-                .rposition(|b| matches!(b, HssBlock::Style(_)))
+                .rposition(|b| matches!(**b, HssBlock::Style(_)))
                 .map_or(0, |i| i + 1);
             hss.blocks
-                .insert(at, HssBlock::Style(restyled(record, base)));
+                .insert(at, HssBlock::Style(restyled(record, base)).into());
         }
     }
 

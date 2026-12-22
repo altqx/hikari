@@ -178,7 +178,12 @@ fn undo_after_a_save_brings_back_what_the_document_cant_show() {
         session.run(command).unwrap();
         String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
     };
-    assert!(!run(&|doc| doc.remove_line(hana.id)).contains("p7d4n2ce"));
+    let without_hana = run(&|doc| doc.remove_line(hana.id));
+    assert!(!without_hana.contains("\n@p7d4n2ce"));
+    assert!(
+        without_hana.contains("line: p7d4n2ce"),
+        "the format keeps a note that names a missing Line, and lists it in Problems"
+    );
     let added = run(&|doc| {
         let last = doc.lines().last().unwrap().id;
         doc.insert_line_after(last, &SharedLine::new(hana.clone()))

@@ -2,6 +2,7 @@
 
 mod binding;
 mod convert;
+mod draft;
 mod fs_includes;
 mod info;
 mod media;

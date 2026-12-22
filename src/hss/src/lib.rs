@@ -39,4 +39,4 @@ pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,
 };
-pub use writer::{encode_block, encode_hss};
+pub use writer::{encode_block, encode_hss, encode_with_blocks};

@@ -1,8 +1,8 @@
 use crate::binding::UnsupportedEdit;
+use crate::draft::{Draft, DraftBlock};
 use crate::project::{LineData, projected_line, shown_style_name};
 use hikari_hss::{
-    AssBlock, AssExtraDataEntry, BlockMeta, HssBlock, HssDocument, HssId, LineBlock, StyleBlock,
-    format_hss_time,
+    AssBlock, AssExtraDataEntry, BlockMeta, HssBlock, HssId, LineBlock, StyleBlock, format_hss_time,
 };
 use hikari_subtitle::{DocumentTime, Extradata, GroupMarker, Line, LineVisibility};
 use std::collections::{HashMap, HashSet};
@@ -88,7 +88,7 @@ fn line_extras(line: &Line) -> LineExtras {
 }
 
 /// Writes `data` into the `[ass]` block, leaving the entries that didn't change as they were written.
-pub(crate) fn reconcile_data(hss: &mut HssDocument, before: &LineData, data: LineData) {
+pub(crate) fn reconcile_data(hss: &mut Draft, before: &LineData, data: LineData) {
     if *before == data {
         return;
     }
@@ -107,13 +107,11 @@ pub(crate) fn reconcile_data(hss: &mut HssDocument, before: &LineData, data: Lin
     let at = hss
         .blocks
         .iter()
-        .position(|b| matches!(b, HssBlock::Ass(_)))
+        .position(|b| matches!(**b, HssBlock::Ass(_)))
         .unwrap_or(hss.blocks.len());
-    if at == hss.blocks.len() {
-        hss.blocks.push(HssBlock::Ass(AssBlock::default()));
-    }
-    let HssBlock::Ass(ass) = &mut hss.blocks[at] else {
-        return;
+    let mut ass = match hss.blocks.get(at).map(|block| &**block) {
+        Some(HssBlock::Ass(ass)) => ass.clone(),
+        _ => AssBlock::default(),
     };
     ass.meta.edited = true;
     for (id, mut wanted) in changed {
@@ -137,9 +135,9 @@ pub(crate) fn reconcile_data(hss: &mut HssDocument, before: &LineData, data: Lin
             .map(|entry| AssExtraDataEntry::encode(id.clone(), entry));
         ass.data.splice(end..end, added);
     }
-    if ass.info.is_empty() && ass.data.is_empty() && ass.sections.is_empty() {
-        hss.blocks.remove(at);
-    }
+    let empty = ass.info.is_empty() && ass.data.is_empty() && ass.sections.is_empty();
+    let block = (!empty).then(|| HssBlock::Ass(ass).into());
+    hss.blocks.splice(at..(at + 1).min(hss.blocks.len()), block);
 }
 
 fn check_groups(line: &Line, problems: &mut Vec<UnsupportedEdit>) {
@@ -171,15 +169,15 @@ impl StyleNames {
     }
 }
 
-/// Writes the fields of `line` that differ from what `block` shows, so the others keep their exact values.
+/// Writes the fields of `line` that differ from `shown`, the Line `block` gives, so the others keep their exact values.
 pub(crate) fn apply_line(
     block: &mut LineBlock,
+    shown: &Line,
     line: &Line,
     styles: &StyleNames,
     data: &mut LineData,
     problems: &mut Vec<UnsupportedEdit>,
 ) {
-    let shown = projected_line(block, data);
     check_groups(line, problems);
     if line.text != shown.text {
         block.text = text(&line.text);
@@ -251,7 +249,8 @@ pub(crate) fn new_line_block(
         text: String::new(),
         meta: BlockMeta::edited_default(),
     };
-    apply_line(&mut block, line, styles, data, problems);
+    let shown = projected_line(&block, data);
+    apply_line(&mut block, &shown, line, styles, data, problems);
     block
 }
 
@@ -259,13 +258,16 @@ pub(crate) fn is_line_region(block: &HssBlock) -> bool {
     matches!(block, HssBlock::Line(_) | HssBlock::Karaoke(_))
 }
 
-pub(crate) enum Slot {
+pub(crate) enum Slot<'a> {
     Existing(usize),
-    New(Box<LineBlock>),
+    New(DraftBlock<'a>),
 }
 
 /// Lays the Line and karaoke blocks out in `order`, keeping every other block where it was.
-pub(crate) fn arrange_line_blocks(blocks: Vec<HssBlock>, order: Vec<Slot>) -> Vec<HssBlock> {
+pub(crate) fn arrange_line_blocks<'a>(
+    blocks: Vec<DraftBlock<'a>>,
+    order: Vec<Slot<'a>>,
+) -> Vec<DraftBlock<'a>> {
     let slots: Vec<usize> = (0..blocks.len())
         .filter(|&i| is_line_region(&blocks[i]))
         .collect();
@@ -278,12 +280,12 @@ pub(crate) fn arrange_line_blocks(blocks: Vec<HssBlock>, order: Vec<Slot>) -> Ve
         return blocks;
     }
 
-    let mut taken: Vec<Option<HssBlock>> = blocks.into_iter().map(Some).collect();
-    let placed: Vec<HssBlock> = order
+    let mut taken: Vec<Option<DraftBlock>> = blocks.into_iter().map(Some).collect();
+    let placed: Vec<DraftBlock> = order
         .into_iter()
         .filter_map(|slot| match slot {
             Slot::Existing(index) => taken[index].take(),
-            Slot::New(line) => Some(HssBlock::Line(*line)),
+            Slot::New(line) => Some(line),
         })
         .collect();
 

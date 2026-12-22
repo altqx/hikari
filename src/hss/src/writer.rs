@@ -13,16 +13,25 @@ use hikari_subtitle::SourceSpan;
 /// Unchanged headers and blocks are copied verbatim from `doc.source` (with CRLF normalized to LF);
 /// only edited or newly created blocks are formatted canonically.
 pub fn encode_hss(doc: &HssDocument) -> Vec<u8> {
+    encode_with_blocks(doc, &doc.header, &doc.blocks)
+}
+
+/// Encodes `header` and `blocks` in place of `doc`'s own; the unedited ones among them must come from `doc`.
+pub fn encode_with_blocks<'a>(
+    doc: &HssDocument,
+    header: &HssHeader,
+    blocks: impl IntoIterator<Item = &'a HssBlock>,
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(doc.source.len().max(256));
 
-    if !doc.header.meta.edited && span_valid(&doc.source, doc.header.meta.span) {
-        push_normalized_span(&mut out, &doc.source, doc.header.meta.span);
+    if !header.meta.edited && span_valid(&doc.source, header.meta.span) {
+        push_normalized_span(&mut out, &doc.source, header.meta.span);
         out.push(b'\n');
     } else {
-        write_canonical_header(&mut out, doc.version, &doc.header);
+        write_canonical_header(&mut out, doc.version, header);
     }
 
-    for block in &doc.blocks {
+    for block in blocks {
         out.push(b'\n');
         match block {
             HssBlock::Comment(c) => {
