@@ -327,7 +327,8 @@ impl WindowChrome {
         set_tab_focus_marker(mark_focused_as_tab, cx);
         let strip = cx.new(BannerStrip::new);
         let tabs = cx.new(DocumentTabBar::new);
-        let home = cx.new(|cx| HomePageView::new(version, window, cx));
+        let home =
+            cx.new(|cx| HomePageView::new(version, hikari_os_hooks::is_remote_drive, window, cx));
         let quick_open =
             cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), window, cx));
         let mut subscriptions = vec![

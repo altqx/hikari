@@ -112,7 +112,7 @@ fn load(projects: bool, cx: &App) -> RecentFiles {
     recent
 }
 
-fn is_missing(projects: bool, path: &str) -> bool {
+fn is_missing(projects: bool, path: &str, is_remote_drive: fn(char) -> bool) -> bool {
     let exists = |path: &str| {
         if projects {
             Path::new(path).is_dir()
@@ -120,7 +120,7 @@ fn is_missing(projects: bool, path: &str) -> bool {
             Path::new(path).exists()
         }
     };
-    is_missing_local_file(path, exists, |_| false)
+    is_missing_local_file(path, exists, is_remote_drive)
 }
 
 /// The stored list, with what `known` says about missing paths: no look at the disk.
@@ -322,12 +322,13 @@ impl HomePageView {
                     .map(move |row| (projects, row.path.clone()))
             })
             .collect();
+        let is_remote_drive = self.is_remote_drive;
         self.recent.presence = cx.spawn(async move |this, cx| {
             for (projects, path) in paths {
                 let checked = path.clone();
                 let missing = cx
                     .background_executor()
-                    .spawn(async move { is_missing(projects, &checked) })
+                    .spawn(async move { is_missing(projects, &checked, is_remote_drive) })
                     .await;
                 let noted = this.update(cx, |this, cx| {
                     let rows = if projects {
@@ -875,7 +876,8 @@ mod tests {
             });
             cx.set_global(commands);
         });
-        let (home, cx) = cx.add_window_view(|window, cx| HomePageView::new("1.0", window, cx));
+        let (home, cx) =
+            cx.add_window_view(|window, cx| HomePageView::new("1.0", |_| false, window, cx));
         home.update_in(cx, |home, window, cx| home.show(window, cx));
         cx.run_until_parked();
         let shown = |cx: &mut VisualTestContext| {

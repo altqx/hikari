@@ -74,6 +74,7 @@ pub struct HomePageView {
     continue_card: Option<HomeContinue>,
     restore_always: bool,
     recent: RecentState,
+    is_remote_drive: fn(char) -> bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -195,7 +196,13 @@ fn flat_link(button: Button, cx: &App) -> gpui::Div {
 }
 
 impl HomePageView {
-    pub fn new(version: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// Files on a drive that `is_remote_drive` knows never count as missing.
+    pub fn new(
+        version: impl Into<String>,
+        is_remote_drive: fn(char) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let version = version.into();
         let mut whats_new = WhatsNewContent::new();
         whats_new.set_version(version.clone());
@@ -223,6 +230,7 @@ impl HomePageView {
             continue_card: None,
             restore_always: false,
             recent: RecentState::new(window, cx),
+            is_remote_drive,
             _subscriptions: subscriptions,
         }
     }
