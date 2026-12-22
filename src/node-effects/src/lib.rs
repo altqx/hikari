@@ -50,7 +50,8 @@ pub use graph::{
     is_graph_name, is_node_id, line_ref, node_field, node_ports, parse_graph, resolve_line_refs,
 };
 pub use library::{
-    NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem, project_node_graph_folder,
+    InsertOrigin, NODE_GRAPH_FOLDER, NodeGraphLibrary, plugin_graph_problem,
+    project_node_graph_folder,
 };
 pub use presets::{NodeGraphPreset, TypesettingGraph, node_graph_presets, typesetting_graphs};
 pub use tags::{
@@ -59,4 +60,4 @@ pub use tags::{
     node_tag_port_type, node_tag_spec, node_tag_specs, node_tag_value_problem,
     resolve_tag_decimals, tag_default_decimals,
 };
-pub use validation::{is_lua_node, parse_move_path, validate_graph, wire_makes_loop};
+pub use validation::{holds_lua, is_lua_node, parse_move_path, validate_graph, wire_makes_loop};
