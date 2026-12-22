@@ -11,6 +11,15 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
 ];
 
+/// Whether `section` is its page's first, which has no line above its title.
+pub(crate) fn opens_page(section: &str) -> bool {
+    let page = parent_page_of(section);
+    CATALOGUE_SECTIONS
+        .iter()
+        .find(|other| parent_page_of(other.id) == page)
+        .is_some_and(|first| first.id == section)
+}
+
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
     pub(crate) fn section_view(

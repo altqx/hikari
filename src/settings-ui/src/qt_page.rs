@@ -22,6 +22,7 @@ use hikari_shell::{SettingsTab, active_theme};
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::renderers::{renderer_label, subtitle_renderers};
+use crate::section_views::opens_page;
 use crate::sidebar::SidebarEntryKind;
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 220.0;
@@ -535,9 +536,9 @@ impl SettingsPanelView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .when(index > 0, |el| {
-                el.mt(px(12.0))
-                    .child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
+            .when(index > 0, |el| el.mt(px(12.0)))
+            .when(!opens_page(section), |el| {
+                el.child(div().h(px(1.0)).my(px(6.0)).bg(rgba(c.line)))
             })
             .child(
                 div()

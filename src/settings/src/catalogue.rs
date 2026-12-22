@@ -1769,6 +1769,20 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 record(None, section.id, page.id);
             }
         }
+
+        for page in CATALOGUE_PAGES {
+            let has_sections = CATALOGUE_SECTIONS
+                .iter()
+                .any(|section| page_id_of_section(section.id) == page.id);
+            if !has_sections
+                && !query.modified
+                && !project
+                && fields_match(&query.words, &[translate(page.name_ftl).as_ref()])
+            {
+                *result.pages.entry(page.id.to_owned()).or_insert(0) += 1;
+                result.count += 1;
+            }
+        }
     }
 
     let plugins_word = translate(PLUGINS_WORD_FTL);

@@ -717,7 +717,16 @@ impl SettingsPanelView {
                 if project && !ext.supports_project_tab {
                     continue;
                 }
+                let page_id = ext.id.as_str();
                 let page_title = i18n.runtime().get(ext.title_ftl.as_ref()).to_lowercase();
+                if ext.sections.is_empty()
+                    && !res.modified
+                    && !res.pages.contains_key(page_id)
+                    && lower_words.iter().all(|word| page_title.contains(word))
+                {
+                    res.pages.insert(page_id.to_owned(), 1);
+                    res.count += 1;
+                }
                 for sec in &ext.sections {
                     if project && !sec.project {
                         continue;
@@ -728,26 +737,40 @@ impl SettingsPanelView {
                         .as_ref()
                         .map(|k| i18n.runtime().get(k.as_ref()).to_lowercase())
                         .unwrap_or_default();
+                    let matches = |setting: &str| {
+                        lower_words.iter().all(|w| {
+                            setting.contains(w)
+                                || sec_title.contains(w)
+                                || sec_kw.contains(w)
+                                || page_title.contains(w)
+                        })
+                    };
+                    let mut hits = 0;
+                    let mut new_hits = 0;
                     for sid in &sec.setting_ids {
                         if res.settings.contains(sid.as_ref()) {
+                            hits += 1;
                             continue;
                         }
                         if res.modified && !changed.iter().any(|c| *c == sid.as_ref()) {
                             continue;
                         }
-                        let sid_lower = sid.to_lowercase();
-                        let matched = lower_words.iter().all(|w| {
-                            sid_lower.contains(w)
-                                || sec_title.contains(w)
-                                || sec_kw.contains(w)
-                                || page_title.contains(w)
-                        });
-                        if matched {
+                        if matches(&sid.to_lowercase()) {
                             res.settings.insert(sid.as_ref().to_owned());
-                            *res.sections.entry(sec.id.as_ref().to_owned()).or_insert(0) += 1;
-                            *res.pages.entry(ext.id.as_str().to_owned()).or_insert(0) += 1;
-                            res.count += 1;
+                            hits += 1;
+                            new_hits += 1;
                         }
+                    }
+                    if sec.setting_ids.is_empty() && !res.modified && matches("") {
+                        hits = 1;
+                        new_hits = usize::from(!res.pages.contains_key(page_id));
+                    }
+                    if hits > 0 {
+                        res.sections.insert(sec.id.as_ref().to_owned(), hits);
+                    }
+                    if new_hits > 0 {
+                        *res.pages.entry(page_id.to_owned()).or_insert(0) += new_hits;
+                        res.count += new_hits;
                     }
                 }
             }
