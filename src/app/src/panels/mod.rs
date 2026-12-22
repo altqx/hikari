@@ -35,6 +35,7 @@ use hikari_shell::{
 };
 use hikari_theme::ThemeMetrics;
 
+use crate::assistant_wiring::arrangement_swapped;
 pub(crate) use layout::PRESET_EDITING;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
 use saved::{
@@ -1014,6 +1015,7 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
             crate::reference_wiring::follow_layout(cx);
         }
     }
+    arrangement_swapped(cx);
 }
 
 pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
@@ -1027,6 +1029,7 @@ pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
     panels.saved_layout = None;
     crate::reference_wiring::follow_layout(cx);
     schedule_save(cx);
+    arrangement_swapped(cx);
 }
 
 pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {

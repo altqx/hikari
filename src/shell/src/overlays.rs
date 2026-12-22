@@ -1440,7 +1440,7 @@ pub(crate) fn measure_then_open(
 ) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
-            let opener = crate::bounds_on_screen(window, cx);
+            let opener = window.bounds();
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
@@ -1617,9 +1617,8 @@ pub(crate) fn close_dialog_window(
     let dialog_id = dialog_id.to_owned();
     cx.defer(move |cx| {
         let shown = dialog
-            .update(cx, |_, window, cx| {
-                (!window.is_maximized() && !window.is_fullscreen())
-                    .then(|| crate::bounds_on_screen(window, cx))
+            .update(cx, |_, window, _| {
+                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.bounds())
             })
             .ok()
             .flatten();
