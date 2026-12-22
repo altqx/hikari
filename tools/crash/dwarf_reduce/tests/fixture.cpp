@@ -25,6 +25,11 @@ int Table::count(const std::string &key) const
 }
 }
 
+int droppedByTheLinker(const outer::Table &table)
+{
+    return table.each([](const std::string &key, int value) { return int(key.size()) * value; });
+}
+
 static int afterAFunctionWithParameters(int a, int b)
 {
     return a * b + std::printf("%d\n", a);

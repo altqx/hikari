@@ -1,8 +1,7 @@
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement as _,
@@ -11,8 +10,10 @@ use gpui::{
     uniform_list,
 };
 use hikari_i18n::FluentArgs;
-use hikari_settings::{MemoryStorage, SettingValue, Settings, WindowId};
-use hikari_settings_import::{RowView, SettingsImportController, SettingsImportStore};
+use hikari_settings::{MemoryStorage, SettingValue, Settings};
+use hikari_settings_import::{
+    RowView, SettingsImportController, SettingsImportStore, program_folder,
+};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     LocaleDirectionExt as _, SettingsHandle, active_theme, check_box, colour_to_rgba,
@@ -29,12 +30,11 @@ const STATUS_COLUMN: f32 = 84.0;
 
 type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
-/// Qt's `SettingsImport` behind Getting started's "Bring over" page. The importer works on a
-/// copy of the live settings and records what it writes, so Finish can apply exactly that.
+/// Qt's `SettingsImport` behind Getting started's "Bring over" page. The importer reads a copy of
+/// the stored settings; what it stages takes effect at the next start.
 pub(super) struct BringOver {
     pub(super) names: Vec<String>,
     importer: Importer,
-    written: Rc<RefCell<BTreeSet<&'static str>>>,
     pub(super) problem: String,
     conflicts_only: bool,
     search: String,
@@ -45,22 +45,25 @@ pub(super) struct BringOver {
 }
 
 impl BringOver {
-    pub(super) fn discover(user_folder: &Path, cx: &mut App) -> Option<Self> {
-        let mut copy = Settings::new(MemoryStorage::default());
-        if let Some(settings) = cx.try_global::<SettingsHandle>() {
-            let live = settings.0.read(cx);
-            for id in live.modified_setting_ids(WindowId(0)) {
-                let _ = copy.set(id, live.value(id, WindowId(0)));
-            }
-        }
-        let written = Rc::new(RefCell::new(BTreeSet::new()));
-        let record = Rc::clone(&written);
-        copy.set_observer(move |setting| {
-            record.borrow_mut().insert(setting.id);
-        });
-        let store = SettingsImportStore::new(copy, user_folder, "default");
+    pub(super) fn discover(user_folder: &Path, renderers: &[String], cx: &mut App) -> Option<Self> {
+        let stored = cx
+            .try_global::<SettingsHandle>()
+            .and_then(|settings| {
+                Some(
+                    settings
+                        .0
+                        .read(cx)
+                        .file_store()?
+                        .files()
+                        .to_memory_storage(),
+                )
+            })
+            .unwrap_or_default();
+        let mut store = SettingsImportStore::for_user_folder(Settings::new(stored), user_folder);
+        let renderers = renderers.to_vec();
+        store.renderer_installed = Some(Arc::new(move |name| renderers.iter().any(|r| r == name)));
         let candidates =
-            SettingsImportStore::<Settings<MemoryStorage>>::default_candidates(Path::new(""));
+            SettingsImportStore::<Settings<MemoryStorage>>::default_candidates(&program_folder());
         let mut importer = SettingsImportController::new(Some(store), candidates);
         importer.discover(&[]);
         let roots = importer.roots();
@@ -79,7 +82,6 @@ impl BringOver {
         let mut bring = Self {
             names,
             importer,
-            written,
             problem,
             conflicts_only: true,
             search: String::new(),
@@ -128,37 +130,13 @@ impl BringOver {
         self.current = (!self.shown_rows().is_empty()).then_some(0);
     }
 
-    /// Qt's `importChosenBut`: imports every chosen row except the settings the later pages
-    /// set, then writes what changed into the live settings.
-    pub(super) fn import(&mut self, pages: &BTreeSet<String>, cx: &mut App) -> bool {
-        self.written.borrow_mut().clear();
-        if !self.importer.import_chosen_but(pages) {
+    /// Qt's `importChosenBut`: stages every chosen row except the settings the later pages set.
+    pub(super) fn import(&mut self, pages: &BTreeSet<String>) -> bool {
+        let staged = self.importer.import_chosen_but(pages);
+        if !staged {
             self.problem = self.importer.status().to_owned();
-            return false;
         }
-        let ids = std::mem::take(&mut *self.written.borrow_mut());
-        let (Some(store), Some(settings)) = (
-            self.importer.store(),
-            cx.try_global::<SettingsHandle>().map(|s| s.0.clone()),
-        ) else {
-            return true;
-        };
-        let copy = store.settings();
-        let changes: Vec<(&'static str, Option<SettingValue>)> = ids
-            .into_iter()
-            .map(|id| (id, copy.is_set(id).then(|| copy.value(id))))
-            .collect();
-        settings.update(cx, |live, cx| {
-            for (id, value) in changes {
-                match value {
-                    Some(value) => {
-                        let _ = live.set(id, value, cx);
-                    }
-                    None => live.reset(id, cx),
-                }
-            }
-        });
-        true
+        staged
     }
 
     fn rows(&self) -> Vec<RowView> {

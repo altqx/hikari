@@ -30,7 +30,7 @@ pub use plan::{
 };
 pub use store::{
     FailAtFn, Root, SettingsBackend, SettingsImportStore, SharedMacroProblemFn,
-    SharedRendererInstalledFn, Snapshot, Step, StoreResult,
+    SharedRendererInstalledFn, Snapshot, Step, StoreResult, program_folder,
 };
 pub use tables::{
     ConfigAlias, NameAlias, audio_default_keys, colour_aliases, config_aliases, hotkey_aliases,
