@@ -315,7 +315,6 @@ impl FontCollectorEntity {
             return;
         }
         self.load_options(cx);
-        self.stage = CollectorStage::Options;
         self.visible = true;
         self.clear_run();
         self.output_folder = None;
@@ -999,6 +998,7 @@ impl FontCollectorEntity {
     }
 
     fn clear_run(&mut self) {
+        self.stage = CollectorStage::Options;
         self.rows.clear();
         self.log_text.clear();
         self.faces_to_check = 0;
@@ -1300,9 +1300,11 @@ mod tests {
             let stop = CollectorStop::ArchiveExists(asked.clone());
             assert_eq!(c.start(false, None, cx), Err(stop.clone()));
 
+            c.stage = CollectorStage::Review;
             c.set_path_text(other.to_string_lossy(), cx);
             let other_stop = CollectorStop::ArchiveExists(other.clone());
             assert_eq!(c.start(false, Some(&asked), cx), Err(other_stop));
+            assert_eq!(c.stage, CollectorStage::Options);
 
             c.set_path_text(asked.to_string_lossy(), cx);
             let agreed = c.start(false, Some(&asked), cx);
