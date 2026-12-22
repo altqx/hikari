@@ -56,8 +56,8 @@ pub use progress::{
 };
 pub use repeat::{
     AutomationRepeatController, DialogControlInfo, DialogReplayDecision, GivenAnswer, GivenAnswers,
-    LastMacroRun, RecordedDialogAnswer, controls_with_values, dialog_values_as_map,
-    same_dialog_shape, shown_button_label,
+    LastMacroRun, RecordedDialogAnswer, controls_with_values, same_dialog_shape,
+    shown_button_label,
 };
 pub use runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,

@@ -1,3 +1,4 @@
+mod automation;
 mod commands;
 mod grid;
 mod panels;
@@ -32,6 +33,7 @@ use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
 use serde_json::Value;
 
+use automation::watch_macros;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
@@ -64,6 +66,7 @@ pub(crate) struct AppApi {
     in_grid: ShownInGrid,
     subscriptions: Vec<Subscription>,
     panels_sub: Option<Subscription>,
+    macros_sub: Option<Subscription>,
     session_subs: HashMap<DocumentId, Subscription>,
 }
 
@@ -88,6 +91,7 @@ impl AppApi {
             in_grid: ShownInGrid::default(),
             subscriptions: Vec::new(),
             panels_sub: None,
+            macros_sub: None,
             session_subs: HashMap::new(),
         }
     }
@@ -447,6 +451,7 @@ fn watch_app(cx: &mut App) {
     cx.global_mut::<AppApi>().subscriptions = subs;
     watch_commands(cx);
     watch_panels(cx);
+    watch_macros(cx);
 }
 
 fn active_document(cx: &App) -> Option<DocumentId> {

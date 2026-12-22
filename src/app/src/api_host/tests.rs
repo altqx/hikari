@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::{env, fs, process};
 
@@ -5,7 +6,11 @@ use gpui::{AppContext as _, TestAppContext};
 use hikari_ai::ApiCaller;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
-use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
+use hikari_automation_ui::{
+    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    FinishedRun, MacroOutcome,
+};
+use hikari_document::{DocumentId, DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
@@ -685,4 +690,78 @@ fn plugin_marks_show_only_while_their_document_is_active(cx: &mut TestAppContext
     call(cx, "marks.clear", json!({ "document": marked.0 }));
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
+}
+
+#[gpui::test]
+fn only_who_sees_a_macros_document_hears_that_it_ran(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let (behind, active) = workspace.update(cx, |ws, cx| (ws.create_new(cx), ws.create_new(cx)));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let runtime = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace));
+        let _host = install_api_host(None, cx);
+        for (name, all_documents) in [("all", true), ("active tab only", false)] {
+            let caller = Caller {
+                id: name.to_owned(),
+                all_documents,
+                ..Caller::default()
+            };
+            let hearing = Arc::clone(&heard);
+            with_api_host(cx, |api, _| {
+                api.subscribe(
+                    &caller,
+                    ["macro.ran".to_owned()],
+                    Box::new(move |event| {
+                        let mut heard = hearing.lock().unwrap();
+                        heard.push((name, event.data().clone()));
+                    }),
+                )
+            });
+        }
+        let config = AutomationRuntimeConfig {
+            helper_path: "/nowhere/helper".into(),
+            shipped_dir: "/nowhere".into(),
+            user_dir: None,
+        };
+        let runtime = cx.new(|cx| AutomationRuntime::new(config, None, cx));
+        cx.set_global(AutomationRuntimeHandle(runtime.clone()));
+        runtime
+    });
+    cx.run_until_parked();
+    for (document, outcome) in [
+        (behind, MacroOutcome::Applied),
+        (active, MacroOutcome::Cancelled),
+    ] {
+        runtime.update(cx, |_, cx| {
+            cx.emit(AutomationRuntimeEvent::RunFinished(Rc::new(FinishedRun {
+                run: 1,
+                outcome,
+                message: String::new(),
+                log: String::new(),
+                script: "/scripts/blur.lua".to_owned(),
+                macro_name: "Add blur".to_owned(),
+                document: Some(document),
+                dialogs: Vec::new(),
+            })));
+        });
+        cx.run_until_parked();
+    }
+    let ran = |document: DocumentId, outcome: &str| {
+        json!({
+            "document": document.0,
+            "file": "blur.lua",
+            "macro": "Add blur",
+            "outcome": outcome,
+            "ok": outcome == "applied",
+            "dialogs": [],
+        })
+    };
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            ("all", ran(behind, "applied")),
+            ("all", ran(active, "cancelled")),
+            ("active tab only", ran(active, "cancelled")),
+        ]
+    );
 }
