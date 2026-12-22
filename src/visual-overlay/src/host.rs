@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use hikari_visual_tools::{
     ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
 };
 
+use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
 use crate::preset_lists::PresetList;
 
 pub(crate) struct CachedPreviewBase {
@@ -53,7 +55,6 @@ pub(crate) struct VisualHostState {
     pub shape_presets: PresetList<ShapePreset>,
     pub all_tags_settings: PresetList<AllTagsSetting>,
     pub editor_selection: (usize, usize),
-    pub hidden_lines_filter: Option<BTreeSet<LineId>>,
     pub ignore_filtered: bool,
     pub handle_scale: f32,
     pub hide_original_on_video: bool,
@@ -87,7 +88,6 @@ impl Default for VisualHostState {
             shape_presets: PresetList::default(),
             all_tags_settings: PresetList::default(),
             editor_selection: (0, 0),
-            hidden_lines_filter: None,
             ignore_filtered: false,
             handle_scale: 1.0,
             hide_original_on_video: false,
@@ -130,6 +130,7 @@ pub(crate) fn session_supports_visual_tools(cx: &App) -> bool {
 
 impl VisualHostState {
     pub fn sync_from_app(&mut self, cx: &App) {
+        self.ignore_filtered = filter_ignored_in_actions(cx);
         let theme = active_theme(cx);
         let roles = theme.roles;
         self.handle_colours = HandleColours {
@@ -188,6 +189,7 @@ pub(crate) struct VisualHostBridge<'a> {
     session_entity: Option<Entity<DocumentSessionEntity>>,
     media_entity: Option<Entity<MediaSessionEntity>>,
     text_measure: Option<Arc<dyn TextMeasurePort>>,
+    shown: OnceCell<ShownLines>,
     cx: &'a mut App,
 }
 
@@ -205,6 +207,7 @@ impl<'a> VisualHostBridge<'a> {
             session_entity,
             media_entity,
             text_measure,
+            shown: OnceCell::new(),
             cx,
         }
     }
@@ -537,8 +540,8 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn shown_lines(&self) -> Option<Box<dyn Fn(LineId) -> bool + '_>> {
-        let hidden = self.state.hidden_lines_filter.as_ref()?;
-        Some(Box::new(move |id| !hidden.contains(&id)))
+        let shown = self.shown.get_or_init(|| ShownLines::now(self.cx));
+        Some(Box::new(move |id| shown.contains(id)))
     }
 
     fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {

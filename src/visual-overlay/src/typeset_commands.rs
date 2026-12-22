@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use gpui::App;
@@ -19,7 +18,7 @@ mod align_to_video;
 
 pub use align_to_video::open_align_to_video;
 
-use crate::controller::VisualToolsHandle;
+use crate::grid_lines::ShownLines;
 use crate::host::editable_session_entity;
 
 const EDGES: [(&str, Edge); 6] = [
@@ -58,11 +57,6 @@ pub(crate) fn when_editing(cx: &App) -> CommandAvailability {
     }
 }
 
-pub(crate) fn hidden_lines(cx: &App) -> Option<BTreeSet<LineId>> {
-    cx.try_global::<VisualToolsHandle>()
-        .and_then(|h| h.0.read(cx).hidden_lines().cloned())
-}
-
 fn run_positioned(
     cx: &mut App,
     command: impl FnOnce(&mut DocumentSession, &Geometry<'_>, Visible<'_>) -> Result<(), CommandRefusal>,
@@ -74,7 +68,7 @@ fn run_positioned(
         .try_global::<ServiceRegistryGlobal>()
         .map(|reg| Arc::clone(reg.text_measure()))
         .filter(|tm| !tm.is_noop());
-    let hidden = hidden_lines(cx);
+    let filter = ShownLines::now(cx);
     let document = entity.read(cx).document().clone();
     let resolution = script_resolution(&document);
     let ctx = Context {
@@ -105,7 +99,7 @@ fn run_positioned(
         style: &style,
         size: &size,
     };
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let shown = |id| filter.contains(id);
     entity
         .update(cx, |doc, dcx| {
             doc.update_session(dcx, |session| command(session, &geometry, Some(&shown)))

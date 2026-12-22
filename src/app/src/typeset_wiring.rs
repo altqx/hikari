@@ -1,13 +1,14 @@
 mod list_files;
 
 use gpui::{App, BorrowAppContext as _};
+use hikari_panel_grid::{grid_action_lines, grid_ignores_filter_in_actions};
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, MediaSessionHandle, WorkspaceHandle,
 };
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::timing_helpers::snap_to_scene;
-use hikari_visual_overlay::open_align_to_video;
+use hikari_visual_overlay::{GridFilterSource, open_align_to_video};
 use serde_json::json;
 
 use crate::video_wiring::LiveVideoHandle;
@@ -81,6 +82,10 @@ fn snap_selection_to_scene(cx: &mut App) -> bool {
 }
 
 pub(crate) fn install(cx: &mut App) {
+    cx.set_global(GridFilterSource {
+        shown: grid_action_lines,
+        ignored_in_actions: grid_ignores_filter_in_actions,
+    });
     list_files::install(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;

@@ -23,7 +23,8 @@ pub use colors::{
     comparison_background, number_label_ink, rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 pub use commands::{
-    grid_action_lines, grid_filter_style_choices, grid_panel_menu_items, register_grid_commands,
+    grid_action_lines, grid_filter_style_choices, grid_ignores_filter_in_actions,
+    grid_panel_menu_items, register_grid_commands,
 };
 pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{

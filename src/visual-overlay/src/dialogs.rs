@@ -12,6 +12,7 @@ use hikari_visual_tools::{
 };
 
 use crate::controller::VisualToolsHandle;
+use crate::grid_lines::ShownLines;
 use crate::host::{editable_session_entity, session_supports_visual_tools};
 use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
 
@@ -109,7 +110,12 @@ impl PerspectiveTrackingDialogState {
         let Some(session_ent) = editable_session_entity(cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        Ok(tracked_frames(session_ent.read(cx).session(), &timebase, None).unwrap_or_default())
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
+        Ok(
+            tracked_frames(session_ent.read(cx).session(), &timebase, Some(&shown))
+                .unwrap_or_default(),
+        )
     }
 
     /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
@@ -171,12 +177,14 @@ impl PerspectiveTrackingDialogState {
             return;
         };
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
         let check = check_tracking(
             session_ent.read(cx).session(),
             &timebase,
             &pin,
             self.relative_frame,
-            None,
+            Some(&shown),
         );
         self.frame_count = check.frames.count;
         match check.problem {
@@ -240,9 +248,11 @@ impl PerspectiveTrackingDialogState {
             },
         };
 
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
         let result = session_ent.update(cx, |doc_ent, doc_cx| {
             doc_ent.update_session(doc_cx, |session| {
-                apply_tracking(session, &timebase, &pin, &opts, None)
+                apply_tracking(session, &timebase, &pin, &opts, Some(&shown))
             })
         });
         if result.is_ok() {
@@ -571,13 +581,15 @@ pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
         leased: None,
         falls_back_to_leased: None,
     };
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
     let derived = derive_power_pin_track(
         session_ent.read(cx).session(),
         &timebase,
         fps,
         height,
         measure,
-        None,
+        Some(&shown),
     );
     let text = derived.map_err(|f| match f.problem {
         PowerPinProblem::NoLines => translate(cx, "tracking-select-the-lines-to-copy").to_string(),

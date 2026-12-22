@@ -10,6 +10,7 @@ mod dialog_kit;
 pub mod dialogs;
 pub mod fullscreen;
 mod fullscreen_typesetting;
+mod grid_lines;
 mod guide;
 mod host;
 mod interpolate_window;
@@ -39,6 +40,7 @@ pub use dialogs::{
     family_guide_id,
 };
 pub use fullscreen::{FullscreenVisualHost, FullscreenVisualMode};
+pub use grid_lines::GridFilterSource;
 pub use hikari_visual_tools::HikariShapeClipper;
 pub use motion_window::{
     AnalysisDecoders, ExtendTrackingWindow, MotionDataWindow, TrackColourWindow,

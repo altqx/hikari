@@ -27,8 +27,8 @@ use hikari_visual_tools::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::controller::VisualToolsHandle;
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
+use crate::grid_lines::ShownLines;
 use crate::host::editable_session_entity;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder, tool_button};
@@ -332,11 +332,6 @@ impl Status {
     }
 }
 
-fn hidden_lines(cx: &App) -> Option<BTreeSet<LineId>> {
-    cx.try_global::<VisualToolsHandle>()
-        .and_then(|h| h.0.read(cx).hidden_lines().cloned())
-}
-
 fn problem_text(problem: LayerProblem, cx: &App) -> String {
     match problem {
         LayerProblem::NothingOn => translate(cx, "layers-turn-on-glow-border-or").to_string(),
@@ -419,8 +414,8 @@ fn check_layers(o: &LayerOptions, cx: &App) -> Status {
     let Some(entity) = editable_session_entity(cx) else {
         return Status::new(StatusKind::Idle, String::new(), false);
     };
-    let hidden = hidden_lines(cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
     let session = entity.read(cx).session();
     match plan_layers(
         session.document(),
@@ -454,8 +449,8 @@ fn check_layers(o: &LayerOptions, cx: &App) -> Status {
 
 fn preview_bytes(o: &LayerOptions, cx: &App) -> Option<Vec<u8>> {
     let entity = editable_session_entity(cx)?;
-    let hidden = hidden_lines(cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
     let session = entity.read(cx).session();
     let plan = plan_layers(
         session.document(),
@@ -514,10 +509,10 @@ fn build_layers_now(o: &LayerOptions, cx: &mut App) -> Result<usize, String> {
     let Some(entity) = editable_session_entity(cx) else {
         return Err(translate(cx, "layers-the-layers-can-t-be").to_string());
     };
-    let hidden = hidden_lines(cx);
+    let filter = ShownLines::now(cx);
     let result = entity.update(cx, |doc, dcx| {
         doc.update_session(dcx, |session| -> Result<usize, BuildFailure> {
-            let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+            let shown = |id| filter.contains(id);
             let plan = plan_layers(
                 session.document(),
                 &session.selection().selected,

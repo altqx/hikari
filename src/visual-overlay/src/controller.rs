@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui::{
@@ -598,38 +598,6 @@ impl VisualToolsController {
                 .all_tags_settings
                 .edit_visible(tag, |shown| shown.mode = placing as u8);
         }
-    }
-
-    pub(crate) fn hidden_lines(&self) -> Option<&BTreeSet<LineId>> {
-        self.host.hidden_lines_filter.as_ref()
-    }
-
-    pub fn set_hidden_lines(&mut self, hidden: BTreeSet<LineId>, cx: &mut Context<Self>) {
-        self.host.hidden_lines_filter = if hidden.is_empty() {
-            None
-        } else {
-            Some(hidden)
-        };
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
-    }
-
-    pub fn set_ignore_filtered(&mut self, ignore: bool, cx: &mut Context<Self>) {
-        self.host.ignore_filtered = ignore;
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.targets_changed(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
     }
 
     pub fn set_editor_selection(&mut self, from: usize, to: usize) {
@@ -1634,6 +1602,7 @@ pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx:
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -1645,6 +1614,7 @@ mod tests {
         MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
         VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
     };
+    use hikari_subtitle::LineId;
     use hikari_visual_tools::{
         AllTagsSetting, Family, Renamed, ShapePreset, Tier, TierMark, ValueEdit,
     };
@@ -1653,6 +1623,7 @@ mod tests {
     };
 
     use super::{VisualToolsController, VisualToolsHandle, activate_family};
+    use crate::grid_lines::GridFilterSource;
 
     const TL_SCRIPT: &str = "\
 [Script Info]
@@ -2093,6 +2064,54 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 assert_eq!(other, line);
                 assert_eq!(x(cx), Some(typed));
                 assert_eq!(tools.read(cx).batch_count(), 0);
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    #[test]
+    fn tools_leave_out_the_picked_lines_the_grid_hides() {
+        fn lines_without_gate(cx: &App) -> Option<HashSet<LineId>> {
+            let session = cx
+                .global::<WorkspaceHandle>()
+                .0
+                .read(cx)
+                .active_session_entity()?;
+            let lines = session.read(cx).document().lines();
+            Some(lines.filter(|l| l.text != b"Gate").map(|l| l.id).collect())
+        }
+
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                cx.set_global(GridFilterSource {
+                    shown: lines_without_gate,
+                    ignored_in_actions: |_| false,
+                });
+                crate::register(cx);
+                let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
+                let lines: Vec<LineId> = document.lines().map(|l| l.id).collect();
+                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                let entity = workspace.read(cx).session_entity(id).expect("session");
+                entity.update(cx, |ent, cx| {
+                    ent.set_selection(Selection::single(lines[1]), cx)
+                });
+
+                let tools = cx.global::<VisualToolsHandle>().0.clone();
+                tools.update(cx, |tools, cx| {
+                    tools.pick_lines(lines.clone(), cx);
+                    assert_eq!(tools.target_count(cx), 1);
+                });
+                entity.update(cx, |ent, cx| {
+                    ent.edit_draft_text(lines[0], b"Open gate".to_vec(), cx);
+                    ent.commit_draft(cx)
+                });
+                tools.update(cx, |tools, cx| assert_eq!(tools.target_count(cx), 2));
             });
             Ok(())
         })

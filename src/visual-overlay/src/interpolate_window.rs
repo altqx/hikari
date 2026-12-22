@@ -24,8 +24,9 @@ use hikari_tools::tag_lerp::{Kind, tag_spec};
 use serde_json::json;
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
+use crate::grid_lines::ShownLines;
 use crate::host::editable_session_entity;
-use crate::typeset_commands::{has_editing_target, hidden_lines};
+use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder};
 
@@ -96,8 +97,8 @@ fn accel_of(text: &str) -> f64 {
 
 fn shown_run(cx: &App) -> Option<Run> {
     let entity = editable_session_entity(cx)?;
-    let hidden = hidden_lines(cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
     Some(selected_run(entity.read(cx).session(), Some(&shown)))
 }
 

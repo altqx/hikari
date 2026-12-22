@@ -41,6 +41,7 @@ use serde_json::json;
 use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
+use crate::grid_lines::ShownLines;
 use crate::host::editable_session_entity;
 use crate::views::translate;
 use crate::widgets::{
@@ -111,9 +112,10 @@ fn motion_times(cx: &App) -> Option<FrameTimes> {
 }
 
 pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
+    let filter = ShownLines::now(cx);
     let (mut first, mut last) = (0, 0);
     for (row, line) in session.document().lines().enumerate() {
-        if !session.selection().selected.contains(&line.id) {
+        if !session.selection().selected.contains(&line.id) || !filter.contains(line.id) {
             continue;
         }
         if first == 0 {
@@ -467,7 +469,9 @@ fn opening(cx: &App) -> Option<Opening> {
     let entity = editable_session_entity(cx)?;
     let times = motion_times(cx)?;
     let session = entity.read(cx).session();
-    let check = check_motion(session, &times, 0, None);
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
+    let check = check_motion(session, &times, 0, Some(&shown));
     if check.problem == Some(MotionProblem::NoLines) || check.frames <= 0 {
         return None;
     }
@@ -608,7 +612,14 @@ impl MotionDataWindow {
             );
         };
         let count = track.frames();
-        let check = check_motion(entity.read(cx).session(), &self.at.times, count, None);
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
+        let check = check_motion(
+            entity.read(cx).session(),
+            &self.at.times,
+            count,
+            Some(&shown),
+        );
         if check.problem == Some(MotionProblem::NoLines) {
             return finish(
                 Status::new(
@@ -814,11 +825,13 @@ impl MotionDataWindow {
             };
             clip = Some(parsed);
         }
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
         let settings = self.settings();
         let mut options = settings.to_motion_options(self.relative_frame);
         let start = self.data_start();
         if start > 0 {
-            let check = check_motion(entity.read(cx).session(), &self.at.times, 0, None);
+            let check = check_motion(entity.read(cx).session(), &self.at.times, 0, Some(&shown));
             let before = start - 1;
             let after = check.frames - track.frames() - before;
             if track.frames() < check.frames && after >= 0 {
@@ -832,7 +845,9 @@ impl MotionDataWindow {
         }
         let times = self.at.times.clone();
         let result = entity.update(cx, |e, ecx| {
-            e.update_session(ecx, |s| apply_motion(s, &times, &track, &options, None))
+            e.update_session(ecx, |s| {
+                apply_motion(s, &times, &track, &options, Some(&shown))
+            })
         });
         if result.is_err() {
             self.failure = translate(cx, "tracking-the-data-doesn-t-cover").to_string();
@@ -1339,8 +1354,15 @@ impl ExtendTrackingWindow {
             return Status::idle();
         };
         let session = entity.read(cx).session();
-        let fits = match check_extend(session, &self.at.times, self.frames, self.extend_at(), None)
-        {
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
+        let fits = match check_extend(
+            session,
+            &self.at.times,
+            self.frames,
+            self.extend_at(),
+            Some(&shown),
+        ) {
             Ok(fits) => fits,
             Err(failure) => {
                 return Status::new(
@@ -1353,7 +1375,7 @@ impl ExtendTrackingWindow {
         let lines = session
             .document()
             .lines()
-            .filter(|l| session.selection().selected.contains(&l.id) && !l.comment)
+            .filter(|l| session.selection().selected.contains(&l.id) && shown(l.id) && !l.comment)
             .count();
         let position = position_fit(&fits);
         let mut text = tr(
@@ -1403,10 +1425,12 @@ impl ExtendTrackingWindow {
             return;
         };
         let times = self.at.times.clone();
+        let filter = ShownLines::now(cx);
+        let shown = |id| filter.contains(id);
         let (frames, at, origin) = (self.frames, self.extend_at(), self.origin);
         let result = entity.update(cx, |e, ecx| {
             e.update_session(ecx, |s| {
-                extend_tracked_lines(s, &times, frames, at, origin, None)
+                extend_tracked_lines(s, &times, frames, at, origin, Some(&shown))
             })
         });
         if let Err(failure) = result {
@@ -1648,8 +1672,10 @@ fn revert_motion_data(cx: &mut App) -> Result<(), String> {
     let Some(entity) = editable_session_entity(cx) else {
         return Err(refused());
     };
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
     let done = entity.update(cx, |e, ecx| {
-        e.update_session(ecx, |s| revert_motion(s, None))
+        e.update_session(ecx, |s| revert_motion(s, Some(&shown)))
     });
     done.map_err(|_| translate(cx, "tracking-no-selected-line-has-motion").to_string())
 }
@@ -1658,7 +1684,9 @@ fn copy_motion_data(cx: &mut App) -> Result<String, String> {
     let (Some(entity), Some(times)) = (editable_session_entity(cx), motion_times(cx)) else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
     };
-    let track = derive_motion(entity.read(cx).session(), &times, None).map_err(|f| {
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
+    let track = derive_motion(entity.read(cx).session(), &times, Some(&shown)).map_err(|f| {
         let row = vec![("arg1", f.row.to_string())];
         match f.problem {
             hikari_motion_data::DeriveProblem::TooFewLines => {
