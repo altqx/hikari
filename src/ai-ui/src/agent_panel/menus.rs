@@ -46,7 +46,7 @@ pub(super) fn slash_command(text: &str) -> Option<SlashCommand<'_>> {
     }
 }
 
-pub(super) fn clamp_left(left: Pixels, width: Pixels, panel: Bounds<Pixels>) -> Pixels {
+fn clamp_left(left: Pixels, width: Pixels, panel: Bounds<Pixels>) -> Pixels {
     let min = panel.left() + PANEL_MARGIN;
     let max = (panel.right() - PANEL_MARGIN - width).max(min);
     left.clamp(min, max)

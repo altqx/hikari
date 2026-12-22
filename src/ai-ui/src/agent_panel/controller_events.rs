@@ -74,6 +74,7 @@ pub(super) fn follow(
                     panel.proposal_wants_focus = !panel.composer_focused(window, cx)
                         && panel.focus_handle.contains_focused(window, cx);
                 }
+                panel.refresh_model_picker(cx);
                 panel.focus_new_proposal(window, cx);
                 cx.notify();
             });

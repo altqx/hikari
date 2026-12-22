@@ -16,7 +16,7 @@ use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textare
 use hikari_ai::agent_controller::{
     AgentController, AgentPickerText, AttachedDoc, OpenThreadView, ThreadListItem,
 };
-use hikari_ai::model_picker::{ModelPickerRow, ModelPickerRowKind, ModelPickerTexts};
+use hikari_ai::model_picker::ModelPickerItem;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
@@ -32,6 +32,7 @@ use hikari_shell::{
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 use serde_json::Value;
 
+use crate::model_picker::{ModelPickerEvent, ModelPickerView, model_picker_texts};
 use crate::{tr_bundled, tr_cx, tr_fmt_bundled, tr_fmt_cx};
 
 mod answer;
@@ -200,9 +201,7 @@ pub struct AgentPanelView {
     renaming_thread: Option<String>,
     rename: Entity<InputState>,
     confirm_delete_thread: Option<(String, String)>,
-    model_picker_open: bool,
-    model_search: Entity<InputState>,
-    model_picker_current: usize,
+    model_picker: Entity<ModelPickerView>,
     timeline_scroll: ScrollHandle,
     timeline_count: usize,
     timeline_thread: String,
@@ -259,8 +258,18 @@ impl AgentPanelView {
                 .auto_grow(1, AGENT_COMPOSER_MAX_LINES)
                 .submit_on_enter(true)
         });
-        let [thread_search, rename, model_search, reply] =
+        let [thread_search, rename, reply] =
             std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx)));
+        let model_picker = {
+            let controller = controller.clone();
+            cx.new(|cx| {
+                ModelPickerView::new(
+                    Rc::new(move |filter, cx| picker_items(&controller, filter, cx)),
+                    window,
+                    cx,
+                )
+            })
+        };
         let focus_handle = cx.focus_handle();
         let _field_subs = [
             cx.on_focus(&focus_handle, window, |this, window, cx| {
@@ -281,19 +290,7 @@ impl AgentPanelView {
                     }
                 },
             ),
-            cx.subscribe_in(
-                &model_search,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        this.model_picker_current =
-                            this.first_picker_item(0, true, cx).unwrap_or(0);
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => this.choose_picker_row(window, cx),
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
+            cx.subscribe_in(&model_picker, window, Self::on_model_picker_event),
             cx.subscribe_in(&reply, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
                     && let Some(ask) = this.replying
@@ -314,9 +311,7 @@ impl AgentPanelView {
             renaming_thread: None,
             rename,
             confirm_delete_thread: None,
-            model_picker_open: false,
-            model_search,
-            model_picker_current: 0,
+            model_picker,
             timeline_scroll: ScrollHandle::new(),
             timeline_count: 0,
             timeline_thread: String::new(),
@@ -414,7 +409,7 @@ impl AgentPanelView {
                 }
             }
             InputEvent::Focus => self.answer.blur(),
-            InputEvent::PressEnter { shift: false, .. } if !self.model_picker_open => {
+            InputEvent::PressEnter { shift: false, .. } => {
                 self.send_composer(window, cx);
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur => {}
@@ -433,10 +428,6 @@ impl AgentPanelView {
         }
         if self.answer.close_popups() {
             cx.notify();
-            return true;
-        }
-        if std::mem::take(&mut self.model_picker_open) {
-            self.focus_panel(window, cx);
             return true;
         }
         if self.composer_focused(window, cx) && self.controller.thread().is_some_and(|t| t.running)
@@ -541,15 +532,44 @@ impl AgentPanelView {
     }
 
     fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.model_picker_open = true;
-        clear(&self.model_search, window, cx);
-        self.model_search
-            .update(cx, |search, cx| search.focus(window, cx));
         for agent in self.controller.agents() {
             self.controller.load_agent_models(&agent.agent);
         }
-        self.model_picker_current = self.first_picker_item(0, true, cx).unwrap_or(0);
-        cx.notify();
+        let (button, panel) = (self.anchors.model.get(), self.anchors.panel.get());
+        self.model_picker
+            .update(cx, |picker, cx| picker.open_at(button, panel, window, cx));
+        self.refresh_model_picker(cx);
+    }
+
+    fn refresh_model_picker(&self, cx: &mut Context<Self>) {
+        let busy = self.controller.agent_models_loading();
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_busy(busy, cx);
+            picker.refresh(cx);
+        });
+    }
+
+    fn on_model_picker_event(
+        &mut self,
+        _: &Entity<ModelPickerView>,
+        event: &ModelPickerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ModelPickerEvent::Chosen(value) => {
+                self.choose_model(value, cx);
+                self.focus_composer(window, cx);
+            }
+            ModelPickerEvent::ActionRequested { action, key } if action == "retry" => {
+                self.controller.retry_agent_models(key);
+            }
+            ModelPickerEvent::ActionRequested { action, key } => {
+                let page = if key.is_empty() { action } else { key };
+                self.open_settings(page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
+            }
+            ModelPickerEvent::Cancelled => {}
+        }
     }
 
     pub fn current_mode(&self) -> String {
@@ -601,72 +621,7 @@ impl AgentPanelView {
             self.controller.new_thread();
         }
         self.controller.set_model(value);
-        self.model_picker_open = false;
         cx.notify();
-    }
-
-    fn first_picker_item(&self, from: usize, forward: bool, cx: &App) -> Option<usize> {
-        let rows = self.model_picker_rows(cx);
-        let selectable =
-            |i: &usize| rows[*i].kind == ModelPickerRowKind::Item && rows[*i].item.is_some();
-        if forward {
-            (from..rows.len()).find(selectable)
-        } else {
-            (0..=from.min(rows.len().saturating_sub(1)))
-                .rev()
-                .find(selectable)
-        }
-    }
-
-    fn move_picker_current(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let next = if forward {
-            self.first_picker_item(self.model_picker_current + 1, true, cx)
-        } else {
-            self.model_picker_current
-                .checked_sub(1)
-                .and_then(|from| self.first_picker_item(from, false, cx))
-        };
-        if let Some(next) = next {
-            self.model_picker_current = next;
-            cx.notify();
-        }
-    }
-
-    fn choose_picker_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self
-            .model_picker_rows(cx)
-            .into_iter()
-            .nth(self.model_picker_current)
-            .and_then(|row| row.item)
-        else {
-            return;
-        };
-        if item
-            .disabled
-            .as_deref()
-            .is_some_and(|d| !d.trim().is_empty())
-        {
-            return;
-        }
-        match item.action.as_deref() {
-            Some("retry") => {
-                self.controller
-                    .retry_agent_models(item.key.as_deref().unwrap_or_default());
-                cx.notify();
-            }
-            Some(action) => {
-                self.model_picker_open = false;
-                let page = item.key.as_deref().unwrap_or(action).to_owned();
-                self.open_settings(&page, hikari_settings::ids::AI_AGENT_MODELS, window, cx);
-                cx.notify();
-            }
-            None => {
-                if let Some(value) = item.value {
-                    self.choose_model(&value, cx);
-                    self.focus_composer(window, cx);
-                }
-            }
-        }
     }
 
     fn open_settings(&self, page: &str, setting: &str, window: &mut Window, cx: &mut App) {
@@ -736,7 +691,8 @@ impl AgentPanelView {
     }
 
     fn focus_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle(cx), cx);
+        window.focus(&self.focus_handle, cx);
+        self.focus_field(window, cx);
         cx.notify();
     }
 
@@ -769,25 +725,6 @@ impl AgentPanelView {
         if handled {
             cx.stop_propagation();
         }
-    }
-
-    pub fn is_model_picker_open(&self) -> bool {
-        self.model_picker_open
-    }
-
-    pub fn model_picker_rows(&self, cx: &App) -> Vec<ModelPickerRow> {
-        let current = self
-            .controller
-            .thread()
-            .map(|t| t.model)
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| self.controller.default_model());
-        self.controller.picker_items(
-            &current,
-            &self.model_search.read(cx).value(),
-            model_picker_texts(cx),
-            &|text| picker_text(text, cx),
-        )
     }
 
     pub fn toggle_details(&mut self, ask_id: u64, cx: &mut Context<Self>) {
@@ -831,7 +768,6 @@ impl AgentPanelView {
         for (field, text) in [
             (&self.thread_search, "agent-search-threads"),
             (&self.rename, "agent-thread-name"),
-            (&self.model_search, "agent-search-models"),
             (&self.reply, "agent-what-should-it-do-instead"),
         ] {
             let text = tr_cx(cx, text);
@@ -1226,9 +1162,7 @@ impl Render for AgentPanelView {
             .when(!ready || !(self.threads_list_open || in_sub_agent), |d| {
                 d.child(composer_box)
             })
-            .when(self.model_picker_open, |d| {
-                d.child(self.render_model_picker(window, cx))
-            })
+            .child(self.model_picker.clone())
             .when(self.renaming_thread.is_some(), |d| {
                 d.child(self.render_rename_prompt(window, cx))
             })
@@ -1243,17 +1177,15 @@ impl Render for AgentPanelView {
     }
 }
 
-fn model_picker_texts(cx: &App) -> ModelPickerTexts {
-    let tr = |id| tr_cx(cx, id).to_string();
-    ModelPickerTexts {
-        recent: tr("agent-recent"),
-        agent_default: tr("agent-agent-default"),
-        loading: tr("agent-loading-models"),
-        failed: tr("agent-couldn-t-load-models"),
-        retry: tr("agent-try-again"),
-        settings: tr("agent-settings-ai"),
-        current: tr("agent-current-model"),
-    }
+fn picker_items(controller: &AgentController, filter: &str, cx: &App) -> Vec<ModelPickerItem> {
+    let current = controller
+        .thread()
+        .map(|t| t.model)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| controller.default_model());
+    controller.picker_items(&current, filter, model_picker_texts(cx), &|text| {
+        picker_text(text, cx)
+    })
 }
 
 fn picker_text(text: AgentPickerText<'_>, cx: &App) -> String {

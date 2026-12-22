@@ -19,8 +19,8 @@ use crate::cited_answer::{
 use crate::features::{AcpAgent, AiFeatures, AiSettingsStore};
 use crate::instructions::agent_instructions;
 use crate::model_picker::{
-    ModelPickerGroup, ModelPickerModel, ModelPickerRequest, ModelPickerRow, ModelPickerTexts,
-    filter_model_picker_rows, model_picker_items,
+    ModelPickerGroup, ModelPickerItem, ModelPickerModel, ModelPickerRequest, ModelPickerTexts,
+    model_picker_items,
 };
 use crate::policy::{AgentMode, agent_mode_from_id, agent_mode_id};
 use crate::providers::{
@@ -894,7 +894,7 @@ impl AgentController {
         filter: &str,
         texts: ModelPickerTexts,
         words: AgentPickerWords<'_>,
-    ) -> Vec<ModelPickerRow> {
+    ) -> Vec<ModelPickerItem> {
         let recent = self
             .settings
             .lock()
@@ -1001,8 +1001,7 @@ impl AgentController {
                 }
             }
         }
-        let items = model_picker_items(&request);
-        filter_model_picker_rows(&items, filter)
+        model_picker_items(&request)
     }
 
     pub fn default_model(&self) -> String {
