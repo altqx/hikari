@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use hikari_seams::CredentialStore;
 use serde_json::{Value, json};
 
 use crate::error::{VcsFailure, VcsProblem};
-use crate::hosts::accounts::read_host_token;
+use crate::hosts::sign_in::{HostSignIn, HostSignIns};
 use crate::hosts::{
     CheckItem, CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
     HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequest, PullRequestComment,
@@ -12,23 +11,19 @@ use crate::hosts::{
     validate_path_segment,
 };
 
-/// Unified GitHub / GitLab / Forgejo client over a pluggable [`HttpTransport`] and OS [`CredentialStore`].
+/// Unified GitHub / GitLab / Forgejo client over an [`HttpTransport`], signed in with [`HostSignIns`].
 pub struct RestHostClient<T: HttpTransport> {
     instance: HostInstance,
     transport: T,
-    credentials: Arc<dyn CredentialStore>,
+    sign_ins: Arc<HostSignIns>,
 }
 
 impl<T: HttpTransport> RestHostClient<T> {
-    pub fn new(
-        instance: HostInstance,
-        transport: T,
-        credentials: Arc<dyn CredentialStore>,
-    ) -> Self {
+    pub fn new(instance: HostInstance, transport: T, sign_ins: Arc<HostSignIns>) -> Self {
         Self {
             instance,
             transport,
-            credentials,
+            sign_ins,
         }
     }
 
@@ -79,27 +74,16 @@ impl<T: HttpTransport> RestHostClient<T> {
         Ok(percent_encode(&repo.full_path))
     }
 
-    fn auth_headers(&self) -> Result<AuthHeaders, VcsFailure> {
+    fn headers(&self, sign_in: Option<&HostSignIn>) -> Vec<(String, String)> {
         let mut headers = vec![
             ("Accept".to_owned(), "application/json".to_owned()),
             ("User-Agent".to_owned(), "HikariSub".to_owned()),
         ];
-        let token = read_host_token(self.credentials.as_ref(), &self.instance.host)?;
-        if let Some(tok) = &token {
-            match self.instance.kind {
-                HostKind::GitHub => {
-                    headers.push(("Authorization".to_owned(), format!("Bearer {tok}")));
-                    headers.push(("X-GitHub-Api-Version".to_owned(), "2022-11-28".to_owned()));
-                }
-                HostKind::GitLab => {
-                    headers.push(("PRIVATE-TOKEN".to_owned(), tok.clone()));
-                }
-                HostKind::Forgejo => {
-                    headers.push(("Authorization".to_owned(), format!("token {tok}")));
-                }
-            }
+        if self.instance.kind == HostKind::GitHub {
+            headers.push(("X-GitHub-Api-Version".to_owned(), "2022-11-28".to_owned()));
         }
-        Ok(AuthHeaders { headers, token })
+        headers.extend(sign_in.map(|sign_in| sign_in.header(self.instance.kind)));
+        headers
     }
 
     fn request_json(
@@ -127,25 +111,35 @@ impl<T: HttpTransport> RestHostClient<T> {
         body: Option<Value>,
     ) -> Result<HttpResponse, VcsFailure> {
         let _ = validate_https_url(&self.instance.api_url)?;
-        let AuthHeaders {
-            mut headers,
-            token: active_token,
-        } = self.auth_headers()?;
-        let body_bytes = body.map(|v| {
-            headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
-            v.to_string().into_bytes()
-        });
-        let resp = self.transport.send(HttpRequest {
-            method: method.to_owned(),
-            url,
-            headers,
-            body: body_bytes,
-        })?;
+        let body = body.map(|v| v.to_string().into_bytes());
+        let send = |sign_in: Option<&HostSignIn>| {
+            let mut headers = self.headers(sign_in);
+            if body.is_some() {
+                headers.push(("Content-Type".to_owned(), "application/json".to_owned()));
+            }
+            self.transport.send(HttpRequest {
+                method: method.to_owned(),
+                url: url.clone(),
+                headers,
+                body: body.clone(),
+            })
+        };
+        let mut sign_in = self.sign_ins.current(&self.transport, &self.instance)?;
+        let mut resp = send(sign_in.as_ref())?;
+        if resp.status == 401
+            && let Some(refused) = sign_in
+        {
+            let next = self
+                .sign_ins
+                .replace(&self.transport, &self.instance, &refused)?;
+            resp = send(Some(&next))?;
+            sign_in = Some(next);
+        }
         if resp.status < 200 || resp.status >= 300 {
             let excerpt = String::from_utf8_lossy(&resp.body);
-            let scrubbed = match active_token.as_deref() {
-                Some(tok) if !tok.is_empty() => excerpt.replace(tok, "[redacted]"),
-                _ => excerpt.into_owned(),
+            let scrubbed = match &sign_in {
+                Some(sign_in) => excerpt.replace(sign_in.access_token(), "[redacted]"),
+                None => excerpt.into_owned(),
             };
             let short: String = scrubbed.chars().take(240).collect();
             return Err(VcsFailure::new(
@@ -720,11 +714,6 @@ impl<T: HttpTransport> GitHostClient for RestHostClient<T> {
             }
         }
     }
-}
-
-struct AuthHeaders {
-    headers: Vec<(String, String)>,
-    token: Option<String>,
 }
 
 fn encode_segment(label: &str, value: &str) -> Result<String, VcsFailure> {
