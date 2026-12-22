@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
+use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
-    Command, Document, DocumentId, LineId, PermitId, SaveCompletion, SaveOptions, SavePlan,
-    SharedLine, SubtitleFormat, atomic_write, document_with_save_extras,
+    Command, DocumentId, LineId, PermitId, SaveCompletion, SavePlan, SubtitleFormat, atomic_write,
+    document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
@@ -19,7 +19,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file};
+use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, session_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
@@ -353,14 +353,7 @@ fn sync_live_video_draft(session: &hikari_document::DocumentSession, cx: &App) -
     if live.metadata().is_none() {
         return false;
     }
-    let encoded = if let Some(draft_line) = session.draft_record() {
-        let mut doc = Document::new(session.parts().clone());
-        let _ = doc.replace_line(SharedLine::from(draft_line));
-        encode_ass(doc.parts(), SaveOptions::default())
-    } else {
-        encode_ass(session.parts(), SaveOptions::default())
-    };
-    live.set_subtitles(encoded).is_ok()
+    live.set_subtitles(session_script(session, cx)).is_ok()
 }
 
 fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
