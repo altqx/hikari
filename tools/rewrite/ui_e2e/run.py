@@ -4,7 +4,8 @@
     python3 -B tools/rewrite/ui_e2e/run.py --rust <bin> --out <dir> [--scenario X ...]
 
 App profiles live in `<out>/_profiles` (the shared /tmp fills up under many workers).
-Qt runs on display :122 and Rust on :123 (both via ~/b8/ui-xvfb), in parallel per scenario.
+Qt runs on display :122 and Rust on :123, in parallel per scenario;
+`--jobs N` runs N scenarios at a time, each further job on the next two displays.
 `--qt-results <dir>` reuses a previous run's Qt side instead of re-running the reference app.
 """
 
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -44,6 +46,7 @@ def main() -> int:
     ap.add_argument("--qt-results", type=Path, help="reuse Qt results from an earlier --out dir")
     ap.add_argument("--qt-display", type=int, default=122)
     ap.add_argument("--rust-display", type=int, default=123)
+    ap.add_argument("--jobs", type=int, default=1, help="scenarios to run at the same time (default: 1)")
     ap.add_argument("--baseline", type=Path, help="also export a thumbnails-only copy of the report here")
     ap.add_argument("--label", help="what the Rust binary was built from (default: this checkout's HEAD)")
     ap.add_argument("--list", action="store_true")
@@ -75,22 +78,34 @@ def main() -> int:
                 shutil.rmtree(out / sc.name / "qt", ignore_errors=True)
                 shutil.copytree(src, out / sc.name / "qt")
 
-    apps = {}
-    if "qt" in sides:
-        apps["qt"] = App("qt", Display(args.qt_display).start(), binary=args.qt)
-    if "rust" in sides:
-        apps["rust"] = App("rust", Display(args.rust_display).start(), binary=str(Path(args.rust).resolve()))
-
     started = time.time()
-    with ThreadPoolExecutor(max_workers=len(apps) or 1) as pool:
-        for sc in chosen:
-            futures = {k: pool.submit(run_scenario, sc, app, out, media) for k, app in apps.items()}
-            for kind, fut in futures.items():
-                rec = fut.result()
-                statuses = " ".join(s["status"][0] for s in rec["steps"])
-                print(f"{sc.name:16} {kind:5} {rec['seconds']:6.1f}s  {statuses}", flush=True)
-    for app in apps.values():
-        app.display.stop()
+    waiting = queue.SimpleQueue()
+    for sc in chosen:
+        waiting.put(sc)
+
+    def work(job: int):
+        apps = {}
+        if "qt" in sides:
+            apps["qt"] = App("qt", Display(args.qt_display + 2 * job).start(), binary=args.qt)
+        if "rust" in sides:
+            apps["rust"] = App("rust", Display(args.rust_display + 2 * job).start(),
+                               binary=str(Path(args.rust).resolve()))
+        with ThreadPoolExecutor(max_workers=len(apps) or 1) as pool:
+            while True:
+                try:
+                    sc = waiting.get_nowait()
+                except queue.Empty:
+                    break
+                futures = {k: pool.submit(run_scenario, sc, app, out, media) for k, app in apps.items()}
+                for kind, fut in futures.items():
+                    rec = fut.result()
+                    statuses = " ".join(s["status"][0] for s in rec["steps"])
+                    print(f"{sc.name:16} {kind:5} {rec['seconds']:6.1f}s  {statuses}", flush=True)
+        for app in apps.values():
+            app.display.stop()
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as workers:
+        list(workers.map(work, range(args.jobs)))
 
     meta = {
         "rust binary": args.rust or "-",
@@ -106,7 +121,7 @@ def main() -> int:
     if args.baseline:
         report.export_baseline(out, args.baseline)
         print(f"baseline copy: {args.baseline}")
-    return 0
+    return 0 if sum(c.values()) == c["same"] + c["Qt reference failed"] else 1
 
 
 if __name__ == "__main__":

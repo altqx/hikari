@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 import traceback
@@ -93,7 +94,7 @@ def run_scenario(scenario: Scenario, app: App, out: Path, media_src: dict[str, P
         if key == "ass":
             shutil.copy(src, dst)
         else:
-            dst.symlink_to(src)
+            os.link(src, dst)
         media[key] = dst
     app.workdir = run_dir / "scratch"
     app.workdir.mkdir(parents=True, exist_ok=True)

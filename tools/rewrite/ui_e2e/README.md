@@ -9,27 +9,30 @@ python3 -B tools/rewrite/ui_e2e/run.py --rust <hikarisub> --out <dir> [--scenari
 python3 -B tools/rewrite/ui_e2e/run.py --list
 ```
 
-- `--rust` any branch's binary, e.g. `out/cargo/b8/debug/hikarisub` built with `~/b8/gpui-slot`.
-  Build it with `--features vcpkg` (warm target `~/Work/hikari/out/cargo/b8-vcpkg`) for the video,
-  audio and find scenarios; default features link stand-ins for libass, FFMS2 and PCRE2, so those
-  screens are not real. The committed baseline used a default-feature build.
+- `--rust` any branch's binary.
+  Build it with `--features vcpkg` for the video, audio and find scenarios; default features link
+  stand-ins for libass, FFMS2 and PCRE2, so those screens are not real. Run it from a staged folder
+  with `Automation/`, `Dictionary/` and the helper programs beside it, as a package has them.
 - `--qt-results <dir>` reuses the Qt side of an earlier run (the reference does not change), which
   halves the run time. `--only qt|rust` runs one side.
+- `--jobs 3` runs three scenarios at a time, each further job on the next two displays.
+- `--scenario X` into an existing `--out` replaces that scenario and rebuilds the whole report.
 - `--baseline <dir>` also writes a thumbnails-only copy of the report (the origin/main baseline
   lives on the `evidence/w22-e2e-baseline` branch, not here).
-- Qt runs on `:122`, Rust on `:123` (`--qt-display`, `--rust-display`), started through
-  `~/b8/ui-xvfb`, each with an openbox window manager. App profiles go to `<dir>/_profiles`
-  rather than `/tmp` (every worker shares one user quota there). A full run takes about 30 minutes
-  on a loaded machine.
+- Qt runs on `:122`, Rust on `:123` (`--qt-display`, `--rust-display`), each an Xvfb with its own
+  D-Bus session and an openbox window manager. App profiles, with their cache, go to
+  `<dir>/_profiles` rather than `/tmp` (every worker shares one user quota there). On a loaded
+  machine all scenarios take about 7 minutes with `--qt-results` and `--jobs 3`.
 
-Open `<dir>/index.html`; `<dir>/summary.md` is the same table in Markdown.
+Open `<dir>/index.html`; `<dir>/summary.md` is the same table in Markdown. The exit code is 0 only
+when every step the reference passes is `same`.
 
 ## Requirements
 
 Xvfb, xdotool, xwininfo, ImageMagick 7 (`magick`), ffmpeg, openbox, and `xdg-desktop-portal` +
 `xdg-desktop-portal-gtk` (the GPUI app's file dialogs go through the portal; without one, every
 Rust file dialog fails for an environment reason). The Qt reference is the qt-final build,
-`~/Applications/HikariSub-qt-final.AppImage` (the one `ui-xvfb qtf` runs; `--qt` to override),
+`~/Applications/HikariSub-qt-final.AppImage` (`--qt` to override),
 launched with `QT_AUDIO_BACKEND=alsa` because Qt Multimedia segfaults in PipeWire device
 enumeration on hosts without PipeWire.
 
@@ -69,9 +72,9 @@ layout-relative:
 Templates are found with `magick compare -subimage-search` (a downscaled pass, then a
 full-resolution confirm). The Rust app uses the Qt anchors too: a Qt template that does not match
 in the Rust window is itself a parity signal, and the report lists, per step, every Rust click that
-fell back to a Qt-measured coordinate ("anchor fallback"). Add `anchors/rust.json` entries only for
-deliberate differences. Accessible names would be sturdier still, but the GPUI app exports no
-AT-SPI tree on Linux yet.
+fell back to a Qt-measured coordinate ("anchor fallback"). `anchors/rust.json` and `GRID_PITCH` hold
+the places where the GPUI layout is a few pixels off, so that one shifted row does not fail every later
+step; drop an entry when the layouts match again.
 
 ## Known reference-side quirks
 

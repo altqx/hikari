@@ -11,8 +11,6 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-B8 = Path(os.environ.get("B8_DIR", Path.home() / "b8"))
-UI_XVFB = B8 / "ui-xvfb"
 HERE = Path(__file__).resolve().parent
 ANCHOR_DIR = HERE / "anchors"
 WIN_W, WIN_H = 1280, 800
@@ -86,35 +84,47 @@ def load_anchors(kind: str) -> dict[str, Anchor]:
 
 
 class Display:
-    """One Xvfb display (via ui-xvfb) with its private D-Bus and an openbox window manager."""
+    """One Xvfb display with its private D-Bus and an openbox window manager."""
 
     def __init__(self, number: int):
         self.n = number
-        self.state = Path(f"/tmp/b8-xvfb-{number}")
+        self.state = Path(f"/tmp/ui-e2e-{number}")
         self.env: dict[str, str] = {}
 
     def start(self):
-        run([UI_XVFB, "start", self.n], timeout=60)
-        env = dict(os.environ)
-        env.pop("WAYLAND_DISPLAY", None)
-        env.update(DISPLAY=f":{self.n}", XDG_SESSION_TYPE="x11", GTK_USE_PORTAL="1")
-        dbus = self.state / "dbus.addr"
-        if dbus.exists():
-            env["DBUS_SESSION_BUS_ADDRESS"] = dbus.read_text().strip()
-        self.env = env
-        if shutil.which("openbox") and not _pid_file_alive(self.state / "wm.pid"):
-            wm = subprocess.Popen(
-                ["openbox", "--sm-disable"], env=env, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, start_new_session=True,
-            )
-            (self.state / "wm.pid").write_text(str(wm.pid))
+        if Path(f"/tmp/.X11-unix/X{self.n}").exists():
+            raise RuntimeError(f"display :{self.n} is in use; choose others with --qt-display and --rust-display")
+        self.state.mkdir(parents=True, exist_ok=True)
+        # D-Bus hands this on to the portal, whose gtk file chooser needs the display and a desktop it knows.
+        session = {**os.environ, "DISPLAY": f":{self.n}", "XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "GNOME"}
+        session.pop("WAYLAND_DISPLAY", None)
+        self._spawn("xvfb", ["Xvfb", f":{self.n}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-noreset"],
+                    session)
+        deadline = time.time() + 20
+        while run(["xwininfo", "-root"], env=session, check=False, timeout=10).returncode != 0:
+            if time.time() > deadline:
+                raise RuntimeError(f"Xvfb :{self.n} did not start; see {self.state / 'xvfb.log'}")
+            time.sleep(0.2)
+        address, pid = run(["dbus-daemon", "--session", "--fork", "--print-address=1", "--print-pid=1"],
+                           env=session).stdout.split()
+        (self.state / "dbus.pid").write_text(pid)
+        self.env = {**session, "GTK_USE_PORTAL": "1", "DBUS_SESSION_BUS_ADDRESS": address}
+        del self.env["XDG_CURRENT_DESKTOP"]
+        if "XDG_CURRENT_DESKTOP" in os.environ:
+            self.env["XDG_CURRENT_DESKTOP"] = os.environ["XDG_CURRENT_DESKTOP"]
+        if shutil.which("openbox"):
+            self._spawn("wm", ["openbox", "--sm-disable"], self.env)
             time.sleep(0.7)
         return self
 
+    def _spawn(self, name: str, cmd: list[str], env: dict[str, str]):
+        with open(self.state / f"{name}.log", "wb") as log:
+            proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=log, start_new_session=True)
+        (self.state / f"{name}.pid").write_text(str(proc.pid))
+
     def stop(self):
-        for name in ("wm.pid",):
-            _kill_pid_file(self.state / name)
-        run([UI_XVFB, "stop", self.n], check=False, timeout=60)
+        for name in ("qt", "rust", "wm", "dbus", "xvfb"):
+            _kill_pid_file(self.state / f"{name}.pid")
 
     def x(self, *args, check=True, timeout=90):
         return run(["xdotool", *args], env=self.env, check=check, timeout=timeout)
@@ -178,7 +188,7 @@ def _kill_pid_file(path: Path):
 
 @dataclass
 class App:
-    """A HikariSub instance (kind 'qt' or 'rust') on a Display, launched like `ui-xvfb qt|rust`."""
+    """A HikariSub instance (kind 'qt' or 'rust') on a Display, with its own profile."""
 
     kind: str
     display: Display
@@ -213,6 +223,7 @@ class App:
         self.profile.mkdir(parents=True, exist_ok=True)
         env = dict(self.display.env)
         env["HIKARISUB_USER_DIR"] = str(self.profile)
+        env["XDG_CACHE_HOME"] = str(self.profile / "_cache")
         if self.kind == "qt":
             env.update(QT_QPA_PLATFORM="xcb", QT_AUDIO_BACKEND="alsa")
             if not Path("/dev/fuse").exists():

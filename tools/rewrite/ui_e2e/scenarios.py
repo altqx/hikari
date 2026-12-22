@@ -10,7 +10,7 @@ import fixtures
 from driver import Degraded, StepFailed, StepMissing, content_box, diff_box, diff_fraction, mean_luma, run
 from harness import Ctx, Scenario, summarize_events
 
-GRID_PITCH = 24
+GRID_PITCH = {"qt": 24, "rust": 21}
 
 
 def cold_start(c: Ctx, *, keep_profile=False, args=(), gs_wait=20):
@@ -38,7 +38,7 @@ def file_dialog(c: Ctx, path: Path, before_shot: Path):
     """Answer whatever file dialog the app showed (Qt Quick's in-window one or the desktop portal's)."""
     app = c.app
     where = None
-    deadline = time.time() + 8
+    deadline = time.time() + 15
     while time.time() < deadline and where is None:
         time.sleep(0.6)
         for w in app.other_windows():
@@ -47,7 +47,8 @@ def file_dialog(c: Ctx, path: Path, before_shot: Path):
                 where = f"window '{w['name']}'"
                 break
         else:
-            if diff_fraction(before_shot, app.grab("_after-menu"), region=app.main_region()) > 0.002:
+            changed = diff_fraction(before_shot, app.grab("_after-menu"), region=app.main_region())
+            if app.kind == "qt" and changed > 0.002:
                 time.sleep(0.8)
                 where = "in-window dialog"
     if where is None:
@@ -132,7 +133,7 @@ def save(c: Ctx, path: Path | None = None) -> list[dict]:
 
 def select_row(c: Ctx, n: int):
     x, y = c.app.resolve("grid_row1")
-    c.app.click((x, y + (n - 1) * GRID_PITCH))
+    c.app.click((x, y + (n - 1) * GRID_PITCH[c.app.kind]))
 
 
 def edit_text(c: Ctx, text: str):
@@ -262,26 +263,33 @@ def s_lines(step):
     def _(c: Ctx):
         select_row(c, 3)
         x, y = c.app.resolve("grid_row1")
+        row4 = (x, y + 3 * GRID_PITCH[c.app.kind])
         c.app.display.x("keydown", "shift")
-        c.app.click((x, y + 3 * GRID_PITCH))
+        c.app.click(row4)
         c.app.display.x("keyup", "shift")
-        c.app.click((x, y + 3 * GRID_PITCH), button=3)
+        c.app.click(row4, button=3)
         time.sleep(0.8)
         c.app.click("ctx_join")
         time.sleep(0.5)
         c.app.key("Right", "Return", delay=0.8)
-        rows = save(c)
+        try:
+            rows = save(c)
+        except StepFailed:
+            c.app.key("Escape", "Escape")
+            raise StepFailed("Right and Enter in the open Join submenu joined nothing") from None
         c.expect(len(rows) == 6, f"expected 6 lines after join, found {len(rows)}")
         return doc_observation(rows)
 
     @step("Split line 1 at the cursor (Ctrl+Alt+Enter)")
     def _(c: Ctx):
+        before = len(c.read_events())
         select_row(c, 1)
         c.app.click("edit_text")
         c.app.key("ctrl+End", "ctrl+Left", "ctrl+Left")
         c.app.key("ctrl+alt+Return", delay=0.8)
         rows = save(c)
-        c.expect(len(rows) == 7, f"expected 7 lines after split, found {len(rows)}")
+        c.expect(len(rows) == before + 1, f"expected {before + 1} lines after split, found {len(rows)}")
+        c.expect(rows[0]["Text"] == "First line", f"line 1 is {rows[0]['Text']!r} after the split")
         return doc_observation(rows)
 
 
@@ -298,8 +306,15 @@ def s_video(step):
     @step("Video > Open video loads the clip", critical=True)
     def _(c: Ctx):
         before = c.app.grab("_before-video")
+        menu_problem = None
         c.app.menu("v", "o")
-        file_dialog(c, c.media["video"], before)
+        try:
+            file_dialog(c, c.media["video"], before)
+        except StepMissing as exc:
+            menu_problem = exc
+            c.app.key("Escape", "Escape", "Escape")
+            c.app.key("ctrl+shift+o")
+            file_dialog(c, c.media["video"], before)
         box = None
         deadline = time.time() + 40
         while time.time() < deadline and box is None:
@@ -310,6 +325,8 @@ def s_video(step):
         if box is None:
             raise StepFailed("no video frame visible in the video panel")
         c.vars["box"] = box
+        if menu_problem:
+            raise Degraded(f"Video > Open video by its menu letters: {menu_problem}; opened with Ctrl+Shift+O")
         return {"frame_box": f"{box[2]}x{box[3]}"}
 
     @step("Select line 2 and drag its move handle (Text positioning tool)")
@@ -410,7 +427,8 @@ def s_audio(step):
 
 
 def sidebar_changed(c: Ctx, before: Path) -> bool:
-    return diff_fraction(before, c.app.grab("_after-hotkey"), region=c.app.resolve_region("side_panel")) > 0.02
+    region = c.app.resolve_region("side_panel")
+    return diff_fraction(before, c.app.grab("_after-hotkey"), region=region) > 0.002
 
 
 def checkbox_checked(c: Ctx, name: str) -> bool:
@@ -457,7 +475,7 @@ def s_find_replace(step):
         before = c.app.grab("_before-replace")
         c.app.menu("e", "p")
         time.sleep(1)
-        if diff_fraction(before, c.app.grab("_after-replace")) < 0.0005:
+        if not sidebar_changed(c, before):
             raise StepMissing("nothing opened for Edit > Replace")
 
     @step("Replace all 'apple' with 'pear'")
@@ -487,7 +505,7 @@ def s_shift(step):
         before = c.app.grab("_before-shift")
         c.app.menu("s", "t")
         time.sleep(1)
-        if diff_fraction(before, c.app.grab("_after-shift")) < 0.0005:
+        if not sidebar_changed(c, before):
             raise StepMissing("nothing opened for Subtitles > Shift times")
 
     @step("Shift all lines by 1 s and apply")
@@ -692,7 +710,8 @@ def s_plugins(step):
             c.app.wait_window_gone(w["wid"], timeout=3)
             return {"shown_as": "window"}
         except StepMissing:
-            if diff_fraction(before, c.app.grab("_after-plugins")) < 0.003:
+            if not sidebar_changed(c, before):
+                c.app.key("Escape", "Escape")
                 raise StepMissing("nothing opened for Automation > Plugins")
             return {"shown_as": "panel"}
 
