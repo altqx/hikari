@@ -9,6 +9,8 @@ Guest SDK (`hikari-plugin-api`) and six official WebAssembly Component Model (`w
 5. `examples/keyframe-generator` (`hikarisub.keyframe-generator`) — keyframe timing snap command.
 6. `examples/macro-chains` (`hikarisub.macro-chains`) — grouped multi-operation macro chain runner.
 
+`examples/first-plugin` is the plugin that [the guide](../docs/plugin-guide.md) builds step by step.
+
 This workspace is intentionally excluded from the root `Cargo.toml` so `wit-bindgen` and its `wasm-tools` crates stay out of the main app's `Cargo.lock`.
 
 ## Build and test
