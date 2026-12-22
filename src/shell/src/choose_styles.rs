@@ -85,15 +85,16 @@ impl ChooseStylesPopover {
         self.opened
     }
 
-    /// Opens below `anchor`, a button's bounds in window coordinates. `counts` puts a number after
-    /// a style. With `action_text` nothing is reported until that button is pressed.
+    /// Opens below `anchor`, a button's bounds in window coordinates, or centred without one.
+    /// `counts` puts a number after a style. With `action_text` nothing is reported until that
+    /// button is pressed.
     #[expect(
         clippy::too_many_arguments,
         reason = "the options of qt-final's openFor()"
     )]
     pub fn open_for(
         &mut self,
-        anchor: Bounds<Pixels>,
+        anchor: Option<Bounds<Pixels>>,
         names: Vec<String>,
         checked: Vec<String>,
         counts: BTreeMap<String, usize>,
@@ -101,7 +102,7 @@ impl ChooseStylesPopover {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.anchor = Some(anchor);
+        self.anchor = anchor;
         self.checked = checked.iter().cloned().collect();
         self.checked.retain(|name| names.contains(name));
         self.names = names;

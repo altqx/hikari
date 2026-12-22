@@ -449,16 +449,20 @@ impl Render for ControlGallery {
                             let styles = self.styles.clone();
                             let anchor = self.styles_anchor.clone();
                             move |_, window, cx| {
-                                let Some(anchor) = anchor.get() else {
-                                    return;
-                                };
                                 styles.update(cx, |chooser, cx| {
                                     let names: Vec<String> =
                                         (1..=40).map(|i| format!("Style {i}")).collect();
                                     let counts = names.iter().take(30).cloned().zip(1..).collect();
                                     let checked = names[..2].to_vec();
-                                    chooser
-                                        .open_for(anchor, names, checked, counts, None, window, cx);
+                                    chooser.open_for(
+                                        anchor.get(),
+                                        names,
+                                        checked,
+                                        counts,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
                                 });
                             }
                         }),
