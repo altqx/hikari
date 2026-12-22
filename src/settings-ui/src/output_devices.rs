@@ -1,8 +1,8 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    AnyElement, App, BorrowAppContext as _, Context, IntoElement, ParentElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, App, BorrowAppContext as _, Context, Global, IntoElement, ParentElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::CommandRegistry;
@@ -47,32 +47,37 @@ impl OutputDevices {
     }
 }
 
+struct OutputsChanged;
+
+impl Global for OutputsChanged {}
+
+pub(crate) fn watch_output_devices(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    let (changed, mut changes) = unbounded();
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.add_observer(move |id, _, _| {
+            if id == OUTPUTS_CHANGED {
+                let _ = changed.unbounded_send(());
+            }
+        });
+    });
+    cx.spawn(async move |cx| {
+        while changes.next().await.is_some() {
+            cx.update(|cx| cx.set_global(OutputsChanged));
+        }
+    })
+    .detach();
+}
+
 impl SettingsPanelView {
     /// Lists the devices again when they changed while the row was shown.
-    pub(crate) fn follow_output_devices(cx: &mut Context<Self>) {
-        if !cx.has_global::<CommandRegistry>() {
-            return;
-        }
-        let (changed, mut changes) = unbounded();
-        cx.update_global::<CommandRegistry, _>(|registry, _| {
-            registry.add_observer(move |id, _, _| {
-                if id == OUTPUTS_CHANGED {
-                    let _ = changed.unbounded_send(());
-                }
-            });
-        });
-        cx.spawn(async move |this, cx| {
-            while changes.next().await.is_some() {
-                let shown = this.update(cx, |this, cx| {
-                    this.output_devices = OutputDevices::NotAsked;
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    break;
-                }
-            }
+    pub(crate) fn follow_output_devices(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<OutputsChanged>(|this, cx| {
+            this.output_devices = OutputDevices::NotAsked;
+            cx.notify();
         })
-        .detach();
     }
 
     pub(crate) fn output_device_box(

@@ -47,11 +47,6 @@ impl SettingsPanelView {
         })
     }
 
-    /// Whether the page leaves the section out, title included; the page list still shows it.
-    fn section_hidden(&self, _section: &str, _cx: &App) -> bool {
-        false
-    }
-
     /// The sections drawn on `page_id` for the current search, each with its setting rows.
     pub(crate) fn page_sections(
         &self,
@@ -69,7 +64,7 @@ impl SettingsPanelView {
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
                 let drawn = !own.is_empty() || (found && OWN_SECTIONS.contains(&id));
-                (drawn && !self.section_hidden(id, cx)).then_some((id, own))
+                drawn.then_some((id, own))
             })
             .collect()
     }

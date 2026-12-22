@@ -12,6 +12,7 @@ use hikari_shell::controls::ToolButton;
 use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, show_context_menu};
 
 use crate::panel::SettingsPanelView;
+use crate::questions::Question;
 
 const RESET: &str = "settings-reset";
 const COPY_ID: &str = "settings-copy-id";
@@ -179,51 +180,35 @@ impl SettingsPanelView {
             cx,
         );
         let panel = cx.weak_entity();
-        let spec =
-            ContextMenuSpec::new(at, vec![reset.into()]).on_activate(move |_, _, window, cx| {
-                let _ = panel.update(cx, |this, cx| {
-                    this.ask_reset_page(page.clone(), &title, window, cx);
-                });
-                true
+        let spec = ContextMenuSpec::new(at, vec![reset.into()]).on_activate(move |_, _, _, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                this.ask_reset_page(page.clone(), &title, cx);
             });
+            true
+        });
         show_context_menu(window, cx, spec);
     }
 
-    fn ask_reset_page(
-        &mut self,
-        page: String,
-        title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn ask_reset_page(&mut self, page: String, title: &str, cx: &mut Context<Self>) {
         let mut args = FluentArgs::new();
         args.set("arg1", title.to_owned());
-        let question = self
-            .i18n
-            .read(cx)
-            .format("options-reset-the-settings-on-to", &args);
-        let [heading, reset, cancel] = [
-            "options-reset-page-129ec0be",
-            "options-reset-page-129ec0be",
-            "options-cancel",
-        ]
-        .map(|id| self.tr(id, cx));
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            &format!("{heading}\n\n{question}"),
-            None,
-            &[&*reset, &*cancel],
+        let question = Question {
+            title: self.text("options-reset-page-129ec0be", cx),
+            text: self
+                .i18n
+                .read(cx)
+                .format("options-reset-the-settings-on-to", &args),
+            detail: None,
+            action: self.text("options-reset-page-129ec0be", cx),
+        };
+        self.ask_first(
+            question,
+            move |this, cx| {
+                this.show_stored_values();
+                this.reset_page(&page, cx);
+            },
             cx,
         );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                let _ = this.update(cx, |this, cx| {
-                    this.show_stored_values();
-                    this.reset_page(&page, cx);
-                });
-            }
-        })
-        .detach();
     }
 
     pub(crate) fn filter_button(&self, cx: &mut Context<Self>) -> AnyElement {
