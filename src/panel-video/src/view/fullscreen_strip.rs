@@ -107,7 +107,6 @@ impl VideoPanelView {
         )
         .absolute()
         .size_full();
-        let label = self.t("video-seek-bar", cx);
         let mut seek = slider(
             "video-fullscreen-seek",
             ratio,
@@ -119,9 +118,8 @@ impl VideoPanelView {
         .flex_1()
         .min_w_0()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(label)
         .child(ticks);
+        seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video {
             seek = seek.on_mouse_down(
                 MouseButton::Left,

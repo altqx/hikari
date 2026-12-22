@@ -39,7 +39,8 @@ pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
-    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, scroll_thumb, slider_value_at,
+    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, accessible_slider, scroll_thumb,
+    slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
