@@ -885,10 +885,10 @@ impl WindowChrome {
                     .children(icon(role, 16.0, ink, ink, window, cx))
                     .tooltip(text_tooltip(tip))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, _| match area {
+                    .on_click(move |_, window, cx| match area {
                         WindowControlArea::Min => window.minimize_window(),
                         WindowControlArea::Max => window.zoom_window(),
-                        _ => window.remove_window(),
+                        _ => dispatch("GLOBAL_CLOSE_WINDOW", window, cx),
                     })
             }))
     }
