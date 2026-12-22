@@ -5,7 +5,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
-use crate::controls::mark_focused_as_tab;
+use crate::controls::{mark_focused_as_tab, tab_focused};
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 use crate::pointer_focus::{note_used_text_field, run_shortcut_of_hovered_panel};
@@ -91,6 +91,7 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
 const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
 /// The Video shortcut that only the full screen window takes; its default key is Tab.
 pub const FULLSCREEN_BAR_COMMAND: &str = "VIDEO_FULLSCREEN_BAR";
+pub(crate) const PLAY_PAUSE_COMMAND: &str = "VIDEO_PLAY_PAUSE";
 
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
@@ -164,12 +165,34 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     false
 }
 
+fn play_pause_from_any_panel(
+    ks: &Keystroke,
+    key_ctx: KeyDispatchContext,
+    window: &Window,
+    cx: &App,
+) -> Option<String> {
+    let keyboard_on_control = window
+        .focused(cx)
+        .is_some_and(|focus| tab_focused(&focus, window, cx));
+    let in_dialog = dialog_host_for(window.window_handle().window_id(), cx)
+        .is_some_and(|dialogs| dialogs.read(cx).is_modal_open());
+    if key_ctx.in_text_field || keyboard_on_control || in_dialog {
+        return None;
+    }
+    let in_video = KeyDispatchContext {
+        scope: HotkeyWindow::Video,
+        ..key_ctx
+    };
+    resolve(ks, in_video, cx).filter(|id| id == PLAY_PAUSE_COMMAND)
+}
+
 fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<String> {
     if records_keys(window) {
         return None;
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let action = resolve(&event.keystroke, key_ctx, cx)?;
+    let action = resolve(&event.keystroke, key_ctx, cx)
+        .or_else(|| play_pause_from_any_panel(&event.keystroke, key_ctx, window, cx))?;
     let id = command_id_of(&action);
     if id == FULLSCREEN_BAR_COMMAND {
         return None;

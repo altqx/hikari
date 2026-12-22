@@ -217,6 +217,7 @@ fn shortcuts_go_to_the_panel_under_the_pointer_before_the_focused_one(cx: &mut T
         "EDITBOX_FIND_NEXT_DOUBTFUL",
         "EDITBOX_INSERT_ITALIC",
         "GLOBAL_SHOW_SHIFT_TIMES",
+        "VIDEO_PLAY_PAUSE",
     ];
     cx.update(|cx| {
         let mut registry = CommandRegistry::new();
@@ -258,6 +259,10 @@ fn shortcuts_go_to_the_panel_under_the_pointer_before_the_focused_one(cx: &mut T
     assert_eq!(
         press(over_grid, "Editor", false, "ctrl-i"),
         ["GLOBAL_SHOW_SHIFT_TIMES"]
+    );
+    assert_eq!(
+        press(over_editor, "grid", false, "space"),
+        ["VIDEO_PLAY_PAUSE"]
     );
     assert!(press(over_editor, "grid", false, "alt-up").is_empty());
 }
