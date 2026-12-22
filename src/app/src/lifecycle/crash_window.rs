@@ -20,7 +20,10 @@ use hikari_crash_report::{
 use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::WindowId;
 use hikari_shell::controls::Button;
-use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
+use hikari_shell::{
+    CommandRegistry, I18nHandle, LocaleChanged, SettingsHandle, ToastButton, ToastHandle,
+    ToastLevel,
+};
 use serde_json::Value;
 
 use super::dialog_window::{
@@ -485,7 +488,7 @@ pub(crate) struct CrashReportWindow {
     note: Entity<TextareaState>,
     work: Option<UnsavedWork>,
     work_height: f32,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(PartialEq)]
@@ -544,13 +547,13 @@ impl CrashReportWindow {
             activate: true,
         };
         let placeholder = if kind == "crash" {
-            tr(cx, "reports-what-were-you-doing-when-fd8d0970")
+            "reports-what-were-you-doing-when-fd8d0970"
         } else {
-            tr(cx, "reports-what-were-you-doing-when-0eeebbe4")
+            "reports-what-were-you-doing-when-0eeebbe4"
         };
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            let note = super::report_issue::text_area_state(placeholder, window, cx);
+            let note = super::report_issue::text_area_state(tr(cx, placeholder), window, cx);
             let note_events = cx.subscribe_in(
                 &note,
                 window,
@@ -571,6 +574,18 @@ impl CrashReportWindow {
             let activation = cx.observe_window_activation(window, |this: &mut Self, _, cx| {
                 this.refresh_work(cx);
             });
+            let mut subscriptions = vec![note_events, offer_events, activation];
+            if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
+                subscriptions.push(cx.subscribe_in(
+                    &i18n,
+                    window,
+                    move |this: &mut Self, _, _: &LocaleChanged, window, cx| {
+                        let text = tr(cx, placeholder);
+                        this.note
+                            .update(cx, |note, cx| note.set_placeholder(text, window, cx));
+                    },
+                ));
+            }
             if source == SENT {
                 window.focus(&focus, cx);
             } else {
@@ -589,7 +604,7 @@ impl CrashReportWindow {
                 note,
                 work: UnsavedWork::left(source, cx),
                 work_height: 0.0,
-                _subscriptions: [note_events, offer_events, activation],
+                _subscriptions: subscriptions,
             }
         });
     }
