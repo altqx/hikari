@@ -33,8 +33,8 @@ mod timecodes;
 
 pub(crate) use recent::remember_recent;
 pub(crate) use timecodes::{
-    close_timecodes, open_timecodes_path, read_tab_timecodes, show_tab_frame_times,
-    warn_short_timecodes,
+    active_frame_times, close_timecodes, open_timecodes_path, read_tab_timecodes,
+    show_tab_frame_times, warn_short_timecodes,
 };
 
 use crate::audio_wiring::{AppAudioHandle, open_audio_file_in_background};

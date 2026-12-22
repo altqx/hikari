@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Modifiers, Window};
 use hikari_document::DocumentId;
+use hikari_os_hooks::is_remote_drive;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, LiteralMenuItem, MenuItem, SettingsHandle, WorkspaceEntity,
@@ -42,7 +43,7 @@ fn now_ms() -> i64 {
 }
 
 fn missing(path: &str) -> bool {
-    is_missing_local_file(path, |p| Path::new(p).exists(), |_| false)
+    is_missing_local_file(path, |p| Path::new(p).exists(), is_remote_drive)
 }
 
 /// Qt's `recentSubtitles()`: present files only, labelled "1 name.ass".

@@ -33,7 +33,7 @@ use crate::lifecycle::{Wording, after_review, review_then};
 use crate::media_association::offer_associations;
 use crate::media_tabs::give_tab_video;
 use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
-use crate::video_wiring::{LiveVideoHandle, session_script};
+use crate::video_wiring::{LiveVideoHandle, shown_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -555,7 +555,7 @@ fn show_staged(staged: StagedFiles, cx: &mut App) {
         shown,
     ) && let Some(session) = ws.read(cx).session(id, cx)
     {
-        let _ = live.set_subtitles(session_script(session, cx));
+        let _ = live.set_subtitles(shown_script(id, session, cx));
     }
     if let Some(video) = staged.video.filter(|_| last.is_some()) {
         crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
@@ -936,9 +936,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn files_get_their_videos_and_a_replaced_tab_still_offers_the_video_beside_them(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn files_get_their_videos_and_the_video_beside_them_is_offered(cx: &mut gpui::TestAppContext) {
         let dir = TempDir::new("videos");
         let subtitles = dir.path().join("a.ass");
         fs::write(&subtitles, SAMPLE_ASS).unwrap();
@@ -1007,6 +1005,25 @@ mod tests {
             assert_eq!(workspace.read(cx).destination(shown), Some(&*second));
             assert_eq!(video, std::path::absolute("/v/b.mkv").unwrap());
         });
+
+        for (song, opens_another) in [("one", false), ("two", true)] {
+            let lyrics = dir.path().join(song).with_extension("lrc");
+            fs::write(&lyrics, "[00:01.00]la\n").unwrap();
+            fs::write(lyrics.with_extension("mkv"), b"").unwrap();
+            service.update(cx, |s, cx| {
+                s.open_file(lyrics, OpenEntryPoint::FileOpen, cx)
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+            let from_folder = json!({ "answer": 1 });
+            let answered = cx.update(|cx| {
+                if opens_another {
+                    crate::video_open::open_video("/v/other.mkv".into(), cx);
+                }
+                CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+            });
+            assert_eq!(answered.expect("answer")["loaded"], !opens_another);
+        }
     }
 
     #[gpui::test]

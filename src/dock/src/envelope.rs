@@ -1,10 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
 use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DockError;
+use crate::geometry::{ScreenRect, reachable_on_screens};
+use crate::header::DOCK_HEADER_HEIGHT;
+use crate::place::PanelPlace;
 
 pub const ENVELOPE_SCHEMA_VERSION: usize = 1;
 pub const DEFAULT_MAX_PANELS: usize = 64;
@@ -182,6 +185,21 @@ impl SavedWindowBounds {
         self.with_rect(x, y, w, h)
     }
 
+    pub(crate) fn reachable_on(&self, screens: &[ScreenRect], fallback: ScreenRect) -> Self {
+        let frame = ScreenRect::from_gpui(self.to_bounds());
+        let fitted = reachable_on_screens(frame, DOCK_HEADER_HEIGHT as i32, screens, fallback);
+        if fitted == frame {
+            return self.clone();
+        }
+        let b = fitted.to_gpui();
+        self.with_rect(
+            b.origin.x.into(),
+            b.origin.y.into(),
+            b.size.width.into(),
+            b.size.height.into(),
+        )
+    }
+
     /// Converts screen coordinates to an offset relative to `main_origin` for file-portable layouts.
     pub fn relative_to(&self, main_origin: Point<Pixels>) -> Self {
         let (x, y, w, h) = self.rect();
@@ -296,6 +314,14 @@ pub struct WorkspaceEnvelope {
     pub floating: Vec<FloatingPanelState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating_windows: Vec<FloatingWindowState>,
+    /// Where each floating or closed panel was docked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, PanelPlace>,
+    /// The last window bounds of each panel that floated and doesn't now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub float_bounds: BTreeMap<String, SavedWindowBounds>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub closed_floating: BTreeSet<String>,
 }
 
 /// Result of parsing and validating a serialized [`WorkspaceEnvelope`].
@@ -318,6 +344,9 @@ impl WorkspaceEnvelope {
             dock,
             floating: Vec::new(),
             floating_windows: Vec::new(),
+            places: BTreeMap::new(),
+            float_bounds: BTreeMap::new(),
+            closed_floating: BTreeSet::new(),
         }
     }
 
@@ -359,6 +388,9 @@ impl WorkspaceEnvelope {
                 }
             }
         }
+        for bounds in copy.float_bounds.values_mut() {
+            *bounds = bounds.relative_to(main_origin);
+        }
         copy
     }
 
@@ -390,6 +422,9 @@ impl WorkspaceEnvelope {
                     fp.bounds = Some(resolve(bounds));
                 }
             }
+        }
+        for bounds in copy.float_bounds.values_mut() {
+            *bounds = resolve(bounds);
         }
         copy
     }

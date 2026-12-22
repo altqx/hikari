@@ -52,9 +52,10 @@ use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
-    FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
-    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
-    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
+    CapturedRgbaSnapshot, FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR,
+    FULLSCREEN_SETTINGS, VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry,
+    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
+    capture_video_snapshot, video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
@@ -325,15 +326,6 @@ impl AspectChoice {
             Self::Scope235 => Some(2.35),
             Self::Custom(r) if r.is_finite() && r > 0.0 => Some(r),
             Self::Custom(_) => None,
-        }
-    }
-
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Auto => Self::Standard4x3,
-            Self::Standard4x3 => Self::Wide16x9,
-            Self::Wide16x9 => Self::Scope235,
-            Self::Scope235 | Self::Custom(_) => Self::Auto,
         }
     }
 
@@ -1160,6 +1152,9 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
+            has_chapters: cx
+                .try_global::<MediaSessionHandle>()
+                .is_some_and(|media| !media.0.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
@@ -1180,15 +1175,24 @@ impl VideoPanelView {
         })
     }
 
-    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
-    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+    /// The shown frame in `mode`.
+    pub fn capture_snapshot(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<CapturedRgbaSnapshot, String> {
         let source = self
             .active_source(cx)
             .ok_or_else(|| "no active video source".to_owned())?;
         let vf = source.current_video_frame();
         let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
+            .ok_or_else(|| "no video frame available for snapshot".to_owned())
+    }
+
+    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
+    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+        let snap = self.capture_snapshot(mode, cx)?;
         let dims = (snap.width, snap.height);
         if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
             cb.0.write_snapshot(&snap)?;
@@ -1203,13 +1207,7 @@ impl VideoPanelView {
         path: &Path,
         cx: &App,
     ) -> Result<(u32, u32), String> {
-        let source = self
-            .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        let snap = self.capture_snapshot(mode, cx)?;
         snap.save_png_atomic(path)?;
         Ok((snap.width, snap.height))
     }
@@ -2044,10 +2042,6 @@ impl VideoPanelView {
             "GLOBAL_PLAY_PAUSE" => self.toggle_play_pause_opt(window, cx),
             "VIDEO_FULLSCREEN_BAR" => {
                 let _ = self.cycle_fullscreen_bar_mode(cx);
-            }
-            "VIDEO_ASPECT_RATIO" => {
-                let next = self.aspect_choice.cycle_next();
-                self.set_aspect_choice(next, cx);
             }
             "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
             "GLOBAL_VIDEO_ZOOM_FIT" => self.set_zoom_preset(ZoomPreset::Fit, cx),
@@ -3377,7 +3371,7 @@ impl VideoPanelView {
         pal: &TransportPalette,
         props: TimeFieldProps,
         has_video: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
@@ -3391,7 +3385,7 @@ impl VideoPanelView {
             .gap(px(4.0))
             .ml(px(4.0))
             .flex_shrink_0();
-        if let Some(input) = self.render_jump_to(pal, props, cx) {
+        if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
         } else {
             let time = if has_video {

@@ -220,35 +220,19 @@ impl<S: SettingsStorage> DocumentScriptsController<S> {
         let _ = self.settings.set(ids::TRUST_FOLDERS, folders);
     }
 
-    /// True if `script_path` lives under an autoload/shipped folder or a user-trusted folder.
+    /// Whether `script_path` may load without asking: the built-in script, or one inside an autoload
+    /// folder, the user's include folder or a folder the user trusts.
     pub fn is_trusted(&self, script_path: &str) -> bool {
-        if is_builtin_script(script_path) {
-            return true;
-        }
-        let win = cfg!(windows);
-        for dir in &self.folders.autoload {
-            if script_in_folder(script_path, dir, win) {
-                return true;
-            }
-        }
-        for dir in &self.folders.include {
-            if script_in_folder(script_path, dir, win) {
-                return true;
-            }
-        }
-        let parent = parent_folder_key(script_path);
-        for trusted in self.trusted_folders() {
-            if parent.eq_ignore_ascii_case(&trusted)
-                || script_in_folder(script_path, &trusted, win)
-                || (script_path.starts_with("\\\\")
-                    && parent
-                        .replace('/', "\\")
-                        .eq_ignore_ascii_case(&trusted.replace('/', "\\")))
-            {
-                return true;
-            }
-        }
-        false
+        let windows_path = cfg!(windows) || script_path.starts_with("\\\\");
+        let trusted = self.trusted_folders();
+        is_builtin_script(script_path)
+            || self
+                .folders
+                .autoload
+                .iter()
+                .chain(self.folders.include.last())
+                .chain(&trusted)
+                .any(|folder| script_in_folder(script_path, folder, windows_path))
     }
 
     pub fn parse_header_scripts(&self, document_dir: &Path, header_value: &str) -> Vec<String> {
@@ -564,5 +548,36 @@ mod tests {
             doc.run_last_document_script(&mut panel),
             LastScriptOutcome::TooLarge { .. }
         ));
+    }
+
+    #[test]
+    fn a_trusted_folder_covers_only_the_scripts_inside_it() {
+        let mut doc = DocumentScriptsController::default();
+        doc.trust_folder("/work/scripts");
+        doc.trust_folder(r"\\server\share\scripts");
+        for inside in [
+            "/work/scripts/a.lua",
+            "/work/scripts/more/a.lua",
+            r"\\server\share\scripts\a.lua",
+        ] {
+            let loaded = doc.evaluate_document_scripts(Path::new("/elsewhere"), inside);
+            assert_eq!(loaded, Ok(vec![inside.to_owned()]));
+        }
+        let mut outside = vec![
+            "/work/a.lua",
+            "/work/scripts-2/a.lua",
+            "/work/scripts/../a.lua",
+            r"\\server\share\a.lua",
+            r"\\server\share\scripts\..\a.lua",
+            "a.lua",
+        ];
+        if cfg!(not(windows)) {
+            outside.push("/work/Scripts/a.lua");
+        }
+        for script in outside {
+            let asked = doc.evaluate_document_scripts(Path::new("/elsewhere"), script);
+            assert!(asked.is_err(), "{script} loaded without asking");
+            assert!(doc.answer_trust_prompt(false, false).is_empty());
+        }
     }
 }

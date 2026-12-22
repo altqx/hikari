@@ -15,7 +15,7 @@ pub fn group_memberships(line: &Line) -> Vec<GroupMarker> {
 }
 
 pub fn group_depth(line: &Line) -> usize {
-    line.outer_groups.len() + usize::from(is_member(line.group))
+    line.group_depth()
 }
 
 fn walk_groups<L: LinePayload + std::ops::Deref<Target = Line>>(

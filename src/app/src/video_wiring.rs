@@ -25,7 +25,7 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, MediaSessionChanged, MediaSessionHandle, SettingsChanged,
-    SettingsHandle, WorkspaceHandle,
+    SettingsHandle, WorkspaceHandle, document_on_video,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -157,28 +157,21 @@ pub(crate) fn renderer_script<L: LineFields + Clone>(
     encode_ass(document, options)
 }
 
-/// As [`renderer_script`], with the line being typed as it is now.
-pub(crate) fn session_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let draft = session
-        .draft_record()
-        .filter(|_| !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx));
-    let Some(draft) = draft else {
-        return renderer_script(session.parts(), cx);
-    };
-    let mut document = SubtitleDocument::new(session.parts().clone());
-    let _ = document.replace_line(SharedLine::from(draft));
-    renderer_script(document.parts(), cx)
+fn typed_document(session: &DocumentSession, cx: &App) -> SubtitleDocument {
+    let mut document = session.document().clone();
+    if !setting(ids::VIDEO_DISABLE_LIVE_EDITING, cx)
+        && let Some(draft) = session.draft_record()
+    {
+        let _ = document.replace_line(SharedLine::from(draft));
+    }
+    document
 }
 
-fn shown_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
-    let preview = cx
-        .try_global::<MediaSessionHandle>()
-        .map(|media| media.0.read(cx).preview_override())
-        .filter(|preview| preview.active);
-    match preview {
-        Some(preview) => preview.ass_bytes.to_vec(),
-        None => session_script(session, cx),
-    }
+/// As [`renderer_script`], with the line being typed as it is now and what the open tools and
+/// windows preview for this document.
+pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) -> Vec<u8> {
+    let document = document_on_video(id, typed_document(session, cx), cx);
+    renderer_script(document.parts(), cx)
 }
 
 fn sync_active_subtitles(
@@ -217,7 +210,7 @@ fn sync_active_subtitles(
     }
     source.set_document_matrix(&session_video_matrix(session));
     sync_fonts(dedupe, source, Some((doc_id, session.document())), cx);
-    let _ = source.set_subtitles(shown_script(session, cx));
+    let _ = source.set_subtitles(shown_script(doc_id, session, cx));
 }
 
 fn sync_edits(dedupe: &Arc<Mutex<SyncDedupe>>, source: &Arc<LiveVideoFrameSource>, cx: &mut App) {
@@ -602,6 +595,7 @@ pub(crate) fn show_opened_video(
     }
     let meta = live.metadata().ok_or(VideoDecodeError::NotOpen)?;
     video_shown(meta.frame_count, cx);
+    cx.defer(crate::video_questions::check_opened_video);
     Ok(meta)
 }
 
@@ -702,6 +696,7 @@ mod tests {
         FontDiagnostic, ServiceError, SubtitleAtlas, SubtitleAtlasStatus, SubtitleDirtyRect,
         SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer, SubtitleSurface,
     };
+    use hikari_shell::{PreviewSource, VideoChange, hide_from_video, show_on_video};
     use hikari_video::sources::DummyVideoDecoder;
 
     struct UnusedDecoderFactory;
@@ -1028,6 +1023,66 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(shown().contains("Hello") && !shown().contains("Typed"));
+    }
+
+    #[gpui::test]
+    fn previews_show_on_their_own_document_with_the_tool_on_top(cx: &mut gpui::TestAppContext) {
+        let session = cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let media = cx.new(|_| hikari_shell::MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+            let open = |text: &str, cx: &mut App| {
+                let line = format!("[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,,,0,0,0,,{text}\n");
+                let document = load_subtitle(line.as_bytes(), "ass")
+                    .expect("subtitles")
+                    .document;
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_unsaved(SubtitleDocument::new(document), cx)
+                })
+            };
+            let (first, second) = (open("saved", cx), open("other", cx));
+            let session = workspace.read(cx).session_entity(first).expect("session");
+            (first, second, workspace, session)
+        });
+        let (first, second, workspace, session) = session;
+        let append = |suffix: &'static str| -> VideoChange {
+            Rc::new(move |document, _| {
+                let mut changed = document.clone();
+                let mut line = (**document.lines().next().expect("line")).clone();
+                line.text.extend_from_slice(suffix.as_bytes());
+                changed.replace_line(SharedLine::new(line));
+                changed
+            })
+        };
+        let shown = |id, cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let session = workspace.read(cx).session(id, cx).expect("session");
+                let script = String::from_utf8(shown_script(id, session, cx)).expect("UTF-8");
+                let line = script.lines().last().expect("line");
+                line.rsplit(',').next().expect("text").to_owned()
+            })
+        };
+
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("line").id;
+            session.edit_draft_text(line, b"typed".to_vec(), cx)
+        });
+        cx.update(|cx| {
+            for (source, suffix) in [
+                (PreviewSource::VisualTool, "+tool"),
+                (PreviewSource::Interpolate, "+interpolate"),
+                (PreviewSource::NodeEffects(WindowId(0)), "+nodes"),
+            ] {
+                show_on_video(source, &session, append(suffix), cx);
+            }
+        });
+        assert_eq!(shown(first, cx), "typed+nodes+tool");
+        assert_eq!(shown(second, cx), "other");
+
+        cx.update(|cx| hide_from_video(PreviewSource::NodeEffects(WindowId(0)), cx));
+        assert_eq!(shown(first, cx), "typed+interpolate+tool");
     }
 
     #[test]

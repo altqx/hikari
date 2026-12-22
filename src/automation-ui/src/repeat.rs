@@ -10,8 +10,8 @@ use hikari_lua_protocol::{
 use hikari_settings::{Settings, SettingsStorage, ids};
 
 use crate::dialog_memory::{
-    LastDialogAnswer, NamedDialogValues, cancel_answer, dialog_memory_key, filled_by_name,
-    is_question, named_dialog_values, safe_prefill,
+    LastDialogAnswer, NamedDialogValues, dialog_memory_key, filled_by_name, is_question,
+    named_dialog_values, replayed_answer, safe_prefill,
 };
 use crate::script_dialog::parse_mnemonic_label;
 
@@ -151,6 +151,8 @@ pub enum DialogReplayDecision {
     ShowDialog {
         prefill: DialogResult,
         notice: String,
+        /// The dialog differs from the recorded run, so later ones are shown too.
+        changed: bool,
     },
 }
 
@@ -243,50 +245,48 @@ impl AutomationRepeatController {
         Ok(())
     }
 
-    /// Evaluates dialog step `step` during Repeat Last Run.
+    /// Evaluates dialog step `step` during Repeat Last Run. `own` is the dialog's remembered answer,
+    /// which a changed dialog is filled from before the recorded one.
     pub fn replay_step(
         &self,
         step: usize,
         earlier_changed: bool,
+        own: Option<&LastDialogAnswer>,
         request: &DialogRequest,
     ) -> DialogReplayDecision {
-        if is_question(request) {
-            return DialogReplayDecision::ShowDialog {
-                prefill: initial_dialog_result(request),
-                notice: tr("automation-repeat-last-run-asks-questions"),
-            };
-        }
-        let Some(run) = &self.last_run else {
-            return DialogReplayDecision::ShowDialog {
-                prefill: initial_dialog_result(request),
-                notice: tr("automation-the-last-run-did-not"),
-            };
-        };
-        let Some(recorded) = run.dialogs.get(step) else {
-            return DialogReplayDecision::ShowDialog {
-                prefill: initial_dialog_result(request),
-                notice: tr("automation-the-last-run-did-not"),
-            };
-        };
-
-        let prefill = filled_by_name(request, initial_dialog_result(request), &recorded.values);
-        if earlier_changed {
-            return DialogReplayDecision::ShowDialog {
-                prefill,
-                notice: tr("automation-an-earlier-dialog-of-this"),
-            };
-        }
-        if !same_dialog_shape(&recorded.request, request)
-            || cancel_answer(request, recorded.result.pressed)
+        let recorded = self.last_run.as_ref().and_then(|run| run.dialogs.get(step));
+        if !earlier_changed
+            && let Some(recorded) = recorded
+            && same_dialog_shape(&recorded.request, request)
         {
-            return DialogReplayDecision::ShowDialog {
-                prefill,
-                notice: tr("automation-this-dialog-has-changed-since-1433fe59"),
-            };
+            if is_question(request) {
+                return DialogReplayDecision::ShowDialog {
+                    prefill: initial_dialog_result(request),
+                    notice: tr("automation-repeat-last-run-asks-questions"),
+                    changed: false,
+                };
+            }
+            return DialogReplayDecision::AutoReply(replayed_answer(request, &recorded.result));
         }
-        let mut replay = prefill;
-        replay.pressed = recorded.result.pressed;
-        DialogReplayDecision::AutoReply(replay)
+        let notice = if earlier_changed {
+            "automation-an-earlier-dialog-of-this"
+        } else if recorded.is_some() {
+            "automation-this-dialog-has-changed-since-1433fe59"
+        } else {
+            "automation-the-last-run-did-not"
+        };
+        let initial = initial_dialog_result(request);
+        let values = own
+            .map(|own| &own.answered)
+            .or(recorded.map(|recorded| &recorded.values));
+        DialogReplayDecision::ShowDialog {
+            prefill: match values {
+                Some(values) => filled_by_name(request, initial, values),
+                None => initial,
+            },
+            notice: tr(notice),
+            changed: true,
+        }
     }
 
     /// Evaluates a plugin-supplied dialog answer against `request`.
@@ -314,6 +314,7 @@ impl AutomationRepeatController {
             return DialogReplayDecision::ShowDialog {
                 prefill,
                 notice: tr("automation-this-dialog-has-changed-since-b36a51dc"),
+                changed: true,
             };
         }
 
@@ -413,7 +414,7 @@ mod tests {
             false,
         );
         assert_eq!(
-            repeat.replay_step(0, false, &req),
+            repeat.replay_step(0, false, None, &req),
             DialogReplayDecision::AutoReply(answer)
         );
 
@@ -424,7 +425,7 @@ mod tests {
             ..Default::default()
         });
         assert!(matches!(
-            repeat.replay_step(0, false, &changed),
+            repeat.replay_step(0, false, None, &changed),
             DialogReplayDecision::ShowDialog { .. }
         ));
     }

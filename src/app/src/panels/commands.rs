@@ -1,17 +1,18 @@
 use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_node_panel::NodeEffects;
+use hikari_settings::ids::AI_OFF;
 use hikari_shell::menu_ids::{
-    FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS, PANEL_MENU_CLOSE,
-    PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
-    PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
+    EDIT_SET_UP_AGENT, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS,
+    PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR,
+    PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
-    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_PANEL_IDS,
-    VIEW_RESET_SIDE_BARS, panel_close_command, panel_float_command, panel_show_command,
+    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_RESET_SIDE_BARS,
+    panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelAction, needs_met, request_panel,
+    PanelAction, SettingsHandle, active_settings_window, needs_met, request_panel,
 };
 use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
@@ -104,7 +105,7 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 12] = [
+const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
@@ -118,6 +119,11 @@ const PANEL_COMMANDS: [PanelCommand; 12] = [
     )
     .needs(&[Need::ActiveLine]),
     PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
+    PanelCommand::new(
+        "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
+        ids::POSTPROCESSOR,
+        Opens::Show,
+    ),
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
         .needs(&[Need::Document])
         .lane_handler_wins(),
@@ -180,6 +186,20 @@ fn locked_reason(cx: &App) -> CommandAvailability {
     } else {
         CommandAvailability::Enabled
     }
+}
+
+fn ai_is_on(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>().is_some_and(|settings| {
+        !settings
+            .0
+            .read(cx)
+            .boolean(AI_OFF, active_settings_window(cx))
+    })
+}
+
+fn in_translation_mode(cx: &App) -> bool {
+    cx.global::<CommandRegistry>()
+        .is_checked("GLOBAL_TRANSLATION_MODE", cx)
 }
 
 fn ensure(reg: &mut CommandRegistry, id: &str) {
@@ -333,6 +353,21 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.set_availability(VIEW_RESET_SIDE_BARS, locked_reason);
 
+        ensure(reg, EDIT_SET_UP_AGENT);
+        reg.register_handler(EDIT_SET_UP_AGENT, |_, _, cx| {
+            request_panel(ids::AGENT, PanelAction::Show, cx);
+            ok()
+        });
+        reg.set_availability(EDIT_SET_UP_AGENT, |cx| {
+            if ai_is_on(cx) {
+                CommandAvailability::Hidden
+            } else if registered(ids::AGENT, cx) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
+
         for id in NODE_EFFECTS_COMMANDS {
             ensure(reg, id);
             reg.register_handler(id, |_, _, cx| {
@@ -364,7 +399,7 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(command.id, move |cx| command.availability(cx));
         }
 
-        for panel in VIEW_PANEL_IDS {
+        for panel in super::view_menu::panels() {
             let show = panel_show_command(panel);
             ensure(reg, &show);
             reg.register_handler(&show, move |_, _, cx| {
@@ -372,7 +407,9 @@ pub(super) fn register(cx: &mut App) {
                 ok()
             });
             reg.set_availability(&show, move |cx| {
-                if !registered(panel, cx) {
+                if panel == ids::ORIGINAL && !in_translation_mode(cx) {
+                    CommandAvailability::Disabled(Some("main-window-only-in-translation-mode"))
+                } else if !registered(panel, cx) {
                     CommandAvailability::Disabled(None)
                 } else {
                     locked_reason(cx)
@@ -594,7 +631,7 @@ mod tests {
             session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, None, services, plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 settings.update(cx, |settings, cx| {
                     settings
@@ -648,6 +685,21 @@ mod tests {
                 !session.update(|cx| panel_shown(ids::SEARCH, cx)),
                 "Find and replace closes the panel that has the keys"
             );
+
+            let set_up_agent_shown = |ai_off: bool| {
+                session.update(|cx| {
+                    let settings = cx.global::<SettingsHandle>().0.clone();
+                    settings.update(cx, |settings, cx| {
+                        settings.set(AI_OFF, ai_off, cx).unwrap();
+                    });
+                    cx.global_mut::<CommandRegistry>().set_ai_enabled(!ai_off);
+                    cx.global::<CommandRegistry>()
+                        .availability(EDIT_SET_UP_AGENT, cx)
+                        .is_enabled()
+                })
+            };
+            assert!(set_up_agent_shown(true));
+            assert!(!set_up_agent_shown(false));
 
             assert!(run("GLOBAL_SHOW_GRID")?);
             let (send, page) = std::sync::mpsc::channel();
