@@ -595,6 +595,7 @@ pub(crate) fn show_opened_video(
     }
     let meta = live.metadata().ok_or(VideoDecodeError::NotOpen)?;
     video_shown(meta.frame_count, cx);
+    cx.defer(crate::video_questions::check_opened_video);
     Ok(meta)
 }
 

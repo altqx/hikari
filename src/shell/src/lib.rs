@@ -55,19 +55,21 @@ pub mod popup_window;
 pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
+pub mod quick_input;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
+pub mod text_menu;
 pub mod theme_bridge;
-pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
 mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_grammar;
 pub mod window_spelling;
 
 pub use adapters::{
@@ -246,6 +248,10 @@ pub use projects::{
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, window_project,
 };
+pub use quick_input::{
+    InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
+    pick_from,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -270,10 +276,12 @@ pub use status_bar::{
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
 };
-pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
-pub use title_bar::{
-    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+pub use text_menu::{
+    TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
+    build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
+};
+pub use theme_bridge::{
+    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
@@ -302,6 +310,10 @@ pub use window_frame::{
     TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
     classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
     system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_grammar::{
+    GrammarMark, IgnoreGrammarGroupFn, LineGrammarFn, WindowGrammar, grammar_changed,
+    ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,

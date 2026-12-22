@@ -131,7 +131,7 @@ pub fn make_groups(
 
     let touches = all_ids(session);
     let mut first_description: Option<LineId> = None;
-    session.run(Command::new(
+    session.run_keeping_marks(Command::new(
         b"Adding tree",
         session.revision(),
         touches,
@@ -189,7 +189,7 @@ pub fn toggle_group(
             .ok_or(CommandRefusal::Invalid)?,
     );
     let touches: BTreeSet<LineId> = contents.iter().copied().collect();
-    session.run(Command::new(
+    session.run_keeping_marks(Command::new(
         b"Opening or closing tree",
         session.revision(),
         touches,
@@ -300,7 +300,7 @@ pub fn select_group(
     );
     if any_closed_at(session, &contents, level) {
         let touches: BTreeSet<LineId> = contents.iter().copied().collect();
-        session.run(Command::new(
+        session.run_keeping_marks(Command::new(
             b"Opening or closing tree",
             session.revision(),
             touches,

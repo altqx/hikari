@@ -918,40 +918,40 @@ pub fn evaluate_video_open_checks(
         plan.warnings.push(VideoOpenWarning::HdrOrWideGamut);
     }
 
-    if recommended != "None" {
-        let matrix = check_matrix(document, &recommended);
-        match matrix.question {
-            MatrixQuestion::None => {}
-            MatrixQuestion::Missing => match policy.missing_matrix {
-                VideoPropertyAction::Ignore => {}
-                VideoPropertyAction::Ask => plan.prompts.push(VideoOpenPrompt::MissingMatrix {
-                    recommended: matrix.recommended,
-                }),
-                VideoPropertyAction::Set | VideoPropertyAction::SetToPlayResOrConvert => plan
-                    .auto_actions
-                    .push(VideoOpenAutoAction::SetMatrix(matrix.recommended)),
-            },
-            MatrixQuestion::Mismatch => match policy.matrix_mismatch {
-                VideoPropertyAction::Ignore => {}
-                VideoPropertyAction::Ask => plan.prompts.push(VideoOpenPrompt::MatrixMismatch {
-                    script: matrix.script,
-                    recommended: matrix.recommended,
-                    convertible: matrix.convertible,
-                }),
-                VideoPropertyAction::Set => plan
-                    .auto_actions
-                    .push(VideoOpenAutoAction::SetMatrix(matrix.recommended)),
-                VideoPropertyAction::SetToPlayResOrConvert => {
-                    if matrix.convertible {
-                        plan.auto_actions
-                            .push(VideoOpenAutoAction::ConvertMatrix(matrix.recommended));
-                    } else {
-                        plan.auto_actions
-                            .push(VideoOpenAutoAction::SetMatrix(matrix.recommended));
-                    }
-                }
-            },
+    let matrix = check_matrix(document, &recommended);
+    match (
+        matrix.question,
+        policy.missing_matrix,
+        policy.matrix_mismatch,
+    ) {
+        (MatrixQuestion::None, _, _) => {}
+        (MatrixQuestion::Missing, VideoPropertyAction::Ask, _) => {
+            plan.prompts
+                .push(VideoOpenPrompt::MissingMatrix { recommended });
         }
+        (MatrixQuestion::Mismatch, _, VideoPropertyAction::Ask) => {
+            plan.prompts.push(VideoOpenPrompt::MatrixMismatch {
+                script: matrix.script,
+                recommended,
+                convertible: matrix.convertible,
+            });
+        }
+        (MatrixQuestion::Mismatch, _, VideoPropertyAction::SetToPlayResOrConvert)
+            if matrix.convertible =>
+        {
+            plan.auto_actions
+                .push(VideoOpenAutoAction::ConvertMatrix(recommended));
+        }
+        (MatrixQuestion::Missing, VideoPropertyAction::Set, _)
+        | (
+            MatrixQuestion::Mismatch,
+            _,
+            VideoPropertyAction::Set | VideoPropertyAction::SetToPlayResOrConvert,
+        ) => {
+            plan.auto_actions
+                .push(VideoOpenAutoAction::SetMatrix(recommended));
+        }
+        _ => {}
     }
 
     let layout = check_layout_resolution(document, video, policy.layout_res_mismatch);
@@ -989,13 +989,8 @@ pub fn evaluate_video_open_checks(
                 .auto_actions
                 .push(VideoOpenAutoAction::SetLayoutResolution(video)),
             VideoPropertyAction::SetToPlayResOrConvert => {
-                let target = if layout.play.width > 0 && layout.play.height > 0 {
-                    layout.play
-                } else {
-                    video
-                };
                 plan.auto_actions
-                    .push(VideoOpenAutoAction::SetLayoutResolution(target));
+                    .push(VideoOpenAutoAction::SetLayoutResolution(layout.play));
             }
         },
         LayoutQuestion::Mismatch => plan
@@ -1168,6 +1163,20 @@ mod open_policy_tests {
             },
         );
         assert!(always.auto_actions.is_empty());
+
+        let bt2020 = VideoColour {
+            color_space: 9,
+            ..bt709
+        };
+        let no_matrix = evaluate_video_open_checks(&doc, video, bt2020, VideoOpenPolicy::default());
+        assert_eq!(
+            no_matrix.prompts,
+            vec![VideoOpenPrompt::MatrixMismatch {
+                script: "TV.601".to_owned(),
+                recommended: "None".to_owned(),
+                convertible: false,
+            }]
+        );
         assert_eq!(
             always.prompts,
             vec![VideoOpenPrompt::LayoutResolutionMismatch {

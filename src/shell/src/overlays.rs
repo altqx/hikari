@@ -1136,13 +1136,14 @@ impl DialogHost {
         let button = match (dialog.body, outcome) {
             (DialogBody::Spec { mut spec, .. }, Outcome::Button(button)) => {
                 if let Some(cb) = spec.on_close.take() {
-                    cb(button.as_deref(), cx);
+                    let button = button.clone();
+                    cx.defer(move |cx| cb(button.as_deref(), cx));
                 }
                 button
             }
             (DialogBody::Spec { mut spec, .. }, Outcome::Accept | Outcome::Reject) => {
                 if let Some(cb) = spec.on_close.take() {
-                    cb(None, cx);
+                    cx.defer(move |cx| cb(None, cx));
                 }
                 None
             }
