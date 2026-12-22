@@ -22,6 +22,10 @@ pub enum VcsProblem {
     SignInNeeded,
     /// The SSH server's key isn't known, or isn't the one it had before.
     HostNotTrusted,
+    /// A file isn't as the user saw it any more.
+    ChangedMeanwhile,
+    /// A change can only be staged or discarded as a whole.
+    NotInParts,
     Failed,
 }
 

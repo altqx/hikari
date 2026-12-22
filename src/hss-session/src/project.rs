@@ -3,8 +3,8 @@ use hikari_hss::{
     HssBlock, HssDiagnostic, HssDocument, HssId, KaraokeBlock, LineBlock, StyleBlock,
 };
 use hikari_subtitle::{
-    DocumentParts, DocumentTime, FormatRecord, IntField, Line, LineId, PropertyRecord, Record,
-    Section, SectionKind, Sections, SharedLine, SourceSpan, StyleRecord, SubtitleFormat,
+    DocumentParts, DocumentTime, Extradata, FormatRecord, IntField, Line, LineId, PropertyRecord,
+    Record, Section, SectionKind, Sections, SharedLine, SourceSpan, StyleRecord, SubtitleFormat,
     TextEncoding, TimeField,
 };
 use std::collections::HashMap;
@@ -17,25 +17,22 @@ pub enum KaraokePart {
     Translation,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Origin {
-    Own(HssId),
-    Karaoke(HssId),
-    KaraokePart(HssId, KaraokePart),
-    Included {
-        id: HssId,
-        file: String,
-        baseline: Arc<Line>,
-    },
+/// The block a Document's Line shows.
+#[derive(Debug, Clone)]
+pub(crate) struct Origin {
+    pub id: HssId,
+    pub kind: OriginKind,
+    /// The Line as the file gave it.
+    pub shown: Arc<Line>,
 }
 
-impl Origin {
-    pub(crate) fn id(&self) -> &HssId {
-        match self {
-            Self::Own(id) | Self::Karaoke(id) | Self::KaraokePart(id, _) => id,
-            Self::Included { id, .. } => id,
-        }
-    }
+/// `block` is an index into the opened file's blocks.
+#[derive(Debug, Clone)]
+pub(crate) enum OriginKind {
+    Own { block: usize },
+    Karaoke { block: usize },
+    KaraokePart(KaraokePart),
+    Included { file: String },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -183,17 +180,36 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     out
 }
 
-pub(crate) fn projected_line(block: &LineBlock) -> Line {
+/// The extradata of the file's own Lines that has no field in `.hss`.
+pub(crate) type LineData = HashMap<HssId, Vec<Extradata>>;
+
+pub(crate) fn line_data<'a>(blocks: impl Iterator<Item = &'a HssBlock>) -> LineData {
+    let mut out = LineData::new();
+    for block in blocks {
+        if let HssBlock::Ass(ass) = block {
+            for entry in &ass.data {
+                if let Some(data) = entry.decode() {
+                    out.entry(entry.line_id.clone()).or_default().push(data);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn projected_line(block: &LineBlock, data: &LineData) -> Line {
     let mut line = block.to_subtitle_line(LineId(0));
     line.style = shown_style_name(&block.style).into_bytes();
     line.span = SourceSpan::default();
+    line.extra
+        .extend(data.get(&block.id).into_iter().flatten().cloned());
     line
 }
 
-pub(crate) fn block_lines(block: &HssBlock) -> Vec<(Line, Option<KaraokePart>)> {
+pub(crate) fn block_lines(block: &HssBlock, data: &LineData) -> Vec<(Line, Option<KaraokePart>)> {
     match block {
         HssBlock::Line(line) => {
-            vec![(projected_line(line), None)]
+            vec![(projected_line(line, data), None)]
         }
         HssBlock::Karaoke(kara) => karaoke_lines(kara),
         _ => Vec::new(),
@@ -228,41 +244,34 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
     let mut events = vec![format_record(&EVENT_FORMAT)];
     let mut origins = HashMap::new();
     let mut next_id = 1u64;
-    let mut push = |mut line: Line, origin: Origin| {
-        let id = LineId(next_id);
+    let mut push = |mut line: Line, id: &HssId, kind: OriginKind| {
+        line.id = LineId(next_id);
         next_id += 1;
-        line.id = id;
-        origins.insert(id, origin);
-        events.push(Record::Line(SharedLine::new(line)));
+        let line = SharedLine::new(line);
+        let origin = Origin {
+            id: id.clone(),
+            kind,
+            shown: line.as_arc().clone(),
+        };
+        origins.insert(line.id, origin);
+        events.push(Record::Line(line));
     };
 
     for (block, file) in included.map(|i| i.blocks.as_slice()).unwrap_or_default() {
         let Some(id) = block.id() else { continue };
-        for (line, _) in block_lines(block) {
-            let baseline = Arc::new(line.clone());
-            push(
-                line,
-                Origin::Included {
-                    id: id.clone(),
-                    file: file.clone(),
-                    baseline,
-                },
-            );
+        for (line, _) in block_lines(block, &LineData::new()) {
+            push(line, id, OriginKind::Included { file: file.clone() });
         }
     }
-    for block in &hss.blocks {
-        let (id, karaoke) = match block {
-            HssBlock::Line(line) => (&line.id, false),
-            HssBlock::Karaoke(kara) => (&kara.id, true),
+    let data = line_data(hss.blocks.iter());
+    for (at, block) in hss.blocks.iter().enumerate() {
+        let (id, own) = match block {
+            HssBlock::Line(line) => (&line.id, OriginKind::Own { block: at }),
+            HssBlock::Karaoke(kara) => (&kara.id, OriginKind::Karaoke { block: at }),
             _ => continue,
         };
-        for (line, part) in block_lines(block) {
-            let origin = match (karaoke, part) {
-                (false, _) => Origin::Own(id.clone()),
-                (true, None) => Origin::Karaoke(id.clone()),
-                (true, Some(part)) => Origin::KaraokePart(id.clone(), part),
-            };
-            push(line, origin);
+        for (line, part) in block_lines(block, &data) {
+            push(line, id, part.map_or(own.clone(), OriginKind::KaraokePart));
         }
     }
 
@@ -288,6 +297,7 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
             extradata: Vec::new(),
             next_line_id: next_id,
             frame_rate: None,
+            native: None,
         },
         origins,
     }

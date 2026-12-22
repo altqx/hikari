@@ -3,22 +3,24 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, Keystroke, Modifiers, ParentElement, Render, Styled, TestAppContext,
-    VisualTestContext, Window, actions, div, point, px, size,
+    KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, Subscription,
+    TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
+use gpui_component::input::InputState;
 use hikari_dock::{
     DockWorkspace, FloatingWindowConfig, PanelCatalog, SideBarFrameState, WorkspaceEnvelope,
 };
 use hikari_hotkeys::HotkeyAnswer;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_settings::Tier;
-use hikari_shell::controls::{TierTransfer, tier_transfer_menu};
+use hikari_shell::controls::{TextField, TierTransfer, tier_transfer_menu};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, TopMenu, ensure_theme_initialized, hotkey_id_of, install_shell_globals,
-    open_dialog_window, register_submenu_provider, route_shell_keys, update_context_menu,
+    RECORDS_KEYS_CONTEXT, ToastHost, ToastLevel, TopMenu, ensure_theme_initialized, hotkey_id_of,
+    install_shell_globals, keep_shell_keys_reachable, open_dialog_window,
+    register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -527,8 +529,162 @@ fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
     assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
 }
 
+struct ClosingPanel {
+    panel: Option<FocusHandle>,
+    fallback: FocusHandle,
+    _focus_lost: Subscription,
+}
+
+impl Render for ClosingPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(div().track_focus(&self.fallback))
+            .children(self.panel.as_ref().map(|panel| div().track_focus(panel)))
+    }
+}
+
 #[gpui::test]
-fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut TestAppContext) {
+fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_cb = runs.clone();
+    cx.update(|cx| {
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
+            runs_cb.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+        install_shell_globals(cx);
+    });
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let (panel, fallback) = (cx.focus_handle(), cx.focus_handle());
+        ClosingPanel {
+            _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
+            panel: Some(panel),
+            fallback,
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    let panel = root.update(vcx, |root, _| root.panel.clone().unwrap());
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    vcx.run_until_parked();
+    let closed = root.update(vcx, |root, cx| {
+        cx.notify();
+        root.panel.take().unwrap()
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    vcx.update(|window, cx| window.focus(&closed, cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+    vcx.deactivate_window();
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, cx| window.focused(cx).is_none()));
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 4);
+}
+
+struct NoticeRoot {
+    panels: Vec<FocusHandle>,
+    fallback: FocusHandle,
+    notices: Entity<ToastHost>,
+    _focus_lost: Subscription,
+}
+
+impl Render for NoticeRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(div().track_focus(&self.fallback))
+            .children(self.panels.iter().map(|panel| div().track_focus(panel)))
+            .child(self.notices.clone())
+    }
+}
+
+#[gpui::test]
+fn tab_leaves_a_notice_and_closing_it_gives_back_only_a_focus_it_held(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        install_shell_globals(cx);
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let fallback = cx.focus_handle();
+        let panel = cx.focus_handle().tab_stop(true);
+        window.focus(&panel, cx);
+        NoticeRoot {
+            panels: vec![panel, cx.focus_handle()],
+            _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
+            fallback,
+            notices: cx.new(|_| ToastHost::new(i18n)),
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    let (panel, other, fallback, notices) = root.read_with(vcx, |root, _| {
+        let [panel, other] = &root.panels[..] else {
+            unreachable!()
+        };
+        (
+            panel.clone(),
+            other.clone(),
+            root.fallback.clone(),
+            root.notices.clone(),
+        )
+    });
+    let has_focus = |place: &FocusHandle, vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, _| place.is_focused(window))
+    };
+    let notify = |vcx: &mut VisualTestContext| {
+        let id = notices.update(vcx, |notices, cx| {
+            notices.push_notice(ToastLevel::Warning, "Default settings in use", "", cx)
+        });
+        vcx.run_until_parked();
+        id
+    };
+
+    let notice = notify(vcx);
+    for keys in ["tab", "shift-tab"] {
+        vcx.simulate_keystrokes(keys);
+        assert!(!has_focus(&panel, vcx), "{keys} reaches the notice");
+        vcx.simulate_keystrokes(keys);
+        assert!(has_focus(&panel, vcx), "{keys} leaves the notice");
+    }
+    vcx.simulate_keystrokes("tab");
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&panel, vcx));
+
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    vcx.update(|window, cx| {
+        window.focus(&other, cx);
+        notices.update(cx, |notices, cx| notices.dismiss(notice, cx));
+    });
+    assert!(has_focus(&other, vcx), "the user moved on");
+
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    root.update(vcx, |root, cx| {
+        root.panels.clear();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&fallback, vcx), "the old place is gone");
+}
+
+#[gpui::test]
+fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_cb = runs.clone();
     cx.update(|cx| {
@@ -542,7 +698,7 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
         install_shell_globals(cx);
     });
     let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
-    let (_, vcx) = cx.add_window_view(|window, cx| {
+    let (root, vcx) = cx.add_window_view(|window, cx| {
         let model = MenuBarModel::new(Vec::new());
         let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
         let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
@@ -558,12 +714,29 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
     });
     let save = hotkey_id_of("GLOBAL_SAVE_SUBS").expect("Save has a hotkey id");
 
-    for (layout, shift, reported, stored) in [
-        ("US Shift+1", true, "ctrl-!", "Ctrl-Shift-1"),
-        ("German Shift+7", true, "ctrl-/", "Ctrl-Shift-/"),
-        ("French Shift+&", true, "ctrl-1", "Ctrl-Shift-1"),
-        ("French !", false, "ctrl-!", "Ctrl-!"),
-        ("letter", true, "ctrl-shift-q", "Ctrl-Shift-Q"),
+    let press = |vcx: &mut VisualTestContext, keystroke: &'static str, numpad: bool| {
+        vcx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse(keystroke).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+            numpad,
+        });
+    };
+
+    for (layout, shift, numpad, reported, stored) in [
+        ("US Shift+1", true, false, "ctrl-!", "Ctrl-Shift-1"),
+        ("German Shift+7", true, false, "ctrl-/", "Ctrl-Shift-/"),
+        ("French Shift+&", true, false, "ctrl-1", "Ctrl-Shift-1"),
+        ("French !", false, false, "ctrl-!", "Ctrl-!"),
+        ("letter", true, false, "ctrl-shift-q", "Ctrl-Shift-Q"),
+        ("number pad *", false, true, "ctrl-numpad*", "Ctrl-Num *"),
+        (
+            "number pad Enter",
+            false,
+            true,
+            "ctrl-enter",
+            "Ctrl-Num Enter",
+        ),
     ] {
         vcx.simulate_modifiers_change(Modifiers {
             control: true,
@@ -591,19 +764,71 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
                     None,
                     cx,
                 );
-                capture.handle_keystroke(&Keystroke::parse(reported).unwrap(), window, cx);
+                window.focus(capture.keys_focus_handle(), cx);
             });
         });
+        press(vcx, reported, numpad);
         assert_eq!(*recorded.lock().unwrap(), stored, "{layout}");
 
-        vcx.update(|_, cx| {
+        vcx.update(|window, cx| {
+            window.focus(&root.read(cx).focus.clone(), cx);
             let keymap = cx.global::<KeymapHandle>().0.clone();
             keymap.update(cx, |keymap, cx| {
                 keymap.map_gesture(save, stored, HotkeyWindow::Global, HotkeyAnswer::Cancel, cx);
             });
         });
         let before = runs.load(Ordering::SeqCst);
-        vcx.simulate_keystrokes(reported);
+        press(vcx, reported, numpad);
         assert_eq!(runs.load(Ordering::SeqCst), before + 1, "{layout}");
+        if reported == "ctrl-enter" {
+            press(vcx, reported, false);
+            assert_eq!(runs.load(Ordering::SeqCst), before + 1, "main Enter");
+        }
     }
+}
+
+struct FieldRoot {
+    field: Entity<InputState>,
+}
+
+impl Render for FieldRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full()).child(TextField::new("field", &self.field))
+    }
+}
+
+#[gpui::test]
+fn a_number_pad_key_with_a_shortcut_still_types_into_a_text_field(cx: &mut TestAppContext) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_cb = runs.clone();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        ensure_theme_initialized(cx);
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
+            runs_cb.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+        install_shell_globals(cx);
+        let save = hotkey_id_of("GLOBAL_SAVE_SUBS").expect("Save has a hotkey id");
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        keymap.update(cx, |keymap, cx| {
+            keymap.map_gesture(
+                save,
+                "Num *",
+                HotkeyWindow::Global,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+        });
+    });
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let field = cx.new(|cx| InputState::new(window, cx));
+        field.update(cx, |field, cx| field.focus(window, cx));
+        FieldRoot { field }
+    });
+    vcx.simulate_keystrokes("numpad*");
+    let typed = root.read_with(vcx, |root, cx| root.field.read(cx).value().to_string());
+    assert_eq!((typed.as_str(), runs.load(Ordering::SeqCst)), ("*", 0));
 }

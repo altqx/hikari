@@ -8,7 +8,7 @@ use std::{fs, str};
 use crate::attributes::write_line_end_rules;
 use crate::engine::{GitEngine, TimeLimit, check_output, svec};
 use crate::error::{VcsFailure, VcsProblem};
-use crate::types::{FileStatus, FileStatusKind, TrustMode};
+use crate::types::{FileStatus, FileStatusKind};
 
 /// Committing a file larger than this asks first (Q834).
 pub const LARGE_FILE_BYTES: u64 = 50 << 20;
@@ -268,16 +268,6 @@ impl GitEngine {
                 format!("The lock couldn't be removed: {e}"),
             )
         })
-    }
-
-    pub(crate) fn require_trust(&self) -> Result<(), VcsFailure> {
-        if self.trust() == TrustMode::Trusted {
-            return Ok(());
-        }
-        Err(VcsFailure::new(
-            VcsProblem::Untrusted,
-            "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
-        ))
     }
 }
 

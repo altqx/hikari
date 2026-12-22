@@ -23,6 +23,15 @@ pub fn install_video_fullscreen_opener(opener: VideoFullscreenOpenerFn, cx: &mut
     cx.set_global(VideoFullscreenOpener(opener));
 }
 
+/// Global answering which monitors the full-screen window can use, the first one first.
+pub struct VideoMonitors {
+    pub count: fn(&App) -> usize,
+    /// The monitor a [`VideoFullscreenOpenerFn`] number means, seen from the main window.
+    pub index_for: fn(i32, &Window, &App) -> Option<usize>,
+}
+
+impl Global for VideoMonitors {}
+
 /// A way of leaving full screen after which the line at the shown frame may be selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullscreenLeave {
@@ -168,6 +177,7 @@ impl Render for VideoFullscreenRoot {
         let panel_hover = self.panel.clone();
         let panel_key_down = self.panel.clone();
         let panel_key_up = self.panel.clone();
+        let panel_menu_key = self.panel.clone();
         div()
             .id("video-fullscreen-root")
             .relative()
@@ -191,6 +201,13 @@ impl Render for VideoFullscreenRoot {
                     panel.handle_key_down(ev, window, cx);
                 });
             })
+            .on_action(
+                move |_: &hikari_shell::ShowFocusedContextMenu, window, cx| {
+                    panel_menu_key.update(cx, |panel, cx| {
+                        panel.show_focused_context_menu(window, cx);
+                    });
+                },
+            )
             .on_key_up(move |ev: &KeyUpEvent, window, cx| {
                 panel_key_up.update(cx, |panel, cx| {
                     panel.handle_key_up(ev, window, cx);
@@ -198,6 +215,37 @@ impl Render for VideoFullscreenRoot {
             })
             .child(content)
             .child(self.context_menu.clone())
+    }
+}
+
+/// Shows the panel's full-screen window on `monitor`, unless it is there already.
+pub(super) fn show_on_monitor(
+    monitor: i32,
+    panel: Entity<VideoPanelView>,
+    main_window: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
+    if !panel.read(cx).is_fullscreen() {
+        return;
+    }
+    let asked = main_window.and_then(|main_window| {
+        let panel = panel.clone();
+        main_window
+            .update(cx, |_, window, cx| {
+                let index = cx
+                    .try_global::<VideoMonitors>()
+                    .and_then(|monitors| (monitors.index_for)(monitor, window, cx));
+                let shown = panel.read(cx);
+                if shown.fullscreen_window.is_some() && shown.fullscreen_monitor == index {
+                    return;
+                }
+                panel.update(cx, |panel, _| panel.fullscreen_monitor = index);
+                open_fullscreen_window(monitor, panel, window, cx);
+            })
+            .ok()
+    });
+    if asked.is_none() && panel.read(cx).fullscreen_window.is_none() {
+        open_fallback_fullscreen_window(panel, None, cx);
     }
 }
 
@@ -401,6 +449,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.show_asked_jump_to(window, cx);
         let mut root = div()
             .id("video-fullscreen-window")
             .relative()
@@ -437,8 +486,36 @@ impl VideoPanelView {
                 }
             }
             FullscreenMode::Typesetting => {
-                // MUST KILL: typesetting panel lands in chunk 4b
-                root.child(stage_wrap)
+                let Some(chrome) = self.tool_chrome(cx).map(|chrome| chrome.typesetting) else {
+                    return root.child(stage_wrap);
+                };
+                let split = || div().flex_shrink_0().bg(pal.line);
+                let picture = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(stage_wrap.min_h_0())
+                    .child(split().h(px(1.0)).w_full())
+                    .child(chrome.line_box);
+                let body = div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(chrome.rail)
+                    .child(split().w(px(1.0)).h_full())
+                    .child(picture)
+                    .child(split().w(px(1.0)).h_full())
+                    .child(chrome.inspector);
+                root.bg(pal.panel)
+                    .child(chrome.top)
+                    .child(split().h(px(1.0)).w_full())
+                    .child(body)
+                    .child(split().h(px(1.0)).w_full())
+                    .child(chrome.status)
             }
             FullscreenMode::Simple => root.child(stage_wrap),
         }
@@ -641,8 +718,29 @@ mod tests {
         });
         assert!(left.borrow().is_empty());
 
+        vcx.update(|_, cx| {
+            cx.set_global(VideoMonitors {
+                count: |_| 2,
+                index_for: |monitor, _, _| usize::try_from(monitor.max(0)).ok(),
+            });
+        });
         view.update(vcx, |v, cx| v.enter_fullscreen_in_window(None, cx));
         vcx.run_until_parked();
+        let first = view.read_with(vcx, |v, _| v.fullscreen_window().expect("first monitor"));
+        for monitor in [1, 1] {
+            view.update(vcx, |v, cx| v.enter_fullscreen_on(monitor, None, cx));
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            opened_calls.borrow()[1..],
+            [(0, main_id), (1, main_id)],
+            "choosing the monitor it is on opens nothing"
+        );
+        assert!(first.update(vcx, |_, _, _| ()).is_err());
+        view.read_with(vcx, |v, _| {
+            assert!(v.is_fullscreen());
+            assert_eq!(v.fullscreen_monitor, Some(1));
+        });
         view.update(vcx, |v, cx| {
             v.leave_fullscreen_for(FullscreenLeave::DoubleClick, None, cx);
         });

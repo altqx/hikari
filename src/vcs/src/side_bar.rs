@@ -4,7 +4,7 @@ use crate::types::{FileStatus, FileStatusKind, RepoOperation, RepoStatus, StashE
 
 /// What happened to a file, as its row in the Source control side bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FileChange {
+pub enum FileState {
     Modified,
     Added,
     New,
@@ -13,7 +13,7 @@ pub enum FileChange {
     Conflict,
 }
 
-impl FileChange {
+impl FileState {
     pub fn letter(self) -> char {
         match self {
             Self::Modified => 'M',
@@ -39,7 +39,7 @@ impl FileChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
     pub path: String,
-    pub change: FileChange,
+    pub change: FileState,
     /// Stage all and Commit all leave the file out.
     pub is_media: bool,
 }
@@ -70,11 +70,11 @@ impl ChangeGroups {
         };
         match entry.kind {
             FileStatusKind::Ignored => return,
-            FileStatusKind::Unmerged => self.conflicts.push(file(FileChange::Conflict)),
-            FileStatusKind::Untracked => self.changes.push(file(FileChange::New)),
+            FileStatusKind::Unmerged => self.conflicts.push(file(FileState::Conflict)),
+            FileStatusKind::Untracked => self.changes.push(file(FileState::New)),
             _ => {
-                let staged = FileChange::from_status(entry.index_status);
-                let unstaged = FileChange::from_status(entry.worktree_status);
+                let staged = FileState::from_status(entry.index_status);
+                let unstaged = FileState::from_status(entry.worktree_status);
                 self.staged.extend(staged.map(file));
                 self.changes.extend(unstaged.map(file));
             }
@@ -180,7 +180,7 @@ impl SideBar<'_> {
                     .groups
                     .changes
                     .iter()
-                    .any(|file| file.change != FileChange::New))
+                    .any(|file| file.change != FileState::New))
     }
 
     pub fn can_stash_staged(&self) -> bool {

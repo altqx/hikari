@@ -4,22 +4,24 @@ use gpui::{
     canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::InputState;
-use hikari_settings::Tier;
+use hikari_settings::{Defaults, Tier};
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use super::button::{Button, ButtonKind, JoinedEdges, LinkButton, ToolButton};
 use super::date_picker::{DatePicker, DateShortcut, local_today};
-use super::field::{ComboBox, SpinBox, TextField};
+use super::field::{ComboBox, ComboTier, SpinBox, TextField, number_format};
 use super::focus::control_scope;
 use super::popover::Popover;
 use super::range::{ProgressBar, ScrollBar, ScrollBarStyle, Slider};
 use super::style::{BODY_TEXT, ControlColours, rgba};
 use super::surface::{FieldError, GroupBox, popover_surface};
+use super::tier_chip::TierChip;
 use super::tier_save::TierSaveButton;
 use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar};
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, SettingsEntity};
+use crate::choose_styles::ChooseStylesPopover;
 use crate::overlays::{
     DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec, Modality,
     ToastButton, ToastHost, ToastLevel, open_dialog_window,
@@ -28,6 +30,7 @@ use crate::popup_kit::{
     MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
 };
 use crate::seams_adapters::I18nHandle;
+use crate::{ColourPickerOptions, ColourPopover, TagColour};
 
 /// Set to open the control gallery next to the main window.
 pub const CONTROL_GALLERY_ENV: &str = "HIKARI_CONTROL_GALLERY";
@@ -35,6 +38,7 @@ pub const CONTROL_GALLERY_ENV: &str = "HIKARI_CONTROL_GALLERY";
 /// Every shared control in every state it can be put in without a pointer, for side-by-side
 /// comparison with the Qt app.
 pub struct ControlGallery {
+    colour: Entity<ColourPopover>,
     i18n: Entity<I18nEntity>,
     checks: [bool; 2],
     radio: usize,
@@ -48,6 +52,10 @@ pub struct ControlGallery {
     disabled_field: Entity<InputState>,
     spin: Entity<SpinBox>,
     disabled_spin: Entity<SpinBox>,
+    unit_spin: Entity<SpinBox>,
+    preset: Option<usize>,
+    styles: Entity<ChooseStylesPopover>,
+    styles_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     list_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
     messages: Entity<MessageHost>,
@@ -79,6 +87,14 @@ impl ControlGallery {
             spin.set_disabled(true, cx);
             spin
         });
+        let unit = number_format(i18n.read(cx).runtime(), "time-shift-ms");
+        let unit_spin = cx.new(|cx| {
+            let mut spin = SpinBox::new(10, 0, 100_000, window, cx);
+            spin.set_step(10);
+            spin.set_format(unit, window, cx);
+            spin
+        });
+        let styles = cx.new(|cx| ChooseStylesPopover::new(i18n.clone(), window, cx));
         let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
         let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
         let toasts = cx.new(|_| ToastHost::new(i18n.clone()));
@@ -90,8 +106,14 @@ impl ControlGallery {
             ]);
             picker
         });
+        let colour = {
+            let i18n = i18n.clone();
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.new(|cx| ColourPopover::installed(i18n, settings, hikari_settings::WindowId(0), cx))
+        };
         let popover_date = cx.new(|cx| DatePicker::new(i18n.clone(), local_today(), window, cx));
         Self {
+            colour,
             i18n,
             checks: [true, false],
             radio: 0,
@@ -105,6 +127,10 @@ impl ControlGallery {
             disabled_field,
             spin,
             disabled_spin,
+            unit_spin,
+            preset: Some(0),
+            styles,
+            styles_anchor: Rc::default(),
             list_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             messages,
@@ -144,6 +170,7 @@ impl ControlGallery {
                     true,
                 ),
             ],
+            ..Default::default()
         };
         self.messages
             .update(cx, |host, cx| host.ask(spec, None, cx));
@@ -218,6 +245,11 @@ impl Render for ControlGallery {
                                 right: false,
                             }),
                     ),
+            )
+            .child(
+                Button::new("g-menu-button", ok.clone())
+                    .primary()
+                    .menu(t("main-window-details"), |_, _, _| {}),
             )
             .child(Button::new("g-danger", t("main-window-dismiss")).danger())
             .child(
@@ -381,6 +413,75 @@ impl Render for ControlGallery {
             )
             .child(div().w(px(90.0)).child(self.spin.clone()))
             .child(div().w(px(90.0)).child(self.disabled_spin.clone()));
+        let tier = |tier, hidden| ComboTier { tier, hidden };
+        let presets = |id: &'static str, show_tiers: bool| {
+            let entity = entity.clone();
+            div().w(px(260.0)).child(
+                ComboBox::new(id, fields[..3].to_vec(), self.preset)
+                    .presets(
+                        &self.i18n,
+                        vec![
+                            tier(Tier::Project, false),
+                            tier(Tier::Mine, true),
+                            tier(Tier::Mine, false),
+                        ],
+                        show_tiers,
+                    )
+                    .on_select(move |index, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.preset = Some(index);
+                            cx.notify();
+                        })
+                    }),
+            )
+        };
+        let styles_anchor = self.styles_anchor.clone();
+        let tiers = Self::row("Tiers, styles", &c)
+            .child(TierChip::new("g-chip-project", &self.i18n, Tier::Project))
+            .child(TierChip::new("g-chip-mine", &self.i18n, Tier::Mine))
+            .child(TierChip::new("g-chip-off", &self.i18n, Tier::Project).disabled(true))
+            .child(
+                div()
+                    .p(px(2.0))
+                    .bg(rgba(c.accent))
+                    .child(TierChip::new("g-chip-accent", &self.i18n, Tier::Mine).on_accent(true)),
+            )
+            .child(presets("g-presets-tiers", true))
+            .child(presets("g-presets", false))
+            .child(div().w(px(110.0)).child(self.unit_spin.clone()))
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        Button::new("g-styles", t("time-shift-choose-styles")).on_click({
+                            let styles = self.styles.clone();
+                            let anchor = self.styles_anchor.clone();
+                            move |_, window, cx| {
+                                styles.update(cx, |chooser, cx| {
+                                    let names: Vec<String> =
+                                        (1..=40).map(|i| format!("Style {i}")).collect();
+                                    let counts = names.iter().take(30).cloned().zip(1..).collect();
+                                    let checked = names[..2].to_vec();
+                                    chooser.open_for(
+                                        anchor.get(),
+                                        names,
+                                        checked,
+                                        counts,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }
+                        }),
+                    )
+                    .child(
+                        canvas(move |b, _, _| styles_anchor.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .child(self.styles.clone()),
+            );
         let sliders = Self::row("Slider", &c)
             .child(
                 div().w(px(200.0)).flex().child(
@@ -527,7 +628,9 @@ impl Render for ControlGallery {
                                 "control-gallery",
                                 "select-lines-select-lines",
                                 g.text("select-lines-search-text", cx),
-                            );
+                            )
+                            .severity(NoticeSeverity::Warning)
+                            .detail(g.text("getting-started-help-getting-started-opens-the", cx));
                             g.dialogs.update(cx, |d, cx| d.open(spec, cx));
                         })
                     }
@@ -621,7 +724,22 @@ impl Render for ControlGallery {
                         )
                     }
                 }),
-            );
+            )
+            .child(
+                Button::new("g-colour", t("colours-more-colour-options")).on_click({
+                    let picker = self.colour.clone();
+                    move |_, _, cx| {
+                        picker.update(cx, |picker, cx| {
+                            picker.open_with(
+                                TagColour::rgb(0x9c, 0xdb, 0xc9),
+                                ColourPickerOptions::default(),
+                                cx,
+                            );
+                        });
+                    }
+                }),
+            )
+            .child(self.colour.clone());
 
         let body = div()
             .flex()
@@ -636,6 +754,7 @@ impl Render for ControlGallery {
             .child(radios)
             .child(text_fields)
             .child(combos)
+            .child(tiers)
             .child(sliders)
             .child(segments)
             .child(tabs)

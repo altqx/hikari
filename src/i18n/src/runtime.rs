@@ -1,9 +1,10 @@
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use fluent_bundle::types::FluentNumberType;
@@ -165,6 +166,12 @@ pub struct I18n {
     active: Option<usize>,
     pseudo: Pseudo,
     right_to_left: bool,
+    missing_log: Option<RefCell<MissingLog>>,
+}
+
+struct MissingLog {
+    file: fs::File,
+    seen: DeterministicMap<String, ()>,
 }
 
 impl I18n {
@@ -196,6 +203,7 @@ impl I18n {
             active: None,
             pseudo: Pseudo::None,
             right_to_left: false,
+            missing_log: None,
         };
         this.refresh_direction();
         this
@@ -256,6 +264,7 @@ impl I18n {
             active: None,
             pseudo: Pseudo::None,
             right_to_left: false,
+            missing_log: None,
         };
         this.refresh_direction();
         Ok(this)
@@ -336,6 +345,29 @@ impl I18n {
         self.refresh_direction();
     }
 
+    /// Appends each distinct id that [`Self::get`] or [`Self::format_into`] cannot resolve to `path`.
+    pub fn log_missing_to(&mut self, path: &Path) -> std::io::Result<()> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        self.missing_log = Some(RefCell::new(MissingLog {
+            file,
+            seen: DeterministicMap::default(),
+        }));
+        Ok(())
+    }
+
+    fn note_missing(&self, id: &str) {
+        let Some(log) = &self.missing_log else {
+            return;
+        };
+        let mut log = log.borrow_mut();
+        if log.seen.insert(id.to_owned(), ()).is_none() {
+            let _ = writeln!(log.file, "{id}");
+        }
+    }
+
     /// Whether the active locale or pseudo mode requests right-to-left layout mirroring.
     pub fn right_to_left(&self) -> bool {
         self.right_to_left
@@ -373,7 +405,10 @@ impl I18n {
 
     /// Looks up a simple message by ID, falling back to `id` itself when missing.
     pub fn get<'a>(&'a self, id: &'a str) -> Cow<'a, str> {
-        self.try_get(id).unwrap_or(Cow::Borrowed(id))
+        self.try_get(id).unwrap_or_else(|| {
+            self.note_missing(id);
+            Cow::Borrowed(id)
+        })
     }
 
     /// Formats a message with arguments into a caller-supplied reusable `out` buffer via
@@ -405,6 +440,7 @@ impl I18n {
                     true
                 }
                 None => {
+                    self.note_missing(id);
                     raw.push_str(id);
                     false
                 }
@@ -506,6 +542,7 @@ impl I18n {
             return true;
         }
         let Some(pat) = self.en.get_message(id).and_then(|m| m.value()) else {
+            self.note_missing(id);
             out.push_str(id);
             return false;
         };

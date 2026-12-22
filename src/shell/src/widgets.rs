@@ -539,7 +539,8 @@ pub fn inline_bar(
         .items_center()
         .gap(px(8.0))
         .flex_row_for(row_direction(cx))
-        .p(px(6.0))
+        .px(px(6.0))
+        .py(px(if plain { 6.0 } else { 5.0 }))
         .when(!plain && !row_direction(cx).is_rtl(), |d| d.pl(px(10.0)))
         .when(!plain && row_direction(cx).is_rtl(), |d| d.pr(px(10.0)))
         .when(!plain, |d| {

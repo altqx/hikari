@@ -82,6 +82,8 @@ fn map_failure(f: VcsFailure) -> VcsApiError {
         VcsProblem::PushRejected => ("refused", "push_rejected"),
         VcsProblem::SignInNeeded => ("refused", "sign_in_needed"),
         VcsProblem::HostNotTrusted => ("refused", "host_not_trusted"),
+        VcsProblem::ChangedMeanwhile => ("refused", "changed_meanwhile"),
+        VcsProblem::NotInParts => ("refused", "not_in_parts"),
         VcsProblem::Failed => ("unavailable", "failed"),
     };
     VcsApiError {

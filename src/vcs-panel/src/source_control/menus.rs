@@ -120,7 +120,7 @@ pub(super) fn show_row_menu(
                         "discard",
                         move |it, window, cx| it.discard(discarded.clone(), window, cx),
                     );
-                    if file.change == hikari_vcs::FileChange::New {
+                    if file.change == hikari_vcs::FileState::New {
                         menu.change(
                             "source-control-add-to-gitignore",
                             "hide",

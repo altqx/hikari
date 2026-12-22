@@ -106,7 +106,7 @@ One file's diff between two sides. **Open changes** compares the working tree wi
   `LineId` is per session and isn't saved, so it can't be used.
 - **Raw text** (a `seg` at the trailing end of the tab's toolbar, **Lines | Raw text**) shows the plain text diff of the file instead, with the line numbers.
 - **Toolbar.** The two sides ("Working tree ↔ Index"), **Previous change** and **Next change**, **Lines | Raw text**, and **Side by side | Inline** for Raw text only. For a working tree file it adds **Stage**, or **Unstage**, and **Discard…**.
-- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`.
+- **Staging part of a file.** In the Lines view each change row has **Stage this Line** and **Discard this Line…** on hover. Discarding asks. Raw text stages and discards hunks. Both build the new index text and write it as a blob, never with `git apply`. Only the chosen Lines or hunks change: comments, blank lines, line endings and the BOM stay as they are. If the file changed since the tab showed it, nothing is written and the tab loads it again. When the two sides order their event fields differently, a Line can't be staged on its own.
 - **Any other text file** opens in Raw text only. **A binary file** shows "Binary file · 12.4 MB → 12.6 MB" with no diff (Q834).
 - **Double-click a row** to open the Document at that Line, when the right side is the working tree.
 
@@ -141,7 +141,7 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 
 - **Against what.** The marks compare with HEAD. **Compare rows with…** (Global 5390) opens a quick pick of branches, tags and recent commits. The choice is the tab's, kept in the Session. While it isn't HEAD, the Grid's header shows a chip, "Marks: v1.2" with ×.
 - **Next change** and **Previous change** (Alt+F5, Shift+Alt+F5) move to the next marked row in the Grid, and to the next change in the Changes and Merge tabs.
-- **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
+- **Review threads (Q837)** mark rows only while a pull request's branch is checked out. A click on the mark opens the thread in a popup at the row: its comments, **Reply**, and **Resolve** or **Unresolve**, which Forgejo has no call for, so they don't show there. The Pull requests side bar's This branch section scrolls to the same thread. A thread on a Line that changed after the comment reads "Outdated".
 - **The plugin.** Its marketplace listing says "Built in since 0.1.0-beta.7" and is unlisted, so it can't be installed again. An installed copy still runs. `marks.*` and `vcs.*` stay open to every plugin.
 
 ## Clone, start and publish
@@ -164,13 +164,36 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 
     | Host | Token scopes |
     | --- | --- |
-    | GitHub (classic) | `repo`, `workflow`, `read:user` |
+    | GitHub (classic) | `repo`, `workflow`, `read:org` |
     | GitHub (fine-grained) | Contents read and write, Pull requests read and write, Commit statuses read, Actions read and write, Metadata read |
-    | GitLab | `api`, `read_user`, `write_repository` |
-    | Forgejo | `write:repository`, `read:user` |
+    | GitLab | `api` |
+    | Forgejo | `write:repository`, `write:issue`, `read:user`, `read:organization`; add `write:user` or `write:organization` to publish there |
 
-    Part 7 checks these lists against each Host before they ship.
+    [Rights per call](#rights-per-call) says what each one is for.
+- **Staying signed in.** The credential store holds one entry per Host instance: the tokens, their end, and the user name. A token that ends is renewed a minute before, by one running HikariSub at a time, and the others take the new one. When the site refuses that, the user signs in again. When only the network fails, the sign-in stays. If the credential store refuses the new token, it lasts until HikariSub closes, and the app says so. **Stay signed in until HikariSub closes** does that by choice, asked each time. Nothing ever goes into a plain file.
+- **A token only goes to its own site:** to its API address, and to Git for the same host and port over HTTPS. A redirect, a submodule or a Git LFS address elsewhere gets none.
 - **The app's own client IDs (Q850).** HikariSub is registered on github.com, gitlab.com and codeberg.org as a public client with no secret, by the owner, through [the registration wizard](#implementing). A self-hosted instance takes the user's own client ID (the dialog says how to register one), or a token.
+
+### Rights per call
+
+Checked on 2026-12-22 against GitHub's REST documentation, GitLab's OAuth scopes and its `auth.rb`, and the routes of Forgejo 17.0, which Codeberg runs. Browser and device sign-ins ask for exactly these rights, never for an empty list, which Forgejo reads as every right. Forgejo ties them to the first sign-in: with another list it refuses until the user removes HikariSub in the site's settings.
+
+| What HikariSub does | GitHub | GitLab | Forgejo |
+| --- | --- | --- | --- |
+| The user name (`/user`) | any | `api` | `read:user` |
+| Clone, fetch, pull and push over HTTPS | `repo` | `api` | `write:repository` |
+| Push or merge a change to GitHub's workflow files | `workflow` | none | none |
+| List the user's repositories | `repo` | `api` | `read:user`, `read:repository` |
+| List the user's organisations or groups | `read:org` | `api` | `read:user`, `read:organization` |
+| Pull requests: list, read, create, edit, check out, merge | `repo` | `api` | `write:repository` |
+| Reviews, comments on Lines, and asking for a review | `repo` | `api` | `write:repository` |
+| Resolve or unresolve a thread | `repo` | `api` | no call exists |
+| Comments in the conversation, labels and assignees | `repo` | `api` | `write:issue` |
+| Search for "waiting for your review" and "yours" | `repo` | `api` | `read:issue` |
+| Checks, and running failed ones again | `repo` | `api` | `write:repository` |
+| Create a repository | `repo` | `api` | `write:user` or `write:organization`, with `write:repository` |
+
+HikariSub doesn't ask Forgejo for the last one, because `write:user` also lets it change the account. After a browser sign-in there, **Publish to…** opens the site's New repository page and asks for the address, then pushes. With a pasted token that has the right, it creates the repository itself.
 
 ### Connect this host
 
@@ -301,7 +324,7 @@ None of these can be set by a Project.
 
 ### Settings › Accounts
 
-A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes or "All rights" (Forgejo browser sign-ins), and **Sign out**. Under the list:
+A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes, and **Sign out**. Under the list:
 
 - **Add account ▸** lists GitHub, GitLab, Codeberg and Another host…, which opens [Connect this host](#connect-this-host);
 - **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**.

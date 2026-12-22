@@ -1,6 +1,8 @@
 pub mod accounts;
 pub mod api;
 pub mod client;
+pub mod sign_in;
+pub mod transport;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -61,6 +63,50 @@ impl HostInstance {
             kind: HostKind::Forgejo,
             api_url: "https://codeberg.org/api/v1".to_owned(),
             client_id: registered_client_id("codeberg.org"),
+        }
+    }
+}
+
+impl HostInstance {
+    /// The address of the site itself, where people sign in.
+    pub fn web_url(&self) -> &str {
+        let api = self.api_url.trim_end_matches('/');
+        if api == "https://api.github.com" {
+            return "https://github.com";
+        }
+        ["/api/v4", "/api/v3", "/api/v1"]
+            .iter()
+            .find_map(|end| api.strip_suffix(end))
+            .unwrap_or(api)
+    }
+
+    /// Whether Git may get this Host's token for `address`: over HTTPS, and for the same host and
+    /// port only.
+    pub fn is_at(&self, address: &str) -> bool {
+        let origin = |url: &str| {
+            let rest = url.strip_prefix("https://")?;
+            let authority = rest.split('/').next()?.to_ascii_lowercase();
+            let authority = authority.strip_suffix(":443").unwrap_or(&authority);
+            parse_authority(authority).ok()?;
+            Some(authority.to_owned())
+        };
+        origin(address).is_some_and(|asked| origin(self.web_url()) == Some(asked))
+    }
+
+    pub(crate) fn token_url(&self) -> String {
+        let path = match self.kind {
+            HostKind::GitHub | HostKind::Forgejo => "/login/oauth/access_token",
+            HostKind::GitLab => "/oauth/token",
+        };
+        format!("{}{path}", self.web_url())
+    }
+
+    /// The rights a sign-in asks for. Forgejo reads an empty list as every right.
+    pub fn scopes(&self) -> &'static str {
+        match self.kind {
+            HostKind::GitHub => "repo workflow read:org",
+            HostKind::GitLab => "api",
+            HostKind::Forgejo => "write:repository write:issue read:user read:organization",
         }
     }
 }
@@ -465,11 +511,22 @@ impl fmt::Debug for HttpRequest {
 }
 
 /// HTTP response returned by [`HttpTransport`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its body can hold tokens, so `Debug` leaves it out.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpResponse {
@@ -481,7 +538,8 @@ impl HttpResponse {
     }
 }
 
-/// Pluggable HTTP transport (implemented with `ureq` in production and loopback TCP in tests).
+/// Sends one request and returns the answer, a redirect too: following one could carry a token to
+/// another site.
 pub trait HttpTransport: Send + Sync {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure>;
 }

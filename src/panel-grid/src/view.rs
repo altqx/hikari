@@ -26,7 +26,7 @@ use hikari_grid_core::{
     ComparisonKind, CurrentMisspell, FilterPredicate, FoldState as GridFoldState, GridColumn,
     GridSelection, GridTagsMode, LineComparison, LineFilterModel, LineTableModel, MarkColour,
     MinimapExternalMarks, OriginalColumns, PasteConversion, RowKind, SourceControlMark, column,
-    copy_columns, filter_by, label_slot, paste_columns, theme_label_colours,
+    copy_columns, filter_by, label_slot, paste_columns,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
@@ -36,13 +36,13 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WindowSpelling, WorkspaceHandle, active_theme,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
     show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
-use hikari_theme::{Colour, UiFont};
+use hikari_theme::{Colour, ResolvedTheme, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
@@ -57,6 +57,7 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_row_menu,
 };
@@ -72,6 +73,7 @@ pub const PANEL_GRID: &str = "grid";
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
+const KEYBOARD_MENU_INSET: f32 = 12.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -166,6 +168,7 @@ pub struct GridView {
     last_prepaint_ms: f64,
     last_paint_ms: f64,
     frame_gen: u64,
+    shaped_look: Option<ShapedLook>,
     theme_gen: u64,
     i18n: Option<Entity<I18nEntity>>,
     _i18n_sub: Option<Subscription>,
@@ -233,7 +236,8 @@ impl GridView {
             last_prepaint_ms: 0.0,
             last_paint_ms: 0.0,
             frame_gen: 1,
-            theme_gen: 1,
+            shaped_look: None,
+            theme_gen: 0,
             i18n: None,
             _i18n_sub: None,
             header_texts,
@@ -816,6 +820,10 @@ impl GridView {
 
     pub fn last_painted_row_count(&self) -> usize {
         self.last_painted_rows
+    }
+
+    pub fn shaped_cell_count(&self) -> u64 {
+        self.cache.misses
     }
 
     pub fn paint_count(&self) -> u64 {
@@ -1698,12 +1706,9 @@ impl GridView {
     /// Where a menu opened from the keyboard goes: under the current cell, in window coordinates.
     pub fn keyboard_menu_anchor(&self) -> Point<Pixels> {
         let row = self.current_row().unwrap_or(0);
-        let col = self
-            .current_column()
-            .min(self.column_count().saturating_sub(1));
-        let cell = self.cell_rect(row, col);
+        let cell = self.cell_rect(row, 0);
         point(
-            self.origin.x + cell.origin.x,
+            self.origin.x + px(KEYBOARD_MENU_INSET),
             self.origin.y + cell.origin.y + cell.size.height,
         )
     }
@@ -1832,16 +1837,8 @@ impl GridView {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        if self.own_menus
-            && (ks.key == "menu"
-                || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control))
-        {
-            self.show_row_menu_from_keyboard(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
             && ks.key.eq_ignore_ascii_case("a")
@@ -2025,6 +2022,11 @@ impl Render for GridView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
+            .when(self.own_menus, |grid| {
+                grid.on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                    this.show_row_menu_from_keyboard(window, cx);
+                }))
+            })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
             });
@@ -2171,6 +2173,16 @@ impl Element for SubtitleGridElement {
                 let runtime = entity.read(cx).runtime();
                 view.refresh_headers_from_i18n(runtime, i18n_gen);
             }
+            let look = ShapedLook {
+                theme,
+                font: ui_font.clone(),
+                muted_font: muted_font.clone(),
+                size_bits: font_size_px.to_bits(),
+            };
+            if view.shaped_look.as_ref() != Some(&look) {
+                view.shaped_look = Some(look);
+                view.theme_gen += 1;
+            }
             let fit_key = HeaderFitKey {
                 headers: view.header_i18n_state,
                 font: ui_font.clone(),
@@ -2224,8 +2236,7 @@ impl Element for SubtitleGridElement {
             let committed_content_gen = view.model.minimap_generation();
             let draft_gen = view.model.draft_generation();
             let theme_gen = view.theme_gen;
-            let label_colours = view.model.label_colours();
-            let comp_colours = view.model.comparison_colours();
+            let comp_colours = palette.comparison;
 
             let mut prepared_rows = Vec::with_capacity(visible_count);
             for proxy_row in first..(first + visible_count) {
@@ -2243,7 +2254,7 @@ impl Element for SubtitleGridElement {
                 let is_draft = view.model.is_draft_row(src);
                 let unplaced_runs = view.has_unplaced_runs(line_id);
                 let slot = label_slot(view.model.line_state_at(src));
-                let label_bg = label_colours[slot as usize];
+                let label_bg = palette.labels[slot as usize];
                 let comp_kind = view.model.comparison_kind(src);
                 let comparison_bg = comparison_background(
                     comp_kind,
@@ -2986,6 +2997,15 @@ fn paint_number_cell(
     }
 }
 
+/// What shaped cells hold besides their text; a change shapes them all again.
+#[derive(PartialEq)]
+struct ShapedLook {
+    theme: ResolvedTheme,
+    font: Font,
+    muted_font: Font,
+    size_bits: u32,
+}
+
 #[derive(PartialEq)]
 struct HeaderFitKey {
     headers: Option<(u64, bool)>,
@@ -3134,6 +3154,7 @@ pub struct GridPanelView {
     marked_while_playing: bool,
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
+    comparison: Option<Arc<[LineComparison]>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3182,12 +3203,6 @@ impl GridPanelView {
         }
         subs.push(cx.observe_global::<WindowSpelling>(|this, cx| bind_spelling(&this.grid, cx)));
 
-        let theme = active_theme(cx);
-        let label_cols = theme_label_colours(theme.theme_type.is_dark());
-        grid.update(cx, |g, _| {
-            g.model.set_label_colours(label_cols);
-        });
-
         let mut panel = Self {
             grid: grid.clone(),
             title,
@@ -3199,6 +3214,7 @@ impl GridPanelView {
             marked_while_playing: false,
             delayed_frame_marks: None,
             filter_input: None,
+            comparison: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3254,6 +3270,9 @@ impl GridPanelView {
             }
         }));
 
+        subs.push(cx.observe_global::<GridComparisonTables>(|this, cx| {
+            this.sync_comparison(cx);
+        }));
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             let (initial_doc, initial) = {
                 let ws = ws.read(cx);
@@ -3349,10 +3368,12 @@ impl GridPanelView {
                 };
                 self.shown_document = document;
                 let shown = doc.clone();
+                let comparison = self.comparison_table(cx);
+                self.comparison = comparison.clone();
                 self.grid.update(cx, |g, cx| {
                     g.model.set_change_state(states);
                     g.reset_original_columns();
-                    g.set_document(doc, None, cx);
+                    g.set_document(doc, comparison.as_deref(), cx);
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
                 });
@@ -3395,6 +3416,32 @@ impl GridPanelView {
         record_grid_scroll_position(document, top, cx);
     }
 
+    fn comparison_table(&self, cx: &App) -> Option<Arc<[LineComparison]>> {
+        let document = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_document());
+        grid_comparison(document, cx)
+    }
+
+    fn sync_comparison(&mut self, cx: &mut Context<Self>) {
+        let table = self.comparison_table(cx);
+        let unchanged = match (&table, &self.comparison) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.comparison = table.clone();
+        let Some(session) = self.active_session.clone() else {
+            return;
+        };
+        let doc = session.read(cx).document().clone();
+        self.grid
+            .update(cx, |g, cx| g.set_document(doc, table.as_deref(), cx));
+    }
+
     fn sync_from_session(
         &mut self,
         entity: &Entity<DocumentSessionEntity>,
@@ -3412,12 +3459,16 @@ impl GridPanelView {
             )
         };
         let loaded = doc.clone().filter(|_| self.scroll_restore_pending);
+        let comparison = doc.is_some().then(|| self.comparison_table(cx)).flatten();
+        if doc.is_some() {
+            self.comparison = comparison.clone();
+        }
         self.grid.update(cx, |g, cx| {
             if let Some(states) = states {
                 g.model.set_change_state(states);
             }
             if let Some(doc) = doc {
-                g.set_document(doc, None, cx);
+                g.set_document(doc, comparison.as_deref(), cx);
             }
             if let Some(sel) = sel {
                 g.set_selection(sel, None, cx);

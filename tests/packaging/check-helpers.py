@@ -26,7 +26,17 @@ OUTCOME_OK = 0
 
 DEFAULT_HELPERS = ("media", "plugin", "lua")
 CONFINE_REFUSED = 0x4846
+NOTICES = (
+    "rust/THIRD-PARTY.txt",
+    "rust/COPYRIGHT-library.html",
+    "ill-clipper2/LICENSE",
+    "dependency-control/LICENSE",
+    "subinspector/LICENSE",
+    "luabins/LICENSE",
+    "lpeg/LICENSE",
+)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DICTIONARY_RE = re.compile(r"Dictionary/[^/]+\.(dic|aff)")
 
 
 def encode_frame(
@@ -271,7 +281,7 @@ def check_bundled_automation(payload_dir: Path) -> str:
         if not SHA256_RE.match(digest):
             raise RuntimeError(f"bundled-files.sha256:{lineno}: invalid sha256 {digest!r}")
         if (
-            not rel.startswith("Automation/automation/")
+            not (rel.startswith("Automation/automation/") or DICTIONARY_RE.fullmatch(rel))
             or "\\" in rel
             or rel.startswith("/")
             or rel.endswith("/")
@@ -288,7 +298,8 @@ def check_bundled_automation(payload_dir: Path) -> str:
             raise RuntimeError(f"bundled-files.sha256:{lineno}: sha256 mismatch for {rel}")
         listed[rel] = digest
 
-    if not listed:
+    scripts = [rel for rel in listed if rel.startswith("Automation/")]
+    if not scripts:
         raise RuntimeError(f"bundled-files.sha256 has no Automation/automation/ entries: {manifest}")
 
     actual_files = {
@@ -296,10 +307,24 @@ def check_bundled_automation(payload_dir: Path) -> str:
         for p in automation_root.rglob("*")
         if p.is_file()
     }
+    actual_files |= {
+        f"Dictionary/{p.name}"
+        for p in (payload_dir / "Dictionary").glob("*")
+        if p.suffix in (".dic", ".aff")
+    }
     unlisted = sorted(actual_files - listed.keys())
     if unlisted:
         raise RuntimeError(f"bundled-files.sha256 omits {len(unlisted)} file(s), first: {unlisted[0]}")
-    return f"bundled-files.sha256 OK ({len(listed)} scripts, {len(native_mods)} native modules)"
+    counts = f"{len(scripts)} scripts, {len(listed) - len(scripts)} dictionary files"
+    return f"bundled-files.sha256 OK ({counts}, {len(native_mods)} native modules)"
+
+
+def check_notices(payload_dir: Path) -> str:
+    for name in NOTICES:
+        path = payload_dir / "licenses" / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"missing licence notice: {path}")
+    return f"licence notices OK ({len(NOTICES)} files)"
 
 
 def check_helpers(
@@ -326,6 +351,7 @@ def check_helpers(
             raise ValueError(f"unknown helper check: {helper}")
     if verify_automation and "lua" in helpers:
         results.append(check_bundled_automation(payload_dir))
+        results.append(check_notices(payload_dir))
     return results
 
 
@@ -338,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated helper checks to run (default: media,plugin,lua)",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Per-helper handshake timeout in seconds")
-    parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256 and automation-native check")
+    parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256, automation-native and licence notice checks")
     args = parser.parse_args(argv)
 
     helpers = tuple(h.strip() for h in args.helpers.split(",") if h.strip())
