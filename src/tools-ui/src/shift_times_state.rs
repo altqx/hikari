@@ -5,6 +5,7 @@ use hikari_settings::{SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::{
     LogSeverity, MediaSessionHandle, ProjectChanged, ProjectsHandle, SettingsChanged,
     SettingsEntity, SettingsHandle, WorkspaceHandle, active_settings_window, log_notice,
+    shown_lines,
 };
 use hikari_tools::shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftProblem, ShiftTimesSettings, plan_shift,
@@ -13,7 +14,6 @@ use hikari_tools::shift_times::{
 use hikari_tools::{ShiftPreview, ShiftSettingsSource, ShiftTimesState, ShiftTool};
 
 use crate::shift_times_panel::{build_shift_timebase, has_shift_timebase};
-use crate::translation_matching::shown_lines;
 
 struct StoredSettings<'a>(&'a SettingsEntity);
 
