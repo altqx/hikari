@@ -98,7 +98,7 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
         let ws = workspace.read(cx);
         ws.open_documents()
             .iter()
-            .filter_map(|&id| ws.destination(id).map(|p| (id, p.to_path_buf())))
+            .filter_map(|&id| ws.source_file(id).map(|p| (id, p.to_path_buf())))
             .collect()
     };
     let gained: Vec<(PathBuf, bool)> =
