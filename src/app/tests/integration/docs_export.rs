@@ -528,14 +528,7 @@ fn export_docs_settings_schema_matches_definitions_and_options() {
         provider["values"][1]["label"].as_str(),
         Some("vsfiltermod_textsub (slow; only for VSFilterMod tags)")
     );
-
-    let api = &by_key["audio.outputHostApi"];
-    assert_eq!(api["platform"].as_str(), Some("windows"));
-    assert_eq!(
-        api["hint"].as_str(),
-        Some("Applies when the output opens again.")
-    );
-    assert_eq!(api["values"][1]["label"].as_str(), Some("DirectSound"));
+    assert!(!by_key.contains_key("audio.outputHostApi"));
 
     let tabs = &by_key["program.tabTextMaxChars"];
     assert_eq!(tabs["page"].as_str(), Some("general"));
