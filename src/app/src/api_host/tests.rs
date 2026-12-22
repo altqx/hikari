@@ -5,7 +5,7 @@ use gpui::{AppContext as _, TestAppContext};
 use hikari_ai::ApiCaller;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
-use hikari_document::{StagedOpen, SubtitleDocument};
+use hikari_document::{DocumentTime, DraftChange, StagedOpen, SubtitleDocument};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
@@ -167,6 +167,70 @@ fn the_reference_is_listed_after_the_tabs_and_refuses_edits(cx: &mut TestAppCont
         json!({ "document": reference.0, "revision": 0, "name": "Edit", "edits": [{ "op": "delete_line", "line": 1 }] }),
     );
     assert_eq!(refused.unwrap_err().code, errors::PROTECTED);
+}
+
+#[gpui::test]
+fn selecting_another_line_writes_the_edit_left_behind_or_is_refused(cx: &mut TestAppContext) {
+    let two_lines = [
+        SAMPLE_ASS,
+        b"Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,World\n",
+    ]
+    .concat();
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| {
+        ws.create_unsaved(SubtitleDocument::new(load_ass(&two_lines).document), cx)
+    });
+    let session = cx.read(|cx| workspace.read(cx).session_entity(document).unwrap());
+    let _host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let lines: Vec<_> = cx.read(|cx| {
+        let lines = session.read(cx).document().lines();
+        lines.map(|line| line.id).collect()
+    });
+    let caller = Caller {
+        id: "plugin:test".to_owned(),
+        ..Caller::default()
+    };
+    let mut leave_with_end_at = |ms: i64| {
+        session.update(cx, |session, cx| {
+            session.navigate_to(lines[0], cx);
+            let change = DraftChange {
+                text: Some(b"Typed".to_vec()),
+                end: Some(DocumentTime::from_microseconds(ms * 1000)),
+                ..DraftChange::default()
+            };
+            assert!(session.edit_draft(lines[0], &change, cx));
+        });
+        let answer = cx.update(|cx| {
+            let params = json!({ "document": document.0, "active": lines[1].0 });
+            with_api_host(cx, |api, host| {
+                api.call(host, &caller, "selection.set", &params)
+            })
+        });
+        cx.read(|cx| {
+            let session = session.read(cx);
+            let text = session.document().line(lines[0]).unwrap().text.clone();
+            let active = session.session().selection().active;
+            (
+                answer.map_err(|e| e.code),
+                active,
+                session.draft_line(),
+                text,
+            )
+        })
+    };
+
+    let (answer, active, draft, text) = leave_with_end_at(500);
+    assert_eq!(answer.unwrap_err(), errors::REFUSED);
+    assert_eq!((active, draft), (Some(lines[0]), Some(lines[0])));
+    assert_eq!(text.as_slice(), b"Hello");
+
+    let (answer, active, draft, text) = leave_with_end_at(1500);
+    assert_eq!(answer.unwrap()["active"], json!(lines[1].0));
+    assert_eq!((active, draft), (Some(lines[1]), None));
+    assert_eq!(text.as_slice(), b"Typed");
 }
 
 #[gpui::test]

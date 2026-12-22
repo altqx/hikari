@@ -59,6 +59,13 @@ impl DocumentHost for DocumentsPort {
         let Some(session) = self.sessions.get_mut(&document) else {
             return false;
         };
+        if self.editing_target == Some(document)
+            && let Some(line) = selection.active
+            && session.selection().active != Some(line)
+            && !session.navigate_to(line)
+        {
+            return false;
+        }
         session.set_selection(selection);
         true
     }
