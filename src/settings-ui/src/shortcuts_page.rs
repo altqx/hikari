@@ -56,10 +56,13 @@ const COLUMNS_HEIGHT: f32 = 26.0;
 const AREA_TOP: f32 = 6.0;
 const HEADING_BOTTOM: f32 = 2.0;
 const GROUP_TOP: f32 = 4.0;
-const ROW_PADDING: f32 = 5.0;
+const ROW_PADDING: f32 = 6.0;
 const ROW_LEFT: f32 = 22.0;
 const HEADING_LEFT: f32 = 10.0;
 const GUTTER: f32 = 13.0;
+const COLUMN_GAP: f32 = 5.0;
+const PAGE_X: f32 = 24.0;
+const PAGE_Y: f32 = 20.0;
 const FUNCTION_SHARE: f32 = 0.65;
 
 const fn area_ftl(window: HotkeyWindow) -> &'static str {
@@ -446,7 +449,7 @@ impl ShortcutsPageView {
             .collect()
     }
 
-    fn toggle_block(&mut self, position: isize, cx: &mut Context<Self>) {
+    pub fn toggle_block(&mut self, position: isize, cx: &mut Context<Self>) {
         self.editor.toggle_block(position);
         self.refresh(cx);
     }
@@ -735,7 +738,7 @@ impl ShortcutsPageView {
                     Rc::new(sizes),
                     |this, range: Range<usize>, _, cx| {
                         range
-                            .map(|index| this.item(this.items[index], cx))
+                            .map(|index| this.item_under_blocks(index, cx))
                             .collect()
                     },
                 )
@@ -752,6 +755,37 @@ impl ShortcutsPageView {
                         self.scroll.base_handle(),
                     )),
             )
+    }
+
+    /// The "+" of a row lies across its lower edge, so the next item draws it and stays below it.
+    fn item_under_blocks(&self, index: usize, cx: &mut Context<Self>) -> Div {
+        let line = UiFont::label_height(cx);
+        let last = index + 1 == self.items.len();
+        let above = index.checked_sub(1).map(|above| (above, px(0.0)));
+        let own = last.then(|| (index, item_height(self.items[index], line)));
+        let blocks: Vec<_> = above
+            .into_iter()
+            .chain(own)
+            .filter_map(|(index, edge)| {
+                let ShortcutItem::Row(position) = self.items[index] else {
+                    return None;
+                };
+                let block = self.rows[position].block;
+                let block =
+                    self.block_box(("hotkeyBlock", position), block, position as isize, cx)?;
+                let block = block.absolute().top(edge - line / 2.0);
+                Some(if self.rtl(cx) {
+                    block.right_0()
+                } else {
+                    block.left_0()
+                })
+            })
+            .collect();
+        div()
+            .relative()
+            .size_full()
+            .child(self.item(self.items[index], cx))
+            .children(blocks)
     }
 
     fn item(&self, item: ShortcutItem, cx: &mut Context<Self>) -> AnyElement {
@@ -813,37 +847,69 @@ impl ShortcutsPageView {
     fn columns(&self, cx: &mut Context<Self>) -> Div {
         let c = ControlColours::active(cx);
         let top_block = self.block_box("hotkeyTopBlock", self.editor.top_block(), -1, cx);
+        self.two_columns(
+            HEADING_LEFT,
+            div().text_color(rgba(c.text)).children(top_block),
+            div().child(self.text("options-function", cx)),
+            div().child(self.text("options-shortcut", cx)),
+            cx,
+        )
+        .bg(rgba(c.raised))
+        .border_b_1()
+        .border_color(rgba(c.line))
+        .text_color(rgba(c.muted))
+    }
+
+    fn two_columns(&self, left: f32, gutter: Div, function: Div, keys: Div, cx: &App) -> Div {
+        let gutter = self.shows_gutter().then_some(gutter);
+        let indent = gutter.as_ref().map_or(0.0, |_| GUTTER + COLUMN_GAP);
         div()
+            .relative()
             .flex()
             .flex_row_for(self.i18n.read(cx).direction())
             .items_center()
             .size_full()
-            .px(px(HEADING_LEFT))
-            .bg(rgba(c.raised))
-            .border_b_1()
-            .border_color(rgba(c.line))
-            .text_color(rgba(c.muted))
-            .when(self.shows_gutter(), |columns| {
-                columns.child(
-                    div()
-                        .w(px(GUTTER))
-                        .flex_shrink_0()
-                        .text_color(rgba(c.text))
-                        .children(top_block),
-                )
-            })
             .child(
-                div()
+                self.inset(function, left + indent, cx)
                     .w(relative(FUNCTION_SHARE))
                     .flex_shrink_0()
-                    .child(self.text("options-function", cx)),
+                    .truncate(),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.text("options-shortcut", cx)),
+                self.inset(
+                    div().flex_1().min_w_0(),
+                    HEADING_LEFT + COLUMN_GAP + indent,
+                    cx,
+                )
+                .child(keys.truncate()),
             )
+            .children(gutter.map(|gutter| {
+                let gutter = gutter
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(GUTTER))
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                if self.rtl(cx) {
+                    gutter.right(px(left))
+                } else {
+                    gutter.left(px(left))
+                }
+            }))
+    }
+
+    fn rtl(&self, cx: &App) -> bool {
+        self.i18n.read(cx).direction() == LayoutDirection::Rtl
+    }
+
+    fn inset(&self, el: Div, side: f32, cx: &App) -> Div {
+        if self.rtl(cx) {
+            el.pr(px(side))
+        } else {
+            el.pl(px(side))
+        }
     }
 
     fn heading(&self, title: SharedString, top: f32, cx: &App) -> Stateful<Div> {
@@ -895,49 +961,17 @@ impl ShortcutsPageView {
             Some(note) => SharedString::from(format!("{} · {note}", row.accel)),
             None => SharedString::from(row.accel.clone()),
         };
-        let rtl = self.i18n.read(cx).direction() == LayoutDirection::Rtl;
-        let inset = |el: Div, side: f32| {
-            if rtl {
-                el.pr(px(side))
-            } else {
-                el.pl(px(side))
-            }
-        };
-        let block = self.block_box(("hotkeyBlock", position), row.block, position as isize, cx);
-        let line = inset(div(), ROW_LEFT)
-            .flex()
-            .flex_row_for(self.i18n.read(cx).direction())
-            .items_center()
-            .size_full()
-            .when(self.shows_gutter(), |line| {
-                line.child(
-                    div()
-                        .w(px(GUTTER))
-                        .h_full()
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_center()
-                        .when(row.in_block, |gutter| {
-                            gutter.child(div().w(px(1.0)).h_full().bg(rgba(c.text)))
-                        }),
-                )
-            })
-            .child(
-                div()
-                    .w(relative(FUNCTION_SHARE))
-                    .flex_shrink_0()
-                    .truncate()
-                    .text_color(rgba(title_colour))
-                    .child(title.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgba(keys_colour))
-                    .child(keys.clone()),
-            );
+        let rtl = self.rtl(cx);
+        let block_line = row
+            .in_block
+            .then(|| div().w(px(1.0)).h_full().bg(rgba(c.text)));
+        let line = self.two_columns(
+            ROW_LEFT,
+            div().children(block_line),
+            div().text_color(rgba(title_colour)).child(title.clone()),
+            div().text_color(rgba(keys_colour)).child(keys.clone()),
+            cx,
+        );
         div()
             .id(("hotkeyRow", position))
             .role(accesskit::Role::ListBoxOption)
@@ -963,10 +997,6 @@ impl ShortcutsPageView {
                 }
             }))
             .child(line)
-            .children(block.map(|block| {
-                let block = block.absolute().bottom(-UiFont::label_height(cx) / 2.0);
-                if rtl { block.right_0() } else { block.left_0() }
-            }))
     }
 
     fn clash(&self, position: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1039,6 +1069,8 @@ impl Render for ShortcutsPageView {
             .flex_shrink_0()
             .w_full()
             .h(self.height)
+            .px(px(PAGE_X))
+            .py(px(PAGE_Y))
             .gap(px(10.0))
             .type_role(TypeRole::BODY, cx)
             .text_align_for(self.i18n.read(cx).direction())

@@ -7,6 +7,8 @@ use gpui::{
     Stateful, Window, anchored, canvas, div, point, prelude::*, px,
 };
 
+use hikari_theme::{TypeRole, UiFontStyled as _};
+
 use super::style::{ControlColours, offset_shadow, rgba};
 
 pub const TOOLTIP_DELAY: Duration = Duration::ZERO;
@@ -46,6 +48,7 @@ pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
         .bg(rgba(c.panel))
         .border_1()
         .border_color(rgba(c.text))
+        .type_role(TypeRole::BODY, cx)
         .text_color(rgba(c.text))
         .shadow(offset_shadow(c.shadow(), 0.5))
         .child(text)
@@ -92,7 +95,7 @@ fn with_tooltip_after(
                 |_, _, _, _| {},
             )
             .absolute()
-            .size_full(),
+            .inset_0(),
         )
         .tooltip_show_delay(delay)
         .tooltip(move |_, cx| ToolTip::view(tip.clone(), Rc::clone(&anchor), cx))

@@ -580,6 +580,7 @@ impl HotkeyList {
         if !self.is_filtered || self.hidden_block(position) == HiddenBlockState::None {
             return;
         }
+        let selected = self.selection();
         let start = (self.find_key(position) + 1) as usize;
         for row in self.rows.iter_mut().skip(start) {
             match row.visible {
@@ -597,6 +598,9 @@ impl HotkeyList {
             }
         }
         self.rebuild_filtered();
+        self.sel = selected
+            .and_then(|row| self.find_shown(row))
+            .or((!self.filtered.is_empty()).then_some(0));
     }
 
     fn rebuild_filtered(&mut self) {

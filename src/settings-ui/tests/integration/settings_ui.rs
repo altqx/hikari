@@ -197,6 +197,11 @@ fn shortcuts_page_saves_macro_plugin_and_built_in_edits_and_undoes_them(cx: &mut
             Some("Save takes it")
         );
 
+        select_row(page, "blur.lua › Blur edges", cx);
+        page.toggle_block(-1, cx);
+        let kept = page.editor().selected_row().expect("a selected row");
+        assert_eq!(page.row_title(&kept), "blur.lua › Blur edges");
+
         page.set_filter(HotkeyFilterMode::Audio, cx);
         let bound = |name: &str| (name.to_owned(), Some("Alt-Ctrl-8".to_owned()));
         assert_eq!(
