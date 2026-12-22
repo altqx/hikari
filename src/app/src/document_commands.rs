@@ -19,7 +19,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::lifecycle::hss::{encode_for_save, tell_local_paths, tell_not_saved};
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, session_script};
+use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, shown_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
@@ -402,14 +402,18 @@ fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
-fn sync_live_video_draft(session: &hikari_document::DocumentSession, cx: &App) -> bool {
+fn sync_live_video_draft(cx: &App) -> bool {
     let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
         return false;
     };
-    if live.metadata().is_none() {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
-    }
-    live.set_subtitles(session_script(session, cx)).is_ok()
+    };
+    let (Some(id), Some(session)) = (workspace.active_document(), workspace.active_session(cx))
+    else {
+        return false;
+    };
+    live.metadata().is_some() && live.set_subtitles(shown_script(id, session, cx)).is_ok()
 }
 
 fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
@@ -425,7 +429,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         .unwrap_or(false)
     {
         session.update(cx, |s, cx| s.discard_draft(cx));
-        let synced = sync_live_video_draft(session.read(cx).session(), cx);
+        let synced = sync_live_video_draft(cx);
         return Ok(json!({
             "discarded": true,
             "video_synced": synced,
@@ -475,7 +479,7 @@ fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     };
 
     let video_synced = if !committed && edited {
-        sync_live_video_draft(session.read(cx).session(), cx)
+        sync_live_video_draft(cx)
     } else {
         false
     };

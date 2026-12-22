@@ -15,8 +15,8 @@ use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
     FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
-    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
-    document_settings_window,
+    SaveAnswer, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
+    all_files_filter, document_settings_window,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use hikari_workspace::needs_save_dialog_for_video_name;
@@ -324,12 +324,12 @@ fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx:
     );
 }
 
-pub(super) fn save_as(id: DocumentId, then: Then, cx: &mut App) {
+pub(super) fn save_as(id: DocumentId, done: SaveAnswer, cx: &mut App) {
     pick_save_path(
         id,
         Box::new(move |path, cx| {
             let Some(path) = path else {
-                then(cx);
+                done(false, cx);
                 return;
             };
             if read_only(&path) {
@@ -338,43 +338,44 @@ pub(super) fn save_as(id: DocumentId, then: Then, cx: &mut App) {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                warn_read_only(name, again_or(id, then), cx);
+                warn_read_only(name, again_or(id, done), cx);
                 return;
             }
-            let (then, cancelled) = shared(then);
-            confirm_script_info(
-                vec![id],
-                Box::new(move |cx| {
-                    save_to(id, Some(path), cx);
-                    then(cx);
-                }),
-                cancelled,
-                cx,
-            );
+            save_after_script_info(id, Some(path), done, cx);
         }),
         cx,
     );
 }
 
-fn shared(then: Then) -> (Then, Then) {
-    let cell = std::rc::Rc::new(std::cell::Cell::new(Some(then)));
-    let other = cell.clone();
-    let run = |cell: std::rc::Rc<std::cell::Cell<Option<Then>>>| -> Then {
+/// `accepted` and `cancelled` halves of a question, of which only one runs.
+fn either(accepted: impl FnOnce(SaveAnswer, &mut App) + 'static, done: SaveAnswer) -> (Then, Then) {
+    let done = Rc::new(Cell::new(Some(done)));
+    let other = Rc::clone(&done);
+    (
         Box::new(move |cx| {
-            if let Some(then) = cell.take() {
-                then(cx);
+            if let Some(done) = done.take() {
+                accepted(done, cx);
             }
-        })
-    };
-    (run(cell), run(other))
+        }),
+        Box::new(move |cx| {
+            if let Some(done) = other.take() {
+                done(false, cx);
+            }
+        }),
+    )
 }
 
-fn again_or(id: DocumentId, then: Then) -> Answered {
+fn save_after_script_info(id: DocumentId, path: Option<PathBuf>, done: SaveAnswer, cx: &mut App) {
+    let (save, cancelled) = either(move |done, cx| done(save_to(id, path, cx), cx), done);
+    confirm_script_info(vec![id], save, cancelled, cx);
+}
+
+fn again_or(id: DocumentId, done: SaveAnswer) -> Answered {
     Box::new(move |again, cx| {
         if again {
-            save_as(id, then, cx);
+            save_as(id, done, cx);
         } else {
-            then(cx);
+            done(false, cx);
         }
     })
 }
@@ -413,39 +414,71 @@ fn needs_dialog(id: DocumentId, cx: &App) -> bool {
     needs_save_dialog_for_video_name(video.is_some(), destination, video.as_deref())
 }
 
-fn save_now(id: DocumentId) -> Then {
-    Box::new(move |cx| save_to(id, None, cx))
+fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) -> bool {
+    let saved = try_save_document(id, path, cx);
+    if let Err(SaveFailure::Refused(err)) = &saved {
+        save_failed(err, cx);
+    }
+    saved.is_ok()
 }
 
-fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) {
-    if let Err(SaveFailure::Refused(err)) = try_save_document(id, path, cx) {
-        save_failed(&err, cx);
+#[derive(Clone, Copy)]
+enum FirstQuestion {
+    Path,
+    ReadOnly,
+    OverDisk,
+    ScriptInfo,
+}
+
+fn first_question(id: DocumentId, cx: &mut App) -> Option<FirstQuestion> {
+    if needs_dialog(id, cx) {
+        Some(FirstQuestion::Path)
+    } else if destination_read_only(id, cx) {
+        Some(FirstQuestion::ReadOnly)
+    } else if asks_over_disk(&[id], cx) {
+        Some(FirstQuestion::OverDisk)
+    } else if asks_script_info(id, cx) {
+        Some(FirstQuestion::ScriptInfo)
+    } else {
+        None
+    }
+}
+
+fn ask_then_save(id: DocumentId, question: FirstQuestion, done: SaveAnswer, cx: &mut App) {
+    match question {
+        FirstQuestion::Path => save_as(id, done, cx),
+        FirstQuestion::ReadOnly => {
+            let name = tab_title(id, cx);
+            warn_read_only(name, again_or(id, done), cx);
+        }
+        FirstQuestion::OverDisk => {
+            let (save, cancelled) = either(
+                move |done, cx| save_after_script_info(id, None, done, cx),
+                done,
+            );
+            confirm_over_disk(&[id], save, cancelled, cx);
+        }
+        FirstQuestion::ScriptInfo => save_after_script_info(id, None, done, cx),
+    }
+}
+
+/// Saves `id`, asking what Save asks; `done` gets whether the file was written.
+pub(super) fn save_then(id: DocumentId, done: SaveAnswer, cx: &mut App) {
+    match first_question(id, cx) {
+        Some(question) => ask_then_save(id, question, done, cx),
+        None => done(save_to(id, None, cx), cx),
     }
 }
 
 pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let id = document_to_save(window, cx)?;
-    if needs_dialog(id, cx) {
-        save_as(id, Box::new(|_| {}), cx);
-        return Ok(json!({ "picker": true }));
-    }
-    if destination_read_only(id, cx) {
-        let name = tab_title(id, cx);
-        warn_read_only(name, again_or(id, Box::new(|_| {})), cx);
-        return Ok(json!({ "read_only": true }));
-    }
-    if asks_over_disk(&[id], cx) {
-        confirm_over_disk(
-            &[id],
-            Box::new(move |cx| confirm_script_info(vec![id], save_now(id), Box::new(|_| {}), cx)),
-            Box::new(|_| {}),
-            cx,
-        );
-        return Ok(json!({ "question": true }));
-    }
-    if asks_script_info(id, cx) {
-        confirm_script_info(vec![id], save_now(id), Box::new(|_| {}), cx);
-        return Ok(json!({ "question": true }));
+    if let Some(question) = first_question(id, cx) {
+        ask_then_save(id, question, Box::new(|_, _| {}), cx);
+        return Ok(match question {
+            FirstQuestion::Path => json!({ "picker": true }),
+            FirstQuestion::ReadOnly => json!({ "read_only": true }),
+            FirstQuestion::OverDisk | FirstQuestion::ScriptInfo => json!({ "question": true }),
+        });
     }
     save_document(id, None, cx)
 }
@@ -476,7 +509,7 @@ pub(super) fn save_all(cx: &mut App) -> Value {
                 } else if asks_script_info(doc.id, cx) {
                     later.push((doc, Later::ScriptInfo));
                 } else {
-                    save_now(doc.id)(cx);
+                    save_to(doc.id, None, cx);
                 }
             }
             save_next(later, cx);
@@ -492,23 +525,11 @@ fn save_next(mut queue: Vec<(Unsaved, Later)>, cx: &mut App) {
         return;
     }
     let (doc, route) = queue.remove(0);
-    let next: Then = Box::new(move |cx| save_next(queue, cx));
+    let next: SaveAnswer = Box::new(move |_, cx| save_next(queue, cx));
     match route {
         Later::Dialog => save_as(doc.id, next, cx),
         Later::ReadOnly => warn_read_only(doc.title, again_or(doc.id, next), cx),
-        Later::ScriptInfo => {
-            let (then, cancelled) = shared(next);
-            let save = save_now(doc.id);
-            confirm_script_info(
-                vec![doc.id],
-                Box::new(move |cx| {
-                    save(cx);
-                    then(cx);
-                }),
-                cancelled,
-                cx,
-            );
-        }
+        Later::ScriptInfo => save_after_script_info(doc.id, None, next, cx),
     }
 }
 
@@ -854,12 +875,12 @@ mod tests {
             let document = SubtitleDocument::new(load_ass(b"[Script Info]\n\n[Events]\n").document);
             let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
 
-            save_as(id, Box::new(|_| {}), cx);
+            save_as(id, Box::new(|_, _| {}), cx);
             assert_eq!(fs::read(&existing).expect("kept"), b"KEEP");
             assert_eq!(workspace.read(cx).destination(id), None);
 
             fs::remove_file(&existing).expect("remove");
-            save_as(id, Box::new(|_| {}), cx);
+            save_as(id, Box::new(|_, _| {}), cx);
             assert_eq!(workspace.read(cx).destination(id), Some(&*existing));
             assert!(existing.is_file() && !dir.join("name").exists());
         });

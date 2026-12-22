@@ -994,7 +994,8 @@ impl DocumentSessionEntity {
         self.active_load.as_ref().map(|l| l.handle.clone())
     }
 
-    pub fn replace_session(&mut self, session: DocumentSession, cx: &mut Context<Self>) {
+    pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
+        session.set_protected(self.session.is_protected());
         self.session = session;
         let events = self.session.drain_events();
         cx.emit(DocumentSessionChanged {
@@ -1538,6 +1539,13 @@ impl WorkspaceEntity {
 
     pub fn session_entity(&self, id: DocumentId) -> Option<Entity<DocumentSessionEntity>> {
         self.sessions.get(&id).cloned()
+    }
+
+    pub fn document_of(&self, session: &Entity<DocumentSessionEntity>) -> Option<DocumentId> {
+        self.sessions
+            .iter()
+            .find(|(_, entity)| *entity == session)
+            .map(|(id, _)| *id)
     }
 
     pub fn active_session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
