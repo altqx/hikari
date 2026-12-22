@@ -103,7 +103,9 @@ fn with_named_new_ids(document: &HssDocument, before: &HssDocument) -> String {
 #[test]
 fn each_edit_writes_only_its_own_blocks_and_reads_back_the_same() {
     type Edit = fn(&mut ChapterSet);
-    let cases: &[(&str, Edit, &[(&str, &str)])] = &[
+    type Replaced = (&'static str, &'static str);
+    type Case = (&'static str, Edit, &'static [Replaced]);
+    let cases: &[Case] = &[
         ("nothing", |_| {}, &[]),
         (
             "a title",
