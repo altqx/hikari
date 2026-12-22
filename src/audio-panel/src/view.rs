@@ -1079,14 +1079,9 @@ impl AudioPanelView {
             if target < 0 || target as usize >= ids.len() {
                 return None;
             }
-            let id = ids[target as usize];
-            session.set_selection(Selection {
-                active: Some(id),
-                anchor: Some(id),
-                extent: Some(id),
-                selected: BTreeSet::from([id]),
-            });
-            Some(pos)
+            session
+                .move_selection(Selection::single(ids[target as usize]))
+                .then_some(pos)
         });
         let Some(Some(previous)) = moved else {
             return false;
