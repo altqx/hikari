@@ -35,8 +35,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
-    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, text_tooltip, type_role_size,
+    WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, command_window,
+    icon_tool_button, keep_shell_keys_reachable, shell_window_handle, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -107,6 +107,22 @@ fn register_chrome_commands(cx: &mut App) {
         reg.register_handler(HOME_STYLE_CATALOGUE, |_, window, cx| {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
             open_setting("new.styleCatalog", window, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_MOVE_TAB_TO_WINDOW", |_, window, cx| {
+            let (shell, handle) = command_window(window.as_deref(), cx)
+                .and_then(|shell| Some((shell, shell_window_handle(shell, cx)?)))
+                .ok_or_else(|| CommandError::Execution("no main window".into()))?;
+            cx.defer(move |cx| {
+                handle
+                    .update(cx, |root, _, cx| {
+                        if let Ok(root) = root.downcast::<crate::ShellWindow>() {
+                            let chrome = root.read(cx).chrome.clone();
+                            chrome.update(cx, |chrome, cx| chrome.open_move_tab_menu(shell, cx));
+                        }
+                    })
+                    .ok();
+            });
             Ok(Value::Null)
         });
         reg.register_handler("GLOBAL_GETTING_STARTED", |_, window, cx| {
@@ -538,6 +554,23 @@ impl WindowChrome {
                     window.defer(cx, move |window, cx| window.focus(&focus, cx));
                 }
             }
+        }
+    }
+
+    fn open_move_tab_menu(&mut self, shell: WindowId, cx: &mut Context<Self>) {
+        let current = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).current_tab(shell));
+        let Some((tab, bounds)) =
+            current.and_then(|tab| Some((tab, self.tabs.read(cx).tab_bounds(tab)?)))
+        else {
+            return;
+        };
+        let rows = crate::tab_menu::other_window_rows(tab, cx);
+        if !rows.is_empty() {
+            let spec = ContextMenuSpec::new(bounds.bottom_left(), rows);
+            self.context_menu
+                .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
         }
     }
 
@@ -1300,5 +1333,58 @@ mod tests {
             Ok(())
         })
         .expect("Quick Open opens");
+    }
+
+    #[test]
+    fn move_tab_to_window_moves_the_tab_of_the_window_it_was_run_in() {
+        run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let plugins = PluginRuntimeGlobal::new(None);
+                let services = build_service_registry(&plugins, None);
+                install_standard_globals(cx, None, services, plugins);
+            });
+            let workspace = session.update(|cx| cx.global::<WorkspaceHandle>().0.clone());
+            let new_tab = |shell| {
+                session.update(|cx| workspace.update(cx, |ws, cx| ws.create_new_in(shell, cx)))
+            };
+            let open = || {
+                session.open_window(viewport(1280, 800), |window, cx| {
+                    cx.new(|cx| ShellWindow::new(window, cx))
+                })
+            };
+            let menu_opens = |shown| {
+                session.draw_window(shown)?;
+                session.update_window(shown, |_, window, cx| {
+                    let command = "GLOBAL_MOVE_TAB_TO_WINDOW";
+                    CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx)
+                        .expect("runs");
+                })?;
+                session.update_window(shown, |root, _, cx| {
+                    let shell = root.downcast::<ShellWindow>().ok().unwrap();
+                    shell.read(cx).context_menu.read(cx).is_open()
+                })
+            };
+            let (first, second) = (WindowId(0), WindowId(1));
+            let shown = open().await?;
+            let tab = new_tab(first);
+            assert!(!menu_opens(shown)?, "there is no other window");
+
+            open().await?;
+            let other = new_tab(second);
+            session.update(|cx| workspace.update(cx, |ws, cx| ws.activate_window(second, cx)));
+            assert!(menu_opens(shown)?);
+            for key in ["down", "enter"] {
+                session.draw_window(shown)?;
+                let key = Keystroke::parse(key).unwrap();
+                session.update_window(shown, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+            }
+            session.update(|cx| {
+                let ws = workspace.read(cx);
+                assert_eq!(ws.window_of(tab), Some(second));
+                assert_eq!(ws.window_of(other), Some(second));
+            });
+            Ok(())
+        })
+        .expect("the shell opens");
     }
 }
