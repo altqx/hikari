@@ -43,6 +43,16 @@ fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
     stepped.clamp(min.min(max), max.max(min))
 }
 
+/// The number a screen reader asks for with `SetValue`.
+pub(super) fn requested_number(data: Option<&accesskit::ActionData>) -> Option<f64> {
+    match data? {
+        accesskit::ActionData::NumericValue(number) => Some(*number),
+        accesskit::ActionData::Value(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|number| number.is_finite())
+}
+
 /// qt-final's horizontal `Slider`: a 3 px groove filled with accent up to a 12 px round
 /// handle that grows to 14 px while pressed and gets a hover halo. The wheel only moves it
 /// when [`Slider::wheel`] is set, as with Qt's `wheelEnabled`.
@@ -176,6 +186,7 @@ impl RenderOnce for Slider {
             .aria_numeric_value(value)
             .aria_min_numeric_value(min)
             .aria_max_numeric_value(max)
+            .aria_numeric_value_step(key_step)
             .relative()
             .h(px(HANDLE_PRESSED))
             .min_w(px(HANDLE_PRESSED))
@@ -276,6 +287,21 @@ impl RenderOnce for Slider {
                 .size_0(),
             );
         }
+        for (action, delta) in [
+            (accesskit::Action::Increment, key_step),
+            (accesskit::Action::Decrement, -key_step),
+        ] {
+            let step_handler = Rc::clone(&handler);
+            root = root.on_a11y_action(action, move |_, window, cx| {
+                step_handler(snap(value + delta, min, max, step), window, cx);
+            });
+        }
+        let set_handler = Rc::clone(&handler);
+        root = root.on_a11y_action(accesskit::Action::SetValue, move |data, window, cx| {
+            if let Some(number) = requested_number(data) {
+                set_handler(snap(number, min, max, step), window, cx);
+            }
+        });
         let key_handler = Rc::clone(&handler);
         root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
