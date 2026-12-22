@@ -12,7 +12,7 @@ use hikari_theme::IconBridge;
 
 use super::button::{Button, ToolButton, icon_element};
 use super::focus::{
-    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+    control_focus, is_space_click, note_push_button, space_activates, space_held, tab_focused,
 };
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS, RADIUS,
@@ -258,7 +258,7 @@ impl RenderOnce for TierSaveArrow {
         let arrow_focus = enabled.then(|| control_focus(&arrow_id, None, true, window, cx));
         let arrow_ring = arrow_focus
             .as_ref()
-            .is_some_and(|f| visual_focus(f, window, cx));
+            .is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&arrow_id, window, cx);
         let space_down = enabled && *space.read(cx);
 

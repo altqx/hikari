@@ -5,7 +5,7 @@ use gpui::{
     Window, accesskit, canvas, div, prelude::*, px,
 };
 
-use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, visual_focus};
+use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
 use super::style::{
     CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, over,
     paint_check_mark, rgba, transparent, with_opacity,
@@ -144,7 +144,7 @@ impl RenderOnce for CheckBox {
         };
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&self.id, window, cx);
         let space_down = enabled && *space.read(cx);
         let indicator_radius = if radio { INDICATOR / 2.0 } else { 3.0 };
@@ -348,7 +348,7 @@ impl RenderOnce for SegmentedButtons {
             let checked = index == self.current;
             let cell_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&cell_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
             let base = if checked { Some(c.select) } else { None };
             let mut cell = div()
                 .id(cell_id)
@@ -538,7 +538,7 @@ impl RenderOnce for TabBar {
             let enabled = tab.enabled;
             let tab_id = ElementId::from((self.id.clone(), index.to_string()));
             let focus = enabled.then(|| control_focus(&tab_id, None, true, window, cx));
-            let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+            let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
             let ink = if !enabled {
                 c.disabled
             } else if checked {

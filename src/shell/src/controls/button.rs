@@ -8,7 +8,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_theme::{Colour, IconBridge, IconColours};
 
 use super::focus::{
-    control_focus, is_space_click, note_push_button, space_activates, space_held, visual_focus,
+    control_focus, is_space_click, note_push_button, space_activates, space_held, tab_focused,
 };
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, LABEL_SPACING, RADIUS, button_height, darker,
@@ -397,7 +397,7 @@ impl RenderOnce for Button {
             if let Some(index) = self.tab_index {
                 focus = focus.tab_index(index);
             }
-            if visual_focus(&focus, window, cx) {
+            if tab_focused(&focus, window, cx) {
                 let radius = if square_focus { 0.0 } else { RADIUS };
                 button = button.child(focus_outline(radius, 0.0, &colours));
             }
@@ -549,7 +549,7 @@ impl RenderOnce for ToolButton {
         }
         if !self.disabled && self.focusable {
             let focus = control_focus(&focus_id, self.focus, true, window, cx);
-            if visual_focus(&focus, window, cx) {
+            if tab_focused(&focus, window, cx) {
                 button = button.child(focus_outline(RADIUS, 0.0, &c));
             }
             note_push_button(&focus, window, cx);
@@ -611,7 +611,7 @@ impl RenderOnce for LinkButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let focus = control_focus(&self.id, None, true, window, cx);
-        let ring = visual_focus(&focus, window, cx);
+        let ring = tab_focused(&focus, window, cx);
         let space = space_held(&self.id, window, cx);
         let mut link = div()
             .id(self.id)

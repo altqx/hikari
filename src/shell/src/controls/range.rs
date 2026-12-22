@@ -7,7 +7,7 @@ use gpui::{
     ScrollEvent, SharedString, Window, accesskit, canvas, div, point, prelude::*, px, size,
 };
 
-use super::focus::{control_focus, visual_focus};
+use super::focus::{control_focus, tab_focused};
 use super::style::{ControlColours, focus_outline, rgba, with_opacity};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
@@ -116,7 +116,7 @@ impl RenderOnce for Slider {
                 Drag::default()
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let pressed = enabled && drag.read(cx).pressed;
         let span = self.max - self.min;
         let position = if span.abs() > f64::EPSILON {
