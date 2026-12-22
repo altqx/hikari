@@ -570,11 +570,10 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
             shift,
             ..Default::default()
         });
-        vcx.simulate_keystrokes(reported);
 
         let recorded = Arc::new(std::sync::Mutex::new(String::new()));
         let recorded_cb = recorded.clone();
-        vcx.update(|_, cx| {
+        vcx.update(|window, cx| {
             let capture = cx.global::<HotkeyCaptureHandle>().0.clone();
             capture.update(cx, |capture, cx| {
                 capture.open(
@@ -592,7 +591,7 @@ fn shift_with_a_digit_or_symbol_records_and_runs_the_stored_shortcut(cx: &mut Te
                     None,
                     cx,
                 );
-                capture.handle_keystroke(&Keystroke::parse(reported).unwrap(), cx);
+                capture.handle_keystroke(&Keystroke::parse(reported).unwrap(), window, cx);
             });
         });
         assert_eq!(*recorded.lock().unwrap(), stored, "{layout}");
