@@ -35,6 +35,7 @@ use hikari_shell::{
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
+use hikari_workspace::{RecentFiles, RecentKind};
 use serde_json::{Value, json};
 
 static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
