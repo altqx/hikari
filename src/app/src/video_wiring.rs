@@ -414,8 +414,9 @@ fn apply_subtitle_provider_setting(cx: &mut App) {
     } else {
         report_renderer_missing(requested, cx);
     }
-    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
-        live.select_subtitle_provider(&chosen);
+    let live = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0));
+    if live.is_some_and(|live| live.select_subtitle_provider(&chosen)) {
+        cx.refresh_windows();
     }
 }
 
