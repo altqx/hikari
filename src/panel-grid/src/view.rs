@@ -37,9 +37,9 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WorkspaceHandle, active_theme,
+    WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu,
+    show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
@@ -3094,6 +3094,16 @@ fn change_states(session: &DocumentSession) -> hikari_grid_core::ChangeStateFn {
     })
 }
 
+fn bind_spelling(grid: &Entity<GridView>, cx: &mut App) {
+    let checker = window_spell_checker(WindowId(0), cx);
+    if !checker.is_noop() {
+        grid.update(cx, |g, cx| {
+            g.model.set_spelling(spell_marks_adapter(checker));
+            cx.notify();
+        });
+    }
+}
+
 /// Dockable L3 Grid panel observing `WorkspaceHandle`, `MediaSessionHandle`, `ProblemsHandle`, and `ServiceRegistryGlobal`.
 pub struct GridPanelView {
     grid: Entity<GridView>,
@@ -3149,14 +3159,10 @@ impl GridPanelView {
             cx.notify();
         }));
 
-        if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
-            let checker = Arc::clone(services.spell_checker());
-            if !checker.is_noop() {
-                grid.update(cx, |g, _| {
-                    g.model.set_spelling(spell_marks_adapter(checker));
-                });
-            }
+        if cx.has_global::<ServiceRegistryGlobal>() {
+            bind_spelling(&grid, cx);
         }
+        subs.push(cx.observe_global::<WindowSpelling>(|this, cx| bind_spelling(&this.grid, cx)));
 
         let theme = active_theme(cx);
         let label_cols = theme_label_colours(theme.theme_type.is_dark());
@@ -3246,7 +3252,7 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-                    if event.timeline_changed || event.clock_changed {
+                    if event.timeline_changed || event.frame_changed || event.clock_changed {
                         this.follow_shown_frame(&media, cx);
                     }
                 }),

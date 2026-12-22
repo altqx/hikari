@@ -29,7 +29,10 @@ impl Need {
                 };
                 let session = session.read(cx);
                 match self {
-                    Self::AssDocument => session.parts().format == SubtitleFormat::Ass,
+                    Self::AssDocument => matches!(
+                        session.parts().format,
+                        SubtitleFormat::Ass | SubtitleFormat::PlainText
+                    ),
                     Self::ActiveLine => session.selection().active.is_some(),
                     Self::Selection => !session.selection().selected.is_empty(),
                     _ => true,

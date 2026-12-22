@@ -847,19 +847,15 @@ pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<
 }
 
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
-/// `DialogWindow`. `window` must render a [`DialogHost`], which measures the dialog before
-/// its window opens; `None` when it doesn't.
+/// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
+/// measures the dialog before its window opens. `None` when there is no host.
 pub fn open_dialog_window<V: DialogContent>(
     window: &mut Window,
     cx: &mut gpui::App,
     view: Entity<V>,
     spec: DialogWindowSpec,
 ) -> Option<DialogWindowHandle> {
-    let host = cx
-        .try_global::<DialogHosts>()?
-        .0
-        .get(&window.window_handle().window_id())?
-        .upgrade()?;
+    let host = dialog_host_of(window.window_handle().window_id(), cx)?;
     let parts = view.clone();
     let footer: FooterParts = Rc::new(move |window, cx| {
         parts.update(cx, |view, cx| {
@@ -1707,10 +1703,16 @@ fn open_dialog_window_for(
             });
             false
         });
+        let i18n = view_host.read(cx).i18n.clone();
+        let keymap = cx
+            .try_global::<KeymapHandle>()
+            .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
+        let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
         cx.new(|_| DialogWindow {
             host: view_host,
             serial,
             title,
+            context_menu,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1733,6 +1735,7 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
+    context_menu: Entity<ContextMenuHost>,
 }
 
 impl Render for DialogWindow {
@@ -1750,9 +1753,11 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
-            root.relative().children(resize_edges(window, cx))
-        })
+        dialog_window_root(content, follow_height, cx)
+            .when(!follow_height, |root| {
+                root.relative().children(resize_edges(window, cx))
+            })
+            .child(self.context_menu.clone())
     }
 }
 

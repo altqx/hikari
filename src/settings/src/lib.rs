@@ -55,7 +55,7 @@ pub use options_dialog::{
 pub use owned_file::{
     Conversion, FOLDER_LOCK_NAME, FileLoad, FileProblem, FileState, FolderLock,
     MAX_OWNED_FILE_BYTES, ParseFailure, check_file_version, convert_once, line_column_at,
-    load_owned_file, read_owned_file, write_file_atomically,
+    load_owned_file, read_owned_file, resolve_in_project, write_file_atomically, write_in_project,
 };
 pub use qt_import::{
     IniValue, QtImportOptions, QtImportOutcome, QtImportReport, import_qt_profile, migrate_qt_ini,

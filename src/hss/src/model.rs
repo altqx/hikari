@@ -1174,6 +1174,19 @@ impl HssDocument {
         if let Some(timer) = self.header.timer {
             push_prop(&mut info_records, "Timer", format_hss_number(timer));
         }
+        if let Some((warning, error)) = self.header.cps {
+            push_prop(&mut info_records, "Hikari CPS Warning", warning.to_string());
+            push_prop(&mut info_records, "Hikari CPS Error", error.to_string());
+        }
+        if let Some(length) = self.header.line_length {
+            push_prop(&mut info_records, "Hikari Line Length", length.to_string());
+        }
+        if let Some(lines) = self.header.max_lines {
+            push_prop(&mut info_records, "Hikari Max Lines", lines.to_string());
+        }
+        if let Some(honya) = &self.header.honya {
+            push_prop(&mut info_records, "Honya Project", honya.clone());
+        }
         info_records
     }
 

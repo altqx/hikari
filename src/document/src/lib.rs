@@ -46,7 +46,9 @@ pub use state::{
     Selection, SessionDiff, SessionEvent, SessionGenerations, SessionSerial, SharedSessionState,
     WriteOutcome,
 };
-pub use store::{ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, SavePlan};
+pub use store::{
+    ACTIVE_LINE_KEY, DocumentStore, LAYOUT_KEY, SaveCompletion, SavePlan, document_with_save_extras,
+};
 pub use text_import::{add_text_lines, text_import_file};
 pub use write_coordinator::{
     DestinationKey, FilePort, PermitRefusal, WriteCoordinator, WriteRefusal, WriteResult,

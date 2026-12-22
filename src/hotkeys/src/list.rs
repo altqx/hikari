@@ -495,7 +495,7 @@ impl HotkeyList {
     }
 
     pub fn search(&mut self, text: impl Into<String>, also: Option<RowSearchAlsoFn>) {
-        self.search_text = text.into().to_ascii_lowercase();
+        self.search_text = text.into().to_lowercase();
         self.search_also = also;
         self.filter(self.filter_mode);
     }
@@ -536,7 +536,7 @@ impl HotkeyList {
             return true;
         }
         let needle = &self.search_text;
-        let holds = |s: &str| s.to_ascii_lowercase().contains(needle);
+        let holds = |s: &str| s.to_lowercase().contains(needle);
         holds(&row.text)
             || holds(&row.accel)
             || self.search_also.as_ref().is_some_and(|f| holds(&f(row)))
@@ -580,6 +580,7 @@ impl HotkeyList {
         if !self.is_filtered || self.hidden_block(position) == HiddenBlockState::None {
             return;
         }
+        let selected = self.selection();
         let start = (self.find_key(position) + 1) as usize;
         for row in self.rows.iter_mut().skip(start) {
             match row.visible {
@@ -597,6 +598,9 @@ impl HotkeyList {
             }
         }
         self.rebuild_filtered();
+        self.sel = selected
+            .and_then(|row| self.find_shown(row))
+            .or((!self.filtered.is_empty()).then_some(0));
     }
 
     fn rebuild_filtered(&mut self) {
