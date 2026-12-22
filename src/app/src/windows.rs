@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::ShellWindow;
 
-mod video_fullscreen;
+pub(crate) mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
