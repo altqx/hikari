@@ -10,6 +10,10 @@ use hikari_ai::mcp_server::{
 };
 use serde_json::Value;
 
+#[cfg(windows)]
+#[path = "../../src/agent_pipe.rs"]
+mod agent_pipe;
+
 const TOKEN: &str = "session-token";
 const TWO_REQUESTS: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n\
                             {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
@@ -62,12 +66,13 @@ fn an_agent_gets_every_answer_over_each_channel_before_the_bridge_ends() {
     };
     assert!(write_mcp_endpoint(&mcp_endpoint_file(&folder), &endpoint));
 
-    let ways: [(&[&str], &str); 3] = [
+    let ways: &[(&[&str], &str)] = &[
         (&[], ""),
+        #[cfg(not(windows))]
         (&["--channel", &socket], TOKEN),
         (&["--channel-url", &url], TOKEN),
     ];
-    for (arguments, token) in ways {
+    for &(arguments, token) in ways {
         let output = run_bridge(arguments, &folder, token);
         assert!(output.status.success(), "{arguments:?}: {output:?}");
         assert_eq!(answered_ids(&output), [1, 2], "{arguments:?}");
@@ -96,5 +101,45 @@ fn a_bridge_without_a_channel_says_why_and_fails() {
         assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), problem);
         assert!(output.stdout.is_empty(), "{arguments:?}");
     }
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_agent_reaches_its_private_pipe_only_with_the_token() {
+    use hikari_ai::mcp_bridge::relay_pipe;
+    use std::io::{BufRead, BufReader, Read};
+
+    let folder = user_folder("pipe");
+    let pipe = agent_pipe::open(None).expect("open the agent's pipe");
+    let name = pipe.name().to_owned();
+    let server = McpServer::new(Arc::new(|| None), TOKEN);
+    server.set_channel("t1");
+    server.listen_pipe(pipe, Box::new(|_| true));
+
+    let app = agent_pipe::connect(&name).expect("connect to the pipe");
+    let mut refused = Vec::new();
+    let _ = relay_pipe(app, "guess", TWO_REQUESTS.as_bytes(), &mut refused);
+    assert!(refused.is_empty());
+
+    let mut bridge = Command::new(env!("CARGO_BIN_EXE_hikarisub"))
+        .args(["--mcp", "--channel", &name])
+        .env("HIKARISUB_USER_DIR", &folder)
+        .env(MCP_TOKEN_VARIABLE, TOKEN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start hikarisub --mcp");
+    let mut stdin = bridge.stdin.take().expect("the bridge's stdin");
+    let mut stdout = BufReader::new(bridge.stdout.take().expect("the bridge's stdout"));
+    writeln!(stdin, "{TWO_REQUESTS}").expect("write to the bridge");
+    let mut answers = String::new();
+    for _ in 0..2 {
+        stdout.read_line(&mut answers).expect("an answer");
+    }
+    assert_eq!(answers.matches("AI sidecar isn't installed").count(), 2);
+    drop(stdin);
+    assert_eq!(stdout.read_to_string(&mut answers).expect("the end"), 0);
+    assert!(bridge.wait().expect("the bridge ends").success());
     let _ = fs::remove_dir_all(&folder);
 }

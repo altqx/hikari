@@ -18,8 +18,8 @@ pub use problems::{
     RowMarksSnapshot, RowMarksStore,
 };
 pub use sandbox::{
-    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, SandboxLauncher, SandboxProfile,
-    StartedProcess,
+    AgentPipe, PipeConnection, ProcessHandle, ProcessStart, Sandbox, SandboxCoverage,
+    SandboxLauncher, SandboxProfile, StartedProcess,
 };
 pub use services::{
     AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, BlockedNodePlugin, CombineOp, CompiledRegex,

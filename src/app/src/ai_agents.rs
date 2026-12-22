@@ -19,7 +19,7 @@ use hikari_ai::features::{
     PrivateTokenFile, is_inside,
 };
 use hikari_ai::signin::{CodexLease, codex_auth_path};
-use hikari_os_hooks::{is_for_user_alone, keep_for_user_alone};
+use hikari_os_hooks::{OsSandbox, is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
 
 /// Where the Codex that HikariSub runs keeps its sign-in and settings, apart from the user's own.
@@ -242,7 +242,7 @@ pub(crate) fn agent_ports(
             })
         }
     }));
-    ports.tools_channel_problem = Some(Arc::new(move || channel_problem(&bridge)));
+    ports.tools_channel_problem = Some(Arc::new(move || channel_problem(&bridge, &OsSandbox)));
     ports.find_agent = Some(Arc::new({
         let projects = projects.clone();
         move |agent| probe_agent_cli(agent, &[], |program| is_inside(program, &projects.all()))
