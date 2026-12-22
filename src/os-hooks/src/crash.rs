@@ -3,9 +3,9 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -73,11 +73,18 @@ struct DumpHandler {
     version: String,
     counter: AtomicU64,
     shutdown_requested: Arc<AtomicBool>,
-    /// The dump of the crash this monitor writes the record of.
-    recorded: Mutex<Option<Vec<u8>>>,
+    accepted: AtomicUsize,
+    /// The dump of a crash whose stack hasn't come yet.
+    awaits_stack: Mutex<Option<Vec<u8>>>,
 }
 
 impl DumpHandler {
+    fn awaits_stack(&self) -> MutexGuard<'_, Option<Vec<u8>>> {
+        self.awaits_stack
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn record(&self, dump: &[u8], stack: &[u64]) {
         let record = record_of_minidump(dump, stack, &self.version);
         write_crash_record(&self.dump_dir.join(CRASH_RECORD_FILE), &record);
@@ -106,7 +113,7 @@ impl ServerHandler for DumpHandler {
             let has_record = self.dump_dir.join(CRASH_RECORD_FILE).exists();
             if let Some(dump) = dump.filter(|_| !has_record) {
                 self.record(&dump, &[]);
-                *self.recorded.lock().unwrap_or_else(PoisonError::into_inner) = Some(dump);
+                *self.awaits_stack() = Some(dump);
             }
         }
         LoopAction::Continue
@@ -116,17 +123,22 @@ impl ServerHandler for DumpHandler {
         match kind {
             MSG_SHUTDOWN => self.shutdown_requested.store(true, Ordering::Release),
             MSG_STACK => {
-                let recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(dump) = &*recorded {
-                    self.record(dump, &Stack::from_bytes(&buffer));
+                if let Some(dump) = self.awaits_stack().take() {
+                    self.record(&dump, &Stack::from_bytes(&buffer));
                 }
             }
             _ => {}
         }
     }
 
+    fn on_client_connected(&self, _num_clients: usize) -> LoopAction {
+        self.accepted.fetch_add(1, Ordering::Relaxed);
+        LoopAction::Continue
+    }
+
     fn on_client_disconnected(&self, num_clients: usize) -> LoopAction {
-        if num_clients == 0 {
+        let has_whole_app = self.accepted.load(Ordering::Relaxed) >= Connection::CLIENTS;
+        if num_clients == 0 && has_whole_app {
             LoopAction::Exit
         } else {
             LoopAction::Continue
@@ -168,7 +180,8 @@ pub fn run_crash_monitor_server(
         version: version.to_owned(),
         counter: AtomicU64::new(0),
         shutdown_requested: Arc::clone(stop),
-        recorded: Mutex::new(None),
+        accepted: AtomicUsize::new(0),
+        awaits_stack: Mutex::new(None),
     };
 
     let result = server.run(Box::new(handler), stop.as_ref(), None);
@@ -187,6 +200,8 @@ struct Connection {
 }
 
 impl Connection {
+    const CLIENTS: usize = 2;
+
     fn open(socket_path: &Path) -> Result<Self, minidumper::Error> {
         let client = || Client::with_name(SocketName::Path(socket_path));
         Ok(Self {
