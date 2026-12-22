@@ -43,6 +43,8 @@ pub struct DestinationKey(pub PathBuf);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WriteOutcome {
     Written,
+    /// Written, but the disk could not confirm that it is stored.
+    DurabilityUncertain,
     Cancelled,
     Failed,
 }
@@ -167,6 +169,13 @@ fn replace(
     })
 }
 
+/// Whether the disk confirmed that a replaced file is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Durability {
+    Confirmed,
+    Uncertain,
+}
+
 /// Why [`write_file`] left the destination as it was.
 #[derive(Debug)]
 pub enum WriteError {
@@ -189,7 +198,8 @@ pub fn write_atomic(
     options: &WriteOptions,
 ) -> WriteOutcome {
     match write_file(permit, path, bytes, cancel, options) {
-        Ok(()) => WriteOutcome::Written,
+        Ok(Durability::Confirmed) => WriteOutcome::Written,
+        Ok(Durability::Uncertain) => WriteOutcome::DurabilityUncertain,
         Err(WriteError::Cancelled) => WriteOutcome::Cancelled,
         Err(WriteError::Io(_)) => WriteOutcome::Failed,
     }
@@ -203,7 +213,7 @@ pub fn write_file(
     bytes: &[u8],
     cancel: &AtomicBool,
     options: &WriteOptions,
-) -> Result<(), WriteError> {
+) -> Result<Durability, WriteError> {
     let target = platform_path(path);
     let temp = temp_path_for(&target, permit);
     let file = create_temp(&temp, &target)?;
@@ -222,7 +232,7 @@ fn fill_and_replace(
     bytes: &[u8],
     cancel: &AtomicBool,
     options: &WriteOptions,
-) -> Result<(), WriteError> {
+) -> Result<Durability, WriteError> {
     let go_on = || {
         if cancel.load(Ordering::Acquire) {
             return Err(WriteError::Cancelled);
@@ -256,13 +266,21 @@ fn fill_and_replace(
         thread::sleep(Duration::from_millis(25));
     }
 
-    #[cfg(unix)]
-    if let Some(parent) = target.parent()
-        && let Ok(dir) = File::open(parent)
-    {
-        let _ = dir.sync_all();
+    Ok(sync_folder_of(target))
+}
+
+#[cfg(unix)]
+fn sync_folder_of(target: &Path) -> Durability {
+    let folder = target.parent().filter(|p| !p.as_os_str().is_empty());
+    match File::open(folder.unwrap_or(Path::new("."))).and_then(|dir| dir.sync_all()) {
+        Ok(()) => Durability::Confirmed,
+        Err(_) => Durability::Uncertain,
     }
-    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_folder_of(_: &Path) -> Durability {
+    Durability::Confirmed
 }
 
 #[derive(Default)]
@@ -400,7 +418,8 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
-        write(2, 2, Duration::from_secs(60)).unwrap();
+        let written = write(2, 2, Duration::from_secs(60)).unwrap();
+        assert_eq!(written, Durability::Confirmed);
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();

@@ -1,5 +1,5 @@
 use crate::state::{LoadError, SaveError, WriteOutcome};
-use hikari_file_port::{PermitId, WriteError, WriteOptions, write_file};
+use hikari_file_port::{Durability, PermitId, WriteError, WriteOptions, write_file};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -52,20 +52,27 @@ pub fn atomic_write(
         .filter(fs::Metadata::is_file);
 
     let options = WriteOptions::default();
-    for attempt in 1.. {
+    let mut attempt = 1;
+    let durability = loop {
         let permit = PermitId(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
         match write_file(permit, path, bytes, &AtomicBool::new(false), &options) {
-            Ok(()) => break,
+            Ok(durability) => break durability,
             Err(WriteError::Io(err))
-                if err.kind() == ErrorKind::AlreadyExists && attempt < MAX_TEMP_ATTEMPTS => {}
+                if err.kind() == ErrorKind::AlreadyExists && attempt < MAX_TEMP_ATTEMPTS =>
+            {
+                attempt += 1;
+            }
             Err(WriteError::Io(err)) => return Err(failed(err)),
             Err(WriteError::Cancelled) => unreachable!("nothing cancels this write"),
         }
-    }
+    };
     if let Some(meta) = borrowed {
         let _ = fs::set_permissions(path, meta.permissions());
     }
-    Ok(WriteOutcome::Written)
+    Ok(match durability {
+        Durability::Confirmed => WriteOutcome::Written,
+        Durability::Uncertain => WriteOutcome::DurabilityUncertain,
+    })
 }
 
 pub(crate) fn map_read_error(err: std::io::Error) -> LoadError {

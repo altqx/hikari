@@ -302,13 +302,7 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(path) = ws.destination(id) else {
         return false;
     };
-    let baseline = cx
-        .try_global::<FileBars>()
-        .and_then(|b| b.baselines.get(&id));
-    let Some(known) = baseline
-        .map(|b| b.bytes.as_slice())
-        .or_else(|| ws.known_bytes(id))
-    else {
+    let Some(known) = ws.known_bytes(id) else {
         return false;
     };
     let on_disk = fs::read(path).ok();
@@ -335,19 +329,18 @@ pub fn changed_on_disk(id: DocumentId, cx: &App) -> bool {
 /// Qt's `acceptFileOnDisk` + `endDiskChange`: takes the file as it is now as the tab's baseline,
 /// so the next save writes over it. Returns `false` when the file can't be read.
 pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
-    let Some(path) = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| Some(ws.0.read(cx).destination(id)?.to_path_buf()))
-    else {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    match fs::read(&path) {
-        Ok(bytes) => {
-            set_baseline(id, &path, bytes, cx);
-            true
-        }
-        Err(_) => false,
-    }
+    let Some(path) = ws.read(cx).destination(id).map(Path::to_path_buf) else {
+        return false;
+    };
+    let Ok(bytes) = fs::read(&path) else {
+        return false;
+    };
+    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes.clone()));
+    set_baseline(id, &path, bytes, cx);
+    true
 }
 
 fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
@@ -484,8 +477,8 @@ pub fn install(cx: &mut App) {
         reg.register_handler(KEEP_MINE, |_, _, cx| keep_mine(cx));
         reg.register_handler(CHANGED_ON_DISK, |args, _, cx| {
             let id = document_arg(args)?;
-            let changed = differs_on_disk(id, cx) || changed_on_disk(id, cx);
-            Ok(json!({ "changed": changed }))
+            differs_on_disk(id, cx);
+            Ok(json!({ "changed": changed_on_disk(id, cx) }))
         });
         reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
             Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))
