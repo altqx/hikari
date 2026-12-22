@@ -55,7 +55,6 @@ pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
-pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
@@ -255,10 +254,8 @@ pub use status_bar::{
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
 };
-pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
-pub use title_bar::{
-    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+pub use theme_bridge::{
+    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
