@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
+use hikari_ai::mcp_bridge::relay_local;
 use hikari_ai::mcp_server::*;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -142,6 +144,39 @@ fn mcp_bridge_reads_every_document_and_edit_waits_in_review() {
     assert!(calls[0].0.all_documents);
     assert!(calls[1].0.reviewed);
     assert_eq!(calls[1].0.label, "Claude Code");
+    host.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_message_an_agent_sends_at_once_is_answered() {
+    let (host, dir) = make_host("at-once", Arc::new(RecordingApi::new()));
+    let weak = host.weak();
+    let token = new_mcp_token();
+    let server = McpServer::new(Arc::new(move || Some(weak.clone())), token.clone());
+    let endpoint = McpEndpoint {
+        socket: server.listen_local().expect("listen local"),
+        token,
+        port: 0,
+    };
+    let list = |id: i64| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": { "name": "documents_list", "arguments": {} } })
+        .to_string()
+    };
+    let messages = [list(1), list(2), list(3)].join("\n") + "\n";
+    let mut answers = Vec::new();
+    relay_local(&endpoint, Cursor::new(messages), &mut answers).unwrap();
+    let answered: BTreeSet<i64> = String::from_utf8(answers)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["id"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(answered, BTreeSet::from([1, 2, 3]));
     host.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
