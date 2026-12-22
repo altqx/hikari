@@ -1688,6 +1688,7 @@ fn dialog_window_options(
         window_bounds: Some(WindowBounds::Windowed(placed.bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
+            appears_transparent: frame == FrameMode::Custom,
             ..Default::default()
         }),
         kind: match facts.modality {

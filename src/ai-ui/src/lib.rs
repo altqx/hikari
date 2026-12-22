@@ -44,10 +44,9 @@ pub(crate) fn tr_fmt_bundled(id: &str, args: &FluentArgs<'_>) -> String {
 pub use agent_panel::{
     AGENT_CHIP_FOLD_THRESHOLD, AGENT_CHIP_HEIGHT_PX, AGENT_CHIP_RADIUS_PX,
     AGENT_COMPOSER_LINE_HEIGHT_PX, AGENT_COMPOSER_MAX_LINES, AGENT_COMPOSER_RADIUS_PX,
-    AGENT_HEADER_HEIGHT_PX, AGENT_SEND_HEIGHT_PX, AGENT_TIMELINE_MIN_HEIGHT_PX, AgentPanelFocus,
-    AgentPanelRegistration, AgentPanelView, ComposerFocusOrigin, ComposerMetrics, PANEL_AGENT,
-    compute_composer_metrics, compute_popup_rect_above, format_approval_summary,
-    quiet_title_point_size, visible_file_chips,
+    AGENT_HEADER_HEIGHT_PX, AGENT_SEND_HEIGHT_PX, AGENT_TIMELINE_MIN_HEIGHT_PX,
+    AgentPanelRegistration, AgentPanelView, ComposerMetrics, PANEL_AGENT, compute_composer_metrics,
+    compute_popup_rect_above, format_approval_summary, quiet_title_point_size, visible_file_chips,
 };
 pub use commands::{
     CMD_AI_ACTIONS, CMD_NEW_AI_THREAD, CMD_REPEAT_AI_ACTION, CMD_SHOW_AI_AGENT, CMD_SHOW_AI_REVIEW,

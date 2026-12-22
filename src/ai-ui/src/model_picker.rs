@@ -37,8 +37,12 @@ const COUNT_DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelPickerEvent {
+    /// The picker closes and drops its `return_focus`, so the host moves the focus itself.
     Chosen(String),
-    ActionRequested { action: String, key: String },
+    ActionRequested {
+        action: String,
+        key: String,
+    },
     Cancelled,
 }
 

@@ -12,7 +12,6 @@ layer = "L3"
 
 [dependencies]
 futures.workspace = true
-jiff = "=1.1.1"
 gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true
@@ -27,6 +26,7 @@ hikari-shell.workspace = true
 hikari-subtitle.workspace = true
 hikari-theme.workspace = true
 hikari-workspace = { path = "../workspace" }
+jiff = "=1.1.1"
 serde_json.workspace = true
 
 [dev-dependencies]
