@@ -100,6 +100,7 @@ fn arrange(hss: &mut Draft, document: &[&StyleRecord]) {
     }
 }
 
+/// Writes the styles that differ, and gives the new names of renamed ones with their old ones.
 pub(crate) fn reconcile_styles(
     hss: &mut Draft,
     document: &[&StyleRecord],
@@ -107,14 +108,14 @@ pub(crate) fn reconcile_styles(
     included: &[StyleBlock],
     moved_lines: &HashMap<String, String>,
     problems: &mut Vec<UnsupportedEdit>,
-) {
+) -> HashMap<String, String> {
     let unchanged = document.len() == baseline.len()
         && document
             .iter()
             .zip(baseline)
             .all(|(a, b)| a.fields == b.fields);
     if unchanged {
-        return;
+        return HashMap::new();
     }
     let renamed = renames(document, baseline, moved_lines);
 
@@ -161,6 +162,7 @@ pub(crate) fn reconcile_styles(
         }
     }
     arrange(hss, document);
+    renamed
 }
 
 fn same_field(index: usize, a: &[u8], b: &[u8]) -> bool {

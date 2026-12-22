@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size, StyledText,
-    Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*, px,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
+    StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
+    px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -424,6 +425,61 @@ pub enum MenuBarEvent {
     TrailingStopActivated(usize),
 }
 
+/// Items other crates append to a top menu, read each time that menu opens; sections sort by key.
+#[derive(Debug, Clone, Default)]
+pub struct MenuContributions {
+    by_menu: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<MenuItem>>>,
+}
+
+impl gpui::Global for MenuContributions {}
+
+impl MenuContributions {
+    pub fn set(cx: &mut App, menu_id: &str, section: &str, items: Vec<MenuItem>) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .insert(section.to_owned(), items);
+    }
+
+    pub fn items(&self, menu_id: &str) -> Vec<MenuItem> {
+        self.by_menu
+            .get(menu_id)
+            .map(|sections| sections.values().flatten().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+pub type MenuOpenHook = std::sync::Arc<dyn Fn(&mut App) + Send + Sync>;
+
+/// Callbacks run when a top menu opens, such as Automation's macro checks.
+#[derive(Clone, Default)]
+pub struct MenuOpenHooks {
+    by_menu: std::collections::BTreeMap<String, Vec<MenuOpenHook>>,
+}
+
+impl gpui::Global for MenuOpenHooks {}
+
+impl MenuOpenHooks {
+    pub fn add(cx: &mut App, menu_id: &str, hook: impl Fn(&mut App) + Send + Sync + 'static) {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .by_menu
+            .entry(menu_id.to_owned())
+            .or_default()
+            .push(std::sync::Arc::new(hook));
+    }
+
+    fn of(&self, menu_id: &str) -> Vec<MenuOpenHook> {
+        self.by_menu.get(menu_id).cloned().unwrap_or_default()
+    }
+}
+
 const TITLE_HEIGHT: f32 = 26.0;
 const TITLE_PADDING_X: f32 = 8.0;
 const BAR_INSET: f32 = 2.0;
@@ -431,6 +487,7 @@ const BAR_INSET: f32 = 2.0;
 /// In-window GPUI menu bar host wired to [`I18nEntity`], [`CommandRegistry`], [`Keymap`], and [`hikari_theme::HikariTheme`].
 pub struct MenuBarHost {
     model: MenuBarModel,
+    contributed: Vec<usize>,
     i18n: Entity<I18nEntity>,
     keymap: Keymap,
     open_menu: Option<usize>,
@@ -438,6 +495,7 @@ pub struct MenuBarHost {
     keyboard_title: Option<usize>,
     trailing_stops: usize,
     show_mnemonics: bool,
+    alt_used_with_mouse: bool,
     cached_i18n_gen: u64,
     cached_top_labels: Vec<SharedString>,
     cached_top_mnemonics: Vec<Option<std::ops::Range<usize>>>,
@@ -453,6 +511,7 @@ impl EventEmitter<MenuBarEvent> for MenuBarHost {}
 impl MenuBarHost {
     pub fn new(model: MenuBarModel, i18n: Entity<I18nEntity>, keymap: Keymap) -> Self {
         Self {
+            contributed: vec![0; model.menus.len()],
             model,
             i18n,
             keymap,
@@ -461,6 +520,7 @@ impl MenuBarHost {
             keyboard_title: None,
             trailing_stops: 0,
             show_mnemonics: false,
+            alt_used_with_mouse: false,
             cached_i18n_gen: 0,
             cached_top_labels: Vec::new(),
             cached_top_mnemonics: Vec::new(),
@@ -518,6 +578,22 @@ impl MenuBarHost {
     pub fn open_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.model.menus.len() {
             return;
+        }
+        if let Some(extra) = cx.try_global::<MenuContributions>() {
+            self.contributed.resize(self.model.menus.len(), 0);
+            let menu = &mut self.model.menus[index];
+            let base = menu.items.len().saturating_sub(self.contributed[index]);
+            menu.items.truncate(base);
+            let added = extra.items(&menu.id);
+            self.contributed[index] = added.len();
+            menu.items.extend(added);
+        }
+        let hooks = cx
+            .try_global::<MenuOpenHooks>()
+            .map(|h| h.of(&self.model.menus[index].id))
+            .unwrap_or_default();
+        for hook in hooks {
+            cx.defer(move |cx| hook(cx));
         }
         let switching = self.open_menu.is_some();
         self.open_menu = Some(index);
@@ -579,6 +655,17 @@ impl MenuBarHost {
             self.show_mnemonics = true;
             cx.notify();
         }
+    }
+
+    pub(crate) fn alt_tapped(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.alt_used_with_mouse) {
+            self.toggle_keyboard_focus(cx);
+        }
+    }
+
+    pub(crate) fn alt_changed(&mut self, only_alt: bool, cx: &mut Context<Self>) {
+        self.alt_used_with_mouse &= !only_alt;
+        self.set_show_mnemonics(only_alt, cx);
     }
 
     pub fn set_show_mnemonics(&mut self, show: bool, cx: &mut Context<Self>) {
@@ -904,6 +991,28 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
+fn watch_mouse_during_alt(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<> {
+    let bar = bar.downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let wheel_bar = bar.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, _, window, cx| {
+                let _ = bar.update(cx, |bar, _| {
+                    bar.alt_used_with_mouse |= window.modifiers().alt
+                });
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, _, window, cx| {
+                let _ = wheel_bar.update(cx, |bar, _| {
+                    bar.alt_used_with_mouse |= window.modifiers().alt
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for MenuBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let win_id = window.window_handle().window_id();
@@ -941,6 +1050,8 @@ impl Render for MenuBarHost {
             .px(px(BAR_INSET))
             .type_role(TypeRole::BODY, cx)
             .text_color(text);
+
+        bar = bar.child(watch_mouse_during_alt(&cx.entity()));
 
         self.title_bounds
             .borrow_mut()

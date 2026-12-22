@@ -48,6 +48,10 @@ impl ProjectsEntity {
         self.projects.get(&window)
     }
 
+    pub fn roots(&self) -> impl Iterator<Item = &Path> {
+        self.projects.values().map(|project| project.root.as_path())
+    }
+
     pub fn root(&self, window: WindowId) -> Option<&Path> {
         self.project(window).map(|p| p.root.as_path())
     }

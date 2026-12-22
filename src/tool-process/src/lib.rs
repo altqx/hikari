@@ -150,8 +150,15 @@ fn lead_own_process_tree(command: &mut Command) {
 
 #[cfg(windows)]
 fn lead_own_process_tree(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    command.creation_flags(CREATE_NO_WINDOW);
+    without_console(command);
+}
+
+/// Keeps a command-line program from opening a console window of its own: the app has none to share on Windows.
+/// Replaces other creation flags. Does nothing on other systems.
+pub fn without_console(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    command
 }
 
 #[cfg(windows)]

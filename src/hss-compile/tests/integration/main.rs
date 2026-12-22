@@ -1,0 +1,207 @@
+use hikari_export::{ExportFormat, ExportOptions};
+use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};
+use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_file};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("hss-compile-{name}-{}", std::process::id()));
+        for (path, text) in files {
+            let path = folder.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        Self(folder)
+    }
+
+    fn compile(
+        &self,
+        file: &str,
+        output: &str,
+        target: Target,
+    ) -> Result<Compiled, CompileFailure> {
+        compile_file(&CompileJob {
+            file: &self.0.join(file),
+            project: Some(&self.0),
+            output: &self.0.join(output),
+            target,
+            forced_only: false,
+            no_sdh: false,
+            app_version: "test",
+            export: ExportOptions::default(),
+            generators: &NoopGeneratorProvider,
+        })
+    }
+
+    fn text(&self, file: &str, output: &str, target: Target) -> String {
+        String::from_utf8(self.compile(file, output, target).unwrap().bytes).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const ASS: Target = Target::Ass {
+    include_sources: false,
+    embed_fonts: true,
+};
+
+const SHARED: &str = "HikariSub Source 1
+
+[style Sign]
+font: 50 Noto Sans
+direction: rtl
+vertical
+
+@bbbbbbbb 0:01.000 0:02.000
+style: Sign
+> Shared
+
+[ass]
+data: bbbbbbbb note eshared
+";
+
+const EPISODE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+language: he
+video: ../raws/ep.mkv
+automation: a.lua
+font-file: fonts/a.ttf ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+include: ../shared/signs.hss 0:10.000
+audio: dummy-audio:silence?sr=44100
+automation: $kara.lua
+automation: old~1.lua
+honya: .
+
+[style Default]
+font: 72 Gandhi Sans
+srv3: glow+soft karaoke #FFE45C - #000000
+
+@aaaaaaaa 0:01.000 0:02.000
+style: Default
+> Hello
+
+@cccccccc 0:03.000 0:04.000
+style: Default
+comment
+> Ask ---> about this
+
+[graph gggggggg] Sparkles
+body:
+  {}
+
+[ass]
+data: aaaaaaaa note eepisode
+";
+
+fn files() -> [(&'static str, &'static str); 3] {
+    [
+        ("ep/ep.hss", EPISODE),
+        ("shared/signs.hss", SHARED),
+        ("ep/fonts/a.ttf", "abc"),
+    ]
+}
+
+#[test]
+fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
+    let project = Project::new("ass", &files());
+    let compiled = project.compile("ep/ep.hss", "out/ep.ass", ASS).unwrap();
+    let unfit = HssDiagnosticKind::ScriptPathDoesNotFitAss {
+        path: "old~1.lua".to_owned(),
+    };
+    assert!(
+        compiled
+            .warnings
+            .iter()
+            .any(|w| w.line == 10 && w.kind == ProblemKind::Source(unfit.clone())),
+        "{:?}",
+        compiled.warnings
+    );
+    let text = String::from_utf8(compiled.bytes).unwrap();
+    for wanted in [
+        "Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000\n",
+        "Video File: ../raws/ep.mkv\n",
+        "Audio File: dummy-audio:silence?sr=44100\n",
+        "Automation Scripts: ~../ep/a.lua|$kara.lua\n",
+        "Honya Project: ../ep\n",
+        "Dialogue: 0,0:00:11.00,0:00:12.00,Sign,,0,0,0,,{=1}\u{200F}Shared\n",
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{=2}Hello\n",
+        "Data: 1,note,eshared\nData: 2,note,eepisode\n",
+        "[Fonts]\nfontname: a.ttf\n97*D\n",
+    ] {
+        assert!(text.contains(wanted), "{wanted:?} isn't in {text}");
+    }
+    assert_eq!(compiled.not_run, [HssId::parse("gggggggg").unwrap()]);
+
+    let dummy = "?dummy:23.976:40000:1920:1080:47:163:254:";
+    let episode = EPISODE.replace("../raws/ep.mkv", dummy);
+    fs::write(project.0.join("ep/ep.hss"), episode).unwrap();
+    let text = project.text("ep/ep.hss", "out/ep.ass", ASS);
+    assert!(text.contains(&format!("Video File: {dummy}\n")), "{text}");
+}
+
+#[test]
+fn other_formats_carry_comments_direction_and_vertical_text() {
+    let project = Project::new("formats", &files());
+    let export = |format| project.text("ep/ep.hss", "ep/ep.out", Target::Export(format));
+    assert_eq!(
+        export(ExportFormat::Srt).replace("\r\n", "\n").trim_end(),
+        "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:11,000 --> 00:00:12,000\n\u{200F}Shared"
+    );
+    let vtt = export(ExportFormat::WebVtt);
+    assert!(
+        vtt.contains("\nNOTE\nAsk --- > about this\n\n00:00:11.000 --> 00:00:12.000 vertical:rl\n")
+    );
+    let ttml = export(ExportFormat::Ttml);
+    assert!(ttml.contains("xml:lang=\"he\""));
+    assert!(ttml.contains("region=\"bottom_vertical\""));
+    assert!(ttml.contains("tts:direction=\"rtl\""));
+    assert!(ttml.contains("tts:writingMode=\"tbrl\""));
+}
+
+#[test]
+fn failures_name_the_file_and_the_line() {
+    let project = Project::new("failures", &files());
+    let failure = |name: &str, episode: String| {
+        fs::write(project.0.join("ep/ep.hss"), episode).unwrap();
+        let Err(CompileFailure::Refused { problems, .. }) =
+            project.compile("ep/ep.hss", "ep/ep.ass", ASS)
+        else {
+            panic!("{name} compiled");
+        };
+        let problem = problems.into_iter().next().unwrap();
+        let file = problem
+            .file
+            .strip_prefix(project.0.join("ep"))
+            .map(Path::to_path_buf);
+        (file.unwrap(), problem.line, problem.kind)
+    };
+    let root = PathBuf::from("ep.hss");
+
+    let (file, line, kind) = failure("a bad time", EPISODE.replace("0:01.000 0:02", "soon 0:02"));
+    assert_eq!((file, line), (root.clone(), 17));
+    assert!(matches!(kind, ProblemKind::Source(_)));
+
+    let (file, line, kind) = failure("a missing include", EPISODE.replace("signs.hss", "no.hss"));
+    assert_eq!((file, line), (root.clone(), 7));
+    assert!(matches!(kind, ProblemKind::File(IncludeError::NotFound(_))));
+
+    let (file, line, kind) = failure("a changed font", EPISODE.replace("20015ad", "20015ae"));
+    assert_eq!((file, line), (root, 6));
+    assert_eq!(kind, ProblemKind::FileChanged("fonts/a.ttf".to_owned()));
+
+    fs::write(
+        project.0.join("shared/signs.hss"),
+        SHARED.replace("0:01.000", "x"),
+    )
+    .unwrap();
+    let (file, line, _) = failure("a broken include", EPISODE.to_owned());
+    assert_eq!((file, line), (PathBuf::from("../shared/signs.hss"), 8));
+}

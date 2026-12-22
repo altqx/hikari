@@ -8,7 +8,9 @@ mod includes;
 mod merge;
 mod model;
 mod parser;
+mod script_paths;
 mod time;
+mod tool_info;
 mod writer;
 
 pub use compile::{
@@ -17,9 +19,10 @@ pub use compile::{
     ass_uu_decode, ass_uu_encode, compile_to_ass, verify_compiled_ass,
 };
 pub use diagnostics::{HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason};
+pub use hikari_subtitle::AttachmentKind;
 pub use id::{HssId, IdError, derive_line_seed, is_base32_char, lua_seed_53};
 pub use import::{
-    AttachmentKind, ImportError, ImportOptions, ImportedAttachment, ImportedHss, has_karaoke_tags,
+    ImportError, ImportOptions, ImportedAttachment, ImportedHss, attachment_file, has_karaoke_tags,
     import_ass, is_view_state_key,
 };
 pub use includes::{
@@ -40,8 +43,13 @@ pub use model::{
     TemplateKind, TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
 };
 pub use parser::{ParseLimits, parse_hss, parse_hss_with_limits};
+pub use script_paths::{script_path_fits_ass, script_paths_of, script_paths_value};
 pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,
+};
+pub use tool_info::{
+    QcNote, number_qc_notes, number_srv3_options, qc_note_of, qc_note_value, read_qc_note, srv3_of,
+    srv3_value,
 };
 pub use writer::{encode_block, encode_hss, encode_with_blocks};

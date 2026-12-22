@@ -36,6 +36,7 @@ pub(crate) fn ask_open_both(
         accept: tr(cx, "tabs-open-both"),
         reject: Some(tr(cx, "tabs-video-only")),
         default: DefaultButton::Accept,
+        destructive: false,
     };
     ask(message, Box::new(answered), cx);
 }

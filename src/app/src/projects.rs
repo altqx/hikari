@@ -16,10 +16,11 @@ use hikari_settings_ui::open_settings_page;
 use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome,
     FileDialogRole, FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
-    InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, OpenFolderRequest,
-    OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged, SettingsHandle, ToastHandle,
-    ToastLevel, WorkspaceEntity, WorkspaceHandle, document_settings_window, inline_bar_order,
-    load_project_tier, path_to_file_url, register_inline_bar_source, set_project_trusted,
+    InlineBarAction, InlineBarSeverity, InlineBarSpec, LastDirMemory, LogNoticeRequest,
+    LogSeverity, OpenFolderRequest, OpenProject, ProjectsHandle, PushButtonKind, SettingsChanged,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceEntity, WorkspaceHandle,
+    document_settings_window, inline_bar_order, load_project_tier, path_to_file_url, post_notice,
+    register_inline_bar_source, set_project_trusted, window_project,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -54,7 +55,7 @@ struct Projects {
     recent: RecentFiles,
     user_folder: Option<PathBuf>,
     windows: HashMap<WindowId, AnyWindowHandle>,
-    seen: HashMap<DocumentId, Option<PathBuf>>,
+    seen: HashMap<DocumentId, (Option<PathBuf>, WindowId)>,
     opener: Option<WindowOpener>,
     bars: HashMap<WindowId, BarState>,
 }
@@ -845,29 +846,60 @@ fn open_offered(window: WindowId, cx: &mut App) -> Value {
 }
 
 fn note_documents(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
-    let current: Vec<(DocumentId, Option<PathBuf>)> = {
+    let current: Vec<(DocumentId, Option<PathBuf>, WindowId)> = {
         let ws = ws.read(cx);
         ws.open_documents()
             .iter()
-            .map(|&id| (id, ws.destination(id).map(Path::to_path_buf)))
+            .filter_map(|&id| {
+                let path = ws.destination(id).map(Path::to_path_buf);
+                Some((id, path, ws.window_of(id)?))
+            })
             .collect()
     };
+    let mut moved = Vec::new();
     let mut new_paths = Vec::new();
     cx.update_global::<Projects, _>(|p, _| {
         p.seen
-            .retain(|id, _| current.iter().any(|(open, _)| open == id));
-        for (id, path) in &current {
-            let before = p.seen.insert(*id, path.clone());
+            .retain(|id, _| current.iter().any(|(open, ..)| open == id));
+        for (id, path, window) in current {
+            let before = p.seen.insert(id, (path.clone(), window));
             if let Some(path) = path
-                && before.as_ref() != Some(&Some(path.clone()))
+                && before.as_ref().and_then(|(old, _)| old.as_ref()) != Some(&path)
             {
-                new_paths.push((*id, path.clone()));
+                new_paths.push((id, path));
+            }
+            if let Some((_, from)) = before
+                && from != window
+            {
+                moved.push((from, window));
             }
         }
     });
+    for (from, to) in moved {
+        say_joined_project(from, to, cx);
+    }
     for (doc, path) in new_paths {
         offer_project_for(doc, &path, cx);
     }
+}
+
+/// qt-final `tabJoinedProject`: a tab moved into the window of another Project.
+fn say_joined_project(from: WindowId, to: WindowId, cx: &mut App) {
+    let Some(joined) = window_project(to, cx) else {
+        return;
+    };
+    if window_project(from, cx).is_some_and(|left| left.root == joined.root) {
+        return;
+    }
+    let text = tr(
+        cx,
+        "project-this-tab-now-uses-the",
+        &[("arg1", joined.name)],
+    );
+    post_notice(
+        cx,
+        LogNoticeRequest::new(LogSeverity::Info, text, "").window(to),
+    );
 }
 
 pub(crate) fn window_title(window: WindowId, cx: &App) -> String {

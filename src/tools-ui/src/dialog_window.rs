@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Focusable, Global,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _,
-    TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, canvas, div, prelude::*, px,
-    relative, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, Entity, Focusable,
+    Global, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size,
+    Styled as _, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    prelude::*, px, relative, size,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_i18n::FluentArgs;
@@ -85,6 +85,18 @@ pub fn open_dialog_window<V: Render + Focusable>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) {
+    open_dialog_view(spec, opener, cx, move |window, cx| {
+        cx.new(|cx| build(window, cx))
+    });
+}
+
+/// [`open_dialog_window`] for a view that may outlive its window.
+pub(crate) fn open_dialog_view<V: Render + Focusable>(
+    spec: DialogWindowSpec,
+    opener: Option<&mut Window>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
     if let Some(handle) = cx
         .try_global::<OpenDialogs>()
         .and_then(|open| open.0.get(spec.id).copied())
@@ -120,7 +132,7 @@ pub fn open_dialog_window<V: Render + Focusable>(
     let title = spec.title;
     let plain_initial_focus = spec.plain_initial_focus;
     let opened = cx.open_window(options, move |window, cx| {
-        let view = cx.new(|cx| build(window, cx));
+        let view = build(window, cx);
         view.update(cx, |_, cx| {
             cx.on_focus_lost(window, |view, window, cx| {
                 window.focus(&view.focus_handle(cx), cx);

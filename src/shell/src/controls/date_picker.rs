@@ -610,10 +610,13 @@ impl Render for DatePicker {
             let entity = entity.clone();
             move |_, window, cx| entity.update(cx, |p, cx| p.open_calendar(window, cx))
         });
-        let label = if self.accessible_name.is_empty() {
-            SharedString::from(description)
+        let field = TextField::new("date-picker-field", &self.field);
+        let field = if self.accessible_name.is_empty() {
+            field.aria_label(description)
         } else {
-            self.accessible_name.clone()
+            field
+                .aria_label(self.accessible_name.clone())
+                .aria_description(description)
         };
         let bounds = self.field_bounds.clone();
         let mut root = div()
@@ -627,11 +630,7 @@ impl Render for DatePicker {
                     cx.stop_propagation();
                 }
             }))
-            .child(
-                TextField::new("date-picker-field", &self.field)
-                    .aria_label(label)
-                    .trailing(button, 32.0),
-            )
+            .child(field.trailing(button, 32.0))
             .child(
                 canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
                     .absolute()

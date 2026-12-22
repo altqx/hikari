@@ -7,6 +7,7 @@ pub mod document_files;
 mod draft;
 mod groups;
 mod loader;
+mod save_queue;
 mod session;
 mod state;
 mod store;
@@ -37,6 +38,7 @@ pub use loader::{
     StagedOpen, WakeFn, load_ass_file_sync, load_subtitle_file_sync, parse_subtitle_file,
     start_background_load, start_background_load_with_options,
 };
+pub use save_queue::{EndedSave, SaveJob, SaveQueue, SaveTicket};
 pub use session::{
     Command, CommandRefusal, Companion, DEFAULT_ASS_SCRIPT, DocumentSession, HistoryStep,
     SaveSnapshot, SubtitleDocument,

@@ -10,6 +10,7 @@ pub mod geometry;
 mod group_header;
 pub mod header;
 pub mod panel;
+pub mod place;
 pub mod separator;
 pub mod sidebars;
 pub mod tabs;
@@ -66,6 +67,7 @@ pub use panel::{
     find_panel_placement, panel_handle, register_catalog_panels, register_panel,
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
+pub use place::PanelPlace;
 pub use separator::{
     DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
     SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,
