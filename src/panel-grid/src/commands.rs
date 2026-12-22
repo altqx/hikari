@@ -722,6 +722,13 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             Session,
             |c, cx| c.filter(cx, |s, _| convert_folds_to_groups(s).map(|_| ())),
         );
+        reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
+            if active_session(cx).is_some() && !GridView::active_has_aegisub_folds(cx) {
+                CommandAvailability::Disabled(Some("main-window-no-aegisub-folds-in-this"))
+            } else {
+                available(Session, cx)
+            }
+        });
         register(reg, c, "GRID_SET_FPS_FROM_VIDEO", Video, |c, cx| {
             let Some((at, _)) = shown_frame(cx) else {
                 return Ok(json!({ "applied": false }));
@@ -914,6 +921,20 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                     .is_some_and(|g| g.read(cx).preferences().tags_mode == mode)
             });
         }
+        reg.register_handler("GLOBAL_GRID_MARK_CURRENT_FRAME", |_args, _window, cx| {
+            let settings = cx
+                .try_global::<SettingsHandle>()
+                .map(|s| s.0.clone())
+                .ok_or_else(|| CommandError::Execution("no settings".into()))?;
+            let on = !setting_bool(ids::GRID_MARK_CURRENT_FRAME, cx);
+            settings
+                .update(cx, |s, cx| s.set(ids::GRID_MARK_CURRENT_FRAME, on, cx))
+                .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
+            Ok(json!({ "on": on }))
+        });
+        reg.set_checked("GLOBAL_GRID_MARK_CURRENT_FRAME", |cx| {
+            setting_bool(ids::GRID_MARK_CURRENT_FRAME, cx)
+        });
         for (id, command) in TEXT_COMMANDS {
             register(reg, c, id, Selection, move |c, cx| {
                 run_text_command(c, command, cx)

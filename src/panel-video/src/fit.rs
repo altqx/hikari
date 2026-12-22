@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{App, Entity, Global, Modifiers, WeakEntity, Window, px, size};
+use gpui::{App, Entity, Global, Modifiers, Pixels, Size, WeakEntity, Window, px, size};
 use hikari_dock::{DockPlacement, DockWorkspace, ScreenRect, find_panel_placement};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
@@ -9,11 +9,11 @@ use hikari_video_panel_fit::{
 };
 use hikari_visual_tools::{ScrollAction, ZoomModel};
 
-/// Logical height of the Video panel's top tool/zoom strip.
-pub const CHROME_TOP_HEIGHT: i32 = 28;
+/// Logical height of the Video panel's seek bar and transport row below the stage.
+pub const CHROME_HEIGHT: i32 = 56;
 
-/// Logical height of the Video panel's bottom transport/seek strip.
-pub const CHROME_BOTTOM_HEIGHT: i32 = 36;
+/// Logical width of the visual tool rail beside the stage.
+pub const CHROME_WIDTH: i32 = 32;
 
 /// Scroll-wheel and bar-less snap settings for the Video panel (`#1672`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +127,16 @@ pub trait VideoResizeSink: Send + Sync + 'static {
         window: &mut Window,
         cx: &mut App,
     ) -> bool;
+
+    /// Reports the smallest body (inside the panel margins and header) the panel can lay out in.
+    fn set_min_body_size(
+        &self,
+        _panel_name: &str,
+        _body: Size<Pixels>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
 }
 
 /// GPUI global supplying the active [`VideoResizeSink`].
@@ -158,6 +168,20 @@ impl DockVideoResizeSink {
 }
 
 impl VideoResizeSink for DockVideoResizeSink {
+    fn set_min_body_size(
+        &self,
+        panel_name: &str,
+        body: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(dock) = self.dock.upgrade() {
+            dock.update(cx, |dock, cx| {
+                dock.set_panel_min_size(panel_name, Some(body), window, cx);
+            });
+        }
+    }
+
     fn resize_context(&self, panel_name: &str, window: &Window, cx: &App) -> Option<ResizeContext> {
         let dock = self.dock.upgrade()?;
         let ws = dock.read(cx);
@@ -170,7 +194,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                 )
             },
         );
-        let chrome_height = CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT;
+        let chrome_height = CHROME_HEIGHT;
 
         if ws.floating_host().read(cx).is_floating(panel_name) {
             return Some(ResizeContext {
@@ -181,7 +205,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                     max_width: DEFAULT_MAX_PANEL_EXTENT,
                     max_height: DEFAULT_MAX_PANEL_EXTENT,
                 },
-                chrome_width: 0,
+                chrome_width: CHROME_WIDTH,
                 chrome_height,
                 floating: true,
             });
@@ -236,7 +260,7 @@ impl VideoResizeSink for DockVideoResizeSink {
                 max_width,
                 max_height,
             },
-            chrome_width: 0,
+            chrome_width: CHROME_WIDTH,
             chrome_height,
             floating: false,
         })

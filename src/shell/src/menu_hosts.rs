@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use gpui::{App, Entity, Global, WeakEntity, Window, WindowId};
-
 pub use hikari_dock::ShowFocusedContextMenu;
 
 use crate::menu_bar::{MenuBarHost, MenuItem};

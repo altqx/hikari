@@ -34,25 +34,36 @@ hikari-ai = { path = "../ai" }
 hikari-ai-ui = { path = "../ai-ui" }
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
+hikari-crash-report = { path = "../crash-report" }
 hikari-audio-core.workspace = true
+hikari-audio-output.workspace = true
 hikari-audio-panel = { path = "../audio-panel" }
 hikari-automation = { path = "../automation" }
 hikari-automation-ui = { path = "../automation-ui" }
 hikari-dock.workspace = true
 hikari-document.workspace = true
+gpui-component.workspace = true
 hikari-editor = { path = "../editor" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
+hikari-keyframes.workspace = true
+hikari-subtitle.workspace = true
+hikari-vsfiltermod = { path = "../vsfiltermod" }
 hikari-i18n.workspace = true
+hikari-minisign = { path = "../minisign" }
 hikari-libass = { path = "../libass" }
 hikari-mecab = { path = "../mecab" }
+hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
+hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
+hikari-onboarding = { path = "../onboarding" }
+hikari-panel-home = { path = "../panel-home" }
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true
 hikari-panel-workspace.workspace = true
@@ -67,16 +78,33 @@ hikari-shell.workspace = true
 hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
+hikari-text-encoding = { path = "../text-encoding" }
 hikari-theme.workspace = true
+hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
+hikari-vcs-panel = { path = "../vcs-panel" }
 hikari-video = { path = "../video" }
+image.workspace = true
+smallvec.workspace = true
 hikari-visual-overlay.workspace = true
+hikari-visual-tools.workspace = true
 hikari-webview-core.workspace = true
 hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
+hikari-settings-import = { path = "../settings-import" }
+raw-window-handle.workspace = true
+rustls-native-certs.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha1_smol = "=1.0.1"
+sys-locale = "=0.3.2"
+icu_calendar = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = "=2.4.0"
+ureq.workspace = true
+url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
@@ -89,9 +117,7 @@ gpui_platform.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 hikari-editor-core = { path = "../editor-core" }
 hikari-panel-tabs = { path = "../panel-tabs" }
-hikari-subtitle.workspace = true
 hikari-test-support.workspace = true
-hikari-visual-tools.workspace = true
 
 [[bench]]
 name = "editor_app_perf"

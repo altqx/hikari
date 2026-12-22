@@ -60,9 +60,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                             "main-window-save-session-to-file",
                         ),
                         MenuItem::Separator,
-                        MenuItem::label_only("main-window-don-t-load-the-last"),
-                        MenuItem::label_only("main-window-ask"),
-                        MenuItem::label_only("main-window-load-the-last-session"),
+                        MenuItem::heading("main-window-at-startup"),
+                        MenuItem::command("session.restore.0", "main-window-don-t-load-the-last"),
+                        MenuItem::command("session.restore.1", "main-window-ask"),
+                        MenuItem::command("session.restore.2", "main-window-load-the-last-session"),
                     ],
                 ),
                 MenuItem::Separator,
@@ -288,7 +289,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-open-dummy-video-b1b71127",
                 ),
                 MenuItem::command("GLOBAL_RELOAD_VIDEO", "main-window-reload-video"),
-                MenuItem::label_only("main-window-unload-video"),
+                MenuItem::command("VIDEO_DELETE_FILE", "main-window-unload-video"),
                 MenuItem::command("VIDEO_PREVIOUS_FILE", "main-window-previous-file"),
                 MenuItem::command("VIDEO_NEXT_FILE", "main-window-next-file"),
                 MenuItem::Separator,
@@ -665,10 +666,10 @@ pub fn default_menu_bar() -> MenuBarModel {
             vec![
                 MenuItem::command("GLOBAL_GETTING_STARTED", "main-window-getting-started"),
                 MenuItem::command("GLOBAL_HELP", "main-window-user-guide"),
-                MenuItem::label_only("main-window-what-s-new-fd8b2ba2"),
+                MenuItem::command("app.whats_new", "main-window-what-s-new-fd8b2ba2"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_ANSI", "main-window-report-an-issue-8094e92e"),
-                MenuItem::label_only("main-window-open-user-folder"),
+                MenuItem::command("app.open_user_folder", "main-window-open-user-folder"),
                 MenuItem::Separator,
                 MenuItem::command(
                     "GLOBAL_CHECK_FOR_UPDATES",
@@ -680,4 +681,42 @@ pub fn default_menu_bar() -> MenuBarModel {
             ],
         ),
     ])
+}
+
+/// The layout presets in menu order: Qt preset name, command id, label.
+pub const LAYOUT_PRESETS: [(&str, &str, &str); 5] = [
+    ("Editing", "VIEW_LAYOUT_EDITING", "workspace-editing"),
+    ("Timing", "VIEW_LAYOUT_TIMING", "workspace-timing"),
+    (
+        "Translation",
+        "VIEW_LAYOUT_TRANSLATION",
+        "workspace-translation",
+    ),
+    (
+        "Typesetting",
+        "VIEW_LAYOUT_TYPESETTING",
+        "workspace-typesetting",
+    ),
+    ("Karaoke", "VIEW_LAYOUT_KARAOKE", "audio-karaoke"),
+];
+
+/// Qt's `LayoutMenu` for the title-bar layout switcher.
+pub fn layout_menu_items() -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = LAYOUT_PRESETS
+        .iter()
+        .map(|(_, command, label)| MenuItem::command(*command, *label))
+        .collect();
+    items.extend([
+        MenuItem::Separator,
+        MenuItem::command("VIEW_LAYOUT_SAVE_AS", "workspace-save-layout-as-6ca35613"),
+        MenuItem::command("VIEW_LAYOUT_RESET", "workspace-reset-this-layout"),
+        MenuItem::command(
+            "VIEW_LAYOUT_RESTORE_PREVIOUS",
+            "workspace-restore-the-previous-layout",
+        ),
+        MenuItem::command("VIEW_LAYOUT_MANAGE", "workspace-manage-layouts"),
+        MenuItem::Separator,
+        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
+    ]);
+    items
 }

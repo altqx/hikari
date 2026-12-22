@@ -1,15 +1,16 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
     CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
-    Subscription, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*, px,
-    relative, size,
+    MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
+    Subscription, Task, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*,
+    px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -43,6 +44,7 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
+use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -68,8 +70,11 @@ use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
+const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
+// MUST KILL: a typical font's underline position, because gpui keeps the real one private
+const UNDERLINE_OFFSET_EM: f32 = 0.1;
 
 /// Click or double-click event emitted by [`GridView`] on a subtitle row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1587,7 +1592,7 @@ impl GridView {
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
 
-    fn active_has_aegisub_folds(cx: &App) -> bool {
+    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
         Self::active_session(cx).is_some_and(|session| {
             hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
         })
@@ -2050,6 +2055,7 @@ struct PreparedRow {
 
 struct GridPrepaint {
     palette: GridPalette,
+    underline_offset: f32,
     marks_gutter: f32,
     divider_hitboxes: Vec<Hitbox>,
     header_cells: Vec<Arc<ShapedLine>>,
@@ -2444,6 +2450,7 @@ impl Element for SubtitleGridElement {
 
             GridPrepaint {
                 palette,
+                underline_offset: font_size_px * UNDERLINE_OFFSET_EM,
                 marks_gutter: view.layout.marks_gutter(),
                 divider_hitboxes: Vec::new(),
                 header_cells: view
@@ -2591,23 +2598,27 @@ impl Element for SubtitleGridElement {
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {
                             let wave_color = colour_to_hsla(palette.spell_wave);
-                            let wave_y = row_y + rh - 3.0;
+                            let (ascent, descent) = row
+                                .cells
+                                .get(vis_col)
+                                .map_or((rh, 0.0), |s| (f32::from(s.ascent), f32::from(s.descent)));
+                            let baseline = row_y + (rh - ascent - descent) / 2.0 + ascent;
+                            let wave_y =
+                                (baseline + prepaint.underline_offset + 2.0).min(row_y + rh - 1.0);
                             for &(x0, x1) in &row.spell_spans {
-                                let mut sx = ox + x0;
                                 let end_x = ox + x1;
-                                let mut up = false;
-                                while sx < end_x {
-                                    let seg_w = 3.0f32.min(end_x - sx);
-                                    let sy = if up { wave_y - 1.5 } else { wave_y };
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(px(sx), px(sy)),
-                                            size(px(seg_w), px(1.5)),
-                                        ),
-                                        wave_color,
-                                    ));
-                                    sx += 3.0;
+                                let mut x = ox + x0;
+                                let mut wave = PathBuilder::stroke(px(1.0));
+                                wave.move_to(point(px(x), px(wave_y)));
+                                let mut up = true;
+                                while x < end_x {
+                                    x = (x + 3.0).min(end_x);
+                                    let y = if up { wave_y - 2.5 } else { wave_y };
+                                    wave.line_to(point(px(x), px(y)));
                                     up = !up;
+                                }
+                                if let Ok(wave) = wave.build() {
+                                    window.paint_path(wave, wave_color);
                                 }
                             }
                         }
@@ -3089,6 +3100,8 @@ pub struct GridPanelView {
     active_session: Option<Entity<DocumentSessionEntity>>,
     shown_document: Option<DocumentId>,
     scroll_restore_pending: bool,
+    marked_while_playing: bool,
+    delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -3156,6 +3169,8 @@ impl GridPanelView {
             active_session: None,
             shown_document: None,
             scroll_restore_pending: false,
+            marked_while_playing: false,
+            delayed_frame_marks: None,
             filter_input: None,
             _subs: Vec::new(),
             _session_sub: None,
@@ -3228,12 +3243,22 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-                    if event.timeline_changed || event.clock_changed {
-                        this.sync_playing_frame(&media, cx);
+                    if event.timeline_changed || event.frame_changed || event.clock_changed {
+                        this.follow_shown_frame(&media, cx);
                     }
                 }),
             );
             panel.sync_playing_frame(&media, cx);
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                subs.push(
+                    cx.subscribe(&settings, move |this, _, ev: &SettingsChanged, cx| {
+                        if ev.full_reload || ev.changed_ids.contains(&ids::GRID_MARK_CURRENT_FRAME)
+                        {
+                            this.sync_playing_frame(&media, cx);
+                        }
+                    }),
+                );
+            }
         }
 
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
@@ -3380,6 +3405,11 @@ impl GridPanelView {
         if refresh {
             cx.notify();
         }
+        if (ev.diff.document || ev.diff.draft)
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            self.sync_playing_frame(&media, cx);
+        }
         if ev.diff.selection || ev.diff.document {
             self.publish_selection_counts(cx);
         }
@@ -3394,6 +3424,29 @@ impl GridPanelView {
             (grid.selected_count(), grid.hidden_selected_count())
         };
         status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, hidden, cx));
+    }
+
+    fn follow_shown_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        let playing = media.read(cx).is_playing();
+        let kept_playing = std::mem::replace(&mut self.marked_while_playing, playing) && playing;
+        if !kept_playing {
+            self.delayed_frame_marks = None;
+            self.sync_playing_frame(media, cx);
+            return;
+        }
+        if self.delayed_frame_marks.is_some() {
+            return;
+        }
+        let media = media.clone();
+        self.delayed_frame_marks = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(PLAYING_FRAME_MARKS_INTERVAL)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.delayed_frame_marks = None;
+                this.sync_playing_frame(&media, cx);
+            });
+        }));
     }
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
@@ -3416,20 +3469,14 @@ impl GridPanelView {
             self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
             return;
         };
-        let on_frame: Vec<LineId> = {
-            let Some(session) = &self.active_session else {
-                return;
-            };
-            let doc = session.read(cx).document();
-            let pts_us = ms.saturating_mul(1_000);
-            doc.lines()
-                .filter(|line| {
-                    !line.comment
-                        && line.start.value.microseconds() <= pts_us
-                        && pts_us < line.end.value.microseconds()
-                })
-                .map(|line| line.id)
-                .collect()
+        let Some(session) = &self.active_session else {
+            return;
+        };
+        let on_frame = {
+            let session = session.read(cx);
+            let draft = session.draft_record();
+            let ms = i32::try_from(ms).unwrap_or(i32::MAX);
+            lines_shown_on_video(session.document(), |_| true, draft.as_ref(), ms)
         };
         self.grid
             .update(cx, |g, cx| g.set_lines_on_frame(&on_frame, cx));

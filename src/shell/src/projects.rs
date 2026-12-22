@@ -8,7 +8,7 @@ use hikari_settings::{
 };
 use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
-use crate::SettingsHandle;
+use crate::{SettingsHandle, WorkspaceHandle};
 
 /// A folder open as a Project in one shell window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,16 +24,15 @@ pub struct ProjectChanged {
     pub window: WindowId,
 }
 
-/// Which Project each shell window has open, and which shell window each document is in.
+/// Which Project each shell window has open.
 ///
 /// Windows are keyed by the settings [`WindowId`] the window's project tier is read with, so
-/// `settings.value(id, projects.document_window(doc))` reads a document's effective setting.
+/// `settings.value(id, document_settings_window(doc, cx))` reads a document's effective setting.
 /// Unknown shell windows and documents belong to `WindowId(0)`, the first shell window.
 #[derive(Debug, Default)]
 pub struct ProjectsEntity {
     projects: HashMap<WindowId, OpenProject>,
     shell_windows: HashMap<gpui::WindowId, WindowId>,
-    documents: HashMap<DocumentId, WindowId>,
 }
 
 impl EventEmitter<ProjectChanged> for ProjectsEntity {}
@@ -66,34 +65,8 @@ impl ProjectsEntity {
             .unwrap_or(WindowId(0))
     }
 
-    pub fn document_window(&self, document: DocumentId) -> WindowId {
-        self.documents
-            .get(&document)
-            .copied()
-            .unwrap_or(WindowId(0))
-    }
-
-    pub fn document_project(&self, document: DocumentId) -> Option<&OpenProject> {
-        self.project(self.document_window(document))
-    }
-
     pub fn bind_shell_window(&mut self, shell: gpui::WindowId, window: WindowId) {
         self.shell_windows.insert(shell, window);
-    }
-
-    pub fn bind_document(&mut self, document: DocumentId, window: WindowId) {
-        self.documents.insert(document, window);
-    }
-
-    pub fn forget_document(&mut self, document: DocumentId) {
-        self.documents.remove(&document);
-    }
-
-    pub fn documents_in(&self, window: WindowId) -> impl Iterator<Item = DocumentId> + '_ {
-        self.documents
-            .iter()
-            .filter(move |(_, w)| **w == window)
-            .map(|(&d, _)| d)
     }
 
     pub fn set_project(
@@ -138,14 +111,14 @@ pub fn active_project(cx: &App) -> Option<OpenProject> {
 
 /// The Project of the shell window `document` is in.
 pub fn document_project(document: DocumentId, cx: &App) -> Option<OpenProject> {
-    cx.try_global::<ProjectsHandle>()
-        .and_then(|h| h.0.read(cx).document_project(document).cloned())
+    window_project(document_settings_window(document, cx), cx)
 }
 
 /// The settings window id to read `document`'s effective (project-tier) settings with.
 pub fn document_settings_window(document: DocumentId, cx: &App) -> WindowId {
-    cx.try_global::<ProjectsHandle>()
-        .map_or(WindowId(0), |h| h.0.read(cx).document_window(document))
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).window_of(document))
+        .unwrap_or(WindowId(0))
 }
 
 /// Which project file a project-tier value comes from.
