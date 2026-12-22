@@ -11,6 +11,7 @@ const JUDGE_MESSAGES_CHARS: usize = 8000;
 const JUDGE_SYSTEM: &str = "You check one action that an AI agent in HikariSub, a subtitle editor, wants to take for the user. You see the action and the user's own messages, nothing else. Approve the action when it plainly serves what the user asked for. Pass it to the user when it goes beyond that: when it changes settings, files or commands they didn't ask about, or could lose their work. Answer with JSON only: {\"decision\": \"approve\"} or {\"decision\": \"escalate\", \"reason\": \"<one short sentence for the user>\"}.";
 
 const RUNS_SCRIPT: &str = "It runs an Automation script.";
+const RUNS_TEMPLATES: &str = "It runs the document's karaoke templates, which can hold Lua code.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentMode {
@@ -143,6 +144,16 @@ const RISKY_COMMANDS: &[RiskyName] = &[
         name: "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
         risk: Risk::Programs,
         reason: "It runs the Autoload scripts.",
+    },
+    RiskyName {
+        name: "automation.run_macro",
+        risk: Risk::Programs,
+        reason: RUNS_SCRIPT,
+    },
+    RiskyName {
+        name: "karaoke.apply_template",
+        risk: Risk::Programs,
+        reason: RUNS_TEMPLATES,
     },
 ];
 
@@ -395,6 +406,12 @@ where
         return RiskCheck {
             risk: Risk::Programs,
             reason: "It runs an Automation macro, a Lua script you installed.".to_owned(),
+        };
+    }
+    if operation == "karaoke.apply_template" {
+        return RiskCheck {
+            risk: Risk::Programs,
+            reason: RUNS_TEMPLATES.to_owned(),
         };
     }
     if operation == "presence.set_text" {
@@ -727,6 +744,8 @@ mod tests {
             "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT",
             "GLOBAL_AUTOMATION_REPEAT_LAST_RUN",
             "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD",
+            "automation.run_macro",
+            "karaoke.apply_template",
             "plugin.x.run",
         ] {
             assert_eq!(command_risk(cmd), Risk::Programs, "{cmd}");
@@ -749,7 +768,7 @@ mod tests {
                 Risk::Programs
             );
         }
-        assert_eq!(risk_of("karaoke.apply_template", json!({})), Risk::None);
+        assert_eq!(risk_of("karaoke.apply_template", json!({})), Risk::Programs);
         assert_eq!(
             risk_of(
                 "plugins.run",
