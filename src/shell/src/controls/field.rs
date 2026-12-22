@@ -1338,7 +1338,7 @@ impl RenderOnce for ComboPopupList {
                 .attach(self.anchor, Anchor::TopLeft)
                 .anchor(Anchor::TopLeft)
                 .snap_to_window_with_margin(px(6.0))
-                .child(list),
+                .child(div().child(list).child(crate::covers_web_views())),
         )
         .with_priority(1)
     }

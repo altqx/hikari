@@ -976,6 +976,7 @@ impl Render for HomePageView {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .type_role(TypeRole::BODY, cx)
+            .child(hikari_shell::covers_web_views())
             .child(
                 canvas(
                     move |bounds, _, cx| {

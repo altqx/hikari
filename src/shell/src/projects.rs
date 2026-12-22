@@ -76,12 +76,6 @@ impl ProjectsEntity {
             .unwrap_or(WindowId(0))
     }
 
-    /// The shell window bound to `window`'s settings.
-    pub fn shell_window(&self, window: WindowId) -> Option<gpui::WindowId> {
-        let mut bound = self.shell_windows.iter();
-        bound.find(|(_, w)| **w == window).map(|(&shell, _)| shell)
-    }
-
     pub fn bind_shell_window(&mut self, shell: gpui::WindowId, window: WindowId) {
         self.shell_windows.insert(shell, window);
     }
