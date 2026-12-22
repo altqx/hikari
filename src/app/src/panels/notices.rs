@@ -69,7 +69,7 @@ pub(super) fn say_layout_is_locked(cx: &mut App) {
         return;
     };
     let i18n = cx.global::<Panels>().i18n.read(cx);
-    let title = i18n.get("workspace-the-layout-is-locked").into_owned();
+    let title = i18n.get("workspace-layout-is-locked").into_owned();
     let text = i18n.get("workspace-unlock-it-to-move-panels").into_owned();
     let unlock = ToastButton::new(
         "workspace-unlock",
