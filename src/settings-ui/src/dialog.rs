@@ -11,8 +11,8 @@ use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
 use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
-    AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
-    SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
+    AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
+    SettingsHandle, SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
 };
 
 use crate::panel::SettingsPanelView;
@@ -32,7 +32,7 @@ impl SettingsDialogView {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.global::<I18nHandle>().0.clone();
         let placeholder = i18n.read(cx).get("options-search-settings").into_owned();
-        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
+        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n.clone(), cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let panel_for_search = panel.clone();
         let search_sub = cx.subscribe_in(
@@ -46,10 +46,24 @@ impl SettingsDialogView {
             },
         );
         let notify = cx.observe(&panel, |_, _, cx| cx.notify());
+        let locale = cx.subscribe_in(
+            &i18n,
+            window,
+            |this, i18n, _: &LocaleChanged, window, cx| {
+                let placeholder = i18n.read(cx).get("options-search-settings").into_owned();
+                this.search.update(cx, |search, cx| {
+                    search.set_placeholder(placeholder, window, cx);
+                });
+                if let Some(handle) = dialog_window_handle(SETTINGS_DIALOG_ID, cx) {
+                    let title = i18n.read(cx).get("options-settings").into_owned();
+                    handle.set_title(title, cx);
+                }
+            },
+        );
         Self {
             panel,
             search,
-            _subscriptions: vec![search_sub, notify],
+            _subscriptions: vec![search_sub, notify, locale],
         }
     }
 
