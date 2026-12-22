@@ -197,6 +197,11 @@ impl WebViewPanelView {
             });
         }));
 
+        subscriptions.push(cx.on_app_quit(|this, cx| {
+            this.teardown(cx);
+            async {}
+        }));
+
         cx.on_release(|this, cx| this.teardown(cx)).detach();
 
         cx.spawn(async move |this, cx| {
@@ -1191,10 +1196,17 @@ mod tests {
         cx.run_until_parked();
     }
 
-    #[gpui::test]
-    fn a_panel_opens_while_other_tasks_use_the_app(cx: &mut TestAppContext) {
+    struct OpenedBoard<'a> {
+        backend: Arc<BackendThatRunsTasks>,
+        workspace: Entity<Workspace>,
+        panel: Entity<WebViewPanelView>,
+        root: std::path::PathBuf,
+        cx: &'a mut VisualTestContext,
+    }
+
+    fn open_board<'a>(name: &str, cx: &'a mut TestAppContext) -> OpenedBoard<'a> {
         APP.set(Some(cx.to_async()));
-        let root = std::env::temp_dir().join(format!("hikari-panel-view-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("hikari-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("panel.html"), "<p>panel</p>").unwrap();
         let backend = Arc::new(BackendThatRunsTasks(
@@ -1229,6 +1241,24 @@ mod tests {
             shown: Shown::Panel,
         });
         let panel = workspace.read_with(cx, |workspace, _| workspace.panel.clone());
+        OpenedBoard {
+            backend,
+            workspace,
+            panel,
+            root,
+            cx,
+        }
+    }
+
+    #[gpui::test]
+    fn a_panel_opens_while_other_tasks_use_the_app(cx: &mut TestAppContext) {
+        let OpenedBoard {
+            backend,
+            workspace,
+            panel,
+            root,
+            cx,
+        } = open_board("panel-view", cx);
         let tell = |cx: &mut VisualTestContext, message: &str| {
             backend.0.emit_ipc(0, message);
             next_tick(cx);
@@ -1284,6 +1314,26 @@ mod tests {
         assert!(!panel.read_with(cx, |panel, _| panel.has_live_webview()));
 
         panel.update(cx, |panel, cx| panel.close_panel(cx));
+        APP.set(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[gpui::test]
+    fn quitting_closes_the_page_before_its_window(cx: &mut TestAppContext) {
+        let OpenedBoard {
+            backend,
+            root,
+            cx,
+            panel,
+            ..
+        } = open_board("panel-quit", cx);
+        next_tick(cx);
+        assert!(!backend.0.records()[0].lock().unwrap().closed);
+
+        cx.cx.update(App::shutdown);
+        assert!(backend.0.records()[0].lock().unwrap().closed);
+
+        drop(panel);
         APP.set(None);
         let _ = std::fs::remove_dir_all(&root);
     }
