@@ -1,7 +1,6 @@
 use gpui::{
     App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px, relative,
+    Render, SharedString, Styled as _, Subscription, Window, div, px, relative,
 };
 use hikari_ai::inline_controller::{InlineAiController, InlineNotice, InlineProgress};
 use hikari_i18n::FluentArgs;

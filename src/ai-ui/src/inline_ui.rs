@@ -8,7 +8,7 @@ use gpui::{
     Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, KeyDownEvent,
     KeystrokeEvent, ListAlignment, ListSizingBehavior, ListState, MouseButton, ParentElement as _,
     Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakFocusHandle, Window, accesskit, anchored, canvas, deferred, div, list, point, px,
+    WeakFocusHandle, Window, anchored, canvas, deferred, div, list, point, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
@@ -24,7 +24,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleChanged, TextMenu, active_theme, colour_to_rgba,
-    menu_is_open,
+    escape_is_free,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -316,10 +316,10 @@ impl InlineAiBarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let here = window.window_handle();
+        let is_here = self.window == Some(window.window_handle());
         let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
         let asks = self.layer.read(cx).inline_box.read(cx).open;
-        if is_escape && self.window == Some(here) && !asks && !menu_is_open(here.window_id(), cx) {
+        if is_escape && is_here && !asks && escape_is_free(&event.context_stack, window, cx) {
             self.controller.discard();
             cx.stop_propagation();
         }

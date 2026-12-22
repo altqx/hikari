@@ -58,6 +58,7 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 pub mod quick_input;
+pub mod save_request;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -168,9 +169,9 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, dispatch_floating_shortcut,
-    is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context, menu_is_open,
-    route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TAKES_ESCAPE_KEY_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
+    dispatch_floating_shortcut, escape_is_free, is_user_guide_key, keep_shell_keys_reachable,
+    key_dispatch_context, menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -197,7 +198,7 @@ pub use menu_bar::{
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, TURN_ON_AI, default_menu_bar, layout_menu_items};
+pub use menu_data::{LAYOUT_PRESETS, TURN_ON_AI, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -223,11 +224,12 @@ pub use overlays::{
     same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
-    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
-    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
-    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
-    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
+    PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
+    PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
+    PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
+    apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
+    register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -264,6 +266,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,

@@ -6,6 +6,7 @@ pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod focus;
+mod freed_space;
 pub mod geometry;
 mod group_header;
 pub mod header;
@@ -45,9 +46,10 @@ pub use floating::{
     clamp_window_to_available, server_side_frame,
 };
 pub use focus::{
-    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, order_panel_cycle, set_panel_initial_focus,
-    set_tab_focus_marker, workspace_for_window,
+    ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, focused_panel_in, order_panel_cycle,
+    set_panel_initial_focus, set_tab_focus_marker, workspace_for_window,
 };
+pub use freed_space::set_space_sharing;
 pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
     resized_from, whole_on_screen_at, whole_on_screens,
