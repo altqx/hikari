@@ -128,6 +128,7 @@ pub struct TextField {
     id: ElementId,
     state: Entity<InputState>,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     disabled: bool,
     error: bool,
     align: FieldAlign,
@@ -147,6 +148,7 @@ impl TextField {
             id: id.into(),
             state: state.clone(),
             label: None,
+            description: None,
             disabled: false,
             error: false,
             align: FieldAlign::Left,
@@ -178,6 +180,12 @@ impl TextField {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Qt's `Accessible.description`, such as the expected format.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -273,6 +281,9 @@ impl RenderOnce for TextField {
         };
         if let Some(label) = self.label {
             input = input.aria_label(label);
+        }
+        if let Some(description) = self.description {
+            input = input.aria_description(description);
         }
         let mut frame = field_frame(look, &c);
         if !self.disabled {
