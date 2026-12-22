@@ -26,10 +26,12 @@ pub use field::{
     SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
     padded_text_area, spin_box_height,
 };
-pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
+};
+pub(crate) use focus::{
+    is_space_click, note_push_button, push_button_focused, space_activates, space_held,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use popover::{Popover, PopoverHandler};

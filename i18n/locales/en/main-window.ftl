@@ -1166,3 +1166,5 @@ main-window-weekday-thu = Thu
 main-window-weekday-fri = Fri
 
 main-window-weekday-sat = Sat
+
+main-window-long-date = { $weekday }, { $month } { $day }, { $year }
