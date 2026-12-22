@@ -535,7 +535,7 @@ impl TopBar {
     fn zoom_readout(
         &mut self,
         state: &VideoFullscreenState,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !state.has_video {

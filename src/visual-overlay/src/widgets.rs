@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, EntityId,
+    AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EntityId,
     IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Stateful,
     Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
@@ -209,6 +209,15 @@ pub(crate) type MenuPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub(crate) type MenuHover = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
 pub(crate) type MenuClose = Rc<dyn Fn(&mut Window, &mut App)>;
 
+fn highlight(highlighted: &Entity<Option<usize>>, row: Option<usize>, cx: &mut App) {
+    highlighted.update(cx, |highlighted, cx| {
+        if *highlighted != row {
+            *highlighted = row;
+            cx.notify();
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn popup_menu(
     id: impl Into<ElementId>,
@@ -217,9 +226,12 @@ pub(crate) fn popup_menu(
     on_pick: MenuPick,
     on_hover: Option<MenuHover>,
     on_close: MenuClose,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
+    let id = id.into();
+    let highlighted = window.use_keyed_state((id.clone(), "highlighted"), cx, |_, _| None::<usize>);
+    let highlighted_row = *highlighted.read(cx);
     let p = Palette::of(cx);
     let any_check = entries.iter().any(|e| e.checked.is_some());
     let any_icon = entries.iter().any(|e| e.icon.is_some());
@@ -240,23 +252,28 @@ pub(crate) fn popup_menu(
         .flex()
         .flex_col()
         .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| close_out(window, cx));
-    if let Some(hover) = on_hover.clone() {
-        list = list.on_hover(move |inside: &bool, window, cx| {
-            if !*inside {
+    let left = highlighted.clone();
+    let hover = on_hover.clone();
+    list = list.on_hover(move |inside: &bool, window, cx| {
+        if !*inside {
+            highlight(&left, None, cx);
+            if let Some(hover) = &hover {
                 hover(None, window, cx);
             }
-        });
-    }
+        }
+    });
     for (ix, entry) in entries.into_iter().enumerate() {
         if entry.separator_before {
             list = list.child(div().h(px(1.0)).my(px(3.0)).mx(px(1.0)).bg(p.line));
         }
         let enabled = entry.enabled;
-        let fg = if enabled { p.text } else { p.disabled };
-        let icon_tint = if enabled {
-            p.roles.text()
+        let lit = enabled && highlighted_row == Some(ix);
+        let (fg, icon_tint) = if lit {
+            (p.on_accent, p.roles.on_accent())
+        } else if enabled {
+            (p.text, p.roles.text())
         } else {
-            p.roles.disabled()
+            (p.disabled, p.roles.disabled())
         };
         let mut row = div()
             .id(("visual-menu-row", ix))
@@ -269,9 +286,7 @@ pub(crate) fn popup_menu(
             .items_center()
             .text_color(fg);
         if enabled {
-            let accent = p.accent;
-            let on_accent = p.on_accent;
-            row = row.hover(move |s| s.bg(accent).text_color(on_accent));
+            row = row.when(lit, |row| row.bg(p.accent));
             let pick = on_pick.clone();
             let close = on_close.clone();
             row = row.on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -279,13 +294,16 @@ pub(crate) fn popup_menu(
                 close(window, cx);
                 pick(ix, window, cx);
             });
-            if let Some(hover) = on_hover.clone() {
-                row = row.on_hover(move |inside: &bool, window, cx| {
-                    if *inside {
+            let highlighted = highlighted.clone();
+            let hover = on_hover.clone();
+            row = row.on_hover(move |inside: &bool, window, cx| {
+                if *inside {
+                    highlight(&highlighted, Some(ix), cx);
+                    if let Some(hover) = &hover {
                         hover(Some(ix), window, cx);
                     }
-                });
-            }
+                }
+            });
         }
         if let Some(help) = entry.help.clone() {
             row = row.tooltip(tip_builder(help));
@@ -307,6 +325,8 @@ pub(crate) fn popup_menu(
                     .border_1()
                     .border_color(if !enabled {
                         p.disabled
+                    } else if on && lit {
+                        p.on_accent
                     } else if on {
                         p.accent
                     } else {
