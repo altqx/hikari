@@ -233,7 +233,7 @@ impl RecommendedView {
         };
         let runtime = self.runtime.clone();
         ask_message(spec, window, cx, move |choice, cx| {
-            if choice == "uninstall" {
+            if choice.as_deref() == Some("uninstall") {
                 runtime.update(cx, |rt, cx| rt.uninstall_package(script.namespace, cx));
             }
         });

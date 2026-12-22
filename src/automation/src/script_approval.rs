@@ -4,7 +4,7 @@ use hikari_lua_protocol::ScriptGuard;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const WINDOWS: bool = cfg!(windows);
 
@@ -33,21 +33,26 @@ pub fn guard_allows(guard: &ScriptGuard, path: &str, bytes: &[u8]) -> bool {
 }
 
 /// Whether `guard` lets a script load the native library `name`: one the system finds by its name,
-/// one in a free folder, or a file that doesn't exist. Nobody can review a library, so there is no
-/// approval for the others.
+/// or one in a free folder. Nobody can review a library, so there is no approval for the others.
 pub fn guard_allows_native(guard: &ScriptGuard, name: &str) -> bool {
-    let by_name = !name.contains('/') && !(WINDOWS && name.contains(['\\', ':']));
+    allows_native(guard, name, WINDOWS)
+}
+
+fn allows_native(guard: &ScriptGuard, name: &str, windows: bool) -> bool {
+    let by_name = !name.contains('/') && !(windows && name.contains(['\\', ':']));
     if by_name {
         return true;
     }
-    let Ok(file) = std::fs::canonicalize(name) else {
-        return true;
-    };
-    guard
-        .free_folders
-        .iter()
-        .filter_map(|folder| std::fs::canonicalize(folder).ok())
-        .any(|folder| file.starts_with(folder))
+    let mut names = vec![name.to_owned()];
+    if windows {
+        // LoadLibrary adds ".dll" to a name without an extension.
+        names.push(format!("{name}.dll"));
+    }
+    let resolved = |path: &String| std::fs::canonicalize(path).ok();
+    let files: Vec<_> = names.iter().filter_map(resolved).collect();
+    let folders: Vec<_> = guard.free_folders.iter().filter_map(resolved).collect();
+    let is_free = |file: &PathBuf| folders.iter().any(|folder| file.starts_with(folder));
+    !files.is_empty() && files.iter().all(is_free)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +195,6 @@ pub fn script_files_under(folder: &Path, limit: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     struct Folder(PathBuf);
 
@@ -245,6 +249,33 @@ mod tests {
         approvals.pick(&script);
         files.write("proj/.hikari/automation/autoload/a.lua", "three");
         assert_eq!(approvals.permission(&script), LoadPermission::Refused);
+    }
+
+    #[test]
+    fn a_native_library_is_checked_as_the_file_windows_opens() {
+        let files = Folder::new("native");
+        files.write("proj/x.dll", "");
+        files.write("free/a.dll", "");
+        let guard = ScriptGuard {
+            free_folders: vec![files.path("free")],
+            approved: Vec::new(),
+        };
+        let cases = [
+            ("proj/x.dll", false),
+            ("proj/x", false),
+            ("free/../proj/x", false),
+            ("proj/missing", false),
+            ("free/a.dll", true),
+            ("free/a", true),
+        ];
+        for (name, allowed) in cases {
+            assert_eq!(
+                allows_native(&guard, &files.path(name), true),
+                allowed,
+                "{name}"
+            );
+        }
+        assert!(allows_native(&guard, "user32", true));
     }
 
     #[test]
