@@ -33,6 +33,7 @@ pub mod key_router;
 pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
+pub mod line_advance;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -70,7 +71,7 @@ pub mod window_spelling;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, ProjectGarbageSource, SettingsChanged, SettingsEntity,
-    SharedSessionEntity, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
+    SharedSessionEntity, TabText, WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -244,7 +245,7 @@ pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
+    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
