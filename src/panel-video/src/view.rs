@@ -25,14 +25,16 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
 };
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, PanelDescriptor,
-    PanelRegistration, PanelRegistrationStore, PlayingWindow, SettingsChanged, SettingsHandle,
-    ShellPreferences, ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest,
-    VideoFullscreenState, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, VideoToolChrome, VideoToolChromeFactory, active_shell_window, active_theme,
-    colour_to_rgba, is_playback_taken, media_session_in, note_window_panel, open_shortcut_gesture,
-    program_direction, shell_window_of, shown_session, take_playback, window_or_app_value,
+    CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, HotkeyWindow, I18nEntity, Keymap,
+    KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    MediaSessionChanged, PanelDescriptor, PanelRegistration, PanelRegistrationStore, PlayingWindow,
+    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, WorkspaceHandle, active_shell_window, active_theme, colour_to_rgba,
+    is_playback_taken, media_session_in, note_window_panel, open_shortcut_gesture,
+    program_direction, shared_session, shell_window_of, shown_session, take_playback,
+    window_or_app_value,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -356,7 +358,6 @@ pub struct VideoPanelView {
     logged_directshow_fallback: bool,
     last_missing_subtitle_provider: String,
     backend_fallback_logs: Vec<String>,
-    script_size: (f64, f64),
     aspect_choice: AspectChoice,
     matrix_choice: VideoMatrixChoice,
     fullscreen: bool,
@@ -516,6 +517,13 @@ impl VideoPanelView {
             ));
         }
 
+        if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+            subscriptions.push(cx.observe(&workspace, |_, _, cx| cx.notify()));
+        }
+        if let Some(shared) = shared_session(shell, cx) {
+            subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
+        }
+
         subscriptions.push(cx.observe_self(|this, cx| this.report_shown_frame(cx)));
 
         let entity = cx.entity();
@@ -564,7 +572,6 @@ impl VideoPanelView {
             logged_directshow_fallback: false,
             last_missing_subtitle_provider: String::new(),
             backend_fallback_logs: Vec::new(),
-            script_size: (1280.0, 720.0),
             aspect_choice: AspectChoice::Auto,
             matrix_choice: VideoMatrixChoice::Auto,
             fullscreen: false,
@@ -677,11 +684,6 @@ impl VideoPanelView {
     ) {
         self.local_resize_sink = sink;
         self.reported_min_body_width.set(0.0);
-        cx.notify();
-    }
-
-    pub fn set_script_resolution(&mut self, width: f64, height: f64, cx: &mut Context<Self>) {
-        self.script_size = (width.max(1.0), height.max(1.0));
         cx.notify();
     }
 
@@ -2500,6 +2502,8 @@ impl VideoPanelView {
                 .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         };
+        let resolved =
+            resolved.filter(|id| id != FULLSCREEN_BAR_COMMAND || self.is_fullscreen_window(window));
         if let Some(action) = resolved {
             if self.execute_video_action(&action, Some(window), cx) {
                 cx.stop_propagation();
@@ -2702,11 +2706,11 @@ impl VideoPanelView {
             has_video && self.render_cost_shown && self.fullscreen_overlays_shown();
 
         let stage_el = VideoStageElement::new(StagePaintInput {
+            shell: self.shell,
             shared: Rc::clone(&self.stage),
             matte,
             meta,
             aspect_override: self.aspect_choice.override_ratio(),
-            script_size: self.script_size,
             zoom_model: self.scroll_settings.model,
             zoom_frame_ink: pal.accent,
             frame: has_video.then_some(self.current_frame),

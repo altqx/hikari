@@ -170,6 +170,14 @@ struct Generation {
     receipt: Option<Receipt>,
 }
 
+/// Folder of the running program, or an empty path when it is unknown.
+pub fn program_folder() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_default()
+}
+
 fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
@@ -674,6 +682,18 @@ impl<B: SettingsBackend> SettingsImportStore<B> {
             renderer_installed: None,
             fail_at: None,
         }
+    }
+
+    /// Creates the store of HikariSub's own user folder.
+    pub fn for_user_folder(settings: B, user_folder: &Path) -> Self {
+        let mut store = Self::new(settings, user_folder, "default");
+        store.set_dictionary_folder(user_folder.join("dictionaries"), None);
+        store.set_app_dir(program_folder());
+        store
+    }
+
+    pub fn into_settings(self) -> B {
+        self.settings
     }
 
     pub fn settings(&self) -> &B {

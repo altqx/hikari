@@ -1,0 +1,22 @@
+[package]
+name = "hikari-hss-compile"
+description = "Compiles a .hss file with its includes and fonts to ASS, SRT, WebVTT, TTML and srv3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-ass.workspace = true
+hikari-document.workspace = true
+hikari-export = { path = "../export" }
+hikari-hss.workspace = true
+hikari-hss-session = { path = "../hss-session" }
+sha2.workspace = true
+
+[lints]
+workspace = true

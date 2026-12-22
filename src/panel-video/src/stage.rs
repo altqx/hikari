@@ -8,9 +8,10 @@ use gpui::{
     VideoFrameData, Window, fill, outline, point, px, relative, size,
 };
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
-use hikari_shell::VideoOverlayRegistry;
+use hikari_settings::WindowId;
+use hikari_shell::{VideoOverlayRegistry, shown_session};
 use hikari_video_panel_fit::Size as FitSize;
-use hikari_visual_tools::{SourceGeometry, VideoView, ZoomModel};
+use hikari_visual_tools::{Resolution, SourceGeometry, VideoView, ZoomModel, script_resolution};
 
 use crate::source::{SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource, VideoSourceMeta};
 
@@ -207,12 +208,17 @@ pub fn compute_fitted_image_rect(
     Rect2D::new(x, y, width, height)
 }
 
+fn shown_script_resolution(shell: WindowId, cx: &App) -> Option<Resolution> {
+    let session = shown_session(shell, cx)?.read(cx).session();
+    Some(script_resolution(session.document()))
+}
+
 pub(crate) struct StagePaintInput {
+    pub shell: WindowId,
     pub shared: Rc<RefCell<StageShared>>,
     pub matte: Rgba,
     pub meta: Option<VideoSourceMeta>,
     pub aspect_override: Option<f64>,
-    pub script_size: (f64, f64),
     pub zoom_model: ZoomModel,
     pub zoom_frame_ink: Rgba,
     pub frame: Option<i64>,
@@ -238,6 +244,7 @@ impl VideoStageElement {
         &self,
         bounds: Bounds<Pixels>,
         scale_factor: f32,
+        script: Option<Resolution>,
     ) -> (VideoViewport, bool, Option<FitSize>) {
         let stage_rect = Rect2D::new(
             f64::from(bounds.origin.x),
@@ -283,8 +290,8 @@ impl VideoStageElement {
         };
         let prev = shared.viewport;
         let next_without_gen = VideoViewport {
-            script_width: self.input.script_size.0.max(1.0),
-            script_height: self.input.script_size.1.max(1.0),
+            script_width: script.map_or(prev.script_width, |r| f64::from(r.width)),
+            script_height: script.map_or(prev.script_height, |r| f64::from(r.height)),
             video_width,
             video_height,
             sar_num,
@@ -366,7 +373,11 @@ impl Element for VideoStageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let (viewport, viewport_changed, _) = self.update_viewport(bounds, window.scale_factor());
+        let (viewport, viewport_changed, _) = self.update_viewport(
+            bounds,
+            window.scale_factor(),
+            shown_script_resolution(self.input.shell, cx),
+        );
 
         let pointer = self.input.shared.borrow().last_pointer;
         let (cursor, hides_cursor) = if let Some(reg) = cx.try_global::<VideoOverlayRegistry>() {
