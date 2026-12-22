@@ -26,13 +26,14 @@ mod saving;
 pub(crate) mod session;
 pub(crate) mod telemetry;
 mod updates_ui;
+mod view_close;
 
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
-    Wording, admit_window_close, after_review, is_quit_review_open, review_then,
+    Wording, admit_window_close, after_review, is_quit_review_open, review_tabs_then, review_then,
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;

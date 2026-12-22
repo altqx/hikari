@@ -1,22 +1,22 @@
 use crate::backend::{
-    LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks, WebViewCreateConfig, WebViewHandle,
+    LogicalRect, SnapshotDone, WebViewBackend, WebViewCreateConfig, WebViewHandle,
 };
 use crate::bridge::{
     ForwardedShortcut, InitPayload, IpcEnvelope, ThemeTokens, build_init_script,
-    locale_push_script, panel_message_push_script, parse_ipc_envelope, reply_script,
-    theme_push_script,
+    locale_push_script, open_page_script, panel_message_push_script, parse_ipc_envelope,
+    reply_script, theme_push_script,
 };
 use crate::ledger::LoadedPanelsLedger;
+use crate::limits::{LIMITS_MISSING_ERROR, LimitsCheck, LimitsProof, LimitsToken};
 use crate::platform::DisplaySupport;
 use crate::protocol::{plugin_url, validate_panel_entry};
 use crate::warnings::PanelWarningLimiter;
 use hikari_plugin_protocol::{
     PluginApiBridge, PluginLifecycleEvent, RpcResponse, WebViewPanelSpec,
 };
-use raw_window_handle::RawWindowHandle;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelLifecycleState {
@@ -37,6 +37,53 @@ pub enum SessionEvent {
     WarningLogged(String),
     WarningSuppressed,
     InvalidIpc(String),
+    LimitsCheckStarted,
+    /// Whether the panel may open: `open_checked_page`, or `refuse_without_limits`.
+    LimitsChecked(bool),
+    /// The plugin's page has loaded: `reveal` it.
+    PageOpened,
+    /// The web view has died: `close_failed_view`.
+    ViewFailed,
+}
+
+/// A page that crashed or didn't load never answers.
+const CHECK_PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than the check page's own waits.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct RunningCheck {
+    view: Box<dyn WebViewHandle>,
+    page: PageToOpen,
+    https_scheme: bool,
+    listeners: LimitsCheck,
+    proof: LimitsProof,
+    deadline: Instant,
+}
+
+#[derive(PartialEq)]
+struct PageToOpen {
+    spec: WebViewPanelSpec,
+    url: String,
+    init: InitPayload,
+}
+
+enum Purpose {
+    Check(LimitsCheck, LimitsProof),
+    Page(LimitsToken),
+}
+
+/// A web view to create while nothing borrows the app: WebView2 handles window messages meanwhile.
+pub struct ViewRequest {
+    pub config: WebViewCreateConfig,
+    number: u64,
+    page: PageToOpen,
+    purpose: Purpose,
+}
+
+impl ViewRequest {
+    pub fn number(&self) -> u64 {
+        self.number
+    }
 }
 
 /// Manages one full-trust plugin web view panel's lifecycle, trust/entry validation,
@@ -46,7 +93,16 @@ pub struct WebViewPanelSession {
     support: DisplaySupport,
     state: PanelLifecycleState,
     handle: Option<Box<dyn WebViewHandle>>,
+    last_request: u64,
+    requested: Option<u64>,
+    current_view: Option<u64>,
+    check: Option<RunningCheck>,
+    page_opened: bool,
+    scripts_for_page: Vec<String>,
+    limits: Option<LimitsToken>,
     last_bounds: Option<LogicalRect>,
+    cut_out: Vec<LogicalRect>,
+    scale: f32,
     parked: bool,
     warnings: PanelWarningLimiter,
     theme: ThemeTokens,
@@ -79,7 +135,16 @@ impl WebViewPanelSession {
             support,
             state: initial_state,
             handle: None,
+            last_request: 0,
+            requested: None,
+            current_view: None,
+            check: None,
+            page_opened: false,
+            scripts_for_page: Vec::new(),
+            limits: None,
             last_bounds: None,
+            cut_out: Vec::new(),
+            scale: 1.0,
             parked: false,
             warnings: PanelWarningLimiter::new(),
             theme,
@@ -104,6 +169,32 @@ impl WebViewPanelSession {
         self.handle.is_some()
     }
 
+    /// Whether the plugin's page has loaded.
+    pub fn is_open(&self) -> bool {
+        self.handle.is_some() && self.page_opened
+    }
+
+    /// Whether the panel is on its way: its web view is created or checked, or its page loads.
+    pub fn is_opening(&self) -> bool {
+        self.requested.is_some()
+            || self.check.is_some()
+            || (self.handle.is_some() && !self.page_opened)
+    }
+
+    /// Whether the panel still waits for the web view of `request`.
+    pub fn wants(&self, request: &ViewRequest) -> bool {
+        self.requested == Some(request.number)
+    }
+
+    pub fn is_requesting(&self) -> bool {
+        self.requested.is_some()
+    }
+
+    /// Whether the panel's web view is the one made for the request with this number.
+    pub fn is_current_view(&self, number: u64) -> bool {
+        self.current_view == Some(number)
+    }
+
     pub fn is_shown(&self) -> bool {
         self.shown
     }
@@ -119,20 +210,17 @@ impl WebViewPanelSession {
         }
     }
 
-    /// Ensures the web view is built lazily on first show unless held, disabled, or unsupported.
-    pub fn show(
+    /// Asks for the web view on first show, unless the panel is held, disabled, or unsupported.
+    pub fn request_view(
         &mut self,
-        parent: RawWindowHandle,
         bounds: LogicalRect,
         backend: &dyn WebViewBackend,
-        callbacks: WebViewCallbacks,
         bridge: &dyn PluginApiBridge,
-        ledger: Option<&mut LoadedPanelsLedger>,
-    ) -> Option<String> {
+    ) -> Option<ViewRequest> {
         self.shown = true;
         self.last_bounds = Some(bounds);
-        if self.handle.is_some() {
-            let _ = self.sync_bounds(bounds);
+        let check_runs = self.check.is_some() && self.limits.is_none();
+        if self.handle.is_some() || self.requested.is_some() || check_runs {
             return None;
         }
         match self.state {
@@ -145,70 +233,236 @@ impl WebViewPanelSession {
             | PanelLifecycleState::Error(_)
             | PanelLifecycleState::Ready => {}
         }
-        self.create_now(parent, bounds, backend, callbacks, bridge, ledger)
-    }
-
-    /// Explicitly retries loading a held or failed panel.
-    pub fn load_again(
-        &mut self,
-        parent: RawWindowHandle,
-        bounds: LogicalRect,
-        backend: &dyn WebViewBackend,
-        callbacks: WebViewCallbacks,
-        bridge: &dyn PluginApiBridge,
-        ledger: Option<&mut LoadedPanelsLedger>,
-    ) -> Option<String> {
-        self.shown = true;
-        self.last_bounds = Some(bounds);
-        if !self.support.is_ready() {
-            return None;
-        }
-        self.close_handle(bridge);
-        self.warnings.reset();
-        self.create_now(parent, bounds, backend, callbacks, bridge, ledger)
-    }
-
-    fn create_now(
-        &mut self,
-        parent: RawWindowHandle,
-        bounds: LogicalRect,
-        backend: &dyn WebViewBackend,
-        callbacks: WebViewCallbacks,
-        bridge: &dyn PluginApiBridge,
-        ledger: Option<&mut LoadedPanelsLedger>,
-    ) -> Option<String> {
-        if let Err(reason) = validate_panel_entry(&self.spec) {
-            self.fail_load(reason, bridge);
-            return None;
-        }
-        let https_scheme = backend.uses_https_scheme();
-        let initial_url = plugin_url(&self.spec.plugin_id, &self.spec.entry, https_scheme);
-        let init_script = build_init_script(&InitPayload {
-            plugin_id: self.spec.plugin_id.clone(),
-            panel_id: self.spec.panel_id.clone(),
-            locale: self.locale.clone(),
-            theme: self.theme.clone(),
-        });
-        let config = WebViewCreateConfig {
-            spec: self.spec.clone(),
-            init_script,
-            initial_url,
-            initial_bounds: bounds,
-            https_scheme,
-        };
-        match backend.create_child(parent, config, callbacks) {
-            Ok(handle) => {
-                self.handle = Some(handle);
-                self.parked = false;
-                self.state = PanelLifecycleState::Ready;
-                bridge.notify_panel_ready(&self.spec.plugin_id, &self.spec.panel_id);
-                ledger.and_then(|l| l.mark_loaded(&self.spec.plugin_id).err())
+        match self.prepare_view(bounds, backend) {
+            Ok(request) => {
+                self.requested = Some(request.number);
+                self.state = PanelLifecycleState::Idle;
+                Some(request)
             }
-            Err(err) => {
-                self.fail_load(err, bridge);
+            Err(reason) => {
+                self.fail_load(reason, bridge);
                 None
             }
         }
+    }
+
+    fn prepare_view(
+        &mut self,
+        bounds: LogicalRect,
+        backend: &dyn WebViewBackend,
+    ) -> Result<ViewRequest, String> {
+        validate_panel_entry(&self.spec)?;
+        let https_scheme = backend.uses_https_scheme();
+        let page = self.page_to_open(https_scheme);
+        let limits = self
+            .limits
+            .take()
+            .or_else(|| backend.limits_proof().current());
+        let (initial_url, purpose) = match limits {
+            Some(limits) => (page.url.clone(), Purpose::Page(limits)),
+            None => {
+                let listeners = LimitsCheck::start().map_err(|e| e.to_string())?;
+                let url = listeners.url(https_scheme).map_err(|e| e.to_string())?;
+                let proof = backend.limits_proof().clone();
+                (url, Purpose::Check(listeners, proof))
+            }
+        };
+        self.last_request += 1;
+        Ok(ViewRequest {
+            config: WebViewCreateConfig {
+                spec: page.spec.clone(),
+                init_script: build_init_script(&page.init),
+                initial_url,
+                initial_bounds: bounds.parked_offscreen(),
+                https_scheme,
+            },
+            number: self.last_request,
+            page,
+            purpose,
+        })
+    }
+
+    /// Takes the web view made for `request`. A view that the panel no longer wants closes.
+    pub fn take_view(
+        &mut self,
+        request: ViewRequest,
+        created: Result<Box<dyn WebViewHandle>, String>,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        if !self.wants(&request) {
+            return None;
+        }
+        self.requested = None;
+        self.check = None;
+        let view = match created {
+            Ok(view) => view,
+            Err(reason) => {
+                self.fail_load(reason, bridge);
+                return None;
+            }
+        };
+        let https_scheme = request.config.https_scheme;
+        match request.purpose {
+            Purpose::Check(listeners, proof) => {
+                self.current_view = Some(request.number);
+                self.check = Some(RunningCheck {
+                    view,
+                    page: request.page,
+                    https_scheme,
+                    listeners,
+                    proof,
+                    deadline: Instant::now() + CHECK_PAGE_TIMEOUT,
+                });
+                None
+            }
+            Purpose::Page(limits) if request.page == self.page_to_open(https_scheme) => {
+                self.current_view = Some(request.number);
+                self.page_opens_in(view, limits, bridge, ledger)
+            }
+            Purpose::Page(limits) => {
+                self.limits = Some(limits);
+                None
+            }
+        }
+    }
+
+    /// Lets a held or failed panel load again with the next `request_view`.
+    pub fn load_again(&mut self, bridge: &dyn PluginApiBridge) {
+        if !self.support.is_ready() {
+            return;
+        }
+        self.close_handle(bridge);
+        self.warnings.reset();
+        self.state = PanelLifecycleState::Idle;
+    }
+
+    fn page_to_open(&self, https_scheme: bool) -> PageToOpen {
+        PageToOpen {
+            url: plugin_url(&self.spec.plugin_id, &self.spec.entry, https_scheme),
+            init: InitPayload {
+                plugin_id: self.spec.plugin_id.clone(),
+                panel_id: self.spec.panel_id.clone(),
+                locale: self.locale.clone(),
+                theme: self.theme.clone(),
+            },
+            spec: self.spec.clone(),
+        }
+    }
+
+    fn page_opens_in(
+        &mut self,
+        mut handle: Box<dyn WebViewHandle>,
+        limits: LimitsToken,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        let _ = handle.set_scale(self.scale);
+        self.handle = Some(handle);
+        self.limits = Some(limits);
+        self.parked = false;
+        self.state = PanelLifecycleState::Ready;
+        bridge.notify_panel_ready(&self.spec.plugin_id, &self.spec.panel_id);
+        ledger.and_then(|l| l.mark_loaded(&self.spec.plugin_id).err())
+    }
+
+    /// Opens the plugin's page in the web view that just passed the limits check.
+    /// Does nothing if the page changed since then: the next `request_view` opens it in its own web view.
+    pub fn open_checked_page(
+        &mut self,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        let https_scheme = self.check.as_ref()?.https_scheme;
+        let page = self.page_to_open(https_scheme);
+        let limits = self.limits.clone()?;
+        let check = self.check.take_if(|check| check.page == page)?;
+        if let Err(reason) = check.view.evaluate_script(&open_page_script(&page.url)) {
+            self.limits = None;
+            self.fail_load(reason, bridge);
+            return None;
+        }
+        self.page_opens_in(check.view, limits, bridge, ledger)
+    }
+
+    /// Puts the loaded page in its place, or keeps it away while something covers the panel.
+    pub fn reveal(&mut self, covered: bool) -> Result<(), String> {
+        self.parked = covered;
+        match (self.handle.as_mut(), self.last_bounds) {
+            (Some(handle), Some(bounds)) if !covered => {
+                handle.set_bounds(bounds)?;
+                handle.cut_out(&self.cut_out)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn run_in_page(&mut self, script: String) {
+        match self.handle.as_ref() {
+            Some(handle) if self.page_opened => drop(handle.evaluate_script(&script)),
+            Some(_) => self.scripts_for_page.push(script),
+            None => {}
+        }
+    }
+
+    fn page_has_opened(&mut self) -> Option<SessionEvent> {
+        let handle = self.handle.as_ref().filter(|_| !self.page_opened)?;
+        for script in self.scripts_for_page.drain(..) {
+            let _ = handle.evaluate_script(&script);
+        }
+        self.page_opened = true;
+        Some(SessionEvent::PageOpened)
+    }
+
+    fn start_check_clock(&mut self, now: Instant) -> SessionEvent {
+        let Some(check) = self.check.as_mut().filter(|_| self.limits.is_none()) else {
+            return SessionEvent::InvalidIpc("no limits check is running".to_owned());
+        };
+        check.deadline = now + CHECK_TIMEOUT;
+        SessionEvent::LimitsCheckStarted
+    }
+
+    fn finish_check(&mut self, contained: bool) -> SessionEvent {
+        let Some(check) = self.check.as_ref().filter(|_| self.limits.is_none()) else {
+            return SessionEvent::InvalidIpc("no limits check is running".to_owned());
+        };
+        let passed = contained && check.listeners.nothing_arrived();
+        self.limits = passed.then(|| check.proof.prove());
+        SessionEvent::LimitsChecked(passed)
+    }
+
+    /// Whether the limits check should have answered by `now`: `refuse_without_limits` then.
+    pub fn limits_check_overdue(&self, now: Instant) -> bool {
+        let running = self.check.as_ref().filter(|_| self.limits.is_none());
+        running.is_some_and(|check| now >= check.deadline)
+    }
+
+    /// Shows the error for a web view that can't apply its limits. The plugin's page never opened.
+    pub fn refuse_without_limits(
+        &mut self,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        self.close_with_error(LIMITS_MISSING_ERROR, bridge, ledger)
+    }
+
+    pub fn close_failed_view(
+        &mut self,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        self.close_with_error("The web view stopped working.", bridge, ledger)
+    }
+
+    fn close_with_error(
+        &mut self,
+        reason: &str,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        self.close_handle(bridge);
+        self.fail_load(reason.to_owned(), bridge);
+        ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
     }
 
     fn fail_load(&mut self, reason: String, bridge: &dyn PluginApiBridge) {
@@ -223,6 +477,7 @@ impl WebViewPanelSession {
         }
         self.last_bounds = Some(bounds);
         if !self.parked
+            && self.page_opened
             && let Some(handle) = self.handle.as_mut()
         {
             handle.set_bounds(bounds)?;
@@ -250,10 +505,39 @@ impl WebViewPanelSession {
             return Ok(());
         }
         self.parked = false;
-        if let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds) {
+        if self.page_opened
+            && let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds)
+        {
+            handle.set_bounds(bounds)?;
+            handle.cut_out(&self.cut_out)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        if self.scale == scale {
+            return Ok(());
+        }
+        self.scale = scale;
+        let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds) else {
+            return Ok(());
+        };
+        handle.set_scale(scale)?;
+        if self.page_opened && !self.parked {
             handle.set_bounds(bounds)?;
         }
         Ok(())
+    }
+
+    pub fn cut_out(&mut self, places: Vec<LogicalRect>) -> Result<(), String> {
+        if self.cut_out == places {
+            return Ok(());
+        }
+        self.cut_out = places;
+        match self.handle.as_mut() {
+            Some(handle) if self.page_opened => handle.cut_out(&self.cut_out),
+            _ => Ok(()),
+        }
     }
 
     pub fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone) -> bool {
@@ -270,9 +554,7 @@ impl WebViewPanelSession {
             return;
         }
         self.theme = theme;
-        if let Some(handle) = self.handle.as_ref() {
-            let _ = handle.evaluate_script(&theme_push_script(&self.theme));
-        }
+        self.run_in_page(theme_push_script(&self.theme));
     }
 
     pub fn push_locale(&mut self, locale: impl Into<String>) {
@@ -281,15 +563,11 @@ impl WebViewPanelSession {
             return;
         }
         self.locale = next;
-        if let Some(handle) = self.handle.as_ref() {
-            let _ = handle.evaluate_script(&locale_push_script(&self.locale));
-        }
+        self.run_in_page(locale_push_script(&self.locale));
     }
 
-    pub fn push_panel_message(&self, payload: &Value) {
-        if let Some(handle) = self.handle.as_ref() {
-            let _ = handle.evaluate_script(&panel_message_push_script(payload));
-        }
+    pub fn push_panel_message(&mut self, payload: &Value) {
+        self.run_in_page(panel_message_push_script(payload));
     }
 
     pub fn focus_webview(&self) -> Result<(), String> {
@@ -310,6 +588,15 @@ impl WebViewPanelSession {
             Ok(env) => env,
             Err(err) => return Some(SessionEvent::InvalidIpc(err.to_string())),
         };
+        let from_check = matches!(
+            env,
+            IpcEnvelope::LimitsCheckStarted
+                | IpcEnvelope::LimitsChecked { .. }
+                | IpcEnvelope::ViewFailed
+        );
+        if self.check.is_some() && !from_check {
+            return None;
+        }
         match env {
             IpcEnvelope::Rpc { id, method, params } => {
                 let response = match bridge.dispatch_rpc(&self.spec.plugin_id, &method, params) {
@@ -351,6 +638,10 @@ impl WebViewPanelSession {
                 Some(SessionEvent::WarningLogged(formatted))
             }
             IpcEnvelope::PanelMessage { payload } => Some(SessionEvent::PanelMessage(payload)),
+            IpcEnvelope::ViewFailed => Some(SessionEvent::ViewFailed),
+            IpcEnvelope::PageOpened => self.page_has_opened(),
+            IpcEnvelope::LimitsCheckStarted => Some(self.start_check_clock(now)),
+            IpcEnvelope::LimitsChecked { contained } => Some(self.finish_check(contained)),
         }
     }
 
@@ -389,7 +680,7 @@ impl WebViewPanelSession {
             PluginLifecycleEvent::Reloaded { version } => {
                 self.spec.version = version.clone();
                 self.warnings.reset();
-                if self.handle.is_some() {
+                if self.handle.is_some() || self.is_opening() {
                     self.close_handle(bridge);
                     if self.support.is_ready() {
                         self.state = PanelLifecycleState::Idle;
@@ -411,6 +702,12 @@ impl WebViewPanelSession {
     }
 
     fn close_handle(&mut self, bridge: &dyn PluginApiBridge) {
+        self.requested = None;
+        self.current_view = None;
+        self.check = None;
+        self.page_opened = false;
+        self.scripts_for_page.clear();
+        self.limits = None;
         if let Some(mut handle) = self.handle.take() {
             handle.close();
             bridge.notify_panel_closed(&self.spec.plugin_id, &self.spec.panel_id);
@@ -424,10 +721,10 @@ pub type SharedApiBridge = Arc<dyn PluginApiBridge>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::FakeWebViewBackend;
+    use crate::backend::{FakeWebViewBackend, WebViewCallbacks};
 
     use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
-    use raw_window_handle::XcbWindowHandle;
+    use raw_window_handle::{RawWindowHandle, XcbWindowHandle};
     use serde_json::json;
     use std::num::NonZeroU32;
     use std::path::PathBuf;
@@ -499,6 +796,175 @@ mod tests {
         dir
     }
 
+    fn checked_session(root: &std::path::Path) -> WebViewPanelSession {
+        WebViewPanelSession::new(
+            make_spec(root.to_path_buf(), TrustTier::Unrestricted, "board.html"),
+            DisplaySupport::ReadyX11,
+            None,
+            ThemeTokens::dark_default(),
+            "en-US",
+        )
+    }
+
+    fn create(
+        backend: &FakeWebViewBackend,
+        request: &ViewRequest,
+    ) -> Result<Box<dyn WebViewHandle>, String> {
+        backend.create_child(
+            fake_parent(),
+            request.config.clone(),
+            WebViewCallbacks::default(),
+        )
+    }
+
+    fn show_checked(session: &mut WebViewPanelSession, backend: &FakeWebViewBackend) {
+        let bridge = TestBridge::default();
+        let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        if let Some(request) = session.request_view(bounds, backend, &bridge) {
+            let created = create(backend, &request);
+            session.take_view(request, created, &bridge, None);
+        }
+    }
+
+    #[test]
+    fn a_plugin_page_opens_only_after_the_limits_check() {
+        let base = temp_dir("limits");
+        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
+        let backend = FakeWebViewBackend::with_unchecked_limits(false);
+        let bridge = TestBridge::default();
+        let page = "hikari-plugin://com.example.board/board.html";
+        let opened = |index: usize| backend.records()[index].lock().unwrap().initial_url.clone();
+        let contained = r#"{"kind":"limits_checked","contained":true}"#;
+
+        let mut refused = checked_session(&base);
+        show_checked(&mut refused, &backend);
+        show_checked(&mut refused, &backend);
+        assert_eq!(backend.records().len(), 1);
+        let ports = opened(0).split_once('#').unwrap().1.to_owned();
+        let port: u16 = ports.split_once('-').unwrap().0.parse().unwrap();
+        let _arrived = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let event = refused.handle_ipc_raw(contained, Instant::now(), &bridge);
+        assert_eq!(event, Some(SessionEvent::LimitsChecked(false)));
+        refused.refuse_without_limits(&bridge, None);
+        assert_eq!(refused.load_error(), Some(LIMITS_MISSING_ERROR));
+
+        let mut silent = checked_session(&base);
+        show_checked(&mut silent, &backend);
+        let shown = Instant::now();
+        assert!(!silent.limits_check_overdue(shown + CHECK_TIMEOUT));
+        assert!(silent.limits_check_overdue(shown + CHECK_PAGE_TIMEOUT));
+        let loaded = shown + CHECK_PAGE_TIMEOUT / 2;
+        silent.handle_ipc_raw(r#"{"kind":"limits_check_started"}"#, loaded, &bridge);
+        assert!(!silent.limits_check_overdue(loaded));
+        assert!(silent.limits_check_overdue(loaded + CHECK_TIMEOUT));
+        silent.refuse_without_limits(&bridge, None);
+        assert_eq!(silent.load_error(), Some(LIMITS_MISSING_ERROR));
+        assert!(!silent.limits_check_overdue(shown + CHECK_PAGE_TIMEOUT));
+
+        let mut first = checked_session(&base);
+        show_checked(&mut first, &backend);
+        assert_ne!(opened(2), page);
+        let event = first.handle_ipc_raw(contained, Instant::now(), &bridge);
+        assert_eq!(event, Some(SessionEvent::LimitsChecked(true)));
+        let scripts = |index: usize| backend.records()[index].lock().unwrap().scripts.clone();
+        assert!(scripts(2).is_empty());
+        first.open_checked_page(&bridge, None);
+        assert_eq!(scripts(2), [format!("location.replace(\"{page}\");")]);
+
+        let mut second = checked_session(&base);
+        show_checked(&mut second, &backend);
+        assert_eq!(opened(3), page);
+
+        first.close(&bridge, None);
+        second.close(&bridge, None);
+        show_checked(&mut second, &backend);
+        assert_ne!(opened(4), page);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_web_view_that_comes_too_late_never_opens() {
+        let base = temp_dir("late");
+        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
+        let backend = FakeWebViewBackend::new(false);
+        let bridge = TestBridge::default();
+        let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        let mut session = checked_session(&base);
+
+        let closed = session.request_view(bounds, &backend, &bridge).unwrap();
+        assert!(session.request_view(bounds, &backend, &bridge).is_none());
+        session.close(&bridge, None);
+        let created = create(&backend, &closed);
+        let late_view = closed.number();
+        session.take_view(closed, created, &bridge, None);
+        assert!(!session.has_handle());
+
+        show_checked(&mut session, &backend);
+        assert!(session.has_handle());
+        assert!(!session.is_current_view(late_view));
+        assert_eq!(*bridge.ready_count.lock().unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_page_that_changed_during_the_check_gets_its_own_web_view() {
+        let base = temp_dir("changed");
+        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
+        let backend = FakeWebViewBackend::with_unchecked_limits(false);
+        let bridge = TestBridge::default();
+        let mut session = checked_session(&base);
+        show_checked(&mut session, &backend);
+        session.push_theme(ThemeTokens::light_default());
+        let contained = r#"{"kind":"limits_checked","contained":true}"#;
+        session.handle_ipc_raw(contained, Instant::now(), &bridge);
+        session.open_checked_page(&bridge, None);
+        assert!(!session.has_handle());
+        show_checked(&mut session, &backend);
+
+        let records = backend.records();
+        assert!(records[0].lock().unwrap().scripts.is_empty());
+        assert!(records[1].lock().unwrap().init_script.contains("#2563eb"));
+        assert!(session.has_handle());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_page_gets_messages_and_its_place_once_it_has_loaded() {
+        let base = temp_dir("opened");
+        std::fs::write(base.join("board.html"), b"<p>board</p>").unwrap();
+        let backend = FakeWebViewBackend::with_unchecked_limits(false);
+        let bridge = TestBridge::default();
+        let page_opened = r#"{"kind":"page_opened"}"#;
+        let mut session = checked_session(&base);
+        show_checked(&mut session, &backend);
+        let from_check_page = session.handle_ipc_raw(page_opened, Instant::now(), &bridge);
+        assert_eq!(from_check_page, None);
+        let contained = r#"{"kind":"limits_checked","contained":true}"#;
+        session.handle_ipc_raw(contained, Instant::now(), &bridge);
+        session.open_checked_page(&bridge, None);
+        session.push_panel_message(&json!("early"));
+        let record = Arc::clone(&backend.records()[0]);
+        assert_eq!(record.lock().unwrap().scripts.len(), 1);
+        let place = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        let places = || record.lock().unwrap().bounds_history.clone();
+        assert_eq!(places(), [place.parked_offscreen()]);
+        session.park_for_overlay().unwrap();
+        session.restore_from_overlay().unwrap();
+        assert!(!places().contains(&place));
+
+        let event = session.handle_ipc_raw(page_opened, Instant::now(), &bridge);
+        assert_eq!(event, Some(SessionEvent::PageOpened));
+        assert_eq!(
+            record.lock().unwrap().scripts[1],
+            panel_message_push_script(&json!("early"))
+        );
+        session.reveal(true).unwrap();
+        assert!(!places().contains(&place));
+        session.restore_from_overlay().unwrap();
+        assert_eq!(places().last(), Some(&place));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn non_full_trust_plugin_is_refused_without_creating_handle() {
         let base = temp_dir("restricted");
@@ -513,14 +979,8 @@ mod tests {
             ThemeTokens::dark_default(),
             "en-US",
         );
-        session.show(
-            fake_parent(),
-            LogicalRect::new(0.0, 0.0, 400.0, 300.0),
-            &backend,
-            WebViewCallbacks::default(),
-            &bridge,
-            None,
-        );
+        let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        assert!(session.request_view(bounds, &backend, &bridge).is_none());
         assert!(!session.has_handle());
         assert!(backend.records().is_empty());
         assert_eq!(
