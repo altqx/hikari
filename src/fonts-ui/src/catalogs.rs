@@ -15,7 +15,7 @@ use hikari_fonts::{
     Catalog, FamilyCheck, FontAttachment, FontCatalogs, FontListPlatform, FontRequest,
     FontServiceEnvironment, FontServicePort, LoadAction, LoadChoice, PickerResolution, RenameClash,
     SessionFonts, SystemFace, catalog_choices, catalog_view, compare_no_case, decode_catalog_bytes,
-    family_check, filter_characters, font_catalogs_autosave_file, listed_family,
+    external_faces, family_check, filter_characters, font_catalogs_autosave_file, listed_family,
     load_external_fonts, picker_resolution, scan, write_font_catalog_file,
 };
 use hikari_i18n::{FluentArgs, I18n};
@@ -29,7 +29,9 @@ use hikari_shell::{
 use hikari_subtitle::{DocumentParts, SharedLine};
 use hikari_workspace::list_files::font_catalogs_from_text;
 
-use crate::catalog_notices::{post_file_news, post_not_saved};
+use crate::catalog_notices::{
+    post_external_folder_failed, post_external_font_unreadable, post_file_news, post_not_saved,
+};
 use crate::decode_document_font_attachments;
 use crate::tiered_catalogs::{
     CatalogClash, CatalogKey, CatalogRow, NotSaved, TieredCatalogs, named_catalogs, same_name,
@@ -134,7 +136,6 @@ pub enum FontCatalogsEvent {
         preview_key: u64,
         sample_key: u64,
     },
-    LogWarning(String),
 }
 
 struct ResolveJob {
@@ -577,7 +578,6 @@ pub struct FontCatalogsEntity {
     last_external_signature: Vec<(String, u64)>,
     last_resolutions: HashMap<u64, PickerResolution>,
     last_checks: HashMap<u64, BTreeMap<String, FamilyCheck>>,
-    log_history: Vec<String>,
     i18n: Option<Entity<I18nEntity>>,
     workspace: Option<Entity<WorkspaceEntity>>,
     media: Option<Entity<MediaSessionEntity>>,
@@ -643,7 +643,6 @@ impl FontCatalogsEntity {
             last_external_signature: Vec::new(),
             last_resolutions: HashMap::new(),
             last_checks: HashMap::new(),
-            log_history: Vec::new(),
             i18n,
             workspace: workspace.clone(),
             media,
@@ -775,10 +774,6 @@ impl FontCatalogsEntity {
 
     pub fn external_font_leases(&self) -> &[FontAttachment] {
         &self.external_font_leases
-    }
-
-    pub fn log_history(&self) -> &[String] {
-        &self.log_history
     }
 
     pub fn autosave_state(&self) -> &CatalogAutosaveState {
@@ -1521,18 +1516,20 @@ impl FontCatalogsEntity {
             FontListPlatform::default(),
         );
         if !loaded.opened {
-            let prefix = self.tr("fonts-cannot-load-external-font-folder", cx);
-            let msg = format!("{prefix}: {trimmed}");
-            self.log_history.push(msg.clone());
             self.last_external_signature.clear();
             self.external_font_leases.clear();
             self.session_fonts.set_external_fonts(Vec::new());
             self.publish_media_font_environment(cx);
-            cx.emit(FontCatalogsEvent::LogWarning(msg));
+            post_external_folder_failed(trimmed, cx);
             self.refresh_fonts_inner(true, cx);
             return;
         }
 
+        for font in &loaded.fonts {
+            if external_faces(font).is_empty() {
+                post_external_font_unreadable(&font.name, cx);
+            }
+        }
         self.last_external_signature = directory_font_signature(Path::new(trimmed));
         self.external_font_leases = loaded.fonts.clone();
         self.session_fonts.set_external_fonts(loaded.fonts);

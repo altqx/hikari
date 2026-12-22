@@ -709,7 +709,7 @@ fn open_audio_command(
     }
     pick_file(
         FileDialogRole::Audio,
-        "main-window-open-audio-3fbfe0dd",
+        "audio-choose-audio-file",
         audio_filters(),
         cx,
         open_audio,
@@ -881,7 +881,7 @@ fn open_keyframes_command(
     }
     pick_file(
         FileDialogRole::Keyframes,
-        "main-window-open-keyframes-4d60f3c2",
+        "video-choose-keyframes-file",
         keyframes_filters(),
         cx,
         open_keyframes,
