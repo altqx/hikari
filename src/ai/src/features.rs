@@ -627,6 +627,7 @@ struct FeaturesInner {
 struct FeaturesState {
     settings: Arc<Mutex<AiSettingsStore>>,
     ports: AiFeaturePorts,
+    web_search_applied: Mutex<u64>,
     inner: Mutex<FeaturesInner>,
 }
 
@@ -674,6 +675,7 @@ impl AiFeatures {
             state: Arc::new(FeaturesState {
                 settings,
                 ports,
+                web_search_applied: Mutex::new(0),
                 inner: Mutex::new(FeaturesInner {
                     live: None,
                     check_requested: false,
@@ -769,7 +771,7 @@ impl AiFeatures {
                 }
             }
             setting_ids::AI_WEB_SEARCH | setting_ids::AI_SEARCH_SERVICE => {
-                self.apply_web_search();
+                self.apply_web_search_in_background();
             }
             setting_ids::AI_AGENTS_CUSTOM => {
                 self.rebuild_agent_cache();
@@ -935,7 +937,7 @@ impl AiFeatures {
                     inner.check_requested = true;
                 }
             }
-            self.apply_web_search();
+            self.apply_web_search_in_background();
         } else {
             let old_host = {
                 let mut inner = self.state.inner.lock().expect("features");
@@ -1153,7 +1155,21 @@ impl AiFeatures {
         out
     }
 
+    /// Turns web search on or off at once and adds its service when that key has been read, which
+    /// waits for a keychain prompt.
     pub fn apply_web_search(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            read_key();
+        }
+    }
+
+    fn apply_web_search_in_background(&self) {
+        if let Some(read_key) = self.start_web_search() {
+            std::thread::spawn(read_key);
+        }
+    }
+
+    fn start_web_search(&self) -> Option<impl FnOnce() + Send + 'static> {
         let (on, service_id) = {
             let s = self.state.settings.lock().expect("settings");
             (
@@ -1161,26 +1177,26 @@ impl AiFeatures {
                 s.text(setting_ids::AI_SEARCH_SERVICE),
             )
         };
-        let service = search_service_from_id(&service_id);
         let (requests, search_keys) = {
             let inner = self.state.inner.lock().expect("features");
-            let Some(ref live) = inner.live else {
-                return;
-            };
+            let live = inner.live.as_ref()?;
             (Arc::clone(&live.requests), Arc::clone(&live.search_keys))
         };
-        if !on {
-            requests.set_web_search(false, None);
-            return;
-        }
-        let chosen = service.filter(|svc| {
-            search_keys
-                .lock()
-                .expect("search keys")
-                .read(*svc)
-                .is_some()
-        });
-        requests.set_web_search(true, chosen);
+        let applied = {
+            let mut applied = self.state.web_search_applied.lock().expect("web search");
+            *applied += 1;
+            requests.set_web_search(on, None);
+            *applied
+        };
+        let service = search_service_from_id(&service_id).filter(|_| on)?;
+        let state = Arc::clone(&self.state);
+        Some(move || {
+            let key = search_keys.lock().expect("search keys").read(service);
+            let latest = state.web_search_applied.lock().expect("web search");
+            if key.is_some() && *latest == applied {
+                requests.set_web_search(true, Some(service));
+            }
+        })
     }
 
     pub fn add_busy_source(&self, source: BusySourceFn) -> u64 {

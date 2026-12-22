@@ -1,6 +1,9 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, Bounds, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, Window, canvas, div, px,
 };
 use hikari_ai::settings_controller::DownloadState;
 use hikari_i18n::FluentArgs;
@@ -11,7 +14,7 @@ use crate::{tr_cx, tr_fmt_cx};
 
 pub(super) const BOX_RADIUS: f32 = 2.0;
 const STATUS_DOT: f32 = 8.0;
-const NOTE_INSET: f32 = 24.0;
+pub(super) const NOTE_INSET: f32 = 24.0;
 
 pub(super) fn direction(cx: &App) -> LayoutDirection {
     cx.try_global::<I18nHandle>()
@@ -84,6 +87,42 @@ pub(super) fn section(
                 .children(trailing),
         )
         .child(rows.flex().flex_col().w_full().gap(px(8.0)))
+}
+
+/// qt-final's `SettingsRow`: the label over its control, highlighted under the mouse.
+pub(super) fn form_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    control: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let raised = rgba(ControlColours::active(cx).raised);
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .mx(px(-8.0))
+        .my(px(-4.0))
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(BOX_RADIUS))
+        .hover(move |row| row.bg(raised))
+        .child(label)
+        .child(control)
+}
+
+/// `child` with its place in the window kept in `bounds`.
+pub(super) fn tracked(bounds: &Rc<Cell<Bounds<Pixels>>>, child: impl IntoElement) -> Div {
+    let bounds = Rc::clone(bounds);
+    div()
+        .relative()
+        .child(
+            canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .child(child)
 }
 
 pub(super) fn bullet_box(title_ftl: &str, item_ftls: &[&str], cx: &App) -> Div {

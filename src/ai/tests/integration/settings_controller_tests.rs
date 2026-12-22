@@ -6,8 +6,10 @@ use hikari_ai::features::{
     AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers, AiSettingsStore, DynKeyStore, McpServerForm,
 };
 use hikari_ai::mcp_clients::{McpSecrets, mcp_secret_entry};
+use hikari_ai::model_picker::ModelPickerRequest;
 use hikari_ai::providers::{
-    Capabilities, Config, ConfigStore, KeyError, KeyStore, Model, Preset, Role, preset_provider,
+    Capabilities, Config, ConfigStore, KeyError, KeyStore, Model, Preset, Role, SearchService,
+    preset_provider,
 };
 use hikari_ai::settings_controller::{AiSettingsController, ProviderForm};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
@@ -649,10 +651,25 @@ fn role_picker_lists_only_providers_models_and_vision_only_vision_capable() {
         .unwrap()
         .add(p, "sk-1")
         .unwrap();
-    assert_eq!(e.ctrl.role_options(Role::Chat).len(), 2);
-    let vis = e.ctrl.role_options(Role::Vision);
-    assert_eq!(vis.len(), 1);
-    assert_eq!(vis[0].model_id, "with-vision");
+    let offered = |role, empty_choice: Option<&str>| {
+        let request = ModelPickerRequest {
+            empty_choice: empty_choice.map(str::to_owned),
+            ..ModelPickerRequest::default()
+        };
+        let items = e.ctrl.role_picker_items(role, request);
+        items
+            .into_iter()
+            .filter_map(|item| item.value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(Role::Chat, None),
+        ["or\ttext-only", "or\twith-vision"]
+    );
+    assert_eq!(
+        offered(Role::Vision, Some("Same as chat")),
+        ["", "or\twith-vision"]
+    );
 }
 
 #[test]
@@ -916,6 +933,64 @@ fn mcp_server_saved_without_secrets_which_go_to_keychain() {
         parsed.environment.get("API_TOKEN").map(String::as_str),
         Some("super-secret")
     );
+}
+
+#[test]
+fn a_search_key_is_saved_once_its_service_accepts_it_or_when_added_anyway() {
+    let e = Env::new("search-keys", true);
+    e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();
+    let choose = |service: &str| {
+        let mut settings = e.settings.lock().unwrap();
+        settings.set(setting_ids::AI_WEB_SEARCH, true).unwrap();
+        settings
+            .set(setting_ids::AI_SEARCH_SERVICE, service.to_owned())
+            .unwrap();
+    };
+    let saved_in = || {
+        let keychain = e.keys.lock().unwrap();
+        let mut keys: Vec<_> = keychain.keys.values().cloned().collect();
+        keys.retain(|key| key != "sk-gem");
+        keys
+    };
+    let used = || e.ai.requests().unwrap().search_service();
+
+    choose("brave");
+    e.ctrl.check_search_key("brave").wait();
+    assert!(!e.ctrl.search().has_key);
+    e.ctrl.save_search_key("brave", " bv-1 ").wait();
+    let shown = e.ctrl.search();
+    assert_eq!((&*shown.state, shown.has_key), ("ok", true));
+    assert_eq!(saved_in(), ["bv-1"]);
+    assert_eq!(used(), Some(SearchService::Brave));
+    e.ctrl.remove_search_key("brave").wait();
+    assert_eq!((saved_in().len(), used()), (0, None));
+
+    choose("exa");
+    e.ctrl.save_search_key("exa", "exa-1").wait();
+    let refused = e.ctrl.search();
+    assert_eq!(
+        (&*refused.error, refused.http_status),
+        ("unauthorized", 401)
+    );
+    assert!(refused.can_add_anyway && !refused.has_key);
+    assert!(saved_in().is_empty());
+    e.ctrl.add_search_key_anyway("exa", "exa-1").wait();
+    let added = e.ctrl.search();
+    assert_eq!((&*added.error, added.has_key), ("unauthorized", true));
+    assert!(added.saved_keys > refused.saved_keys);
+    assert_eq!(saved_in(), ["exa-1"]);
+}
+
+#[test]
+fn a_search_test_whose_service_was_changed_saves_nothing() {
+    let e = Env::new("search-switch", true);
+    e.ctrl.save_draft(&gemini_form("sk-gem")).unwrap();
+    let test = e.ctrl.save_search_key("brave", "bv-1");
+    e.ctrl.check_search_key("tavily").wait();
+    e.ctrl.check_search_key("brave").wait();
+    test.wait();
+    assert_eq!(e.ctrl.search().state, "");
+    assert_eq!(e.keys.lock().unwrap().keys.len(), 1);
 }
 
 #[test]

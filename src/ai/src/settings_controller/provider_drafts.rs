@@ -1,5 +1,5 @@
 use super::{
-    AiSettingsController, DraftState, Probed, ProviderForm, ProviderStatus, fresh_id,
+    AiSettingsController, DraftState, Probed, ProviderForm, ProviderStatus, REQUEST_WAIT, fresh_id,
     same_endpoint, save_error_id, spawn_background,
 };
 use crate::providers::{
@@ -8,10 +8,8 @@ use crate::providers::{
 };
 use crate::signin::{SignInFailure, SignInFlow, openable};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 use url::Url;
 
-const REQUEST_WAIT: Duration = Duration::from_secs(60);
 const CANCELLED: &str = "cancelled";
 
 struct DraftTest {

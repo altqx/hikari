@@ -1,5 +1,5 @@
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight,
+    AppContext as _, Context, Entity, EventEmitter, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Window, div, px,
 };
@@ -13,8 +13,8 @@ use hikari_shell::controls::{
 use hikari_theme::{IconColours, UiFont};
 
 use super::parts::{
-    BOX_RADIUS, Tone, download_notice, failure_text, indented, megabytes, muted_text, row,
-    status_dot, tr_arg, tr_count,
+    BOX_RADIUS, Tone, download_notice, failure_text, form_row, indented, megabytes, muted_text,
+    row, status_dot, tr_arg, tr_count,
 };
 use super::providers::preset_name;
 use crate::component_section::busy_icon;
@@ -405,29 +405,6 @@ impl ProviderFormView {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             )
     }
-}
-
-/// qt-final's `SettingsRow`: the label over its control, highlighted under the mouse.
-fn form_row(
-    id: &'static str,
-    label: SharedString,
-    control: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    let raised = rgba(ControlColours::active(cx).raised);
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .mx(px(-8.0))
-        .my(px(-4.0))
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(BOX_RADIUS))
-        .hover(move |row| row.bg(raised))
-        .child(label)
-        .child(control)
 }
 
 impl Render for ProviderFormView {

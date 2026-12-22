@@ -19,11 +19,12 @@ use hikari_ai::features::{
 use hikari_ai::settings_controller::{
     AgentRow, AiSettingsController, ComponentsState, ProviderRow,
 };
-use hikari_settings::ids as setting_ids;
+use hikari_settings::{SettingValue, WindowId, ids as setting_ids};
 use hikari_shell::controls::{CheckBox, ControlColours, LinkButton, rgba};
 use hikari_shell::{
-    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MessageHost, SettingsChanged,
-    SettingsHandle, SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
+    I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _, MessageBoxSpec, MessageChoice,
+    MessageChoiceRole, MessageHost, NoticeSeverity, SettingsChanged, SettingsHandle,
+    SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageState,
     SettingsSectionMeta, SettingsTab, panel_padding_px,
 };
 use url::Url;
@@ -32,13 +33,17 @@ use crate::component_section::AiComponentSectionView;
 use crate::settings_bridge::flush_ai_settings_outbound;
 use crate::{tr_bundled, tr_cx};
 
+mod models;
 mod parts;
 mod provider_form;
 mod providers;
+mod web_search;
 
+use models::{FileSetting, RoleButton, RolePicker};
 pub(crate) use parts::failure_text;
-use parts::{bullet_box, check_note, direction, section};
+use parts::{bullet_box, check_note, direction, section, tracked};
 use provider_form::ProviderFormView;
+use web_search::SearchKeyEntry;
 
 const SECTION_GAP: f32 = 24.0;
 const PROGRESS_POLL: Duration = Duration::from_millis(250);
@@ -102,8 +107,6 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     setting_ids: vec![
                         Cow::Borrowed(setting_ids::AI_OFF),
                         Cow::Borrowed(setting_ids::AI_PROMPT_CACHING),
-                        Cow::Borrowed(setting_ids::AI_WEB_SEARCH),
-                        Cow::Borrowed(setting_ids::AI_SEARCH_SERVICE),
                     ],
                 },
                 SettingsSectionMeta {
@@ -113,6 +116,28 @@ impl SettingsPageRegistration for AiSettingsPageRegistration {
                     keywords_ftl: None,
                     project: false,
                     setting_ids: Vec::new(),
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-models"),
+                    title_ftl: Cow::Borrowed("options-models"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::TRANSLATION_TRANSLATOR),
+                        Cow::Borrowed(setting_ids::TRANSLATION_REVIEWER),
+                    ],
+                },
+                SettingsSectionMeta {
+                    id: Cow::Borrowed("ai-web-search"),
+                    title_ftl: Cow::Borrowed("options-web-search"),
+                    literal_title: None,
+                    keywords_ftl: None,
+                    project: false,
+                    setting_ids: vec![
+                        Cow::Borrowed(setting_ids::AI_WEB_SEARCH),
+                        Cow::Borrowed(setting_ids::AI_SEARCH_SERVICE),
+                    ],
                 },
                 SettingsSectionMeta {
                     id: Cow::Borrowed("ai-agents"),
@@ -213,6 +238,11 @@ pub struct AiSettingsPageView {
     mcp_form_error: String,
     provider_form: Option<OpenProviderForm>,
     add_button: Rc<Cell<Bounds<Pixels>>>,
+    page_bounds: Rc<Cell<Bounds<Pixels>>>,
+    role_buttons: Vec<RoleButton>,
+    role_picker: Option<RolePicker>,
+    translation_models: Option<[FileSetting; 2]>,
+    search_key: Option<SearchKeyEntry>,
     components: Entity<AiComponentSectionView>,
     messages: Entity<MessageHost>,
     _changes: Task<()>,
@@ -247,10 +277,14 @@ impl AiSettingsPageView {
             cx.try_global::<SettingsHandle>()
                 .map(|h| h.0.clone())
                 .map(|settings_entity| {
-                    cx.subscribe(&settings_entity, |_, _, event: &SettingsChanged, cx| {
+                    cx.subscribe(&settings_entity, |this, _, event: &SettingsChanged, cx| {
                         if event.full_reload
-                            || event.changed_ids.iter().any(|id| id.starts_with("ai."))
+                            || event
+                                .changed_ids
+                                .iter()
+                                .any(|id| id.starts_with("ai.") || id.starts_with("translation."))
                         {
+                            this.sync_search_service(cx);
                             cx.notify();
                         }
                     })
@@ -262,11 +296,16 @@ impl AiSettingsPageView {
             .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
         cx.on_release(|this: &mut Self, _| this.drop_provider_form())
             .detach();
-        Self {
+        let mut page = Self {
             state,
             _changes: Self::watch(&controller, cx),
             provider_form: None,
             add_button: Rc::default(),
+            page_bounds: Rc::default(),
+            role_buttons: RoleButton::all(cx),
+            role_picker: None,
+            translation_models: None,
+            search_key: None,
             components,
             messages: cx.new(|cx| MessageHost::new(i18n, cx)),
             features,
@@ -280,7 +319,9 @@ impl AiSettingsPageView {
             _subscription: sub,
             _i18n_sub,
             _settings_sub,
-        }
+        };
+        page.sync_search_service(cx);
+        page
     }
 
     fn watch(controller: &AiSettingsController, cx: &mut Context<Self>) -> Task<()> {
@@ -309,18 +350,72 @@ impl AiSettingsPageView {
     }
 
     pub fn set_ai_on(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.put(setting_ids::AI_OFF, !on, cx);
+    }
+
+    fn put(&mut self, setting: &str, value: impl Into<SettingValue>, cx: &mut Context<Self>) {
         if let Some(settings_entity) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
             settings_entity.update(cx, |s, cx| {
-                let _ = s.set(setting_ids::AI_OFF, !on, cx);
+                let _ = s.set(setting, value, cx);
             });
         } else {
             let _ = self
                 .settings
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .set(setting_ids::AI_OFF, !on);
-            self.features.sync_setting(setting_ids::AI_OFF);
+                .set(setting, value);
+            self.features.sync_setting(setting);
         }
+        cx.notify();
+    }
+
+    fn stored(&self, setting: &str, cx: &App) -> SettingValue {
+        match cx.try_global::<SettingsHandle>() {
+            Some(settings) => settings.0.read(cx).value(setting, WindowId::YOURS),
+            None => {
+                let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+                settings.value(setting)
+            }
+        }
+    }
+
+    fn ask_first(
+        &mut self,
+        title: SharedString,
+        text: SharedString,
+        detail: SharedString,
+        yes: SharedString,
+        act: impl FnOnce() + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let cancel = tr_cx(cx, "options-cancel").to_string();
+        let spec = MessageBoxSpec {
+            title: title.to_string(),
+            text: text.to_string(),
+            detail: Some(detail.to_string()),
+            severity: NoticeSeverity::Warning,
+            choices: vec![
+                MessageChoice::new(
+                    "yes",
+                    yes.to_string(),
+                    MessageChoiceRole::Destructive,
+                    false,
+                ),
+                MessageChoice::new("cancel", cancel, MessageChoiceRole::Reject, true),
+            ],
+            ..MessageBoxSpec::default()
+        };
+        self.messages.update(cx, |messages, cx| {
+            messages.ask(
+                spec,
+                Some(Box::new(move |outcome, _, _| {
+                    if outcome.choice_id == "yes" {
+                        act();
+                    }
+                })),
+                cx,
+            );
+        });
         cx.notify();
     }
 
@@ -545,7 +640,7 @@ impl AiSettingsPageView {
 }
 
 impl Render for AiSettingsPageView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = rgba(ControlColours::active(cx).text);
         let page = div()
             .id("settingsAiPage")
@@ -584,8 +679,14 @@ impl Render for AiSettingsPageView {
             );
         }
         let providers = self.providers_section(cx);
+        let models = self.models_section(window, cx);
+        let web_search = self.web_search_section(window, cx);
         let page = page
+            .child(tracked(&self.page_bounds, div()).absolute().size_full())
+            .children(self.role_picker_view())
             .child(providers)
+            .child(models)
+            .child(web_search)
             .child(self.agents_section(cx))
             .child(self.mcp_section(cx));
         if self.components.read(cx).present(cx) {

@@ -1,15 +1,14 @@
 use gpui::{
     App, AppContext as _, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, canvas, div, px,
+    SharedString, Styled as _, Window, div, px,
 };
 use hikari_ai::settings_controller::ProviderRow;
 use hikari_shell::controls::{Button, ControlColours, ToolButton, rgba};
-use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, MessageBoxSpec, MessageChoice, MessageChoiceRole,
-    NoticeSeverity, show_context_menu,
-};
+use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, show_context_menu};
 
-use super::parts::{BOX_RADIUS, Tone, failure_text, row, section, status_dot, tr_arg, tr_count};
+use super::parts::{
+    BOX_RADIUS, Tone, failure_text, row, section, status_dot, tr_arg, tr_count, tracked,
+};
 use super::provider_form::{ProviderFormClosed, ProviderFormView};
 use super::{AiSettingsPageView, OpenProviderForm};
 use crate::tr_cx;
@@ -88,6 +87,8 @@ impl AiSettingsPageView {
         if let Some(form) = &self.provider_form {
             form.view.update(cx, |_, cx| cx.notify());
         }
+        self.sync_search_service(cx);
+        self.refresh_role_picker(cx);
         cx.notify();
     }
 
@@ -139,41 +140,16 @@ impl AiSettingsPageView {
         } else {
             "options-roles-that-use-its-models"
         };
-        let spec = MessageBoxSpec {
-            title: tr_cx(cx, "options-delete-provider").to_string(),
-            text: tr_arg(cx, "options-delete-the-provider", &provider.name).to_string(),
-            detail: Some(tr_cx(cx, detail).to_string()),
-            severity: NoticeSeverity::Warning,
-            choices: vec![
-                MessageChoice::new(
-                    "delete",
-                    tr_cx(cx, "options-delete").to_string(),
-                    MessageChoiceRole::Destructive,
-                    false,
-                ),
-                MessageChoice::new(
-                    "cancel",
-                    tr_cx(cx, "options-cancel").to_string(),
-                    MessageChoiceRole::Reject,
-                    true,
-                ),
-            ],
-            ..MessageBoxSpec::default()
-        };
         let controller = self.controller.clone();
         let id = provider.id.clone();
-        self.messages.update(cx, |messages, cx| {
-            messages.ask(
-                spec,
-                Some(Box::new(move |outcome, _, _| {
-                    if outcome.choice_id == "delete" {
-                        controller.remove_provider_in_background(&id);
-                    }
-                })),
-                cx,
-            );
-        });
-        cx.notify();
+        self.ask_first(
+            tr_cx(cx, "options-delete-provider"),
+            tr_arg(cx, "options-delete-the-provider", &provider.name),
+            tr_cx(cx, detail),
+            tr_cx(cx, "options-delete"),
+            move || controller.remove_provider_in_background(&id),
+            cx,
+        );
     }
 
     fn open_add_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -329,23 +305,13 @@ impl AiSettingsPageView {
     }
 
     fn add_row(&self, cx: &mut Context<Self>) -> Div {
-        let bounds = self.add_button.clone();
         let button = Button::new("aiAddProvider", tr_cx(cx, "options-add-provider"))
             .icon("add")
             .disabled(self.provider_form.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.open_add_menu(window, cx)));
         row(cx)
             .justify_between()
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
-                            .absolute()
-                            .size_full(),
-                    )
-                    .child(button),
-            )
+            .child(tracked(&self.add_button, button))
             .child(
                 div()
                     .text_color(rgba(ControlColours::active(cx).muted))

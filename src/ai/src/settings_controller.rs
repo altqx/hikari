@@ -4,9 +4,8 @@ use crate::cli::{
 };
 use crate::features::{AiFeatures, ComponentJob, DynKeyStore};
 use crate::providers::{
-    Config, ErrorKind, Model, ModelRef, Preset, Provider, ROLES, Role, SaveError, SearchService,
-    capabilities_of, error_kind_id, preset_from_id, preset_id, role_from_id, role_id,
-    search_service_from_id, wire_id,
+    Config, ErrorKind, Model, Preset, Provider, SaveError, SearchService, error_kind_id,
+    preset_from_id, preset_id, searches_natively, wire_id,
 };
 use crate::signin::{AiSignIn, SignInFailure, SignInFlow, SignInProgress, openable};
 use crate::updater::{AgentCompat as SidecarAgentCompat, SidecarDownloadError, SidecarRollback};
@@ -21,6 +20,10 @@ use std::time::Duration;
 use url::Url;
 
 mod provider_drafts;
+mod roles;
+mod search_keys;
+
+pub use search_keys::SearchWork;
 
 pub fn what_is_sent_url() -> &'static str {
     "https://hikarisub.org/en/docs/help/what-is-sent#ai"
@@ -118,16 +121,8 @@ fn fresh_id(config: &Config, preset: Preset) -> String {
     }
 }
 
-fn model_value(provider_id: &str, model_id: &str) -> String {
-    format!("{provider_id}\t{model_id}")
-}
-
 fn same_endpoint(a: &Provider, b: &Provider) -> bool {
     a.id == b.id && a.preset == b.preset && a.wire == b.wire && a.base_url == b.base_url
-}
-
-fn searches_on_its_own(preset: Preset) -> bool {
-    matches!(preset, Preset::Gemini | Preset::OpenAI | Preset::Anthropic)
 }
 
 #[derive(Clone, Default)]
@@ -169,14 +164,6 @@ pub struct ProviderRow {
     pub model_count: usize,
     pub searches_on_its_own: bool,
     pub status: ProviderStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleOption {
-    pub value: String,
-    pub label: String,
-    pub provider_id: String,
-    pub model_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -235,6 +222,8 @@ pub struct SearchState {
     pub error: String,
     pub http_status: i32,
     pub can_add_anyway: bool,
+    /// Goes up each time a typed key is saved.
+    pub saved_keys: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -280,6 +269,7 @@ type OpenUrlFn = Arc<dyn Fn(&Url) + Send + Sync>;
 pub type ChangeListener = Arc<dyn Fn() -> bool + Send + Sync>;
 
 const JOB_POLL: Duration = Duration::from_millis(50);
+const REQUEST_WAIT: Duration = Duration::from_secs(60);
 
 struct Inner {
     status: HashMap<String, ProviderStatus>,
@@ -293,6 +283,7 @@ struct Inner {
     codex: CodexState,
     agents: BTreeMap<String, AgentEntry>,
     search: SearchState,
+    search_generation: u64,
     sign_in_page: Option<Url>,
     open_url: Option<OpenUrlFn>,
     running_sign_in: Option<Arc<AiSignIn<DynKeyStore>>>,
@@ -331,6 +322,7 @@ impl AiSettingsController {
                 },
                 agents,
                 search: SearchState::default(),
+                search_generation: 0,
                 sign_in_page: None,
                 open_url: None,
                 running_sign_in: None,
@@ -370,6 +362,7 @@ impl AiSettingsController {
             };
             st.status.clear();
             st.search = SearchState::default();
+            st.search_generation += 1;
             st.draft_installs = false;
             st.component_missing = false;
         }
@@ -426,7 +419,7 @@ impl AiSettingsController {
                 needs_key: p.needs_key,
                 signed_in: p.signed_in,
                 model_count: p.models.len(),
-                searches_on_its_own: searches_on_its_own(p.preset),
+                searches_on_its_own: searches_natively(p),
                 status: st.status.get(&p.id).cloned().unwrap_or_default(),
             })
             .collect()
@@ -437,77 +430,6 @@ impl AiSettingsController {
         st.status.get(provider_id).is_some_and(|status| {
             status.state == "failed" && status.error == error_kind_id(ErrorKind::Key)
         })
-    }
-
-    pub fn roles(&self) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
-        let cfg = self
-            .features
-            .providers()
-            .map(|p| p.lock().expect("prov").config().clone());
-        for role in ROLES {
-            let val = cfg
-                .as_ref()
-                .and_then(|c| c.roles.get(&role))
-                .map(|m| model_value(&m.provider_id, &m.model_id))
-                .unwrap_or_default();
-            out.insert(role_id(role).to_owned(), val);
-        }
-        out
-    }
-
-    pub fn role_options(&self, role: Role) -> Vec<RoleOption> {
-        let Some(provs) = self.features.providers() else {
-            return Vec::new();
-        };
-        let cfg = provs.lock().expect("prov").config().clone();
-        let mut out = Vec::new();
-        for p in &cfg.providers {
-            for m in &p.models {
-                if role == Role::Vision && !capabilities_of(p, &m.id).vision {
-                    continue;
-                }
-                let display = if m.name.is_empty() { &m.id } else { &m.name };
-                out.push(RoleOption {
-                    value: model_value(&p.id, &m.id),
-                    label: format!("{} · {display}", p.name),
-                    provider_id: p.id.clone(),
-                    model_id: m.id.clone(),
-                });
-            }
-        }
-        out
-    }
-
-    pub fn apply_roles(&self, roles: &BTreeMap<String, String>) -> bool {
-        let Some(provs) = self.features.providers() else {
-            return false;
-        };
-        let mut p = provs.lock().expect("prov");
-        let mut changed = false;
-        for (role_name, value) in roles {
-            let Some(role) = role_from_id(role_name) else {
-                continue;
-            };
-            let current = p.config().roles.get(&role).cloned();
-            if value.is_empty() {
-                if role != Role::Chat && current.is_some() {
-                    changed |= p.unassign(role);
-                }
-                continue;
-            }
-            let Some((provider_id, model_id)) = value.split_once('\t') else {
-                continue;
-            };
-            if provider_id.is_empty() {
-                continue;
-            }
-            let next = ModelRef::new(provider_id, model_id);
-            if current.as_ref() != Some(&next) {
-                changed |= p.assign(role, next);
-            }
-        }
-        changed
     }
 
     pub fn form(&self, provider_id: &str) -> Option<ProviderForm> {
@@ -1030,173 +952,6 @@ impl AiSettingsController {
         for (name, a) in &mut st.agents {
             a.session = self.features.agent_sessions(name) > 0;
         }
-    }
-
-    pub fn search(&self) -> SearchState {
-        self.inner.lock().expect("settings ctrl").search.clone()
-    }
-
-    pub fn check_search_key(&self, service: &str) -> SearchState {
-        let (Some(keys), Some(svc)) =
-            (self.features.search_keys(), search_service_from_id(service))
-        else {
-            return self.set_search("", false, "", "", 0, false);
-        };
-        let has_key = keys.lock().expect("search keys").read(svc).is_some();
-        self.set_search(service, has_key, "", "", 0, false)
-    }
-
-    pub fn save_search_key(&self, service: &str, key: &str) -> SearchState {
-        if self.features.search_keys().is_none() || search_service_from_id(service).is_none() {
-            return self.search();
-        }
-        let trimmed = key.trim();
-        let had = self.has_search_key(service);
-        if trimmed.is_empty() {
-            return self.set_search(
-                service,
-                had,
-                "failed",
-                save_error_id(SaveError::Key),
-                0,
-                false,
-            );
-        }
-        self.run_search_test(service, Some(trimmed.to_owned()))
-    }
-
-    pub fn add_search_key_anyway(&self, service: &str, key: &str) -> SearchState {
-        let trimmed = key.trim();
-        if trimmed.is_empty() {
-            return self.search();
-        }
-        let prev = self.search();
-        let (state, error, http_status) = if prev.service == service {
-            (prev.state, prev.error, prev.http_status)
-        } else {
-            (String::new(), String::new(), 0)
-        };
-        self.store_search_key(service, trimmed, &state, &error, http_status)
-    }
-
-    pub fn test_search_key(&self, service: &str) -> SearchState {
-        self.run_search_test(service, None)
-    }
-
-    pub fn remove_search_key(&self, service: &str) -> SearchState {
-        let (Some(keys), Some(svc)) =
-            (self.features.search_keys(), search_service_from_id(service))
-        else {
-            return self.search();
-        };
-        let _ = keys.lock().expect("search keys").remove(svc);
-        self.features.apply_web_search();
-        self.set_search(service, false, "", "", 0, false)
-    }
-
-    fn store_search_key(
-        &self,
-        service: &str,
-        key: &str,
-        next_state: &str,
-        next_error: &str,
-        next_status: i32,
-    ) -> SearchState {
-        let (Some(keys), Some(svc)) =
-            (self.features.search_keys(), search_service_from_id(service))
-        else {
-            return self.search();
-        };
-        let had = self.has_search_key(service);
-        let stored = keys.lock().expect("search keys").store(svc, key);
-        match stored {
-            Ok(()) => {
-                self.features.apply_web_search();
-                self.set_search(service, true, next_state, next_error, next_status, false)
-            }
-            Err(err) => self.set_search(service, had, "failed", save_error_id(err), 0, false),
-        }
-    }
-
-    fn run_search_test(&self, service: &str, typed_key: Option<String>) -> SearchState {
-        let (Some(svc), Some(requests), Some(provs)) = (
-            search_service_from_id(service),
-            self.features.requests(),
-            self.features.providers(),
-        ) else {
-            return self.search();
-        };
-        let had = self.has_search_key(service);
-        let typed = typed_key.is_some();
-        if !provs.lock().expect("prov").enabled() {
-            return self.set_search(service, had, "failed", "noProvider", 0, typed);
-        }
-        self.set_search(service, had, "testing", "", 0, false);
-        if let Err(err) = self.install_component() {
-            return self.set_search(service, had, "failed", &err, 0, typed);
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        requests.test_search(
-            svc,
-            typed_key.clone(),
-            Box::new(move |err| {
-                let _ = tx.send(err);
-            }),
-        );
-        match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(None) => {
-                if let Some(k) = typed_key {
-                    self.store_search_key(service, &k, "ok", "", 0)
-                } else {
-                    self.set_search(service, true, "ok", "", 0, false)
-                }
-            }
-            Ok(Some(err)) => {
-                let key_missing = !typed && err.kind == ErrorKind::Key;
-                self.set_search(
-                    service,
-                    had && !key_missing,
-                    "failed",
-                    error_kind_id(err.kind),
-                    err.http_status,
-                    typed,
-                )
-            }
-            Err(_) => self.set_search(
-                service,
-                had,
-                "failed",
-                error_kind_id(ErrorKind::Timeout),
-                0,
-                typed,
-            ),
-        }
-    }
-
-    fn has_search_key(&self, service: &str) -> bool {
-        let st = self.inner.lock().expect("settings ctrl");
-        st.search.service == service && st.search.has_key
-    }
-
-    fn set_search(
-        &self,
-        service: &str,
-        has_key: bool,
-        state: &str,
-        error: &str,
-        http_status: i32,
-        can_add_anyway: bool,
-    ) -> SearchState {
-        let next = SearchState {
-            service: service.to_owned(),
-            has_key,
-            state: state.to_owned(),
-            error: error.to_owned(),
-            http_status,
-            can_add_anyway,
-        };
-        self.inner.lock().expect("settings ctrl").search = next.clone();
-        next
     }
 }
 
