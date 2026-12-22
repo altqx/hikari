@@ -5,7 +5,7 @@ use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_seams::{MarkColour, RowMarkKind};
-use hikari_settings::{Defaults, WindowId};
+use hikari_settings::{Defaults, SettingType, WindowId, find_setting};
 use hikari_shell::{
     ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
     WorkspaceHandle,
@@ -153,40 +153,57 @@ fn files_write_replaces_granted_file_atomically(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn no_caller_can_trust_a_folder(cx: &mut TestAppContext) {
+fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
     let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
     let _host = cx.update(|cx| {
         cx.set_global(SettingsHandle(settings.clone()));
         install_api_host(None, cx)
     });
 
-    for reviewed in [true, false] {
-        let caller = Caller {
-            id: "caller".to_owned(),
-            reviewed,
-            all_documents: true,
-            ..Caller::default()
+    for id in [
+        "trust.folders",
+        "automation.scriptEditor",
+        "automation.disabledAutoload",
+        "ai.agents.custom",
+        "ai.mcp.servers",
+        "ai.agent.mode",
+        "ai.agent.fullAccessWarned",
+    ] {
+        let setting = find_setting(id).expect(id);
+        let value = match setting.setting_type {
+            SettingType::Bool => json!(true),
+            SettingType::Int => json!(1),
+            SettingType::String => json!("full"),
+            SettingType::StringList => json!(["/"]),
         };
-        let refused = cx
-            .update(|cx| {
-                with_api_host(cx, |api, host| {
-                    api.call(
-                        host,
-                        &caller,
-                        "settings.set",
-                        &json!({ "setting": "trust.folders", "value": ["/"] }),
-                    )
+        for reviewed in [true, false] {
+            let caller = Caller {
+                id: "caller".to_owned(),
+                reviewed,
+                all_documents: true,
+                ..Caller::default()
+            };
+            let refused = cx
+                .update(|cx| {
+                    with_api_host(cx, |api, host| {
+                        api.call(
+                            host,
+                            &caller,
+                            "settings.set",
+                            &json!({ "setting": id, "value": value }),
+                        )
+                    })
                 })
-            })
-            .expect_err("only the user trusts folders");
-        assert_eq!(refused.code, errors::REFUSED);
-        assert_eq!(
-            refused.data,
-            json!({ "setting": "trust.folders", "reason": "private" })
-        );
+                .expect_err(id);
+            assert_eq!(refused.code, errors::REFUSED);
+            assert_eq!(
+                refused.data,
+                json!({ "setting": id, "reason": "user_only" })
+            );
+        }
+        let kept = cx.read(|cx| settings.read(cx).hub().value(setting, WindowId::YOURS));
+        assert_eq!(kept, setting.default.to_value(), "{id}");
     }
-    let trusted = cx.read(|cx| settings.read(cx).list("trust.folders", WindowId::YOURS));
-    assert!(trusted.is_empty());
 }
 
 #[gpui::test]

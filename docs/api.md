@@ -60,7 +60,7 @@ Schemas use a subset of JSON Schema 2020-12: `type`, `properties`, `required`, `
 | `selection.set` | write | The selected Lines and the active Line; the Grid follows. |
 | `commands.run` | write | Runs a command as its menu item or toolbar button would. |
 | `panels.open`, `panels.close`, `panels.focus` | write | Shows, closes or focuses a panel where the layout keeps it. |
-| `settings.set` | write | One setting, type-checked. Only the ids `settings.list` offers can be read or changed: any other id answers `not_found` from `settings.get` and `settings.set`. That includes a setting HikariSub keeps only for importing HikariSub legacy settings and reads nowhere, such as `grid.font`. Before 2026-12-07, `settings.set` reported success for those and nothing changed; this is a clarification of version 1, not a new version. |
+| `settings.set` | write | One setting, type-checked. Only the ids `settings.list` offers can be read or changed: any other id answers `not_found` from `settings.get` and `settings.set`. That includes a setting HikariSub keeps only for importing HikariSub legacy settings and reads nowhere, such as `grid.font`. Before 2026-12-07, `settings.set` reported success for those and nothing changed; this is a clarification of version 1, not a new version. No caller can change a setting that decides which programs or scripts run, which folders are trusted, updates, plugin permissions, where requests go, privacy, the AI's own rights or a warning: `refused` with reason `user_only`. The user changes those in Settings, and `SettingGuard` in the settings definitions marks them. |
 | `settings.open` | write | Opens the Settings window at a setting, on the Yours or Project tab ([schema](#settingsopen)). |
 | `files.write` | write | Replaces a file granted for writing, or makes one in a writable folder. |
 | `programs.run` | write | Runs one of the plugin's declared programs to the end and gives its output. Plugins with the `programs` permission only. |
@@ -138,7 +138,7 @@ An error is `{code, message, data}`. The message is English text for developers 
 | `stale_revision` | The Document changed since the given revision; `data.current` is the revision now. |
 | `read_only` | The Document can't be edited (an open Automation macro holds it). |
 | `protected` | The Document is the protected reference. |
-| `refused` | The application refused; `data.reason` says why when the caller can act on it (`disabled`, `not_run`, `group_break`, `invalid_draft`, `loading`, `private`, `too_large`, `not_text`, …). |
+| `refused` | The application refused; `data.reason` says why when the caller can act on it (`disabled`, `not_run`, `group_break`, `invalid_draft`, `loading`, `private`, `user_only`, `too_large`, `not_text`, …). |
 | `busy` | Another write is running. |
 
 ## Extension operations

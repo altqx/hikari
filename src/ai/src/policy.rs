@@ -1,3 +1,5 @@
+use hikari_settings::migrations::RENAMED_SETTINGS;
+use hikari_settings::{SettingGuard, find_setting};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -11,6 +13,7 @@ const JUDGE_MESSAGES_CHARS: usize = 8000;
 const JUDGE_SYSTEM: &str = "You check one action that an AI agent in HikariSub, a subtitle editor, wants to take for the user. You see the action and the user's own messages, nothing else. Approve the action when it plainly serves what the user asked for. Pass it to the user when it goes beyond that: when it changes settings, files or commands they didn't ask about, or could lose their work. Answer with JSON only: {\"decision\": \"approve\"} or {\"decision\": \"escalate\", \"reason\": \"<one short sentence for the user>\"}.";
 
 const RUNS_SCRIPT: &str = "It runs an Automation script.";
+const CHANGES_AI_SETTING: &str = "It changes an AI setting.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentMode {
@@ -64,6 +67,7 @@ pub enum Risk {
     Plugins,
     Network,
     AiSettings,
+    Warnings,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -146,56 +150,28 @@ const RISKY_COMMANDS: &[RiskyName] = &[
     },
 ];
 
-const RISKY_SETTINGS: &[RiskyName] = &[
-    RiskyName {
-        name: "automation.scriptEditor",
-        risk: Risk::Programs,
-        reason: "It changes the program that opens Automation scripts.",
-    },
-    RiskyName {
-        name: "automation.lastScript",
-        risk: Risk::Programs,
-        reason: "It changes the script that Run last script runs.",
-    },
-    RiskyName {
-        name: "automation.disabledAutoload",
-        risk: Risk::Programs,
-        reason: "It turns Autoload scripts on or off.",
-    },
-    RiskyName {
-        name: "updater.autoInstall",
-        risk: Risk::Programs,
-        reason: "It lets HikariSub install its updates without asking.",
-    },
-    RiskyName {
-        name: "plugins.autoUpdate",
-        risk: Risk::Plugins,
-        reason: "It lets plugins install their updates without asking.",
-    },
-    RiskyName {
-        name: "plugins.network",
-        risk: Risk::Plugins,
-        reason: "It lets plugins reach the network.",
-    },
-    RiskyName {
-        name: "automation.trustedFolders",
-        risk: Risk::Plugins,
-        reason: "It trusts the Automation scripts in more folders.",
-    },
-];
+fn guarded_setting(id: &str) -> Option<SettingGuard> {
+    let id = RENAMED_SETTINGS
+        .iter()
+        .find(|renamed| renamed.from == id)
+        .map_or(id, |renamed| renamed.to);
+    find_setting(id)?.guard()
+}
 
-const RISKY_SETTING_PREFIXES: &[RiskyName] = &[
-    RiskyName {
-        name: "privacy.",
-        risk: Risk::Network,
-        reason: "It changes what HikariSub sends over the network.",
-    },
-    RiskyName {
-        name: "ai.",
-        risk: Risk::AiSettings,
-        reason: "It changes an AI setting.",
-    },
-];
+fn guard_risk(guard: SettingGuard) -> (Risk, &'static str) {
+    match guard {
+        SettingGuard::Programs => (Risk::Programs, "It changes which programs or scripts run."),
+        SettingGuard::Trust => (Risk::Plugins, "It trusts the scripts in more folders."),
+        SettingGuard::Updates => (Risk::Programs, "It changes what HikariSub updates."),
+        SettingGuard::Plugins => (Risk::Plugins, "It changes what plugins may do."),
+        SettingGuard::Network | SettingGuard::Privacy => (
+            Risk::Network,
+            "It changes what HikariSub sends over the network.",
+        ),
+        SettingGuard::AiRights => (Risk::AiSettings, CHANGES_AI_SETTING),
+        SettingGuard::Warnings => (Risk::Warnings, "It changes what HikariSub warns about."),
+    }
+}
 
 pub const WRITE_OPERATIONS: &[&str] = &[
     "automation.run",
@@ -419,19 +395,15 @@ where
         }
         return RiskCheck::default();
     }
-    let check = named(RISKY_SETTINGS, setting);
-    if check.risk != Risk::None {
-        return check;
+    let (risk, reason) = match guarded_setting(setting) {
+        Some(guard) => guard_risk(guard),
+        None if setting.starts_with("ai.") => (Risk::AiSettings, CHANGES_AI_SETTING),
+        None => return RiskCheck::default(),
+    };
+    RiskCheck {
+        risk,
+        reason: reason.to_owned(),
     }
-    for prefix in RISKY_SETTING_PREFIXES {
-        if setting.starts_with(prefix.name) {
-            return RiskCheck {
-                risk: prefix.risk,
-                reason: prefix.reason.to_owned(),
-            };
-        }
-    }
-    RiskCheck::default()
 }
 
 pub fn asks_permission(operation: &str) -> bool {
@@ -570,6 +542,7 @@ pub fn judge_verdict(answer: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_settings::SETTING_DEFINITIONS;
 
     const SAFE: &[&str] = &["/home/u/subs", "/home/u/.local/share/HikariSub"];
 
@@ -764,6 +737,7 @@ mod tests {
         for setting in [
             "plugins.autoUpdate",
             "plugins.network",
+            "trust.folders",
             "automation.trustedFolders",
         ] {
             assert_eq!(
@@ -773,6 +747,20 @@ mod tests {
             );
         }
         assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
+    }
+
+    #[test]
+    fn agent_policy_every_setting_kept_for_the_user_asks() {
+        for setting in SETTING_DEFINITIONS {
+            if setting.guard().is_some() {
+                assert_ne!(
+                    setting_risk(setting.id, json!(1)),
+                    Risk::None,
+                    "{}",
+                    setting.id
+                );
+            }
+        }
     }
 
     #[test]

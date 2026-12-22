@@ -181,12 +181,12 @@ fn flag(on: bool) -> &'static str {
 #[test]
 fn every_definition_matches_the_cxx() {
     let mut now = String::from(
-        "id\tlegacyKey\ttype\tscope\tdisposition\tlegacyAudioFile\tdefault\tprojectable\twidens\n",
+        "id\tlegacyKey\ttype\tscope\tdisposition\tlegacyAudioFile\tdefault\tprojectable\twidens\taccess\n",
     );
     for d in SETTING_DEFINITIONS {
         writeln!(
             now,
-            "{}\t{}\t{:?}\t{}\t{:?}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{:?}\t{}\t{:?}\t{}\t{}\t{}\t{}\t{}",
             d.id,
             d.legacy_key,
             d.setting_type,
@@ -195,7 +195,9 @@ fn every_definition_matches_the_cxx() {
             flag(d.legacy_audio_file),
             encoded(&d.default.to_value()),
             flag(d.projectable()),
-            flag(d.widens())
+            flag(d.widens()),
+            d.guard()
+                .map_or("Anyone".to_owned(), |guard| format!("{guard:?}"))
         )
         .unwrap();
     }
@@ -214,8 +216,13 @@ fn every_setting_is_found_by_its_id_and_legacy_key() {
     assert_eq!(find_legacy_setting(""), None);
 }
 
-const DEFINITIONS_HEADER: &str =
-    "use crate::schema::{DefaultValue, SettingDefinition, SettingDisposition, SettingScope};
+const DEFINITIONS_HEADER: &str = "use crate::schema::SettingAccess::{Anyone, UserOnly};
+use crate::schema::SettingGuard::{
+    AiRights, Network, Plugins, Privacy, Programs, Trust, Updates, Warnings,
+};
+use crate::schema::{
+    DefaultValue, SettingAccess, SettingDefinition, SettingDisposition, SettingScope,
+};
 use crate::value::SettingType;
 
 const fn setting(
@@ -226,6 +233,7 @@ const fn setting(
     disposition: SettingDisposition,
     legacy_audio_file: bool,
     default: DefaultValue,
+    access: SettingAccess,
 ) -> SettingDefinition {
     SettingDefinition {
         id,
@@ -235,6 +243,7 @@ const fn setting(
         disposition,
         legacy_audio_file,
         default,
+        access,
     }
 }
 
@@ -267,19 +276,27 @@ fn scope_variant(name: &str) -> &'static str {
     }
 }
 
+fn access_literal(name: &str) -> String {
+    match name {
+        "Anyone" => name.to_owned(),
+        guard => format!("UserOnly({guard})"),
+    }
+}
+
 fn definitions_rs(tsv: &str) -> String {
     let mut out = String::from(DEFINITIONS_HEADER);
     for row in rows(tsv) {
         writeln!(
             out,
-            "    setting({:?}, {:?}, SettingType::{}, SettingScope::{}, SettingDisposition::{}, {}, {}),",
+            "    setting({:?}, {:?}, SettingType::{}, SettingScope::{}, SettingDisposition::{}, {}, {}, {}),",
             row[0],
             row[1],
             row[2],
             scope_variant(row[3]),
             row[4],
             row[5] == "1",
-            default_literal(row[6])
+            default_literal(row[6]),
+            access_literal(row[9])
         )
         .unwrap();
     }

@@ -236,6 +236,8 @@ pub struct SettingInfo {
     pub source: String,
     pub projectable: bool,
     pub secret: bool,
+    /// Only the user changes it; every caller is refused.
+    pub user_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

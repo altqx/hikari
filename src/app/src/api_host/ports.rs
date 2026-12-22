@@ -218,6 +218,7 @@ impl SettingsPort<'_, '_> {
                         source: APP_SETTINGS.to_owned(),
                         projectable: def.projectable(),
                         secret: false,
+                        user_only: def.guard().is_some(),
                     })
                     .collect()
             })

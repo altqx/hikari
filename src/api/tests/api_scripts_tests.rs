@@ -453,6 +453,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: true,
                     secret: false,
+                    user_only: false,
                 },
                 SettingInfo {
                     key: "plugin.org.example.word-count.goal".to_owned(),
@@ -464,6 +465,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: false,
                     secret: false,
+                    user_only: false,
                 },
                 SettingInfo {
                     key: "plugin.org.example.word-count.token".to_owned(),
@@ -475,6 +477,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: false,
                     secret: true,
+                    user_only: false,
                 },
             ],
             opened: Vec::new(),
@@ -503,6 +506,7 @@ impl SettingsHost for FakeSettings {
                 source: APP_SETTINGS.to_owned(),
                 projectable: def.projectable(),
                 secret: false,
+                user_only: def.guard().is_some(),
             })
             .chain(self.plugin_settings.iter().cloned())
             .collect()
