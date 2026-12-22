@@ -177,15 +177,23 @@ fn hosts(cx: &App) -> Vec<(AnyWindowHandle, Entity<PluginQuickInput>)> {
         .collect()
 }
 
+fn active_host(cx: &mut App) -> Option<(AnyWindowHandle, Entity<PluginQuickInput>)> {
+    let active = command_window(None, cx)?;
+    let (window, host) = cx.try_global::<PluginPopups>()?.hosts.get(&active)?;
+    Some((*window, host.upgrade()?))
+}
+
+/// The main window that plugins' questions open over.
+pub(crate) fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
+    active_host(cx).map(|(window, _)| window)
+}
+
 fn show_opened(cx: &mut App) {
     cx.defer(|cx| {
         let Some(popup) = shown(cx) else {
             return;
         };
-        let host = command_window(None, cx).and_then(|active| {
-            let (window, host) = cx.try_global::<PluginPopups>()?.hosts.get(&active)?;
-            Some((*window, host.upgrade()?))
-        });
+        let host = active_host(cx);
         let opened = host.is_some_and(|(window, host)| {
             window
                 .update(cx, |_, window, cx| {

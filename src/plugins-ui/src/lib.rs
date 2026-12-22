@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod controller;
 pub mod coordination;
+mod dialogs;
 pub mod events;
 pub mod installing;
 pub mod manager;

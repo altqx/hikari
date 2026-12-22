@@ -15,6 +15,7 @@ use hikari_plugin_runtime::programs::ProgramEvent;
 use hikari_shell::{I18nHandle, ToastLevel};
 use serde_json::{Map, Value};
 
+use crate::dialogs::close_dialogs_of;
 use crate::events::PluginEvents;
 use crate::panels::announce_shown_panels;
 use crate::quick_input::forget_popups;
@@ -192,6 +193,7 @@ fn forget_running(plugin: &str, cx: &mut App) {
         api.stopped(plugin, cx);
     }
     forget_popups(plugin, cx);
+    close_dialogs_of(plugin, cx);
     hide_status_items(plugin, cx);
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));

@@ -22,6 +22,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::commands::refresh_plugin_commands;
+use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::manifest_text::refusal_text;
@@ -459,6 +460,22 @@ fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceR
     }
 }
 
+fn dialog_call(
+    call: &PluginCall,
+    operation: &str,
+    dialog: &str,
+    spec_json: &str,
+    cx: &mut App,
+) -> Option<ServiceReply> {
+    match parsed(spec_json) {
+        Ok(spec) => {
+            let params = json!({ "dialog": dialog, "spec": spec });
+            serve_dialog(call, operation, &params, cx)
+        }
+        Err(error) => Some(ServiceReply::refused(error)),
+    }
+}
+
 fn popup_call(
     call: &PluginCall,
     kind: PopupKind,
@@ -480,6 +497,12 @@ fn api_call(
 ) -> Option<ServiceReply> {
     if let Some((kind, verb)) = popup_operation(&operation) {
         return popup_call(call, kind, verb, &params_json, cx);
+    }
+    if operation.starts_with("dialogs.") {
+        return match parsed(&params_json) {
+            Ok(params) => serve_dialog(call, &operation, &params, cx),
+            Err(error) => Some(ServiceReply::refused(error)),
+        };
     }
     let plugin = call.plugin();
     let allowed = parsed(&params_json).and_then(|params| {
@@ -579,6 +602,20 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
             operation,
             params_json,
         } => match api_call(&call, operation, params_json, cx) {
+            Some(reply) => reply,
+            None => return,
+        },
+        ServiceCall::DialogShow {
+            dialog_id,
+            spec_json,
+        } => match dialog_call(&call, "dialogs.show", &dialog_id, &spec_json, cx) {
+            Some(reply) => reply,
+            None => return,
+        },
+        ServiceCall::DialogAsk {
+            dialog_id,
+            spec_json,
+        } => match dialog_call(&call, "dialogs.ask", &dialog_id, &spec_json, cx) {
             Some(reply) => reply,
             None => return,
         },
