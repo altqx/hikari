@@ -11,6 +11,7 @@ pub const DOCK_TAB_ICON_SIZE: f32 = 16.0;
 pub const DOCK_TAB_ICON_GAP: f32 = 4.0;
 
 /// Header width a panel's toolbar may use, set while the header calls its `title_suffix`.
+/// `title_suffix` must not read the `DockWorkspace`, which may be drawing at that moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DockToolbarRoom(pub f32);
 

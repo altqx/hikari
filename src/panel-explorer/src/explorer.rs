@@ -404,6 +404,10 @@ impl ExplorerPanelController {
         &self.i18n
     }
 
+    pub fn set_language(&mut self, tag: &str) {
+        self.i18n.set_language(tag);
+    }
+
     pub fn dock_open(&self) -> bool {
         self.dock_open
     }
@@ -1207,7 +1211,12 @@ impl ExplorerPanelView {
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
-            .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            .map(|i18n| {
+                cx.subscribe(&i18n, |this, _, event: &LocaleChanged, cx| {
+                    this.controller.set_language(&event.language);
+                    cx.notify();
+                })
+            });
         let _settings_sub =
             cx.try_global::<SettingsHandle>()
                 .map(|h| h.0.clone())
@@ -2036,14 +2045,16 @@ mod tests {
     use gpui::AppContext as _;
     use hikari_i18n::I18n;
     use hikari_settings::{Defaults, MemoryStorage, SettingValue, Settings, ids};
-    use hikari_shell::{SettingsEntity, SettingsHandle, install_shell_globals};
+    use hikari_shell::{
+        I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
+    };
 
     use super::{ExplorerPanelController, ExplorerPanelView};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
     #[test]
-    fn explorer_view_updates_excludes_live_from_settings_entity() {
+    fn explorer_view_follows_changed_excludes_and_language() {
         let dir = std::env::temp_dir().join(format!(
             "hikari-panel-explorer-live-{}-{}",
             std::process::id(),
@@ -2060,6 +2071,8 @@ mod tests {
                 install_shell_globals(cx);
                 let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
                 cx.set_global(SettingsHandle(settings.clone()));
+                let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+                cx.set_global(I18nHandle(i18n));
 
                 let mut controller = ExplorerPanelController::new(
                     Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
@@ -2105,6 +2118,11 @@ mod tests {
                     names(&view, cx),
                     vec!["ep01.ass".to_owned(), "ep01.draft.ass".to_owned()]
                 );
+                let i18n = cx.global::<I18nHandle>().0.clone();
+                i18n.update(cx, |i18n, cx| i18n.set_language("pl", cx));
+            });
+            session.update(|cx| {
+                assert_eq!(view.read(cx).controller().i18n().language(), "pl");
             });
             Ok(())
         });
