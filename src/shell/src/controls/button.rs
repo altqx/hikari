@@ -381,8 +381,13 @@ impl RenderOnce for Button {
                     .bg(rgba(divider)),
             );
         }
+        let icon_ink = if self.kind == ButtonKind::Primary {
+            ink
+        } else {
+            colours.text
+        };
         if let Some(role) = &self.icon
-            && let Some(icon) = icon_element(role, ICON, colours.text, self.disabled, window, cx)
+            && let Some(icon) = icon_element(role, ICON, icon_ink, self.disabled, window, cx)
         {
             face = face.child(icon);
         }
