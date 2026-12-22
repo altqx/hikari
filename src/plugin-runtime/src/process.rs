@@ -19,6 +19,8 @@ use crate::confinement::{StartRefusal, base_environment, host_profile, start_hos
 use crate::programs::ProgramEvent;
 
 pub const STILL_WORKING_AFTER: Duration = Duration::from_secs(10);
+/// How long a plugin has to answer a request for suggestions.
+pub const PROVIDER_WAIT: Duration = Duration::from_secs(1);
 const MAX_QUEUED: usize = 64;
 const MIN_REPEAT: Duration = Duration::from_millis(100);
 const MAX_DIAGNOSTICS: usize = 8 * 1024;
@@ -302,7 +304,11 @@ pub enum Notice {
         command: String,
         result: Result<Value, String>,
     },
-    /// The plugin stopped or didn't load before the command could end.
+    Answered {
+        ticket: u64,
+        result: Result<Value, String>,
+    },
+    /// The plugin stopped, didn't load or got a newer request before this one could end.
     CommandDropped {
         ticket: u64,
         message: String,
@@ -331,6 +337,71 @@ pub enum Work {
     Command(String),
     Event(String),
     Timer,
+    Format(String),
+    Provider,
+}
+
+/// What HikariSub asks a plugin for itself: suggestions for the line editor, or a file format.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Completion(Value),
+    Hover(Value),
+    Export {
+        format: String,
+        snapshot: Value,
+        options: Value,
+    },
+    Import {
+        format: String,
+        bytes: Vec<u8>,
+        file_name: String,
+    },
+}
+
+impl Ask {
+    fn is_format(&self) -> bool {
+        matches!(self, Self::Export { .. } | Self::Import { .. })
+    }
+
+    fn replaces(&self, older: &Self) -> bool {
+        matches!(
+            (self, older),
+            (Self::Completion(_), Self::Completion(_)) | (Self::Hover(_), Self::Hover(_))
+        )
+    }
+
+    fn request(&self, plugin_id: String) -> HostRequest {
+        match self {
+            Self::Completion(request) => HostRequest::ProvideCompletion {
+                plugin_id,
+                request_json: request.to_string(),
+            },
+            Self::Hover(request) => HostRequest::ProvideHover {
+                plugin_id,
+                request_json: request.to_string(),
+            },
+            Self::Export {
+                format,
+                snapshot,
+                options,
+            } => HostRequest::ExportFormat {
+                plugin_id,
+                id: format.clone(),
+                snapshot_json: snapshot.to_string(),
+                options_json: options.to_string(),
+            },
+            Self::Import {
+                format,
+                bytes,
+                file_name,
+            } => HostRequest::ImportFormat {
+                plugin_id,
+                id: format.clone(),
+                bytes_b64: hikari_base64::encode(bytes),
+                filename: file_name.clone(),
+            },
+        }
+    }
 }
 
 /// Who asked for a command: a menu, a key, the palette, the API or the AI.
@@ -356,6 +427,11 @@ enum Unit {
     Timer {
         id: u64,
         last: bool,
+    },
+    Ask {
+        ticket: u64,
+        ask: Ask,
+        asked: Instant,
     },
 }
 
@@ -401,7 +477,25 @@ impl Unit {
             Self::Command { command, .. } => Work::Command(command.clone()),
             Self::Event { name, .. } => Work::Event(name.clone()),
             Self::Timer { .. } => Work::Timer,
+            Self::Ask { ask, .. } => match ask {
+                Ask::Export { format, .. } | Ask::Import { format, .. } => {
+                    Work::Format(format.clone())
+                }
+                Ask::Completion(_) | Ask::Hover(_) => Work::Provider,
+            },
         }
+    }
+
+    fn ticket(&self) -> Option<u64> {
+        match self {
+            Self::Command { ticket, .. } | Self::Ask { ticket, .. } => Some(*ticket),
+            Self::Load | Self::Event { .. } | Self::Timer { .. } => None,
+        }
+    }
+
+    fn is_too_late(&self, now: Instant) -> bool {
+        matches!(self, Self::Ask { ask, asked, .. }
+            if !ask.is_format() && now.saturating_duration_since(*asked) >= PROVIDER_WAIT)
     }
 }
 
@@ -562,18 +656,39 @@ impl PluginProcess {
         via: Via,
         now: Instant,
     ) -> Result<u64, RunRefusal> {
+        self.enqueue(now, |ticket| Unit::Command {
+            ticket,
+            command: command.to_owned(),
+            args,
+            via: via.to_owned(),
+        })
+    }
+
+    /// Queues what HikariSub wants from the plugin and starts a stopped host. A newer request for
+    /// suggestions replaces one that still waits.
+    pub fn ask(&mut self, ask: Ask, now: Instant) -> Result<u64, RunRefusal> {
+        let older = self
+            .queue
+            .iter()
+            .position(|unit| matches!(unit, Unit::Ask { ask: older, .. } if ask.replaces(older)));
+        if let Some(older) = older.and_then(|at| self.queue.remove(at)) {
+            self.drop_unit(&older, "A newer request replaced it.");
+        }
+        self.enqueue(now, |ticket| Unit::Ask {
+            ticket,
+            ask,
+            asked: now,
+        })
+    }
+
+    fn enqueue(&mut self, now: Instant, unit: impl FnOnce(u64) -> Unit) -> Result<u64, RunRefusal> {
         self.takes_commands()?;
         if self.queue.len() >= MAX_QUEUED {
             return Err(RunRefusal::QueueFull);
         }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
-        self.queue.push_back(Unit::Command {
-            ticket,
-            command: command.to_owned(),
-            args,
-            via: via.to_owned(),
-        });
+        self.queue.push_back(unit(ticket));
         match self.state {
             ProcessState::Idle | ProcessState::Stopped => self.start(now),
             _ => self.next(now),
@@ -769,6 +884,9 @@ impl PluginProcess {
         if self.state != ProcessState::Ready && self.queue.front() != Some(&Unit::Load) {
             return;
         }
+        while let Some(late) = self.queue.pop_front_if(|unit| unit.is_too_late(now)) {
+            self.drop_unit(&late, "The plugin was busy for too long.");
+        }
         let Some(unit) = self.queue.pop_front().or_else(|| self.next_program_event()) else {
             return;
         };
@@ -809,6 +927,7 @@ impl PluginProcess {
                 id: *id,
                 last: *last,
             },
+            Unit::Ask { ask, .. } => ask.request(plugin_id),
         }
     }
 
@@ -898,11 +1017,14 @@ impl PluginProcess {
         let Some(running) = &mut self.running else {
             return refused("Nothing runs that could become a job.");
         };
-        let may = matches!(running.unit, Unit::Command { .. } | Unit::Timer { .. })
-            || running.unit.is_user_click();
+        let may = match &running.unit {
+            Unit::Command { .. } | Unit::Timer { .. } => true,
+            Unit::Ask { ask, .. } => ask.is_format(),
+            unit => unit.is_user_click(),
+        };
         if !may {
             return refused(
-                "Only a command, a timer or a click in the plugin's own panel or dialog can become a job.",
+                "Only a command, a timer, a format call or a click in the plugin's own panel or dialog can become a job.",
             );
         }
         if self.job.is_some() {
@@ -961,6 +1083,9 @@ impl PluginProcess {
             }),
             Unit::Event { name, .. } => self.event_ended(name, result),
             Unit::Timer { .. } => self.event_ended("timer".to_owned(), result),
+            Unit::Ask { ticket, .. } => {
+                self.notices.push_back(Notice::Answered { ticket, result });
+            }
         }
         self.next(now);
     }
@@ -980,15 +1105,19 @@ impl PluginProcess {
         }
     }
 
+    fn drop_unit(&mut self, unit: &Unit, message: &str) {
+        if let Some(ticket) = unit.ticket() {
+            self.notices.push_back(Notice::CommandDropped {
+                ticket,
+                message: message.to_owned(),
+            });
+        }
+    }
+
     fn fail_pending(&mut self, message: &str) {
         let running = self.running.take().map(|r| r.unit);
         for unit in running.into_iter().chain(std::mem::take(&mut self.queue)) {
-            if let Unit::Command { ticket, .. } = unit {
-                self.notices.push_back(Notice::CommandDropped {
-                    ticket,
-                    message: message.to_owned(),
-                });
-            }
+            self.drop_unit(&unit, message);
         }
         self.program_events.clear();
         self.timers.clear();
@@ -1386,6 +1515,48 @@ mod tests {
         assert_eq!(b.sent().1["payload_json"], "true");
         b.finish(HostReply::ok(Value::Null));
         assert!(b.notices().contains(&Notice::JobEnded));
+    }
+
+    #[test]
+    fn requests_for_suggestions_are_replaced_or_dropped_when_late_and_format_calls_wait() {
+        let mut b = Bench::started(false);
+        b.process.run("go", json!({}), "menu", b.now).unwrap();
+        let export = Ask::Export {
+            format: "cues".to_owned(),
+            snapshot: json!({"lines": []}),
+            options: json!({}),
+        };
+        b.process.ask(export, b.now).unwrap();
+        for text in ["\\f", "\\fa"] {
+            let request = json!({"text": text});
+            b.process.ask(Ask::Completion(request), b.now).unwrap();
+        }
+        let dropped = |notices: Vec<Notice>| -> Vec<u64> {
+            let ticket = |notice: &Notice| match notice {
+                Notice::CommandDropped { ticket, .. } => Some(*ticket),
+                _ => None,
+            };
+            notices.iter().filter_map(ticket).collect()
+        };
+        assert_eq!(dropped(b.notices()), [3]);
+
+        b.wait(PROVIDER_WAIT);
+        b.finish(HostReply::ok(Value::Null));
+        let begin = ServiceCall::JobBegin {
+            id: 1,
+            title: "Writing".to_owned(),
+            cancellable: true,
+        };
+        b.call(&begin);
+        assert_eq!(b.sent().1["ok"], true);
+        b.finish(HostReply::ok(json!({"bytes_b64": "aGk="})));
+        let ended = b.notices();
+        assert!(ended.contains(&Notice::Answered {
+            ticket: 2,
+            result: Ok(json!({"bytes_b64": "aGk="})),
+        }));
+        assert_eq!(dropped(ended), [4]);
+        assert_eq!(b.sent_ops().last().unwrap(), "export_format");
     }
 
     #[derive(Debug)]
