@@ -205,7 +205,7 @@ impl StyleManagerView {
         let view = cx.entity().downgrade();
         let bounds = self.more_button_bounds(store).get();
         let menu = ContextMenuSpec::new(bounds.bottom_left(), items)
-            .below(bounds)
+            .below_right(bounds)
             .on_activate(move |command, _, window, cx| {
                 let action = command.strip_prefix(prefix).unwrap_or(command).to_owned();
                 view.update(cx, |this, cx| {

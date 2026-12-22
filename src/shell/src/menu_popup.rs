@@ -48,6 +48,8 @@ pub enum MenuAnchor {
     Point(Point<Pixels>),
     /// Hangs from the bottom edge of `Bounds` (menu bar titles, ⋯ buttons).
     Below(Bounds<Pixels>),
+    /// Like `Below`, with the right edges of the menu and `Bounds` lined up.
+    BelowRight(Bounds<Pixels>),
 }
 
 /// Keyboard and hover state of one open menu and its open submenu chain.
@@ -753,6 +755,8 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             cx,
         );
         let placed = if level == 0 {
+            let from_right =
+                props.direction.is_rtl() || matches!(props.anchor, MenuAnchor::BelowRight(_));
             match props.anchor {
                 MenuAnchor::Point(at) => anchored().attach(
                     Bounds {
@@ -761,16 +765,16 @@ pub fn render_menu_popups<V: MenuPopupHost>(
                     },
                     Anchor::BottomRight,
                 ),
-                MenuAnchor::Below(title) => anchored().attach(
+                MenuAnchor::Below(title) | MenuAnchor::BelowRight(title) => anchored().attach(
                     title,
-                    if props.direction.is_rtl() {
+                    if from_right {
                         Anchor::BottomRight
                     } else {
                         Anchor::BottomLeft
                     },
                 ),
             }
-            .anchor(if props.direction.is_rtl() {
+            .anchor(if from_right {
                 Anchor::TopRight
             } else {
                 Anchor::TopLeft
