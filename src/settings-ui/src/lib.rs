@@ -4,6 +4,7 @@ mod appearance_page;
 mod catalogue_text;
 mod control_specs;
 pub mod dialog;
+mod discord_page;
 mod file_notices;
 mod output_devices;
 mod own_rows;
@@ -20,6 +21,7 @@ pub mod sync;
 
 pub use catalogue_text::catalogue_text;
 pub use dialog::{open_settings_dialog, open_settings_page};
+pub use discord_page::{DiscordPreview, DiscordSettingsHost};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,

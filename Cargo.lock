@@ -3853,6 +3853,7 @@ dependencies = [
  "hikari-perf",
  "hikari-plugin-protocol",
  "hikari-plugins-ui",
+ "hikari-presence",
  "hikari-seams",
  "hikari-settings",
  "hikari-settings-import",

@@ -59,6 +59,7 @@ pub struct Button {
     joined: JoinedEdges,
     min_width: f32,
     elide: bool,
+    struck: bool,
     tooltip: Option<SharedString>,
     aria_label: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -80,6 +81,7 @@ impl Button {
             joined: JoinedEdges::default(),
             min_width: 80.0,
             elide: false,
+            struck: false,
             tooltip: None,
             aria_label: None,
             focus: None,
@@ -140,6 +142,12 @@ impl Button {
 
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
+        self
+    }
+
+    /// Strikes the label through.
+    pub fn struck(mut self, struck: bool) -> Self {
+        self.struck = struck;
         self
     }
 
@@ -347,6 +355,9 @@ impl RenderOnce for Button {
             .overflow_hidden();
         if bold {
             face = face.font_weight(FontWeight::SEMIBOLD);
+        }
+        if self.struck {
+            face = face.line_through();
         }
         if let Some(border) = border {
             face = face.border_1().border_color(rgba(border));
