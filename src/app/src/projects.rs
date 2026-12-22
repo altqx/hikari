@@ -16,7 +16,8 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
     FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle, LastDirMemory,
     OpenFolderRequest, OpenProject, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceEntity, WorkspaceHandle, load_project_tier, path_to_file_url, set_project_trusted,
+    WorkspaceEntity, WorkspaceHandle, active_settings_window, load_project_tier, path_to_file_url,
+    set_project_trusted,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -776,13 +777,6 @@ fn open_offered(window: WindowId, cx: &mut App) -> Value {
     match offered {
         Some(root) => open_folder(&root, window, WindowRequest::Reuse, cx),
         None => json!({ "ok": false }),
-    }
-}
-
-fn active_settings_window(cx: &App) -> WindowId {
-    match (cx.active_window(), projects(cx)) {
-        (Some(handle), Some(p)) => p.read(cx).settings_window(handle.window_id()),
-        _ => MAIN,
     }
 }
 
