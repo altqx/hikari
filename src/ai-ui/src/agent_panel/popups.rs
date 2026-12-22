@@ -298,50 +298,46 @@ impl AgentPanelView {
             .on_mouse_down_out(
                 cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_popups(cx)),
             );
-        for (mode, name, detail) in MODES {
+        for (index, (mode, name, detail)) in MODES.into_iter().enumerate() {
             let ink = if mode == "full" {
                 colour_to_rgba(roles.danger())
             } else {
                 colour_to_rgba(roles.text())
             };
             list = list.child(
-                menu_row(
-                    SharedString::from(format!("agentMode_{mode}")),
-                    true,
-                    &roles,
-                )
-                .py(px(4.0))
-                .items_start()
-                .child(div().pt(px(2.0)).child(ink_radio(
-                    current == mode,
-                    colour_to_rgba(roles.text()),
-                    lit,
-                )))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(ink)
-                                .group_hover("agent-menu-row", move |s| s.text_color(lit))
-                                .child(tr_cx(cx, name)),
-                        )
-                        .child(
-                            div()
-                                .type_role(TypeRole::CAPTION, cx)
-                                .text_color(muted)
-                                .group_hover("agent-menu-row", move |s| s.text_color(lit))
-                                .child(tr_cx(cx, detail)),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.mode_menu_open = false;
-                    this.choose_mode(mode, window, cx);
-                })),
+                menu_row(("agentMode", index), true, &roles)
+                    .py(px(4.0))
+                    .items_start()
+                    .child(div().pt(px(2.0)).child(ink_radio(
+                        current == mode,
+                        colour_to_rgba(roles.text()),
+                        lit,
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink)
+                                    .group_hover("agent-menu-row", move |s| s.text_color(lit))
+                                    .child(tr_cx(cx, name)),
+                            )
+                            .child(
+                                div()
+                                    .type_role(TypeRole::CAPTION, cx)
+                                    .text_color(muted)
+                                    .group_hover("agent-menu-row", move |s| s.text_color(lit))
+                                    .child(tr_cx(cx, detail)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.mode_menu_open = false;
+                        this.choose_mode(mode, window, cx);
+                    })),
             );
         }
         list = list.child(menu_separator(&roles)).child(
