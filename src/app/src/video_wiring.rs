@@ -1152,6 +1152,7 @@ mod tests {
         cx.update(|cx| {
             for (source, suffix) in [
                 (PreviewSource::VisualTool(WindowId(0)), "+tool"),
+                (PreviewSource::VideoAnalysis(WindowId(1)), "+other window"),
                 (PreviewSource::Interpolate(WindowId(0)), "+interpolate"),
                 (PreviewSource::NodeEffects(WindowId(0)), "+nodes"),
             ] {
