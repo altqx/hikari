@@ -421,5 +421,4 @@ pub trait KaraokeTemplaterPort {
     fn available(&self) -> bool;
     fn preview(&mut self, snapshot: &MacroSnapshot, done: Box<dyn FnOnce(PreviewRun)>);
     fn cancel_preview(&mut self);
-    fn apply(&mut self, selected_only: bool) -> bool;
 }

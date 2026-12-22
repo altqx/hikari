@@ -70,7 +70,8 @@ pub struct ChildHostProcess {
 impl ChildHostProcess {
     pub fn spawn(config: &HostLaunchConfig) -> Result<Self, HostError> {
         let mut cmd = Command::new(&config.host_binary);
-        cmd.arg("--serve")
+        hikari_tool_process::without_console(&mut cmd)
+            .arg("--serve")
             .arg("--cache-dir")
             .arg(&config.cache_dir)
             .stdin(Stdio::piped())

@@ -1,10 +1,12 @@
 use crate::atomic::atomic_write;
+use crate::document_files::{ProjectGarbageEdit, active_line_to_save};
 use crate::draft::DraftChange;
 use crate::loader::WakeFn;
 use crate::session::DocumentSession;
 use crate::state::{AutosaveResult, AutosaveStatus, SaveError};
-use hikari_ass::{SaveOptions, encode_ass};
-use hikari_subtitle::{DocumentParts, DocumentTime, SharedLine};
+use crate::store::with_save_extras;
+use hikari_ass::{SaveOptions, encode_subtitle};
+use hikari_subtitle::{DocumentParts, DocumentTime, SharedLine, SubtitleFormat};
 use hikari_task_pool::TaskPool;
 use std::collections::BTreeMap;
 use std::fs;
@@ -477,6 +479,8 @@ pub struct AutosaveRequest {
     pub original_path: String,
     pub draft_row: Option<usize>,
     pub draft: Option<DraftChange>,
+    pub active_line: Option<Vec<u8>>,
+    pub project_garbage: Vec<ProjectGarbageEdit>,
 }
 
 impl AutosaveRequest {
@@ -505,6 +509,8 @@ impl AutosaveRequest {
             original_path: original_path.into(),
             draft_row,
             draft,
+            active_line: active_line_to_save(session),
+            project_garbage: Vec::new(),
         })
     }
 }
@@ -518,7 +524,14 @@ pub fn start_background_autosave(
 ) -> mpsc::Receiver<AutosaveResult> {
     let (tx, rx) = mpsc::channel();
     pool.submit(move || {
-        let bytes = encode_ass(&request.parts, request.options);
+        let with_extras = with_save_extras(
+            &request.parts,
+            request.active_line.as_deref(),
+            None,
+            &request.project_garbage,
+        );
+        let parts = with_extras.as_ref().map_or(&request.parts, |d| d.parts());
+        let bytes = encode_subtitle(parts, request.options);
         let written_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
@@ -527,7 +540,11 @@ pub fn start_background_autosave(
             .frame_rate
             .map(|r| (r.numerator, r.denominator));
         let content = RecoveryContent {
-            extension: String::from("ass"),
+            extension: String::from(match request.parts.format {
+                SubtitleFormat::Ass | SubtitleFormat::PlainText => "ass",
+                SubtitleFormat::Srt => "srt",
+                _ => "txt",
+            }),
             title: request.title,
             original_path: request.original_path,
             written_ms,

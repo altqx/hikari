@@ -324,8 +324,8 @@ impl Timecodes {
 const CENTISECOND_MARGIN: i64 = 5;
 
 fn keyframe_times_without_video(frame: i32) -> (i64, i64) {
-    let film_rate = f64::from(24_000.0_f32 / 1_001.0_f32);
-    let shown = (f64::from(frame) * 1000.0 / film_rate).floor() as i64;
+    let frame_ms = 1000.0 / (24_000.0_f32 / 1_001.0_f32);
+    let shown = (f64::from(frame.max(0)) * f64::from(frame_ms)) as i64;
     (shown, (shown - 21) / 10 * 10)
 }
 

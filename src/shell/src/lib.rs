@@ -35,6 +35,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -61,7 +62,6 @@ pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
-pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
@@ -154,10 +154,10 @@ pub use inline_overlay::{
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
 pub use key_router::{
-    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, dispatch_floating_shortcut,
-    is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context, menu_is_open,
-    route_shell_keys,
+    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, FULLSCREEN_BAR_COMMAND, GRID_KEY_CONTEXT,
+    NODE_GRAPH_KEY_CONTEXT, RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT,
+    dispatch_floating_shortcut, is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context,
+    menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -178,6 +178,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
@@ -270,10 +271,8 @@ pub use status_bar::{
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
 };
-pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
-pub use title_bar::{
-    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+pub use theme_bridge::{
+    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,

@@ -16,7 +16,15 @@
         "ffprobe",
         "swresample",
         "swscale",
-        "zlib"
+        "zlib",
+        {
+          "name": "nvcodec",
+          "platform": "linux"
+        },
+        {
+          "name": "vaapi",
+          "platform": "linux"
+        }
       ]
     },
     "libass",
