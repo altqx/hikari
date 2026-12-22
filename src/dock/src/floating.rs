@@ -79,7 +79,12 @@ fn saved_frame(window: &Window) -> SavedWindowBounds {
 }
 
 /// Grows a window opened at `frame` by the shadow it draws, which only the open window knows.
-fn make_room_for_shadow(window: &mut Window, frame: WindowBounds, min_frame: Size<Pixels>) {
+fn make_room_for_shadow(
+    window: &mut Window,
+    frame: WindowBounds,
+    min_frame: Size<Pixels>,
+    cx: &App,
+) {
     let WindowBounds::Windowed(frame) = frame else {
         return;
     };
@@ -87,9 +92,13 @@ fn make_room_for_shadow(window: &mut Window, frame: WindowBounds, min_frame: Siz
     if outer == frame {
         return;
     }
+    window.resize(outer.size);
+    // xdg_toplevel.set_min_size counts the frame without the shadow.
+    if cx.compositor_name() == "Wayland" {
+        return;
+    }
     let least = with_shadow(Bounds::new(frame.origin, min_frame), window);
     window.set_min_size(Some(least.size));
-    window.resize(outer.size);
     window.set_position(outer.origin);
 }
 
@@ -1069,7 +1078,7 @@ impl FloatingHost {
         };
 
         let opening = cx.open_window(options, move |window, cx| {
-            make_room_for_shadow(window, frame, min_frame);
+            make_room_for_shadow(window, frame, min_frame, cx);
             let win_id = window.window_handle().window_id();
             register_window_catalog(win_id, &catalog, cx);
             let host_close = host_for_close.clone();
