@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::MAIN_SEPARATOR;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, BorrowAppContext as _, Entity};
@@ -10,15 +11,19 @@ use hikari_ai::inline_controller::{
     InlineAiController, InlineDocumentHost, InlineLineEdit, ProjectTranslationModels,
 };
 use hikari_ai::review_controller::ReviewController;
-use hikari_ai_ui::{AiReviewHub, InlineAiLayer, ReviewHubChanged, ReviewPanelRegistration};
+use hikari_ai_ui::{
+    AiReviewHub, InlineAiLayer, ReviewHubChanged, ReviewPanelRegistration, ReviewedDocumentEdited,
+};
 use hikari_api::Caller;
 use hikari_dock::DockWorkspace;
-use hikari_document::{Command, DocumentId, LineId, SharedLine, SubtitleDocument};
+use hikari_document::{
+    Command, DocumentId, DocumentSession, Line, LineId, SharedLine, SubtitleDocument,
+};
 use hikari_panel_tabs::TabReview;
 use hikari_settings::ids;
 use hikari_shell::{
     PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingsHandle, StatusBarHandle,
-    WorkspaceHandle, document_project, document_settings_window,
+    WorkspaceEntity, WorkspaceHandle, document_project, document_settings_window,
 };
 use hikari_tools::translation_mode::translation_mode_on;
 use hikari_tools_ui::{ORIGINAL_PANEL_NAME, translation_mode_on as is_translation_mode_on};
@@ -53,12 +58,24 @@ struct Snapshot {
     docs: HashMap<u64, DocSnapshot>,
 }
 
+type SharedSnapshot = Arc<Mutex<Snapshot>>;
+
+fn locked(snapshot: &Mutex<Snapshot>) -> MutexGuard<'_, Snapshot> {
+    snapshot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A Line's new fields, and the Line they were made for.
+struct QueuedEdit {
+    made_for: SharedLine,
+    edit: InlineLineEdit,
+}
+
 enum HostRequest {
     Apply {
         document: u64,
         history_name: String,
         review_turn: String,
-        edits: Vec<InlineLineEdit>,
+        edits: Vec<QueuedEdit>,
     },
     Select {
         document: u64,
@@ -71,10 +88,10 @@ enum HostRequest {
     },
 }
 
-/// The inline controller's view of the workspace: a snapshot refreshed on the main thread, and
-/// writes queued back to it, because the controller calls in from request threads.
+/// The inline controller's view of the workspace: a snapshot of the documents it works on, and
+/// writes queued back to the main thread, because the controller calls in from request threads.
 struct AppInlineHost {
-    snapshot: Arc<Mutex<Snapshot>>,
+    snapshot: SharedSnapshot,
     requests: UnboundedSender<HostRequest>,
     agent: AgentController,
 }
@@ -90,7 +107,7 @@ impl AppInlineHost {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Snapshot) -> R) -> R {
-        f(&mut self.snapshot.lock().unwrap_or_else(|e| e.into_inner()))
+        f(&mut locked(&self.snapshot))
     }
 }
 
@@ -165,35 +182,36 @@ impl InlineDocumentHost for AppInlineHost {
         review_turn: &str,
         edits: &[InlineLineEdit],
     ) -> bool {
-        let accepted = self.with(|s| {
-            let Some(doc) = s.docs.get_mut(&doc_id) else {
-                return false;
-            };
-            if doc.revision != revision {
-                return false;
-            }
-            if let Some(document) = doc.document.as_mut() {
-                for edit in edits {
-                    if let Some(line) = document.line(edit.line_id) {
-                        let mut updated = (**line).clone();
-                        apply_fields(&mut updated, edit);
-                        document.replace_line(SharedLine::new(updated));
-                    }
-                }
+        let queued = self.with(|s| {
+            let doc = s.docs.get_mut(&doc_id)?;
+            let document = doc.document.as_mut().filter(|_| doc.revision == revision)?;
+            let mut queued = Vec::with_capacity(edits.len());
+            for edit in edits {
+                let Some(line) = document.line(edit.line_id).cloned() else {
+                    continue;
+                };
+                let mut updated = (*line).clone();
+                apply_fields(&mut updated, edit);
+                document.replace_line(SharedLine::new(updated));
+                queued.push(QueuedEdit {
+                    made_for: line,
+                    edit: edit.clone(),
+                });
             }
             doc.revision += 1;
-            true
+            Some(queued)
         });
-        accepted
-            && self
-                .requests
-                .unbounded_send(HostRequest::Apply {
-                    document: doc_id,
-                    history_name: history_name.to_owned(),
-                    review_turn: review_turn.to_owned(),
-                    edits: edits.to_vec(),
-                })
-                .is_ok()
+        let Some(edits) = queued else {
+            return false;
+        };
+        self.requests
+            .unbounded_send(HostRequest::Apply {
+                document: doc_id,
+                history_name: history_name.to_owned(),
+                review_turn: review_turn.to_owned(),
+                edits,
+            })
+            .is_ok()
     }
 
     fn select_line(&self, doc_id: u64, line_id: LineId) {
@@ -204,7 +222,7 @@ impl InlineDocumentHost for AppInlineHost {
     }
 }
 
-fn apply_fields(line: &mut hikari_document::Line, edit: &InlineLineEdit) -> bool {
+fn apply_fields(line: &mut Line, edit: &InlineLineEdit) -> bool {
     let mut changed = false;
     if let Some(text) = &edit.text
         && line.text != text.as_bytes()
@@ -252,38 +270,131 @@ fn project_snapshot(document: DocumentId, cx: &App) -> ProjectSnapshot {
     }
 }
 
-fn refresh_snapshot(snapshot: &Mutex<Snapshot>, cx: &App) {
+fn document_snapshot(ws: &WorkspaceEntity, id: DocumentId, cx: &App) -> Option<DocSnapshot> {
+    let session = ws.session(id, cx)?;
+    let document = session.document();
+    let selection = session.selection();
+    let mut selected: Vec<LineId> = selection.selected.iter().copied().collect();
+    selected.sort_by_key(|line| document.row(*line).unwrap_or(usize::MAX));
+    Some(DocSnapshot {
+        document: Some(document.clone()),
+        active: selection.active,
+        selected,
+        revision: session.revision() as i64,
+        project: project_snapshot(id, cx),
+    })
+}
+
+/// Takes the editing target as it is now, and drops the documents the last run doesn't need.
+fn catch_up(snapshot: &Mutex<Snapshot>, controller: &InlineAiController, cx: &App) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
+    let held: Vec<u64> = locked(snapshot).docs.keys().copied().collect();
+    let needless: Vec<u64> = held
+        .into_iter()
+        .filter(|id| !controller.follows(*id))
+        .collect();
     let ws = workspace.read(cx);
-    let mut next = Snapshot {
-        target: ws.active_document().map(|d| d.0),
-        docs: HashMap::new(),
-    };
-    for &id in ws.open_documents() {
-        let Some(session) = ws.session(id, cx) else {
-            continue;
-        };
-        let document = session.document();
-        let selection = session.selection();
-        let mut selected: Vec<LineId> = selection.selected.iter().copied().collect();
-        selected.sort_by_key(|l| document.row(*l).unwrap_or(usize::MAX));
-        next.docs.insert(
-            id.0,
-            DocSnapshot {
-                document: Some(document.clone()),
-                active: selection.active,
-                selected,
-                revision: session.revision() as i64,
-                project: project_snapshot(id, cx),
-            },
-        );
+    let target = ws.active_document();
+    let taken = target.and_then(|id| Some((id.0, document_snapshot(ws, id, cx)?)));
+    let mut snapshot = locked(snapshot);
+    for id in needless {
+        snapshot.docs.remove(&id);
     }
-    *snapshot.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    snapshot.docs.extend(taken);
+    snapshot.target = target.map(|id| id.0);
 }
 
-fn apply_request(request: HostRequest, review: &ReviewController, cx: &mut App) {
+/// Takes the Lines of a document the snapshot already holds, after they changed.
+fn follow_edits(snapshot: &Mutex<Snapshot>, document: DocumentId, cx: &App) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    if let Some(session) = workspace.read(cx).session(document, cx)
+        && let Some(held) = locked(snapshot).docs.get_mut(&document.0)
+    {
+        held.document = Some(session.document().clone());
+        held.revision = session.revision() as i64;
+    }
+}
+
+/// Which Lines of a queued write weren't written: `edited` ones no longer were as they were when
+/// the AI's answer was accepted, and `failed` ones the document refused.
+#[derive(Default)]
+struct NotWritten {
+    edited: Vec<LineId>,
+    failed: Vec<LineId>,
+}
+
+fn is_as_it_was(now: &Line, made_for: &Line) -> bool {
+    now.text == made_for.text && now.translation == made_for.translation
+}
+
+fn write_edits(
+    id: DocumentId,
+    history_name: &str,
+    review_turn: &str,
+    edits: Vec<QueuedEdit>,
+    session: &mut DocumentSession,
+    review: &ReviewController,
+) -> NotWritten {
+    let before = session.document().clone();
+    let (edits, edited): (Vec<_>, Vec<_>) = edits.into_iter().partition(|queued| {
+        let now = before.line(queued.edit.line_id);
+        now.is_some_and(|now| is_as_it_was(now, &queued.made_for))
+    });
+    let mut not_written = NotWritten {
+        edited: edited.iter().map(|queued| queued.edit.line_id).collect(),
+        failed: Vec::new(),
+    };
+    if edits.is_empty() {
+        return not_written;
+    }
+    let previous = session.content_id();
+    let touches: BTreeSet<LineId> = edits.iter().map(|queued| queued.edit.line_id).collect();
+    let command = Command::new(
+        history_name.as_bytes().to_vec(),
+        session.revision(),
+        touches.clone(),
+        false,
+        |doc: &mut SubtitleDocument| {
+            let mut changed = false;
+            for QueuedEdit { edit, .. } in &edits {
+                let Some(line) = doc.line(edit.line_id) else {
+                    continue;
+                };
+                let mut updated = (**line).clone();
+                if apply_fields(&mut updated, edit) {
+                    changed |= doc.replace_line(SharedLine::new(updated));
+                }
+            }
+            changed
+        },
+    );
+    if session.run(command).is_err() {
+        not_written.failed = touches.into_iter().collect();
+        return not_written;
+    }
+    review.with_review_mut(|r| r.begin_turn(INLINE_CALLER_ID, review_turn, 0));
+    review.record(
+        id,
+        INLINE_CALLER_ID,
+        INLINE_CALLER_LABEL,
+        history_name,
+        &before,
+        previous,
+        session,
+    );
+    not_written
+}
+
+fn apply_request(
+    request: HostRequest,
+    review: &ReviewController,
+    controller: &InlineAiController,
+    cx: &mut App,
+) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -325,46 +436,12 @@ fn apply_request(request: HostRequest, review: &ReviewController, cx: &mut App) 
             let Some(session) = workspace.read(cx).session_entity(id) else {
                 return;
             };
-            session.update(cx, |entity, cx| {
-                entity.update_session(cx, |s| {
-                    let before = s.document().clone();
-                    let previous = s.content_id();
-                    let touches: BTreeSet<LineId> = edits.iter().map(|e| e.line_id).collect();
-                    let command = Command::new(
-                        history_name.clone().into_bytes(),
-                        s.revision(),
-                        touches,
-                        false,
-                        |doc: &mut SubtitleDocument| {
-                            let mut changed = false;
-                            for edit in &edits {
-                                let Some(line) = doc.line(edit.line_id) else {
-                                    continue;
-                                };
-                                let mut updated = (**line).clone();
-                                if apply_fields(&mut updated, edit) {
-                                    changed |= doc.replace_line(SharedLine::new(updated));
-                                }
-                            }
-                            changed
-                        },
-                    );
-                    if s.run(command).is_ok() {
-                        review.with_review_mut(|r| {
-                            r.begin_turn(INLINE_CALLER_ID, review_turn.as_str(), 0)
-                        });
-                        review.record(
-                            id,
-                            INLINE_CALLER_ID,
-                            INLINE_CALLER_LABEL,
-                            &history_name,
-                            &before,
-                            previous,
-                            s,
-                        );
-                    }
-                });
+            let not_written = session.update(cx, |entity, cx| {
+                entity.update_session(cx, |session| {
+                    write_edits(id, &history_name, &review_turn, edits, session, review)
+                })
             });
+            controller.wrote(document, &not_written.edited, &not_written.failed);
         }
     }
 }
@@ -385,8 +462,8 @@ impl AiReviewWiring {
     }
 }
 
-/// Creates the Review panel, the inline AI controller and its window layer, and keeps the inline
-/// host's snapshot current while applying its queued writes.
+/// Creates the Review panel, the inline AI controller and its window layer, and applies the writes
+/// the controller queues.
 pub fn install_ai_review(
     features: AiFeatures,
     settings: Arc<Mutex<AiSettingsStore>>,
@@ -395,8 +472,7 @@ pub fn install_ai_review(
     cx: &mut App,
 ) -> AiReviewWiring {
     let hub = AiReviewHub::install(Arc::clone(&review), features.clone(), cx);
-    let snapshot = Arc::new(Mutex::new(Snapshot::default()));
-    refresh_snapshot(&snapshot, cx);
+    let snapshot = SharedSnapshot::default();
     let (tx, rx) = unbounded::<HostRequest>();
     let host = Arc::new(AppInlineHost {
         snapshot: Arc::clone(&snapshot),
@@ -404,15 +480,27 @@ pub fn install_ai_review(
         agent,
     });
     let controller = InlineAiController::new(features, settings, host);
-    InlineAiLayer::install(controller.clone(), cx);
+    let (asked, asking) = (Arc::clone(&snapshot), controller.clone());
+    InlineAiLayer::install(
+        controller.clone(),
+        Rc::new(move |cx| catch_up(&asked, &asking, cx)),
+        cx,
+    );
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(ReviewPanelRegistration);
     });
-    follow_project(&snapshot, &controller, cx);
-    let snap = Arc::clone(&snapshot);
+    follow_project(&controller, cx);
+    let (edited, following) = (Arc::clone(&snapshot), controller.clone());
+    cx.subscribe(&hub, move |_, event: &ReviewedDocumentEdited, cx| {
+        let ReviewedDocumentEdited(document) = *event;
+        if following.follows(document.0) {
+            follow_edits(&edited, document, cx);
+            following.refreshed();
+        }
+    })
+    .detach();
     let mut was_on = false;
     cx.subscribe(&hub, move |hub, _: &ReviewHubChanged, cx| {
-        refresh_snapshot(&snap, cx);
         let (on, waiting) = (hub.read(cx).on(), hub.read(cx).waiting(cx));
         if let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) {
             status_bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
@@ -423,14 +511,12 @@ pub fn install_ai_review(
         }
     })
     .detach();
+    let writing = controller.clone();
     cx.spawn(async move |cx| {
         use futures::StreamExt as _;
         let mut rx = rx;
         while let Some(request) = rx.next().await {
-            cx.update(|cx| {
-                apply_request(request, &review, cx);
-                refresh_snapshot(&snapshot, cx);
-            });
+            cx.update(|cx| apply_request(request, &review, &writing, cx));
         }
     })
     .detach();
@@ -441,8 +527,8 @@ pub(crate) fn tab_reviews(hub: &Entity<AiReviewHub>, cx: &App) -> HashMap<Docume
     let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
     let hub = hub.read(cx);
     let review = |&document: &DocumentId| {
-        let waiting = hub.waiting_in(document, cx);
-        let by_child = hub.waiting_by_child(document, cx);
+        let waiting = hub.waiting_in(document);
+        let by_child = hub.waiting_by_child(document);
         (waiting > 0).then_some((document, TabReview { waiting, by_child }))
     };
     workspace
@@ -473,17 +559,10 @@ pub(crate) fn follow_original_panel(dock: &Entity<DockWorkspace>, cx: &mut App) 
     cx.observe(&floating, move |_, cx| follow(cx)).detach();
 }
 
-fn follow_project(snapshot: &Arc<Mutex<Snapshot>>, controller: &InlineAiController, cx: &mut App) {
-    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-        let snapshot = Arc::clone(snapshot);
-        cx.observe(&settings, move |_, cx| refresh_snapshot(&snapshot, cx))
-            .detach();
-    }
+fn follow_project(controller: &InlineAiController, cx: &mut App) {
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
-        let snapshot = Arc::clone(snapshot);
         let controller = controller.clone();
-        cx.subscribe(&projects, move |_, _: &ProjectChanged, cx| {
-            refresh_snapshot(&snapshot, cx);
+        cx.subscribe(&projects, move |_, _: &ProjectChanged, _| {
             controller.project_changed();
         })
         .detach();
@@ -492,84 +571,176 @@ fn follow_project(snapshot: &Arc<Mutex<Snapshot>>, controller: &InlineAiControll
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use futures::channel::mpsc::UnboundedReceiver;
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ai::features::AiFeaturePorts;
     use hikari_ass::load_ass;
     use hikari_settings::MemoryStorage;
-    use hikari_shell::WorkspaceEntity;
 
     use super::*;
 
     const TRANSLATED: &[u8] = b"[Script Info]\nTLMode: Yes\n\n[Events]\n\
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n\
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Bye\n";
+
+    struct Inline {
+        workspace: Entity<WorkspaceEntity>,
+        document: DocumentId,
+        host: Arc<AppInlineHost>,
+        controller: InlineAiController,
+        features: AiFeatures,
+        settings: Arc<Mutex<AiSettingsStore>>,
+        queued: UnboundedReceiver<HostRequest>,
+    }
+
+    fn agent(
+        features: &AiFeatures,
+        settings: &Arc<Mutex<AiSettingsStore>>,
+        folder: &Path,
+    ) -> AgentController {
+        AgentController::new(
+            features.clone(),
+            Arc::clone(settings),
+            Arc::new(NoWorkspace),
+            Some(folder.to_path_buf()),
+        )
+    }
+
+    impl Inline {
+        fn new(folder: &Path, cx: &mut TestAppContext) -> Self {
+            let _ = std::fs::remove_dir_all(folder);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            let document = workspace.update(cx, |ws, cx| {
+                ws.create_unsaved(SubtitleDocument::new(load_ass(TRANSLATED).document), cx)
+            });
+            let mut store = AiSettingsStore::new(MemoryStorage::default());
+            store.set(ids::AI_OFF, false).expect("switch AI on");
+            store
+                .set(ids::AI_AGENT_DAILY_CAP_CENTS, 50)
+                .expect("a daily cap");
+            let settings = Arc::new(Mutex::new(store));
+            let features = AiFeatures::new(Arc::clone(&settings), AiFeaturePorts::default());
+            let (requests, queued) = unbounded();
+            let host = Arc::new(AppInlineHost {
+                snapshot: SharedSnapshot::default(),
+                requests,
+                agent: agent(&features, &settings, folder),
+            });
+            let controller =
+                InlineAiController::new(features.clone(), Arc::clone(&settings), host.clone());
+            cx.update(|cx| {
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                catch_up(&host.snapshot, &controller, cx);
+            });
+            Self {
+                workspace,
+                document,
+                host,
+                controller,
+                features,
+                settings,
+                queued,
+            }
+        }
+
+        fn lines(&self) -> Vec<LineId> {
+            let document = self.host.document(self.document.0).expect("document");
+            document.lines().map(|line| line.id).collect()
+        }
+
+        fn translate(&self, edits: &[(LineId, &str)]) {
+            let edits: Vec<InlineLineEdit> = edits
+                .iter()
+                .map(|(line, translation)| InlineLineEdit {
+                    line_id: *line,
+                    text: None,
+                    translation: Some((*translation).to_owned()),
+                    unconfirmed: Some(true),
+                })
+                .collect();
+            let id = self.document.0;
+            let revision = self.host.revision(id);
+            assert!(
+                self.host
+                    .apply_edits(id, revision, "Translate", "Translate", &edits)
+            );
+        }
+
+        fn write(&mut self, cx: &mut TestAppContext) {
+            let request = self.queued.try_recv().expect("the write is queued");
+            let review = ReviewController::new();
+            cx.update(|cx| apply_request(request, &review, &self.controller, cx));
+        }
+
+        fn line(&self, line: LineId, cx: &TestAppContext) -> Line {
+            cx.read(|cx| {
+                let session = self.workspace.read(cx).session(self.document, cx);
+                let session = session.expect("session");
+                (**session.document().line(line).expect("line")).clone()
+            })
+        }
+    }
 
     #[gpui::test]
     fn translating_keeps_the_original_and_counts_to_the_daily_cap(cx: &mut TestAppContext) {
         let folder = std::env::temp_dir().join(format!("hikari-inline-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        let workspace = cx.new(|_| WorkspaceEntity::new());
-        let document = workspace.update(cx, |ws, cx| {
-            ws.create_unsaved(SubtitleDocument::new(load_ass(TRANSLATED).document), cx)
-        });
-        let mut store = AiSettingsStore::new(MemoryStorage::default());
-        store.set(ids::AI_OFF, false).expect("switch AI on");
-        store
-            .set(ids::AI_AGENT_DAILY_CAP_CENTS, 50)
-            .expect("a daily cap");
-        let settings = Arc::new(Mutex::new(store));
-        let features = AiFeatures::new(Arc::clone(&settings), AiFeaturePorts::default());
-        let agent = || {
-            AgentController::new(
-                features.clone(),
-                Arc::clone(&settings),
-                Arc::new(NoWorkspace),
-                Some(folder.clone()),
-            )
-        };
-        let snapshot = Arc::new(Mutex::new(Snapshot::default()));
-        let (requests, mut queued) = unbounded();
-        let host = AppInlineHost {
-            snapshot: Arc::clone(&snapshot),
-            requests,
-            agent: agent(),
-        };
-        cx.update(|cx| {
-            cx.set_global(WorkspaceHandle(workspace.clone()));
-            refresh_snapshot(&snapshot, cx);
-        });
-        let id = document.0;
+        let mut inline = Inline::new(&folder, cx);
+        assert!(inline.host.translation_mode(inline.document.0));
+        let first = inline.lines()[0];
+        inline.translate(&[(first, "Bonjour")]);
+        inline.write(cx);
+        let line = inline.line(first, cx);
+        assert_eq!(
+            (line.text.as_slice(), line.translation.as_slice()),
+            (&b"Hello"[..], &b"Bonjour"[..])
+        );
+        assert!(line.unconfirmed);
 
-        assert!(host.translation_mode(id));
-        let line = host.document(id).unwrap().lines().next().unwrap().id;
-        let edit = InlineLineEdit {
-            line_id: line,
-            text: None,
-            translation: Some("Bonjour".to_owned()),
-            unconfirmed: Some(true),
-        };
-        assert!(host.apply_edits(id, host.revision(id), "Translate", "Translate", &[edit]));
-        let request = queued.try_recv().expect("the write is queued");
-        cx.update(|cx| apply_request(request, &ReviewController::new(), cx));
-        cx.read(|cx| {
-            let session = workspace.read(cx).session(document, cx).expect("session");
-            let line = session.document().line(line).expect("line");
-            assert_eq!(
-                (line.text.as_slice(), line.translation.as_slice()),
-                (&b"Hello"[..], &b"Bonjour"[..])
-            );
-            assert!(line.unconfirmed);
-        });
-
+        let host = &inline.host;
         assert!(host.spent_today() < host.daily_cap());
         host.spend(0.75);
         assert_eq!((host.spent_today(), host.daily_cap()), (0.75, 0.5));
         assert_eq!(
-            agent().spent_today(),
+            agent(&inline.features, &inline.settings, &folder).spent_today(),
             0.75,
             "it is still there after a restart"
         );
         std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_line_changed_before_the_answer_is_written_stays_as_the_user_has_it(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = std::env::temp_dir().join(format!("hikari-between-{}", std::process::id()));
+        let mut inline = Inline::new(&folder, cx);
+        let lines = inline.lines();
+        inline.translate(&[(lines[0], "Bonjour"), (lines[1], "Au revoir")]);
+        let session = inline
+            .workspace
+            .read_with(cx, |ws, _| ws.session_entity(inline.document));
+        session.expect("session").update(cx, |entity, cx| {
+            let typed = Command::new(
+                b"Translate a line".to_vec(),
+                entity.session().revision(),
+                BTreeSet::from([lines[0]]),
+                false,
+                |doc: &mut SubtitleDocument| {
+                    let mut line = (**doc.line(lines[0]).expect("line")).clone();
+                    line.translation = b"Salut".to_vec();
+                    doc.replace_line(SharedLine::new(line))
+                },
+            );
+            entity.run(typed, cx).expect("the user's edit");
+        });
+        inline.write(cx);
+        assert_eq!(inline.line(lines[0], cx).translation, b"Salut");
+        assert!(!inline.line(lines[0], cx).unconfirmed);
+        assert_eq!(inline.line(lines[1], cx).translation, b"Au revoir");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     struct NoWorkspace;

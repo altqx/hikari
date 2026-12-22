@@ -1,19 +1,21 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use hikari_ai::ai_review::{
-    AiReview, FileChange, ItemKind, KeepFileResult, ReviewDisk, ReviewItem, ReviewSessions,
-    ReviewTarget,
+    AiReview, FileChange, ItemKind, KeepFileResult, ReviewChange, ReviewDisk, ReviewItem,
+    ReviewSessions, ReviewTarget,
 };
 use hikari_ai::features::AiFeatures;
 use hikari_ai::file_diff::{FILE_DIFF_DEFAULT_CONTEXT, FileDiff, FileDiffKind, file_diff};
 use hikari_ai::review_controller::{ReviewController, ReviewSubscription};
-use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SubtitleDocument};
+use hikari_document::{
+    DocumentId, DocumentSession, LineId, Selection, SessionDiff, SubtitleDocument, atomic_write,
+};
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity,
-    WorkspaceHandle,
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle,
 };
 
 pub const PANEL_REVIEW: &str = "Review";
@@ -52,10 +54,6 @@ pub struct ReviewChangeRow {
     pub caller: String,
     pub child: bool,
     pub name: String,
-    pub document: DocumentId,
-    pub title: String,
-    pub target: bool,
-    pub waiting: usize,
     pub items: Vec<ReviewItemRow>,
 }
 
@@ -92,6 +90,14 @@ pub struct ReviewElsewhereRow {
     pub document: DocumentId,
     pub title: String,
     pub waiting: usize,
+}
+
+/// What the Review panel lists: the target tab's turns, newest first, and the other tabs with
+/// waiting changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewRows {
+    pub turns: Vec<ReviewTurnRow>,
+    pub elsewhere: Vec<ReviewElsewhereRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,29 +140,38 @@ impl ReviewCheckpoint {
 pub struct ReviewDocument<'a> {
     pub id: DocumentId,
     pub title: String,
-    pub session: &'a DocumentSession,
+    pub current: &'a SubtitleDocument,
+    pub marks: &'a DocumentMarks,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct Mark {
-    before: Option<Line>,
-    edited_since: bool,
+    oldest: (u64, usize),
     newest: u64,
+    edited_since: bool,
 }
 
+/// One document's waiting changes, read once for each state of the document and the review.
 #[derive(Debug, Default)]
-struct DocumentMarks {
+pub struct DocumentMarks {
     marks: BTreeMap<LineId, Mark>,
+    in_row_order: Vec<LineId>,
     off_grid_changes: Vec<u64>,
     pending: HashMap<(u64, usize), bool>,
+    by_child: Vec<(String, usize)>,
 }
 
 impl DocumentMarks {
-    fn of(review: &AiReview, document: DocumentId, current: &SubtitleDocument) -> Self {
+    pub fn of(review: &AiReview, document: DocumentId, current: &SubtitleDocument) -> Self {
         let mut out = Self::default();
+        let changes: HashMap<u64, &ReviewChange> = review
+            .changes(document)
+            .into_iter()
+            .map(|change| (change.id, change))
+            .collect();
         for p in review.pending(document, current) {
             out.pending.insert((p.change, p.item), p.edited_since);
-            let Some(change) = review.change(p.change) else {
+            let Some(change) = changes.get(&p.change) else {
                 continue;
             };
             let item = &change.items[p.item];
@@ -164,27 +179,47 @@ impl DocumentMarks {
                 out.off_grid_changes.push(p.change);
                 continue;
             }
-            let mark = out.marks.entry(item.line).or_insert_with(|| Mark {
-                before: item.before.clone(),
-                edited_since: false,
+            let mark = out.marks.entry(item.line).or_insert(Mark {
+                oldest: (p.change, p.item),
                 newest: p.change,
+                edited_since: false,
             });
             mark.edited_since |= p.edited_since;
             mark.newest = p.change;
         }
+        out.in_row_order = out.marks.keys().copied().collect();
+        out.in_row_order.sort_by_key(|line| current.row(*line));
+        out.count_by_child(review, &changes);
         out
     }
 
-    fn waiting(&self) -> usize {
-        self.marks.len() + self.off_grid_changes.len()
+    fn count_by_child(&mut self, review: &AiReview, changes: &HashMap<u64, &ReviewChange>) {
+        let child_turns: HashSet<u64> = review
+            .turns()
+            .iter()
+            .filter(|turn| turn.parent != 0)
+            .map(|turn| turn.id)
+            .collect();
+        if child_turns.is_empty() {
+            return;
+        }
+        let mut by_child: BTreeMap<&str, usize> = BTreeMap::new();
+        let on_lines = self.marks.values().map(|mark| mark.newest);
+        for id in on_lines.chain(self.off_grid_changes.iter().copied()) {
+            if let Some(change) = changes.get(&id)
+                && child_turns.contains(&change.turn)
+            {
+                *by_child.entry(&change.caller).or_default() += 1;
+            }
+        }
+        self.by_child = by_child
+            .into_iter()
+            .map(|(caller, count)| (caller.to_owned(), count))
+            .collect();
     }
 
-    fn lines_in_row_order(&self, current: &SubtitleDocument) -> Vec<LineId> {
-        current
-            .lines()
-            .map(|l| l.id)
-            .filter(|id| self.marks.contains_key(id))
-            .collect()
+    pub fn waiting(&self) -> usize {
+        self.marks.len() + self.off_grid_changes.len()
     }
 }
 
@@ -253,222 +288,201 @@ fn file_diff_of(file: &FileChange) -> FileDiff {
     )
 }
 
-/// The Review panel's turns, newest first, with the target document's changes marked `target`.
-pub fn review_turns(
+/// What the panel says about waiting files. A file id always stands for the same two versions, so
+/// each is compared once.
+#[derive(Debug, Default)]
+pub struct ReviewFileNotes {
+    details: HashMap<u64, ReviewFileDetail>,
+    changed_on_disk: HashSet<u64>,
+}
+
+impl ReviewFileNotes {
+    fn follow(&mut self, review: &AiReview) {
+        let pending = review.pending_files();
+        self.details
+            .retain(|id, _| pending.iter().any(|file| file.id == *id));
+        for file in pending {
+            self.details
+                .entry(file.id)
+                .or_insert_with(|| file_detail(file, &file_diff_of(file)));
+        }
+    }
+
+    fn row(&self, file: &FileChange) -> Option<ReviewFileRow> {
+        Some(ReviewFileRow {
+            file: file.id,
+            caller: file.caller.clone(),
+            path: file.shown.clone(),
+            is_new: file.before.is_none(),
+            detail: self.details.get(&file.id)?.clone(),
+            changed_on_disk: self.changed_on_disk.contains(&file.id),
+        })
+    }
+}
+
+fn change_row(
+    change: &ReviewChange,
+    child: bool,
+    document: &ReviewDocument<'_>,
+) -> ReviewChangeRow {
+    let items = change.items.iter().enumerate().filter_map(|(i, item)| {
+        let edited_since = *document.marks.pending.get(&(change.id, i))?;
+        let row = document.current.row(item.line).map(|row| row + 1);
+        Some(ReviewItemRow {
+            item: i,
+            title: item_title(item, row),
+            detail: item_detail(item),
+            edited_since,
+        })
+    });
+    ReviewChangeRow {
+        change: change.id,
+        caller: change.caller.clone(),
+        child,
+        name: change.name.clone(),
+        items: items.collect(),
+    }
+}
+
+pub fn review_rows(
     review: &AiReview,
     documents: &[ReviewDocument<'_>],
     target: Option<DocumentId>,
-    disk: &impl ReviewDisk,
-) -> Vec<ReviewTurnRow> {
-    let marks: HashMap<DocumentId, DocumentMarks> = documents
-        .iter()
-        .map(|d| (d.id, DocumentMarks::of(review, d.id, d.session.document())))
-        .collect();
+    files: &ReviewFileNotes,
+) -> ReviewRows {
     let turns = review.turns();
-    let known: HashMap<u64, ()> = turns.iter().map(|t| (t.id, ())).collect();
-    let mut child_turns: HashMap<u64, Vec<u64>> = HashMap::new();
-    for turn in turns {
-        if turn.parent != 0 && known.contains_key(&turn.parent) {
-            child_turns.entry(turn.parent).or_default().push(turn.id);
-        }
-    }
-    let pending_files = review.pending_files();
-    let mut out = Vec::new();
-    for turn in turns.iter().rev() {
-        if turn.parent != 0 && known.contains_key(&turn.parent) {
-            continue;
-        }
-        let mut in_turn: HashMap<u64, bool> = HashMap::from([(turn.id, false)]);
-        for child in child_turns.get(&turn.id).into_iter().flatten() {
-            in_turn.insert(*child, true);
-        }
-        let mut changes = Vec::new();
-        let mut restorable = false;
-        for doc in documents {
-            let doc_marks = &marks[&doc.id];
-            let current = doc.session.document();
-            for change in review.changes(doc.id) {
-                let Some(&child) = in_turn.get(&change.turn) else {
-                    continue;
-                };
-                let mut items = Vec::new();
-                for (i, item) in change.items.iter().enumerate() {
-                    restorable |= !item.undone;
-                    let Some(&edited_since) = doc_marks.pending.get(&(change.id, i)) else {
-                        continue;
-                    };
-                    let row = current.row(item.line).map(|r| r + 1);
-                    items.push(ReviewItemRow {
-                        item: i,
-                        title: item_title(item, row),
-                        detail: item_detail(item),
-                        edited_since,
-                    });
-                }
-                changes.push(ReviewChangeRow {
-                    change: change.id,
-                    caller: change.caller.clone(),
-                    child,
-                    name: change.name.clone(),
-                    document: doc.id,
-                    title: doc.title.clone(),
-                    target: target == Some(doc.id),
-                    waiting: items.len(),
-                    items,
-                });
+    let known: HashSet<u64> = turns.iter().map(|turn| turn.id).collect();
+    let shown_under: HashMap<u64, u64> = turns
+        .iter()
+        .map(|turn| {
+            let nested = turn.parent != 0 && known.contains(&turn.parent);
+            (turn.id, if nested { turn.parent } else { turn.id })
+        })
+        .collect();
+    let mut changes_under: HashMap<u64, Vec<(&ReviewDocument<'_>, &ReviewChange)>> = HashMap::new();
+    for document in documents {
+        for change in review.changes(document.id) {
+            if let Some(&turn) = shown_under.get(&change.turn) {
+                changes_under
+                    .entry(turn)
+                    .or_default()
+                    .push((document, change));
             }
         }
-        let files: Vec<ReviewFileRow> = pending_files
-            .iter()
-            .filter(|f| f.turn == turn.id)
-            .map(|f| ReviewFileRow {
-                file: f.id,
-                caller: f.caller.clone(),
-                path: f.shown.clone(),
-                is_new: f.before.is_none(),
-                detail: file_detail(f, &file_diff_of(f)),
-                changed_on_disk: review.changed_on_disk(f, disk),
-            })
-            .collect();
-        restorable =
-            restorable || !files.is_empty() || review.checkpoint_files(turn.id, disk).kept > 0;
-        if changes.is_empty() && files.is_empty() {
-            continue;
-        }
-        out.push(ReviewTurnRow {
-            turn: turn.id,
-            number: turn.number,
-            label: turn.label.clone(),
-            restorable,
-            changes,
-            files,
-        });
     }
-    out
-}
+    let mut files_under: HashMap<u64, Vec<ReviewFileRow>> = HashMap::new();
+    for file in review.pending_files() {
+        files_under
+            .entry(file.turn)
+            .or_default()
+            .extend(files.row(file));
+    }
+    let kept_files_since = review.newest_turn_with_kept_files();
 
-/// The target tab's turns only: each turn keeps its target changes and its files.
-pub fn turns_here(turns: &[ReviewTurnRow]) -> Vec<ReviewTurnRow> {
-    turns
-        .iter()
-        .map(|t| ReviewTurnRow {
-            changes: t.changes.iter().filter(|c| c.target).cloned().collect(),
-            ..t.clone()
-        })
-        .filter(|t| !t.changes.is_empty() || !t.files.is_empty())
-        .collect()
-}
-
-/// Other tabs with waiting changes, in first-seen order.
-pub fn turns_elsewhere(turns: &[ReviewTurnRow]) -> Vec<ReviewElsewhereRow> {
-    let mut out: Vec<ReviewElsewhereRow> = Vec::new();
-    for change in turns.iter().flat_map(|t| &t.changes) {
-        if change.target || change.waiting == 0 {
-            continue;
+    let mut out = ReviewRows::default();
+    for turn in turns.iter().rev() {
+        let changes = changes_under.remove(&turn.id).unwrap_or_default();
+        let files = files_under.remove(&turn.id).unwrap_or_default();
+        let restorable = !files.is_empty()
+            || kept_files_since.is_some_and(|newest| newest >= turn.id)
+            || changes
+                .iter()
+                .any(|(_, change)| change.items.iter().any(|item| !item.undone));
+        let mut here = Vec::new();
+        for (document, change) in changes {
+            if target == Some(document.id) {
+                here.push(change_row(change, change.turn != turn.id, document));
+            } else {
+                add_elsewhere(&mut out.elsewhere, document, change);
+            }
         }
-        if let Some(row) = out.iter_mut().find(|r| r.document == change.document) {
-            row.waiting += change.waiting;
-        } else {
-            out.push(ReviewElsewhereRow {
-                document: change.document,
-                title: change.title.clone(),
-                waiting: change.waiting,
+        if !here.is_empty() || !files.is_empty() {
+            out.turns.push(ReviewTurnRow {
+                turn: turn.id,
+                number: turn.number,
+                label: turn.label.clone(),
+                restorable,
+                changes: here,
+                files,
             });
         }
     }
     out
 }
 
-pub fn waiting_in(review: &AiReview, document: DocumentId, current: &SubtitleDocument) -> usize {
-    DocumentMarks::of(review, document, current).waiting()
-}
-
-/// Sub-agent callers with their waiting counts, sorted, for a tab badge's hover text.
-pub fn waiting_by_child(
-    review: &AiReview,
-    document: DocumentId,
-    current: &SubtitleDocument,
-) -> Vec<(String, usize)> {
-    let marks = DocumentMarks::of(review, document, current);
-    let child_turn: HashMap<u64, bool> = review
-        .turns()
-        .iter()
-        .map(|t| (t.id, t.parent != 0))
-        .collect();
-    let mut by_child: Vec<(String, usize)> = Vec::new();
-    let newest = marks.marks.values().map(|m| m.newest);
-    for change_id in newest.chain(marks.off_grid_changes.iter().copied()) {
-        let Some(change) = review.change(change_id) else {
-            continue;
-        };
-        if !child_turn.get(&change.turn).copied().unwrap_or(false) {
-            continue;
-        }
-        if let Some(entry) = by_child.iter_mut().find(|(c, _)| *c == change.caller) {
-            entry.1 += 1;
-        } else {
-            by_child.push((change.caller.clone(), 1));
-        }
+fn add_elsewhere(
+    rows: &mut Vec<ReviewElsewhereRow>,
+    document: &ReviewDocument<'_>,
+    change: &ReviewChange,
+) {
+    let pending = &document.marks.pending;
+    let waiting = (0..change.items.len())
+        .filter(|item| pending.contains_key(&(change.id, *item)))
+        .count();
+    if waiting == 0 {
+        return;
     }
-    by_child.sort();
-    by_child
+    if let Some(row) = rows.iter_mut().find(|row| row.document == document.id) {
+        row.waiting += waiting;
+    } else {
+        rows.push(ReviewElsewhereRow {
+            document: document.id,
+            title: document.title.clone(),
+            waiting,
+        });
+    }
 }
 
 pub fn current_change(
     review: &AiReview,
-    document: DocumentId,
+    marks: &DocumentMarks,
     session: &DocumentSession,
 ) -> Option<ReviewCurrent> {
     let current = session.document();
     let line = session.selection().active?;
-    let marks = DocumentMarks::of(review, document, current);
-    let found = marks.marks.get(&line)?;
-    let lines = marks.lines_in_row_order(current);
-    let index = lines.iter().position(|l| *l == line).unwrap_or(0);
-    let change = review.change(found.newest)?;
+    let mark = marks.marks.get(&line)?;
+    let row = current.row(line);
+    let index = marks
+        .in_row_order
+        .partition_point(|other| current.row(*other) < row);
+    let change = review.change(mark.newest)?;
+    let (oldest, item) = mark.oldest;
+    let before = review.change(oldest)?.items[item].before.as_ref();
+    let text = |text: &[u8]| String::from_utf8_lossy(text).into_owned();
     Some(ReviewCurrent {
         caller: change.caller.clone(),
         name: change.name.clone(),
         index: index + 1,
-        count: lines.len(),
-        edited_since: found.edited_since,
-        inserted: found.before.is_none(),
-        before: found
-            .before
-            .as_ref()
-            .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-            .unwrap_or_default(),
+        count: marks.in_row_order.len(),
+        edited_since: mark.edited_since,
+        inserted: before.is_none(),
+        before: before.map(|line| text(&line.text)).unwrap_or_default(),
         now: current
             .line(line)
-            .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+            .map(|line| text(&line.text))
             .unwrap_or_default(),
     })
 }
 
 /// The waiting line to select after a step from the active line, wrapping at either end.
 pub fn step_target(
-    review: &AiReview,
-    document: DocumentId,
+    marks: &DocumentMarks,
     session: &DocumentSession,
     direction: i32,
 ) -> Option<LineId> {
     let current = session.document();
-    let lines = DocumentMarks::of(review, document, current).lines_in_row_order(current);
-    let row_of = |id: LineId| current.row(id).map_or(0, |r| r + 1);
-    let from = session.selection().active.map_or(0, row_of);
+    let lines = &marks.in_row_order;
+    let from = session
+        .selection()
+        .active
+        .and_then(|line| current.row(line));
     if direction >= 0 {
-        lines
-            .iter()
-            .copied()
-            .find(|l| row_of(*l) > from)
-            .or_else(|| lines.first().copied())
+        let next = lines.partition_point(|line| current.row(*line) <= from);
+        lines.get(next).or_else(|| lines.first()).copied()
     } else {
-        lines
-            .iter()
-            .rev()
-            .copied()
-            .find(|l| row_of(*l) < from)
-            .or_else(|| lines.last().copied())
+        let before = lines.partition_point(|line| current.row(*line) < from);
+        let previous = before.checked_sub(1).and_then(|at| lines.get(at));
+        previous.or_else(|| lines.last()).copied()
     }
 }
 
@@ -535,13 +549,26 @@ impl ReviewDisk for FsReviewDisk {
     }
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
-        std::fs::write(path, bytes).is_ok()
+        atomic_write(Path::new(path), bytes, None).is_ok()
     }
 
     fn remove(&mut self, path: &str) -> bool {
         let p = Path::new(path);
         !p.exists() || std::fs::remove_file(p).is_ok()
     }
+}
+
+fn changed_on_disk(
+    file: u64,
+    controller: &ReviewController,
+    disk: &Mutex<dyn ReviewDisk + Send>,
+) -> bool {
+    let path = controller.with_review(|r| r.file(file).map(|file| file.path.clone()));
+    let Some(path) = path else {
+        return false;
+    };
+    let now = disk.lock().unwrap_or_else(|e| e.into_inner()).read(&path);
+    controller.with_review(|r| r.file(file).is_some_and(|file| file.before != now))
 }
 
 struct ReadSessions<'a>(Vec<(DocumentId, &'a DocumentSession)>);
@@ -575,8 +602,17 @@ pub enum KeptFile {
     WriteFailed,
 }
 
+/// The waiting changes, the target tab or a tab's title changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReviewHubChanged;
+
+/// The active Line, or what the AI's change to it looks like now, changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewCurrentChanged;
+
+/// The Lines of an open document changed while AI is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewedDocumentEdited(pub DocumentId);
 
 /// A command asks the strip or the panel to show its edited-since question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -586,11 +622,14 @@ pub enum ReviewHubAsk {
 }
 
 /// App-wide AI review state shared by the Review panel, the line-editor strip, tab badges and the
-/// review commands. Views observe it; it notifies on review, workspace and document changes.
+/// review commands.
 pub struct AiReviewHub {
     controller: Arc<ReviewController>,
     features: AiFeatures,
     disk: Arc<Mutex<dyn ReviewDisk + Send>>,
+    marks: HashMap<DocumentId, DocumentMarks>,
+    files: ReviewFileNotes,
+    disk_check: Option<Task<()>>,
     session_subs: HashMap<DocumentId, Subscription>,
     pending_ask: Option<ReviewHubAsk>,
     _review_subs: Vec<ReviewSubscription>,
@@ -598,6 +637,8 @@ pub struct AiReviewHub {
 }
 
 impl EventEmitter<ReviewHubChanged> for AiReviewHub {}
+impl EventEmitter<ReviewCurrentChanged> for AiReviewHub {}
+impl EventEmitter<ReviewedDocumentEdited> for AiReviewHub {}
 impl EventEmitter<ReviewHubAsk> for AiReviewHub {}
 
 pub struct AiReviewHandle(pub Entity<AiReviewHub>);
@@ -612,7 +653,6 @@ impl AiReviewHub {
     ) -> Entity<AiReviewHub> {
         let hub = cx.new(|cx| Self::new(controller, features, cx));
         cx.set_global(AiReviewHandle(hub.clone()));
-        crate::restore_dialog::RestoreCheckpointView::install(cx);
         hub
     }
 
@@ -649,7 +689,7 @@ impl AiReviewHub {
             let mut rx = rx;
             while rx.next().await.is_some() {
                 while rx.try_recv().is_ok() {}
-                if this.update(cx, |hub, cx| hub.changed(cx)).is_err() {
+                if this.update(cx, |hub, cx| hub.reread(cx)).is_err() {
                     break;
                 }
             }
@@ -673,6 +713,9 @@ impl AiReviewHub {
             controller,
             features,
             disk: Arc::new(Mutex::new(FsReviewDisk)),
+            marks: HashMap::new(),
+            files: ReviewFileNotes::default(),
+            disk_check: None,
             session_subs: HashMap::new(),
             pending_ask: None,
             _review_subs: vec![on_review, on_current],
@@ -681,6 +724,7 @@ impl AiReviewHub {
         if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             hub.watch_sessions(&workspace, cx);
         }
+        hub.reread(cx);
         hub
     }
 
@@ -714,6 +758,79 @@ impl AiReviewHub {
         cx.notify();
     }
 
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        self.marks.clear();
+        if self.on() {
+            for document in self.controller.with_review(|r| r.documents()) {
+                self.read_marks(document, cx);
+            }
+            self.controller.with_review(|r| self.files.follow(r));
+        }
+        self.check_files(cx);
+        self.changed(cx);
+    }
+
+    fn read_marks(&mut self, document: DocumentId, cx: &App) {
+        let marks = Self::workspace(cx).and_then(|workspace| {
+            let session = workspace.read(cx).session(document, cx)?;
+            Some(
+                self.controller
+                    .with_review(|r| DocumentMarks::of(r, document, session.document())),
+            )
+        });
+        self.marks.extend(marks.map(|marks| (document, marks)));
+    }
+
+    fn session_changed(&mut self, document: DocumentId, diff: SessionDiff, cx: &mut Context<Self>) {
+        if !(diff.document || diff.selection) || !self.on() {
+            return;
+        }
+        if diff.document {
+            cx.emit(ReviewedDocumentEdited(document));
+            if self.marks.contains_key(&document) {
+                self.read_marks(document, cx);
+                self.changed(cx);
+            }
+        }
+        let has_marks = |marks: &DocumentMarks| !marks.marks.is_empty();
+        if self.marks.get(&document).is_some_and(has_marks) && Self::target(cx) == Some(document) {
+            cx.emit(ReviewCurrentChanged);
+        }
+    }
+
+    /// Looks again at which waiting files changed on disk after the AI read them.
+    pub fn check_files(&mut self, cx: &mut Context<Self>) {
+        let waiting: Vec<u64> = if self.on() {
+            self.controller
+                .with_review(|r| r.pending_files().iter().map(|file| file.id).collect())
+        } else {
+            Vec::new()
+        };
+        if waiting.is_empty() {
+            self.disk_check = None;
+            self.files.changed_on_disk.clear();
+            return;
+        }
+        let controller = Arc::clone(&self.controller);
+        let disk = Arc::clone(&self.disk);
+        let changed = cx.background_spawn(async move {
+            let is_changed = |id: &u64| changed_on_disk(*id, &controller, &disk);
+            waiting
+                .into_iter()
+                .filter(is_changed)
+                .collect::<HashSet<u64>>()
+        });
+        self.disk_check = Some(cx.spawn(async move |hub, cx| {
+            let changed = changed.await;
+            let _ = hub.update(cx, |hub, cx| {
+                if hub.files.changed_on_disk != changed {
+                    hub.files.changed_on_disk = changed;
+                    hub.changed(cx);
+                }
+            });
+        }));
+    }
+
     fn watch_sessions(&mut self, workspace: &Entity<WorkspaceEntity>, cx: &mut Context<Self>) {
         let open: Vec<DocumentId> = workspace.read(cx).open_documents().to_vec();
         self.session_subs.retain(|id, _| open.contains(id));
@@ -725,13 +842,19 @@ impl AiReviewHub {
             .collect();
         for document in closed {
             self.controller.with_review_mut(|r| r.forget(document));
+            self.marks.remove(&document);
         }
         for id in open {
             if self.session_subs.contains_key(&id) {
                 continue;
             }
             if let Some(session) = workspace.read(cx).session_entity(id) {
-                let sub = cx.observe(&session, |hub, _, cx| hub.changed(cx));
+                let sub = cx.subscribe(
+                    &session,
+                    move |hub, _, event: &DocumentSessionChanged, cx| {
+                        hub.session_changed(id, event.diff, cx);
+                    },
+                );
                 self.session_subs.insert(id, sub);
             }
         }
@@ -759,12 +882,12 @@ impl AiReviewHub {
             .unwrap_or_default()
     }
 
-    pub fn turns(&self, cx: &App) -> Vec<ReviewTurnRow> {
+    pub fn rows(&self, cx: &App) -> ReviewRows {
         if !self.on() {
-            return Vec::new();
+            return ReviewRows::default();
         }
         let Some(workspace) = Self::workspace(cx) else {
-            return Vec::new();
+            return ReviewRows::default();
         };
         let ws = workspace.read(cx);
         let documents: Vec<ReviewDocument<'_>> = ws
@@ -773,43 +896,30 @@ impl AiReviewHub {
             .filter_map(|&id| {
                 Some(ReviewDocument {
                     id,
+                    marks: self.marks.get(&id)?,
                     title: document_title(ws, id, cx),
-                    session: ws.session(id, cx)?,
+                    current: ws.session(id, cx)?.document(),
                 })
             })
             .collect();
-        let disk = self.disk.lock().unwrap_or_else(|e| e.into_inner());
         self.controller.with_review(|review| {
-            review_turns(review, &documents, ws.active_document(), &DiskRef(&*disk))
+            review_rows(review, &documents, ws.active_document(), &self.files)
         })
     }
 
-    pub fn waiting_in(&self, document: DocumentId, cx: &App) -> usize {
-        if !self.on() {
-            return 0;
-        }
-        let Some(workspace) = Self::workspace(cx) else {
-            return 0;
-        };
-        let Some(session) = workspace.read(cx).session(document, cx) else {
-            return 0;
-        };
-        self.controller
-            .with_review(|r| waiting_in(r, document, session.document()))
+    pub fn waiting_in(&self, document: DocumentId) -> usize {
+        self.marks_of(document).map_or(0, DocumentMarks::waiting)
     }
 
-    pub fn waiting_by_child(&self, document: DocumentId, cx: &App) -> Vec<(String, usize)> {
-        if !self.on() {
-            return Vec::new();
-        }
-        let Some(workspace) = Self::workspace(cx) else {
-            return Vec::new();
-        };
-        let Some(session) = workspace.read(cx).session(document, cx) else {
-            return Vec::new();
-        };
-        self.controller
-            .with_review(|r| waiting_by_child(r, document, session.document()))
+    /// Sub-agent callers with their waiting counts, sorted, for a tab badge's hover text.
+    pub fn waiting_by_child(&self, document: DocumentId) -> Vec<(String, usize)> {
+        self.marks_of(document)
+            .map(|marks| marks.by_child.clone())
+            .unwrap_or_default()
+    }
+
+    fn marks_of(&self, document: DocumentId) -> Option<&DocumentMarks> {
+        self.marks.get(&document).filter(|_| self.on())
     }
 
     pub fn pending_file_count(&self) -> usize {
@@ -838,28 +948,26 @@ impl AiReviewHub {
             self.controller
                 .with_review_mut(|r| r.keep_all_files(&mut DiskMut(&mut *disk), false))
         };
-        self.changed(cx);
+        self.reread(cx);
         stayed.is_empty()
     }
 
     pub fn discard_all_files(&mut self, cx: &mut Context<Self>) {
         self.controller.with_review_mut(|r| r.undo_all_files());
-        self.changed(cx);
+        self.reread(cx);
     }
 
     /// Waiting items in the target tab plus every staged file, as the panel header and status bar count them.
     pub fn waiting(&self, cx: &App) -> usize {
-        Self::target(cx).map_or(0, |d| self.waiting_in(d, cx)) + self.pending_file_count()
+        Self::target(cx).map_or(0, |d| self.waiting_in(d)) + self.pending_file_count()
     }
 
     pub fn current(&self, cx: &App) -> Option<ReviewCurrent> {
-        if !self.on() {
-            return None;
-        }
         let document = Self::target(cx)?;
+        let marks = self.marks_of(document)?;
         let session = Self::workspace(cx)?.read(cx).session(document, cx)?;
         self.controller
-            .with_review(|r| current_change(r, document, session))
+            .with_review(|r| current_change(r, marks, session))
     }
 
     fn picked_document(&self, change: Option<u64>, cx: &App) -> Option<DocumentId> {
@@ -919,7 +1027,7 @@ impl AiReviewHub {
             self.controller
                 .with_review_mut(|r| r.keep_all_files(&mut DiskMut(&mut *disk), false));
         }
-        self.changed(cx);
+        self.reread(cx);
     }
 
     fn undo_in(
@@ -938,7 +1046,7 @@ impl AiReviewHub {
                 controller.with_review_mut(|r| r.undo(document, s, target, force))
             })
         });
-        self.changed(cx);
+        self.reread(cx);
         matches!(undone, Ok(true))
     }
 
@@ -965,7 +1073,7 @@ impl AiReviewHub {
         };
         let undone = document.is_some_and(|d| self.undo_in(d, target, force, cx));
         if files {
-            self.changed(cx);
+            self.reread(cx);
         }
         undone || files
     }
@@ -1016,7 +1124,7 @@ impl AiReviewHub {
                 );
             });
         }
-        self.changed(cx);
+        self.reread(cx);
     }
 
     pub fn undo_line(&mut self, force: bool, cx: &mut Context<Self>) -> bool {
@@ -1054,8 +1162,7 @@ impl AiReviewHub {
         };
         let next = Self::workspace(cx).and_then(|w| {
             let session = w.read(cx).session(document, cx)?;
-            self.controller
-                .with_review(|r| step_target(r, document, session, direction))
+            step_target(self.marks_of(document)?, session, direction)
         });
         next.is_some_and(|line| Self::select_in_target(line, cx))
     }
@@ -1089,7 +1196,7 @@ impl AiReviewHub {
             self.controller
                 .with_review_mut(|r| r.keep_file(file, &mut DiskMut(&mut *disk), force))
         };
-        self.changed(cx);
+        self.reread(cx);
         match result {
             KeepFileResult::Kept => KeptFile::Kept,
             KeepFileResult::ChangedOnDisk => KeptFile::ChangedOnDisk,
@@ -1099,7 +1206,7 @@ impl AiReviewHub {
 
     pub fn undo_file(&mut self, file: u64, cx: &mut Context<Self>) {
         self.controller.with_review_mut(|r| r.undo_file(file));
-        self.changed(cx);
+        self.reread(cx);
     }
 
     pub fn file_diff(&self, file: u64) -> Option<ReviewFileDiff> {
@@ -1179,7 +1286,7 @@ impl AiReviewHub {
             });
             restored += done.unwrap_or(0);
         }
-        self.changed(cx);
+        self.reread(cx);
         restored > 0 || files > 0
     }
 }
@@ -1216,7 +1323,6 @@ impl ReviewDisk for DiskMut<'_> {
     }
 }
 
-/// Human data size as Qt's `QLocale::formattedDataSize` (IEC units, two decimals).
 fn document_title(ws: &WorkspaceEntity, id: DocumentId, cx: &App) -> String {
     ws.destination(id)
         .and_then(Path::file_name)
@@ -1224,6 +1330,7 @@ fn document_title(ws: &WorkspaceEntity, id: DocumentId, cx: &App) -> String {
         .unwrap_or_else(|| crate::tr_cx(cx, "documents-untitled").to_string())
 }
 
+/// Human data size as Qt's `QLocale::formattedDataSize` (IEC units, two decimals).
 pub fn formatted_data_size(bytes: usize) -> String {
     const UNITS: [&str; 6] = ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     if bytes < 1024 {
@@ -1241,25 +1348,12 @@ pub fn formatted_data_size(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_ai::features::AiFeaturePorts;
     use hikari_ass::load_ass;
     use hikari_document::{Command, SharedLine};
     use std::collections::BTreeSet;
 
     const SCRIPT: &[u8] = b"[Script Info]\nTitle: t\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,one\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,two\nDialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,three\n";
-
-    struct NoDisk;
-
-    impl ReviewDisk for NoDisk {
-        fn read(&self, _path: &str) -> Option<Vec<u8>> {
-            None
-        }
-        fn write(&mut self, _path: &str, _bytes: &[u8]) -> bool {
-            false
-        }
-        fn remove(&mut self, _path: &str) -> bool {
-            false
-        }
-    }
 
     fn ids(session: &DocumentSession) -> Vec<LineId> {
         session.document().lines().map(|l| l.id).collect()
@@ -1323,20 +1417,24 @@ mod tests {
         );
         ai_edit(&mut review, there, &mut b, &[(lb[1], "TWO")]);
 
+        let marks_here = DocumentMarks::of(&review, here, a.document());
+        let marks_there = DocumentMarks::of(&review, there, b.document());
         let docs = [
             ReviewDocument {
                 id: here,
                 title: "a.ass".into(),
-                session: &a,
+                current: a.document(),
+                marks: &marks_here,
             },
             ReviewDocument {
                 id: there,
                 title: "b.ass".into(),
-                session: &b,
+                current: b.document(),
+                marks: &marks_there,
             },
         ];
-        let turns = review_turns(&review, &docs, Some(here), &NoDisk);
-        let mine = turns_here(&turns);
+        let rows = review_rows(&review, &docs, Some(here), &ReviewFileNotes::default());
+        let mine = rows.turns;
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].label, "Rewrite · less formal");
         let titles: Vec<_> = mine[0].changes[0]
@@ -1349,24 +1447,98 @@ mod tests {
             vec![ReviewItemTitle::LineAt(1), ReviewItemTitle::LineAt(3)]
         );
         assert_eq!(
-            turns_elsewhere(&turns),
+            rows.elsewhere,
             vec![ReviewElsewhereRow {
                 document: there,
                 title: "b.ass".into(),
                 waiting: 1
             }]
         );
-        assert_eq!(waiting_in(&review, here, a.document()), 2);
+        assert_eq!(marks_here.waiting(), 2);
 
         a.set_selection(Selection::single(la[2]));
-        assert_eq!(step_target(&review, here, &a, 1), Some(la[0]));
+        assert_eq!(step_target(&marks_here, &a, 1), Some(la[0]));
         a.set_selection(Selection::single(la[0]));
-        assert_eq!(step_target(&review, here, &a, -1), Some(la[2]));
+        assert_eq!(step_target(&marks_here, &a, -1), Some(la[2]));
 
         set_texts(&mut a, &[(la[0], "mine now")]);
-        let current = current_change(&review, here, &a).expect("line 1 still waits");
+        let marks = DocumentMarks::of(&review, here, a.document());
+        let current = current_change(&review, &marks, &a).expect("line 1 still waits");
         assert!(current.edited_since);
         assert_eq!((current.index, current.count), (1, 2));
         assert_eq!(current.before, "one");
+    }
+
+    #[test]
+    fn keeping_a_new_file_makes_its_folder() {
+        let folder = std::env::temp_dir().join(format!("hikari-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let path = folder.join("notes").join("glossary.txt");
+        let shown = path.to_string_lossy().into_owned();
+        let mut review = AiReview::new();
+        let file = review.stage_file("ai:1", "AI", shown.clone(), shown, None, "a = b");
+        assert_eq!(
+            review.keep_file(file, &mut FsReviewDisk, false),
+            KeepFileResult::Kept
+        );
+        assert_eq!(std::fs::read(&path).expect("the kept file"), b"a = b");
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn moving_the_selection_leaves_the_waiting_changes_alone(cx: &mut gpui::TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let document = workspace.update(cx, |ws, cx| {
+            ws.create_unsaved(SubtitleDocument::new(load_ass(SCRIPT).document), cx)
+        });
+        let session = workspace.read_with(cx, |ws, _| ws.session_entity(document));
+        let session = session.expect("session");
+        let lines = session.read_with(cx, |s, _| ids(s.session()));
+        let review = Arc::new(ReviewController::new());
+        session.update(cx, |entity, cx| {
+            entity.update_session(cx, |s| {
+                let edits = [(lines[0], "ONE"), (lines[2], "THREE")];
+                review.with_review_mut(|r| ai_edit(r, document, s, &edits));
+            });
+        });
+        let hub = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let settings = crate::settings_bridge::new_ai_settings_store(
+                &hikari_shell::SettingsEntity::in_memory(hikari_settings::Defaults::default()),
+            );
+            let switched_on = settings
+                .lock()
+                .expect("settings")
+                .set(hikari_settings::ids::AI_OFF, false);
+            switched_on.expect("switch AI on");
+            let features = AiFeatures::new(settings, AiFeaturePorts::default());
+            AiReviewHub::install(review, features, cx)
+        });
+        let heard = Arc::new(Mutex::new((0, 0)));
+        let (changed, current) = (Arc::clone(&heard), Arc::clone(&heard));
+        cx.update(|cx| {
+            cx.subscribe(&hub, move |_, _: &ReviewHubChanged, _| {
+                changed.lock().expect("heard").0 += 1;
+            })
+            .detach();
+            cx.subscribe(&hub, move |_, _: &ReviewCurrentChanged, _| {
+                current.lock().expect("heard").1 += 1;
+            })
+            .detach();
+        });
+
+        session.update(cx, |s, cx| s.set_selection(Selection::single(lines[2]), cx));
+        cx.run_until_parked();
+        assert_eq!(*heard.lock().expect("heard"), (0, 1));
+        let shown = hub.read_with(cx, |hub, cx| hub.current(cx));
+        assert_eq!(shown.map(|c| (c.index, c.count)), Some((2, 2)));
+
+        session.update(cx, |entity, cx| {
+            entity.update_session(cx, |s| set_texts(s, &[(lines[2], "mine")]));
+        });
+        cx.run_until_parked();
+        assert_eq!(*heard.lock().expect("heard"), (1, 2));
+        let shown = hub.read_with(cx, |hub, cx| hub.current(cx));
+        assert!(shown.is_some_and(|c| c.edited_since));
     }
 }

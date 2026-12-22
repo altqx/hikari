@@ -68,6 +68,7 @@ fn menu_rows(layer: &InlineAiLayer, editor: bool, cx: &App) -> Vec<MenuItem> {
     if !controller.on() {
         return Vec::new();
     }
+    layer.catch_up(cx);
     let ready = controller.ready();
     let language = controller.translate_to();
     let mut cps = FluentArgs::new();
@@ -196,6 +197,7 @@ pub(crate) fn run_row(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         return Ok(Value::Null);
     }
     controller.cancel_synonyms();
+    layer.read(cx).catch_up(cx);
     let ask = |ask: InlineAsk| InlineBoxRequest {
         ask,
         ..InlineBoxRequest::default()
@@ -249,13 +251,12 @@ impl InlineAi for InlineAiInApp {
     }
 
     fn progress_bar(&self, cx: &mut App) -> AnyView {
-        let controller = self.0.read(cx).controller().clone();
-        cx.new(|cx| InlineAiBarView::new(controller, cx)).into()
+        cx.new(|cx| InlineAiBarView::new(self.0.clone(), cx)).into()
     }
 
     fn translation_run(&self, cx: &mut App) -> AnyView {
-        let controller = self.0.read(cx).controller().clone();
-        cx.new(|cx| TranslationRunView::new(controller, cx)).into()
+        cx.new(|cx| TranslationRunView::new(self.0.clone(), cx))
+            .into()
     }
 
     fn set_edited_text(&self, edited: EditedText, cx: &mut App) {
@@ -300,6 +301,7 @@ pub(crate) fn install(layer: &Entity<InlineAiLayer>, cx: &mut App) {
     register_submenu_opened(cx, SYNONYMS_SUBMENU, move |cx| {
         let layer = asking.read(cx);
         if let Some(field) = layer.edited() {
+            layer.catch_up(cx);
             layer
                 .controller()
                 .suggest_synonyms(field.start, field.end, &field.text);
