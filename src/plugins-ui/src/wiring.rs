@@ -187,23 +187,37 @@ pub fn report_error(title_ftl: &str, reason: &str, cx: &mut App) {
     toast(ToastLevel::Error, format!("{title}\n{reason}"), cx);
 }
 
-/// Tells the user, once per reason, that a plugin or its program wasn't started because it can't be sandboxed here.
+/// Tells the user that a plugin wasn't started because its sandbox couldn't be set up.
 pub fn report_sandbox_refusal(plugin_id: &str, why: &str, cx: &mut App) {
+    let why = [("arg1", why.to_owned())];
+    let reason = tr(cx, "plugins-sandbox-not-applied", &why);
+    report_not_started(plugin_id, "plugins-didn-t-start-6ba6a093", reason, cx);
+}
+
+/// Tells the user that a plugin's program wasn't started because it can't be sandboxed here.
+pub fn report_program_refusal(plugin_id: &str, why: &str, cx: &mut App) {
+    let why = [("arg1", why.to_owned())];
+    let reason = tr(cx, "plugins-its-program-wasn-t-started", &why);
+    report_not_started(plugin_id, "plugins-a-program-didn-t-start", reason, cx);
+}
+
+/// Tells the user, once per reason, that a plugin's process couldn't be started.
+pub fn report_failed_start(plugin_id: &str, why: &str, cx: &mut App) {
+    let title = "plugins-didn-t-start-6ba6a093";
+    report_not_started(plugin_id, title, why.to_owned(), cx);
+}
+
+fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
     };
-    let reason = tr(
-        cx,
-        "plugins-sandbox-not-applied",
-        &[("arg1", why.to_owned())],
-    );
     let name = rt.with_state_mut(|st, _| {
         let plugin = st.plugins.get_mut(plugin_id)?;
         let known = plugin.last_error.replace(reason.clone());
         (known.as_ref() != Some(&reason)).then(|| plugin.name.clone())
     });
     if let Some(name) = name {
-        let title = tr(cx, "plugins-didn-t-start-6ba6a093", &[("arg1", name)]);
+        let title = tr(cx, title, &[("arg1", name)]);
         toast(ToastLevel::Error, format!("{title}\n{reason}"), cx);
         cx.refresh_windows();
     }

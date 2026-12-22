@@ -298,6 +298,12 @@ plugins-it-didn-t-start = It didn’t start.
 
 plugins-sandbox-not-applied = It wasn’t started, because HikariSub can’t sandbox it on this computer: { $arg1 }
 
+plugins-a-program-didn-t-start = A program of { $arg1 } didn’t start.
+
+plugins-its-program-wasn-t-started = Its program wasn’t started, because HikariSub can’t sandbox it on this computer: { $arg1 }
+
+plugins-plugins-run-without-a-complete = Plugins run without a complete sandbox on this system: { $arg1 }
+
 plugins-it-stopped = It stopped.
 
 plugins-start-again = Start again

@@ -22,7 +22,7 @@ use hikari_seams::{
 };
 use serde_json::{Value, json};
 
-use crate::confinement::{StartRefusal, base_environment, host_profile, start_confined};
+use crate::confinement::{StartRefusal, base_environment, host_profile, start_host};
 
 pub const DEFAULT_CANCEL_GRACE_MS: u64 = 500;
 pub const MAX_RESTART_COUNT: u32 = 3;
@@ -123,7 +123,7 @@ impl ChildHostProcess {
             stdin,
             stdout,
             mut stderr,
-        } = start_confined(launcher, &profile, &start).map_err(|refusal| match refusal {
+        } = start_host(launcher, &profile, &start).map_err(|refusal| match refusal {
             StartRefusal::Sandbox(why) => HostError::SandboxUnavailable(why),
             StartRefusal::Spawn(e) => HostError::SpawnFailed(e.to_string()),
         })?;

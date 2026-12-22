@@ -20,6 +20,7 @@ use hikari_automation::{
     OpenDocument, RegisteredLanguageServer, ServerScope, TagHandling, utf16_range_to_byte_range,
 };
 use hikari_document::LineId;
+use hikari_i18n::FluentArgs;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::{
     LanguageServerScope, LanguageServerTags, Manifest, setting_values,
@@ -37,13 +38,13 @@ use hikari_plugin_runtime::supervisor::HostError;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginRuntimeGlobal, answer_service, emit_plugin_event, fire_plugin_timers,
-    plugin_secrets, report_sandbox_refusal,
+    plugin_secrets, report_failed_start, report_program_refusal, report_sandbox_refusal,
 };
-use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, StartedProcess};
+use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    LogSeverity, ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, log_line, window_project,
+    I18nHandle, LogSeverity, ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle,
+    ToastLevel, WorkspaceHandle, log_line, window_project,
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
@@ -156,6 +157,7 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let Some(user_folder) = user_folder else {
         return;
     };
+    log_missing_sandbox(cx);
     let programs_root = user_folder.join("plugin-programs");
     let transport = Arc::new(UreqTransport::new());
     let resolver = PluginProgramDownloads::new(programs_root.clone(), transport.clone());
@@ -280,6 +282,22 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     .detach();
 }
 
+fn log_missing_sandbox(cx: &mut App) {
+    let coverage = OsSandbox.system_coverage(false);
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone()) else {
+        return;
+    };
+    if coverage.complete() {
+        return;
+    }
+    let mut missing = FluentArgs::new();
+    missing.set("arg1", coverage.missing);
+    let i18n = i18n.read(cx).runtime();
+    let title = i18n.get("plugins-plugins").into_owned();
+    let text = i18n.format("plugins-plugins-run-without-a-complete", &missing);
+    log_line(cx, LogSeverity::Warning, title, text);
+}
+
 fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
     let revision = shared.revision.load(Ordering::SeqCst);
     let plugins = lock(&shared.plugins);
@@ -392,7 +410,7 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
         .store(network, Ordering::SeqCst);
     let refusals = std::mem::take(&mut *lock(&global.shared.sandbox_refusals));
     for (plugin, why) in refusals {
-        report_sandbox_refusal(&plugin, &why, cx);
+        report_program_refusal(&plugin, &why, cx);
     }
     let resettled = sync_plugins(global, tracked, cx);
     finish_downloads(global, tracked, cx);
@@ -445,8 +463,10 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
         let started = supervisor.try_with(|sup| {
             sup.ensure_started(&id, &mut |plugin, call| answer_service(cx, plugin, call))
         });
-        if let Err(HostError::SandboxUnavailable(why)) = started {
-            report_sandbox_refusal(&id, &why, cx);
+        match started {
+            Err(HostError::SandboxUnavailable(why)) => report_sandbox_refusal(&id, &why, cx),
+            Err(HostError::SpawnFailed(why)) => report_failed_start(&id, &why, cx),
+            _ => {}
         }
         tracked.started.insert(id);
     }

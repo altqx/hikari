@@ -32,7 +32,7 @@ pub struct ProgramConfinement {
 /// Why a confined process didn't start.
 #[derive(Debug)]
 pub enum StartRefusal {
-    /// This machine can't enforce the whole profile, so nothing was started.
+    /// The profile can't be enforced, so nothing was started.
     Sandbox(String),
     Spawn(io::Error),
 }
@@ -89,6 +89,29 @@ pub(crate) fn start_confined(
     if !coverage.complete() {
         return Err(StartRefusal::Sandbox(coverage.missing));
     }
+    start_retrying(launcher, profile, start)
+}
+
+/// Starts a plugin host, which keeps the plugin to its permissions by itself. Where the system lacks the sandbox,
+/// or a part of it, the host starts without; it doesn't where the system has it but couldn't set it up.
+pub(crate) fn start_host(
+    launcher: &dyn SandboxLauncher,
+    profile: &SandboxProfile,
+    start: &ProcessStart,
+) -> Result<StartedProcess, StartRefusal> {
+    let system = launcher.system_coverage(profile.network);
+    let coverage = launcher.coverage(profile);
+    if (system.files && !coverage.files) || (system.network && !coverage.network) {
+        return Err(StartRefusal::Sandbox(coverage.missing));
+    }
+    start_retrying(launcher, profile, start)
+}
+
+fn start_retrying(
+    launcher: &dyn SandboxLauncher,
+    profile: &SandboxProfile,
+    start: &ProcessStart,
+) -> Result<StartedProcess, StartRefusal> {
     for attempt in 1..=BUSY_RETRIES {
         match launcher.start(profile, start) {
             Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy => {
@@ -98,4 +121,68 @@ pub(crate) fn start_confined(
         }
     }
     launcher.start(profile, start).map_err(StartRefusal::Spawn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hikari_seams::SandboxCoverage;
+
+    #[derive(Debug)]
+    struct Launcher {
+        system: (bool, bool),
+        profile: (bool, bool),
+    }
+
+    fn covered((files, network): (bool, bool)) -> SandboxCoverage {
+        SandboxCoverage {
+            files,
+            network,
+            missing: "why".to_owned(),
+        }
+    }
+
+    impl SandboxLauncher for Launcher {
+        fn system_coverage(&self, _network: bool) -> SandboxCoverage {
+            covered(self.system)
+        }
+
+        fn coverage(&self, _profile: &SandboxProfile) -> SandboxCoverage {
+            covered(self.profile)
+        }
+
+        fn start(&self, _: &SandboxProfile, _: &ProcessStart) -> io::Result<StartedProcess> {
+            Err(io::Error::other("reached the launcher"))
+        }
+    }
+
+    #[test]
+    fn a_host_starts_where_the_system_lacks_the_sandbox_but_not_where_it_failed() {
+        let (all, none) = ((true, true), (false, false));
+        let cases = [
+            (all, all, true, true),
+            (none, none, true, false),
+            ((true, false), (true, false), true, false),
+            (all, none, false, false),
+            (all, (true, false), false, false),
+            ((true, false), none, false, false),
+        ];
+        let reached = |started| match started {
+            Err(StartRefusal::Spawn(_)) => true,
+            Err(StartRefusal::Sandbox(why)) => {
+                assert_eq!(why, "why");
+                false
+            }
+            Ok(_) => panic!("nothing was to be started"),
+        };
+        for (system, profile, host, program) in cases {
+            let launcher = Launcher { system, profile };
+            let (profile, start) = (SandboxProfile::default(), ProcessStart::default());
+            let started = (
+                reached(start_host(&launcher, &profile, &start)),
+                reached(start_confined(&launcher, &profile, &start)),
+            );
+            assert_eq!(started, (host, program), "{launcher:?}");
+        }
+    }
 }
