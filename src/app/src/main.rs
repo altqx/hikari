@@ -742,7 +742,7 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     let index_file = user_folder.map(|_| {
-        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        let folders = UserFolder::current();
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
