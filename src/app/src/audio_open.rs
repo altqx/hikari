@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
-use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
+use futures::{FutureExt, StreamExt};
 use gpui::{App, Task};
 use hikari_audio_core::{
     AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
@@ -127,6 +127,11 @@ pub(crate) fn open_in_background(
             };
             cx.update(|cx| on_step(step, cx));
         };
+        while let Some(event) = heard.next().now_or_never().flatten() {
+            if let BoxEvent::Log(text, level) = event {
+                cx.update(|cx| report(text, level, cx));
+            }
+        }
         trim_cache(&audio_box, &settings);
         cx.update(|cx| on_step(last, cx));
     });
