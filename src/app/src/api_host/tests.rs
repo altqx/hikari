@@ -5,7 +5,7 @@ use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_seams::{MarkColour, RowMarkKind};
-use hikari_settings::{Defaults, MemoryStorage, WindowId};
+use hikari_settings::{Defaults, WindowId};
 use hikari_shell::{
     ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
     WorkspaceHandle,
