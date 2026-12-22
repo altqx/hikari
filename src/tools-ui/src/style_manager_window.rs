@@ -16,8 +16,8 @@ use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
-    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
-    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    LocaleChanged, NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel,
+    TypeRole, UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -299,7 +299,19 @@ impl StyleManagerView {
             let i18n = self.i18n.clone();
             self.ui.messages = Some(cx.new(|_| DialogHost::new(i18n)));
             let workspace = self.workspace.clone();
+            let i18n = self.i18n.clone();
             let mut subs = vec![
+                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                    let placeholder = this.t("styles-filter-styles", cx);
+                    let font_label = this.t("styles-font-dfe3b88c", cx);
+                    if let Some(w) = &this.ui.widgets {
+                        w.filter.update(cx, |field, cx| {
+                            field.set_placeholder(placeholder, window, cx)
+                        });
+                        w.font.update(cx, |font, cx| font.set_label(font_label, cx));
+                    }
+                    cx.notify();
+                }),
                 cx.subscribe_in(
                     &workspace,
                     window,
