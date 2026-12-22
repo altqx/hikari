@@ -665,6 +665,9 @@ alpha=beta
     assert!(imported.diagnostics.iter().any(
         |d| matches!(&d.kind, HssDiagnosticKind::DuplicateStyle { name } if name == "Default")
     ));
+    assert!(imported.diagnostics.iter().any(
+        |d| matches!(&d.kind, HssDiagnosticKind::ScriptFoundByImport { path } if path == "scripts/b.lua")
+    ));
 
     let h = &imported.document.header;
     assert_eq!(h.title.as_deref(), Some("Imported Ep"));

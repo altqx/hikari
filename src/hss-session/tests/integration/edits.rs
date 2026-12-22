@@ -426,7 +426,10 @@ fn an_edit_keeps_what_the_document_cant_show() {
 #[test]
 fn scripts_load_from_the_files_folder_and_added_ones_are_kept() {
     let mut doc = open(
-        &EPISODE.replace("tools/fx.lua", "tools/fx.lua\nautomation: $kara.lua"),
+        &EPISODE.replace(
+            "tools/fx.lua",
+            "tools/fx.lua\nautomation: $kara.lua\nautomation: old~1.lua",
+        ),
         &MemoryIncludes(HashMap::from([("op.hss", OP)])),
     );
     let listed = document_scripts_value(&doc).unwrap();
@@ -439,6 +442,7 @@ fn scripts_load_from_the_files_folder_and_added_ones_are_kept() {
     let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
     let scripts = "automation: tools/fx.lua\nautomation: $kara.lua\nautomation: ../b.lua\n";
     assert!(written.contains(scripts), "{written}");
+    assert!(written.contains("automation: old~1.lua\n"), "{written}");
 }
 
 #[test]

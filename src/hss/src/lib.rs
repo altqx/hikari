@@ -43,7 +43,7 @@ pub use model::{
     TemplateKind, TemplateLoop, TemplaterKind, TextDirection, UnknownBlock, VideoCheck,
 };
 pub use parser::{ParseLimits, parse_hss, parse_hss_with_limits};
-pub use script_paths::{script_paths_of, script_paths_value};
+pub use script_paths::{script_path_fits_ass, script_paths_of, script_paths_value};
 pub use time::{
     TimeParseError, canonical_ass_colour, extract_episode_from_filename, format_hss_number,
     format_hss_time, is_valid_ass_colour, parse_hss_number, parse_hss_time,

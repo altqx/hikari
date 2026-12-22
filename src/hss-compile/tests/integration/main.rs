@@ -1,5 +1,5 @@
 use hikari_export::{ExportFormat, ExportOptions};
-use hikari_hss::{HssId, IncludeError, NoopGeneratorProvider};
+use hikari_hss::{HssDiagnosticKind, HssId, IncludeError, NoopGeneratorProvider};
 use hikari_hss_compile::{CompileFailure, CompileJob, Compiled, ProblemKind, Target, compile_file};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,7 @@ font-file: fonts/a.ttf ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f
 include: ../shared/signs.hss 0:10.000
 audio: dummy-audio:silence?sr=44100
 automation: $kara.lua
+automation: old~1.lua
 honya: .
 
 [style Default]
@@ -112,6 +113,17 @@ fn files() -> [(&'static str, &'static str); 3] {
 fn an_ass_holds_the_includes_fonts_and_paths_from_its_own_folder() {
     let project = Project::new("ass", &files());
     let compiled = project.compile("ep/ep.hss", "out/ep.ass", ASS).unwrap();
+    let unfit = HssDiagnosticKind::ScriptPathDoesNotFitAss {
+        path: "old~1.lua".to_owned(),
+    };
+    assert!(
+        compiled
+            .warnings
+            .iter()
+            .any(|w| w.line == 10 && w.kind == ProblemKind::Source(unfit.clone())),
+        "{:?}",
+        compiled.warnings
+    );
     let text = String::from_utf8(compiled.bytes).unwrap();
     for wanted in [
         "Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000\n",
@@ -174,7 +186,7 @@ fn failures_name_the_file_and_the_line() {
     let root = PathBuf::from("ep.hss");
 
     let (file, line, kind) = failure("a bad time", EPISODE.replace("0:01.000 0:02", "soon 0:02"));
-    assert_eq!((file, line), (root.clone(), 16));
+    assert_eq!((file, line), (root.clone(), 17));
     assert!(matches!(kind, ProblemKind::Source(_)));
 
     let (file, line, kind) = failure("a missing include", EPISODE.replace("signs.hss", "no.hss"));

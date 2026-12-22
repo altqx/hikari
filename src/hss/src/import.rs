@@ -7,7 +7,7 @@ use crate::model::{
     KaraokeTag, LineBlock, NoteBlock, NoteKind, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplateClass, TemplateKind, TemplateLoop, TemplaterKind,
 };
-use crate::script_paths::script_paths_of;
+use crate::script_paths::{script_paths_of, unmarked_script_paths};
 use crate::time::{
     canonical_ass_colour, extract_episode_from_filename, parse_hss_number, parse_hss_time,
 };
@@ -287,6 +287,14 @@ pub fn import_ass(
                             header.timecodes = Some(normalize_rel_slashes(&v));
                         } else if k.eq_ignore_ascii_case("Automation Scripts") {
                             header.automation.extend(script_paths_of(&v));
+                            diagnostics.extend(unmarked_script_paths(&v).into_iter().map(|path| {
+                                HssDiagnostic {
+                                    severity: HssSeverity::Info,
+                                    pos: HssPosition::default(),
+                                    excerpt: path.clone(),
+                                    kind: HssDiagnosticKind::ScriptFoundByImport { path },
+                                }
+                            }));
                         } else if k.eq_ignore_ascii_case("Export Filters") {
                             for item in v.split('|').map(str::trim).filter(|s| !s.is_empty()) {
                                 header.export_steps.push(item.to_owned());
