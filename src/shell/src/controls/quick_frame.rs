@@ -38,8 +38,8 @@ struct OpenInputHandle(Option<OpenInput>);
 
 impl Global for OpenInputHandle {}
 
-/// Cancels the quick pick or input box open in this window, as `view` opens in its place.
-pub(super) fn replace_open<V: 'static>(
+/// Cancels the quick pick, input box or palette open in this window, as `view` opens in its place.
+pub fn replace_open<V: 'static>(
     view: &Entity<V>,
     cancel: fn(&mut V, &mut Window, &mut Context<V>),
     window: &mut Window,
@@ -226,6 +226,7 @@ pub(super) struct QuickField<'a> {
     pub id: &'static str,
     pub state: &'a Entity<InputState>,
     pub label: SharedString,
+    pub description: SharedString,
     pub busy: bool,
     pub error: bool,
     pub trailing: Option<AnyElement>,
@@ -265,7 +266,8 @@ impl QuickField<'_> {
                     .h_full()
                     .text_size(px(BODY_TEXT))
                     .text_color(rgba(c.text))
-                    .aria_label(self.label),
+                    .aria_label(self.label)
+                    .aria_description(self.description),
             )
             .children(
                 self.trailing
