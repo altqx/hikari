@@ -17,7 +17,7 @@ use crate::ShowFocusedContextMenu;
 use crate::chrome::{DockLabels, DockPalette, focus_frame};
 use crate::focus::mark_tab_focus;
 use crate::header::{
-    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, DockToolbarRoom,
+    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, DockToolbarRoom, GroupHeaderLayout,
     HeaderFocusDirection, HeaderFocusTarget, HeaderMode, MenuTrigger, PanelHeaderDescriptor,
     TabMeasurement, ToolbarSpec, compute_group_header_layout, step_header_focus,
 };
@@ -172,6 +172,44 @@ pub(crate) struct HeaderTab {
     pub(crate) title: SharedString,
 }
 
+fn header_layout(
+    state: &HeaderState,
+    node: u64,
+    measurements: &[TabMeasurement],
+    active_ix: usize,
+    width: f32,
+) -> GroupHeaderLayout {
+    let name = measurements
+        .get(active_ix)
+        .map(|tab| tab.panel_name.clone())
+        .unwrap_or_default();
+    let mut descriptor = state
+        .descriptors
+        .borrow()
+        .get(&name)
+        .cloned()
+        .unwrap_or_default();
+    let suffix_width = state
+        .suffix_widths
+        .borrow()
+        .get(&(node, name.clone()))
+        .copied();
+    if descriptor.toolbar.is_none()
+        && let Some(measured) = suffix_width
+    {
+        descriptor.toolbar = Some(ToolbarSpec::new(name, measured));
+    }
+    compute_group_header_layout(measurements, active_ix, &descriptor, width)
+}
+
+fn menu_button_bounds(header: Bounds<Pixels>, menu_x: f32) -> Bounds<Pixels> {
+    let top = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
+    Bounds::new(
+        header.origin + point(px(menu_x), px(top)),
+        size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
+    )
+}
+
 pub(crate) fn render_group_header(
     group: &TabGroupContext,
     tabs: Vec<HeaderTab>,
@@ -207,18 +245,7 @@ pub(crate) fn render_group_header(
         .map(|t| t.name.clone())
         .unwrap_or_default();
     let suffix_key = (node, active_name.clone());
-    let mut descriptor = state
-        .descriptors
-        .borrow()
-        .get(&active_name)
-        .cloned()
-        .unwrap_or_default();
-    if descriptor.toolbar.is_none()
-        && let Some(&measured) = state.suffix_widths.borrow().get(&suffix_key)
-    {
-        descriptor.toolbar = Some(ToolbarSpec::new(active_name.clone(), measured));
-    }
-    let layout = compute_group_header_layout(&measurements, active_ix, &descriptor, width);
+    let layout = header_layout(state, node, &measurements, active_ix, width);
     let titled = layout.mode == HeaderMode::Title;
     let focus = HeaderFocus {
         tabs: tabs
@@ -277,10 +304,7 @@ pub(crate) fn render_group_header(
         });
     let requester = state.menu_requester.borrow().clone();
     let menu_top = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
-    let button_bounds = Bounds::new(
-        header_bounds.origin + point(px(menu_x), px(menu_top)),
-        size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
-    );
+    let button_bounds = menu_button_bounds(header_bounds, menu_x);
     let menu_button = {
         let requester = requester.clone();
         let name = active_name.clone();
@@ -408,30 +432,31 @@ pub(crate) fn render_group_header(
         let mode = layout.mode;
         let fallback = active_name.clone();
         let group_for_select = group.clone();
+        let state = state.clone();
         header = header.on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
             let Some(request) = requester.as_ref() else {
                 return;
             };
-            let target = match mode {
-                HeaderMode::Title => fallback.clone(),
-                HeaderMode::Tab => {
-                    let local_x = f32::from(event.position.x) - origin_x;
-                    names
-                        .iter()
-                        .position(|(_, x, w)| local_x >= *x && local_x < x + w)
-                        .map(|ix| {
-                            group_for_select.select_tab(ix, window, cx);
-                            names[ix].0.clone()
-                        })
-                        .unwrap_or_else(|| fallback.clone())
+            let local_x = f32::from(event.position.x) - origin_x;
+            let clicked = names
+                .iter()
+                .position(|(_, x, w)| local_x >= *x && local_x < x + w)
+                .filter(|_| mode == HeaderMode::Tab);
+            let (target, button) = match clicked {
+                Some(ix) => {
+                    group_for_select.select_tab(ix, window, cx);
+                    let layout = header_layout(&state, node, &measurements, ix, width);
+                    let button = menu_button_bounds(header_bounds, layout.menu_button_x);
+                    (names[ix].0.clone(), button)
                 }
+                None => (fallback.clone(), button_bounds),
             };
             request(
                 target,
                 MenuTrigger::HeaderRightClick,
                 event.position,
-                None,
+                Some(button),
                 window,
                 cx,
             );

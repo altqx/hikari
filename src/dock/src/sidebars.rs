@@ -706,7 +706,13 @@ impl SideBarFrameState {
                     })
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                         cx.stop_propagation();
-                        menu(name_for_menu.clone(), event.position, None, window, cx);
+                        menu(
+                            name_for_menu.clone(),
+                            event.position,
+                            Some(icon_bounds),
+                            window,
+                            cx,
+                        );
                     })
                     .on_action(move |_: &ShowFocusedContextMenu, window, cx| {
                         menu_key(
@@ -805,8 +811,15 @@ impl SideBarFrameState {
             let menu = on_menu.clone();
             let strip_menu = on_menu.clone();
             let strip_target = active_name.clone();
+            let button = bounds_in_strip(false, SIDEBAR_STRIP_MARGIN, DOCK_MENU_BUTTON_SIZE);
             strip = strip.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                strip_menu(strip_target.clone(), event.position, None, window, cx);
+                strip_menu(
+                    strip_target.clone(),
+                    event.position,
+                    Some(button),
+                    window,
+                    cx,
+                );
             });
             if strip_layout.menu_button_visible {
                 strip = strip.child(
@@ -838,8 +851,6 @@ impl SideBarFrameState {
                         })
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .on_click(move |event, window, cx| {
-                            let button =
-                                bounds_in_strip(false, SIDEBAR_STRIP_MARGIN, DOCK_MENU_BUTTON_SIZE);
                             menu(
                                 active_name.clone(),
                                 event.position(),
