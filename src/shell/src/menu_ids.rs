@@ -16,7 +16,7 @@ pub const LAYOUT_PRESET_COMMANDS: [(&str, &str); 5] = [
     (VIEW_LAYOUT_KARAOKE, "Karaoke"),
 ];
 
-pub const EDIT_TURN_ON_AI: &str = "EDIT_TURN_ON_AI";
+pub const EDIT_SET_UP_AGENT: &str = "EDIT_SET_UP_AGENT";
 
 pub const VIEW_LAYOUT_SAVE_AS: &str = "VIEW_LAYOUT_SAVE_AS";
 pub const VIEW_LAYOUT_RESET: &str = "VIEW_LAYOUT_RESET";

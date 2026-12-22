@@ -4,7 +4,7 @@ use gpui::{App, AppContext as _, Entity, Global, SharedString, WindowId};
 use hikari_i18n::{FluentArgs, I18n};
 
 const MENU_HELP: &[(&str, &str, &str)] = &[
-    ("EDIT_TURN_ON_AI", "agent-shows-the-agent-panel-where", ""),
+    ("EDIT_SET_UP_AGENT", "agent-shows-the-agent-panel-where", ""),
     ("GLOBAL_ABOUT", "main-window-shows-program-info", ""),
     (
         "GLOBAL_ADD_LEAD_IN",

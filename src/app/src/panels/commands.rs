@@ -3,7 +3,7 @@ use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
 use hikari_node_panel::NodeEffects;
 use hikari_settings::ids::AI_OFF;
 use hikari_shell::menu_ids::{
-    EDIT_TURN_ON_AI, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS,
+    EDIT_SET_UP_AGENT, FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS,
     PANEL_MENU_CLOSE, PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR,
     PANEL_MENU_SIDE_BAR_LEFT, PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
@@ -354,12 +354,12 @@ pub(super) fn register(cx: &mut App) {
         });
         reg.set_availability(VIEW_RESET_SIDE_BARS, locked_reason);
 
-        ensure(reg, EDIT_TURN_ON_AI);
-        reg.register_handler(EDIT_TURN_ON_AI, |_, _, cx| {
+        ensure(reg, EDIT_SET_UP_AGENT);
+        reg.register_handler(EDIT_SET_UP_AGENT, |_, _, cx| {
             request_panel(ids::AGENT, PanelAction::Show, cx);
             ok()
         });
-        reg.set_availability(EDIT_TURN_ON_AI, |cx| {
+        reg.set_availability(EDIT_SET_UP_AGENT, |cx| {
             if ai_is_on(cx) {
                 CommandAvailability::Hidden
             } else if registered(ids::AGENT, cx) {
@@ -683,6 +683,21 @@ mod tests {
                 !session.update(|cx| panel_shown(ids::SEARCH, cx)),
                 "Find and replace closes the panel that has the keys"
             );
+
+            let set_up_agent_shown = |ai_off: bool| {
+                session.update(|cx| {
+                    let settings = cx.global::<SettingsHandle>().0.clone();
+                    settings.update(cx, |settings, cx| {
+                        settings.set(AI_OFF, ai_off, cx).unwrap();
+                    });
+                    cx.global_mut::<CommandRegistry>().set_ai_enabled(!ai_off);
+                    cx.global::<CommandRegistry>()
+                        .availability(EDIT_SET_UP_AGENT, cx)
+                        .is_enabled()
+                })
+            };
+            assert!(set_up_agent_shown(true));
+            assert!(!set_up_agent_shown(false));
             Ok(())
         })
         .expect("panel commands run in a headless window");
