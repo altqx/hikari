@@ -613,33 +613,86 @@ impl EditorPanel {
 struct SlotSize {
     minimum: f32,
     preferred: f32,
-    stretch: f32,
+    grows: bool,
+    stretch: Option<f32>,
 }
 
+/// Shares out a row as Qt's `RowLayout` does (`QGridLayoutRowData::calculateGeometries`).
 fn distribute_row(available: f32, sizes: &[SlotSize]) -> Vec<f32> {
-    let gaps = sizes.len().saturating_sub(1) as f32 * SLOT_SPACING;
-    let room = (available - gaps).max(0.0);
+    let room = available - sizes.len().saturating_sub(1) as f32 * SLOT_SPACING;
     let minimum: f32 = sizes.iter().map(|s| s.minimum).sum();
     let preferred: f32 = sizes.iter().map(|s| s.preferred).sum();
     if room <= minimum {
         return sizes.iter().map(|s| s.minimum).collect();
     }
-    if room <= preferred {
-        let share = (room - minimum) / (preferred - minimum).max(f32::EPSILON);
-        return sizes
-            .iter()
-            .map(|s| s.minimum + (s.preferred - s.minimum) * share)
-            .collect();
-    }
-    let stretch: f32 = sizes.iter().map(|s| s.stretch).sum();
+    let widths = if room < preferred {
+        let (spare, wanted) = (room - minimum, preferred - minimum);
+        grow(
+            sizes,
+            spare,
+            |s| s.minimum,
+            |s| {
+                let own = s.preferred - s.minimum;
+                own * (spare / wanted).powf(own / wanted)
+            },
+        )
+    } else {
+        let spare = room - preferred;
+        let stretches: f32 = sizes.iter().filter_map(|s| s.stretch).sum();
+        grow(
+            sizes,
+            spare,
+            |s| s.preferred,
+            |s| match s.stretch {
+                _ if !s.grows => 0.0,
+                None if stretches == 0.0 => s.preferred,
+                None => 0.0,
+                Some(stretch) if stretch == stretches => 1.0,
+                Some(stretch) => stretch_factor(s.preferred, preferred, stretch, stretches, spare),
+            },
+        )
+    };
+    on_whole_pixels(&widths)
+}
+
+fn grow(
+    sizes: &[SlotSize],
+    spare: f32,
+    base: impl Fn(&SlotSize) -> f32,
+    factor: impl Fn(&SlotSize) -> f32,
+) -> Vec<f32> {
+    let factors: Vec<f32> = sizes.iter().map(factor).collect();
+    let sum: f32 = factors.iter().sum();
     sizes
         .iter()
-        .map(|s| {
-            if stretch > 0.0 {
-                s.preferred + (room - preferred) * s.stretch / stretch
-            } else {
-                s.preferred
-            }
+        .zip(factors)
+        .map(|(s, f)| base(s) + if sum > 0.0 { spare * f / sum } else { 0.0 })
+        .collect()
+}
+
+fn stretch_factor(own: f32, all: f32, stretch: f32, stretches: f32, spare: f32) -> f32 {
+    let lacking = (stretch * all - stretches * own) / (stretches - stretch);
+    let (own_target, all_target) = if lacking >= 0.0 {
+        (own + lacking, all + lacking)
+    } else {
+        (own, stretches * own / stretch)
+    };
+    let (own_target, all_target) = (own_target * 1.5, all_target * 1.5);
+    let transition = all_target - all;
+    let done = spare.min(transition);
+    let settled = stretch * all_target / stretches - own;
+    let moving = spare * (own_target - own) / transition;
+    (done * settled + (transition - done) * moving) / transition
+}
+
+fn on_whole_pixels(widths: &[f32]) -> Vec<f32> {
+    let mut end = 0.0_f32;
+    widths
+        .iter()
+        .map(|width| {
+            let start = end.round();
+            end += width;
+            end.round() - start
         })
         .collect()
 }
@@ -647,32 +700,31 @@ fn distribute_row(available: f32, sizes: &[SlotSize]) -> Vec<f32> {
 impl EditorPanel {
     fn slot_size(&self, slot: InspectorSlot, wide: bool, window: &Window, cx: &App) -> SlotSize {
         let minimum = self.slot_minimum(slot, window, cx);
-        let label = |key: &str| {
-            text_width(
-                window,
-                &self.tr(key, cx),
-                small_size(cx),
-                FontWeight::NORMAL,
-            )
-            .ceil()
-                + LABEL_SPACING
+        let box_growth = |text: &str, padding: f32, smallest: f32| {
+            let content = text_width(window, text, small_size(cx), FontWeight::NORMAL);
+            (content.ceil() + padding).max(BOX_WIDTH) - smallest
         };
-        let (preferred, stretch) = match slot {
+        let value_growth =
+            |text: &str| box_growth(text, BOX_PADDING_X + VALUE_PADDING_X, VALUE_BOX_MINIMUM);
+        let (growth, grows, stretch) = match slot {
             InspectorSlot::Start | InspectorSlot::End | InspectorSlot::Duration => {
-                (minimum, if wide { 0.0 } else { 1.0 })
+                (0.0, !wide, None)
             }
-            InspectorSlot::Style => (minimum, 4.0),
-            InspectorSlot::Actor | InspectorSlot::Effect => (minimum, 3.0),
-            InspectorSlot::Layer => (label("editor-layer") + LAYER_WIDTH, 0.0),
-            InspectorSlot::Margins => (
-                label("editor-margins") + 3.0 * MARGIN_WIDTH + 2.0 * BOX_SPACING,
-                if wide { 0.0 } else { 1.0 },
+            InspectorSlot::Style => (
+                box_growth(self.state.style(), BOX_PADDING_X, STYLE_MINIMUM),
+                true,
+                Some(4.0),
             ),
-            InspectorSlot::Comment => (minimum, 0.0),
+            InspectorSlot::Actor => (value_growth(self.state.actor()), true, Some(3.0)),
+            InspectorSlot::Effect => (value_growth(self.state.effect()), true, Some(3.0)),
+            InspectorSlot::Layer => (LAYER_WIDTH - LAYER_MINIMUM, false, None),
+            InspectorSlot::Margins => (3.0 * (MARGIN_WIDTH - MARGIN_MINIMUM), !wide, None),
+            InspectorSlot::Comment => (0.0, false, None),
         };
         SlotSize {
             minimum,
-            preferred: preferred.max(minimum),
+            preferred: minimum + growth,
+            grows,
             stretch,
         }
     }
@@ -680,39 +732,43 @@ impl EditorPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{SLOT_SPACING, SlotSize, distribute_row};
+    use super::{SlotSize, distribute_row};
+
+    fn slot(minimum: f32, preferred: f32, grows: bool, stretch: Option<f32>) -> SlotSize {
+        SlotSize {
+            minimum,
+            preferred,
+            grows,
+            stretch,
+        }
+    }
 
     #[test]
-    fn inspector_rows_shrink_toward_minimum_then_stretch_like_qt_layouts() {
-        let sizes = [
-            SlotSize {
-                minimum: 80.0,
-                preferred: 90.0,
-                stretch: 0.0,
-            },
-            SlotSize {
-                minimum: 100.0,
-                preferred: 100.0,
-                stretch: 3.0,
-            },
-            SlotSize {
-                minimum: 190.0,
-                preferred: 230.0,
-                stretch: 1.0,
-            },
+    fn inspector_rows_share_the_room_like_qt_layouts() {
+        let times = [
+            slot(103.0, 103.0, true, None),
+            slot(97.0, 97.0, true, None),
+            slot(130.0, 130.0, true, None),
         ];
-        let gaps = 2.0 * SLOT_SPACING;
+        let choices = [
+            slot(141.0, 177.0, true, Some(4.0)),
+            slot(78.0, 154.0, true, Some(3.0)),
+        ];
+        let numbers = [
+            slot(76.0, 86.0, false, None),
+            slot(79.0, 155.0, true, Some(3.0)),
+            slot(77.0, 77.0, false, None),
+            slot(186.0, 222.0, true, None),
+        ];
+        assert_eq!(distribute_row(200.0, &times), vec![103.0, 97.0, 130.0]);
+        assert_eq!(distribute_row(514.0, &choices), vec![288.0, 220.0]);
         assert_eq!(
-            distribute_row(300.0 + gaps, &sizes),
-            vec![80.0, 100.0, 190.0]
+            distribute_row(514.0, &numbers),
+            vec![84.0, 124.0, 77.0, 211.0]
         );
         assert_eq!(
-            distribute_row(395.0 + gaps, &sizes),
-            vec![85.0, 100.0, 210.0]
-        );
-        assert_eq!(
-            distribute_row(500.0 + gaps, &sizes),
-            vec![90.0, 160.0, 250.0]
+            distribute_row(618.0, &numbers),
+            vec![86.0, 215.0, 77.0, 222.0]
         );
     }
 }

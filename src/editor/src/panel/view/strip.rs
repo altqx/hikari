@@ -570,7 +570,6 @@ impl EditorPanel {
             anchored().snap_to_window().child(
                 div()
                     .id("alignmentGrid")
-                    .mt(px(TOOL))
                     .ml(px((TOOL - (3.0 * TOOL + 2.0 * 2.0 + 2.0 * 4.0 + 2.0)) / 2.0))
                     .p(px(4.0))
                     .rounded(px(ThemeMetrics::POPUP_RADIUS))
