@@ -1094,6 +1094,10 @@ impl Render for AgentPanelView {
             .px(px(0.0))
             .py(px(0.0))
             .text_size(px(BODY_TEXT))
+            .selection_colors(
+                colour_to_rgba(roles.accent()),
+                colour_to_rgba(roles.on_accent()),
+            )
             .text_color(colour_to_rgba(composer_ink));
         let (send_ink, send_accent) = if send_filled {
             (roles.on_accent(), roles.on_accent())
