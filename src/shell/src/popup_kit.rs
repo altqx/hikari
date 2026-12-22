@@ -771,9 +771,9 @@ pub(crate) fn message_body(
         NoticeSeverity::Info => c.text,
     };
     let detail = detail.filter(|detail| !detail.is_empty());
-    div()
-        .mt(px(8.0))
-        .w(px(420.0))
+    let row = div()
+        .w_0()
+        .min_w_full()
         .flex()
         .flex_row_for(dir)
         .gap(px(16.0))
@@ -795,7 +795,13 @@ pub(crate) fn message_body(
                 .child(div().type_role(TypeRole::DIALOG_TITLE, cx).child(text))
                 .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
                 .children(below),
-        )
+        );
+    // The text asks for 420 px, and fills the box when its buttons make it wider.
+    div()
+        .mt(px(8.0))
+        .w_full()
+        .child(div().w(px(420.0)))
+        .child(row)
 }
 
 fn message_icon(
