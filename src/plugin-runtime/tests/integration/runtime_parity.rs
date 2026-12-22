@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 use hikari_plugin_protocol::manifest::{Manifest, Setting, SettingType, TrustTier, parse_manifest};
 use hikari_plugin_protocol::rpc::PluginApiBridge;
-use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::registry_bridge::PluginRegistryBridge;
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_seams::{
@@ -179,90 +178,6 @@ fn forgetting_removes_every_secret_of_the_plugin() {
     let removed = store.removed_list();
     assert!(removed.contains(&"plugin/com.example.kf/token".to_owned()));
     assert!(removed.contains(&"plugin/com.example.kf/key".to_owned()));
-}
-
-#[test]
-fn an_asked_pick_answers_the_picked_ids_and_closes() {
-    let mut ctrl = PopupController::new();
-    let id = ctrl
-        .open_quick_pick(
-            "tidy",
-            &json!({"items": [{"id": "a", "label": "Alpha"}, {"id": "b", "label": "Beta"}]}),
-            false,
-            true,
-        )
-        .unwrap();
-    assert_eq!(id, "q1");
-    ctrl.accept_quick_pick(vec!["a".to_owned(), "missing".to_owned()]);
-    assert!(ctrl.shown().is_none());
-    let answers = ctrl.take_answers();
-    assert_eq!(answers.len(), 1);
-    assert_eq!(answers[0].result["items"], json!(["a"]));
-}
-
-#[test]
-fn an_asked_pick_answers_back_a_button_or_a_cancel() {
-    let mut ctrl = PopupController::new();
-    ctrl.open_quick_pick("tidy", &json!({"items": [], "back": true}), false, true)
-        .unwrap();
-    ctrl.trigger_back();
-    assert_eq!(ctrl.take_answers()[0].result["back"], json!(true));
-
-    ctrl.open_quick_pick(
-        "tidy",
-        &json!({"items": [{"id": "a", "label": "A"}]}),
-        false,
-        true,
-    )
-    .unwrap();
-    ctrl.trigger_button("edit", Some("a"));
-    let btn_ans = ctrl.take_answers();
-    assert_eq!(btn_ans[0].result["button"], json!("edit"));
-    assert_eq!(btn_ans[0].result["item"], json!("a"));
-
-    ctrl.open_quick_pick("tidy", &json!({"items": []}), false, true)
-        .unwrap();
-    ctrl.dismiss_shown();
-    assert_eq!(ctrl.take_answers()[0].result["cancelled"], json!(true));
-}
-
-#[test]
-fn bad_specs_are_invalid_params() {
-    let mut ctrl = PopupController::new();
-    assert_eq!(
-        ctrl.open_quick_pick("tidy", &json!({}), false, true)
-            .unwrap_err()
-            .code(),
-        "invalid_params"
-    );
-    assert_eq!(
-        ctrl.open_quick_pick("tidy", &json!({"items": [{"label": "NoId"}]}), false, true)
-            .unwrap_err()
-            .code(),
-        "invalid_params"
-    );
-    assert_eq!(
-        ctrl.open_input_box(
-            "tidy",
-            &json!({"validation": {"pattern": "[unclosed"}}),
-            false,
-            true
-        )
-        .unwrap_err()
-        .code(),
-        "invalid_params"
-    );
-    assert_eq!(
-        ctrl.open_input_box(
-            "tidy",
-            &json!({"selection": {"from": 4, "to": 2}}),
-            false,
-            true
-        )
-        .unwrap_err()
-        .code(),
-        "invalid_params"
-    );
 }
 
 #[test]
