@@ -20,6 +20,7 @@ use crate::controls::{
     tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::menu_hosts::dialog_host_for;
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
     close_dialog_window, dialog_window_root, measure_then_open, message_window_options, when_open,
@@ -406,19 +407,30 @@ struct NextMessage(MessageBoxSpec);
 
 impl gpui::Global for NextMessage {}
 
-/// Shows `spec` over `window`; `answered` gets the pressed choice's id, or the reject choice's when
-/// the window closes first. Needs [`install_prompt_builder`].
+/// Whether a prompt, a modal dialog or a message box is over `window`.
+pub fn is_question_open(window: &Window, cx: &gpui::App) -> bool {
+    let id = window.window_handle().window_id();
+    let over_window = |message: &MessageWindow| {
+        let opener = message.view.read(cx).opener;
+        opener.is_some_and(|opener| opener.window_id() == id)
+    };
+    window.has_active_prompt()
+        || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open())
+        || cx
+            .windows()
+            .into_iter()
+            .filter_map(|window| window.downcast::<MessageWindow>())
+            .any(|message| message.read(cx).is_ok_and(over_window))
+}
+
+/// Shows `spec` over `window` in place of an open prompt; `answered` gets the pressed choice's id, or
+/// `None` when another prompt takes its place or the window closes. Needs [`install_prompt_builder`].
 pub fn ask_message(
     spec: MessageBoxSpec,
     window: &mut Window,
     cx: &mut gpui::App,
-    answered: impl FnOnce(String, &mut gpui::App) + 'static,
+    answered: impl FnOnce(Option<String>, &mut gpui::App) + 'static,
 ) {
-    let reject = spec
-        .choices
-        .iter()
-        .find(|choice| choice.role == MessageChoiceRole::Reject);
-    let reject = reject.map(|choice| choice.id.clone()).unwrap_or_default();
     let ids: Vec<String> = spec.choices.iter().map(|c| c.id.clone()).collect();
     let buttons: Vec<PromptButton> = spec
         .choices
@@ -430,7 +442,7 @@ pub fn ask_message(
     let pressed = window.prompt(PromptLevel::Info, &text, None, &buttons, cx);
     cx.spawn(async move |cx| {
         let id = pressed.await.ok().and_then(|index| ids.get(index).cloned());
-        cx.update(|cx| answered(id.unwrap_or(reject), cx));
+        cx.update(|cx| answered(id, cx));
     })
     .detach();
 }
@@ -453,15 +465,22 @@ pub fn install_prompt_builder(cx: &mut gpui::App) {
             view.ask(spec, None, cx);
             view
         });
-        let prompt = cx.new(|cx| PromptBox {
-            _finished: cx.subscribe(&message, |this: &mut PromptBox, _, event, cx| {
-                let MessageBoxEvent::Finished(outcome) = event;
-                if let Some(ix) = this.ids.iter().position(|id| *id == outcome.choice_id) {
-                    cx.emit(PromptResponse(ix));
-                }
-            }),
-            message,
-            ids,
+        let prompt = cx.new(|cx| {
+            cx.on_release(|this: &mut PromptBox, cx| {
+                this.message
+                    .update(cx, |message, cx| message.press_escape(cx));
+            })
+            .detach();
+            PromptBox {
+                _finished: cx.subscribe(&message, |this: &mut PromptBox, _, event, cx| {
+                    let MessageBoxEvent::Finished(outcome) = event;
+                    if let Some(ix) = this.ids.iter().position(|id| *id == outcome.choice_id) {
+                        cx.emit(PromptResponse(ix));
+                    }
+                }),
+                message,
+                ids,
+            }
         });
         handle.with_view(prompt, window, cx)
     });
