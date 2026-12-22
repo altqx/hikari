@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod ai_ports;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
@@ -25,7 +26,6 @@ use gpui::{
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
-use hikari_ai::config_store::JsonConfigStore;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
@@ -384,21 +384,14 @@ fn install_ai_runtime(
     }
     let settings_entity = cx.global::<SettingsHandle>().0.clone();
     let settings = new_ai_settings_store(settings_entity.read(cx));
-    let config_store = user_folder.map(|folder| {
-        let path = folder.join("ai").join("config.json");
-        Arc::new(move || {
-            Box::new(JsonConfigStore::new(path.clone()))
-                as Box<dyn hikari_ai::providers::ConfigStore + Send>
-        }) as hikari_ai::features::ConfigStoreFactory
-    });
     let key_store = Arc::new(move || {
         Box::new(SeamKeyStore(Arc::clone(&credentials))) as Box<dyn KeyStore + Send>
     });
-    let ports = AiFeaturePorts {
-        config_store,
+    let mut ports = AiFeaturePorts {
         key_store: Some(key_store),
         ..AiFeaturePorts::default()
     };
+    ai_ports::sidecar_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
     let mcp = Arc::new(AiMcp::new(
@@ -777,6 +770,7 @@ fn install_standard_globals(
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(LogPanelRegistration);
     });
+    hikari_panel_workspace::app_log(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{AppContext as _, Context, Entity, Render, Window, div, prelude::*, px};
+use gpui::{AppContext as _, Context, Entity, Render, SharedString, Window, div, prelude::*, px};
 use hikari_dock::DockLabels;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
@@ -12,6 +12,7 @@ use hikari_shell::{
     StatusBarHost, assert_pseudo_localized, default_menu_bar, hotkey_ftl_id, hotkey_label,
     install_shell_globals, is_pseudo_localized, parse_mnemonic,
 };
+use hikari_theme::{DEFAULT_UI_FONT_FAMILY, UiFont};
 
 #[test]
 fn i18n_entity_set_language_emits_only_on_actual_locale_change() {
@@ -227,17 +228,20 @@ impl Render for LocalizedDialogBody {
 
 struct FontScaledDialogRoot {
     dialogs: Entity<DialogHost>,
-    font_size_px: f32,
 }
 
 impl Render for FontScaledDialogRoot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .relative()
-            .size_full()
-            .text_size(px(self.font_size_px))
-            .child(self.dialogs.clone())
+        div().relative().size_full().child(self.dialogs.clone())
     }
+}
+
+fn install_program_font(size_px: f32, cx: &mut gpui::App) {
+    UiFont::install(
+        SharedString::new_static(DEFAULT_UI_FONT_FAMILY),
+        size_px * 72.0 / 96.0,
+        cx,
+    );
 }
 
 #[test]
@@ -251,11 +255,8 @@ fn dialogs_size_after_a_switch_as_at_start() {
         let res = hikari_test_support::run_headless_no_gpu(move |session| async move {
             let i18n_slot: Rc<RefCell<Option<Entity<I18nEntity>>>> = Rc::new(RefCell::new(None));
             let dialogs_slot: Rc<RefCell<Option<Entity<DialogHost>>>> = Rc::new(RefCell::new(None));
-            let root_slot: Rc<RefCell<Option<Entity<FontScaledDialogRoot>>>> =
-                Rc::new(RefCell::new(None));
             let i18n_init = Rc::clone(&i18n_slot);
             let dialogs_init = Rc::clone(&dialogs_slot);
-            let root_init = Rc::clone(&root_slot);
 
             let start_pseudo = if switch_live { Pseudo::None } else { pseudo };
             let start_font = if switch_live { 13.0 } else { font_size_px };
@@ -263,6 +264,7 @@ fn dialogs_size_after_a_switch_as_at_start() {
             let win = session
                 .open_window(hikari_test_support::viewport(800, 600), move |_, cx| {
                     install_shell_globals(cx);
+                    install_program_font(start_font, cx);
                     let i18n = cx.new(|cx| {
                         let mut e = I18nEntity::bundled();
                         if start_pseudo != Pseudo::None {
@@ -273,18 +275,15 @@ fn dialogs_size_after_a_switch_as_at_start() {
                     let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
                     let root = cx.new(|_| FontScaledDialogRoot {
                         dialogs: dialogs.clone(),
-                        font_size_px: start_font,
                     });
                     *i18n_init.borrow_mut() = Some(i18n);
                     *dialogs_init.borrow_mut() = Some(dialogs);
-                    *root_init.borrow_mut() = Some(root.clone());
                     root
                 })
                 .await?;
 
             let i18n = i18n_slot.borrow().clone().expect("i18n");
             let dialogs = dialogs_slot.borrow().clone().expect("dialogs");
-            let root = root_slot.borrow().clone().expect("root");
 
             if switch_live {
                 session.draw_window(win)?;
@@ -293,10 +292,7 @@ fn dialogs_size_after_a_switch_as_at_start() {
                         i18n.update(cx, |e, cx| e.set_pseudo(pseudo, cx));
                     }
                     if (font_size_px - start_font).abs() > f32::EPSILON {
-                        root.update(cx, |r, cx| {
-                            r.font_size_px = font_size_px;
-                            cx.notify();
-                        });
+                        install_program_font(font_size_px, cx);
                     }
                 });
             }
