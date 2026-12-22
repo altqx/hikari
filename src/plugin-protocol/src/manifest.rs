@@ -1744,7 +1744,11 @@ pub fn permission_increase(current: &Manifest, next: &Manifest) -> PermissionInc
     };
     for prog in &next.programs {
         let prev = current.program(&prog.id);
-        if prev.is_none_or(|p| prog.network && !p.network) {
+        if prev.is_none_or(|p| {
+            (prog.network && !p.network)
+                || (prog.confinement == Confinement::LowIntegrity
+                    && p.confinement != Confinement::LowIntegrity)
+        }) {
             more.program_ids.push(prog.id.clone());
         }
     }
