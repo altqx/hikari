@@ -119,9 +119,11 @@ pub fn tool_separator(pal: &TransportPalette) -> Div {
         .child(div().w(px(1.0)).h_full().bg(pal.line))
 }
 
+type DrawnSlider = (Bounds<Pixels>, LayoutDirection);
+
 /// Shared slider geometry recorded at paint time so pointer handlers can map x to a ratio.
 #[derive(Clone, Default)]
-pub struct SliderBounds(Rc<Cell<Option<(Bounds<Pixels>, LayoutDirection)>>>);
+pub struct SliderBounds(Rc<Cell<Option<DrawnSlider>>>);
 
 impl SliderBounds {
     #[cfg(test)]
