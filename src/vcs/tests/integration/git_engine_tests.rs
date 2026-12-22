@@ -183,6 +183,54 @@ fn trusted_writes_stage_blob_commit_amend_undo_branch_switch_stash() {
 }
 
 #[test]
+fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
+    let tmp = TempDir::new("pattern");
+    let repo = &tmp.path;
+    let mut engine = GitEngine::new();
+    engine.set_trust(TrustMode::Trusted);
+    engine.init(repo, "main").unwrap();
+    configure_repo_identity(repo);
+    let names = ["[v2].ass", "v.ass"];
+    let odd = &names[..1];
+    let write_both = |text| {
+        for name in names {
+            fs::write(repo.join(name), text).unwrap();
+        }
+    };
+    let staged = || -> Vec<String> {
+        let entries = engine.status(repo).unwrap().entries;
+        let staged = entries
+            .into_iter()
+            .filter(|e| !matches!(e.index_status, '.' | '?'));
+        staged.map(|e| e.path).collect()
+    };
+
+    write_both("staged");
+    engine.stage_files(repo, &names).unwrap();
+    write_both("old");
+    engine.unstage_files(repo, odd).unwrap();
+    assert_eq!(staged(), ["v.ass"]);
+    engine.stage_files(repo, &names).unwrap();
+    engine.commit(repo, "Both", false).unwrap();
+
+    write_both("new");
+    engine.stage_files(repo, odd).unwrap();
+    assert_eq!(staged(), odd);
+    engine.stage_files(repo, &names).unwrap();
+    engine.unstage_files(repo, odd).unwrap();
+    assert_eq!(staged(), ["v.ass"]);
+    engine.unstage_files(repo, &names).unwrap();
+    engine.discard_files(repo, odd).unwrap();
+    assert_eq!(fs::read(repo.join("[v2].ass")).unwrap(), b"old");
+    assert_eq!(fs::read(repo.join("v.ass")).unwrap(), b"new");
+
+    engine.stage_files(repo, &names).unwrap();
+    engine.commit(repo, "One", false).unwrap();
+    let commits = |name| engine.file_history_commits(repo, name, 9).unwrap().len();
+    assert_eq!((commits("[v2].ass"), commits("v.ass")), (1, 2));
+}
+
+#[test]
 fn untrusted_folder_refuses_writes_and_never_runs_hooks() {
     let tmp = TempDir::new("untrusted");
     let repo = tmp.path.join("repo");

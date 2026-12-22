@@ -269,6 +269,27 @@ impl GitEngine {
         check_output(&self.run_trusted(repo, args, b"", TimeLimit::Write)?, repo)
     }
 
+    /// Git reads an argument like `[v2].ass` as a pattern that also names `v.ass`, so paths go
+    /// through stdin as they are.
+    fn run_on_paths(
+        &self,
+        repo: &Path,
+        command: &[&str],
+        paths: &[&str],
+    ) -> Result<GitCommandOutput, VcsFailure> {
+        let mut args = svec(&["--literal-pathspecs"]);
+        args.extend(svec(command));
+        args.extend(svec(&["--pathspec-from-file=-", "--pathspec-file-nul"]));
+        let stdin = paths.join("\0");
+        self.run_trusted(repo, &args, stdin.as_bytes(), TimeLimit::Write)
+    }
+
+    fn has_no_commit(&self, repo: &Path) -> Result<bool, VcsFailure> {
+        let args = svec(&["rev-parse", "-q", "--verify", "HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 1)
+    }
+
     /// Runs a command that can stop on conflicting files and says so when it does.
     fn write_that_merges(
         &self,
@@ -382,6 +403,7 @@ impl GitEngine {
         limit: usize,
     ) -> Result<Vec<FileCommitRecord>, VcsFailure> {
         let args = svec(&[
+            "--literal-pathspecs",
             "log",
             "--follow",
             "--no-show-signature",
@@ -532,9 +554,7 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut args = svec(&["add", "--"]);
-        args.extend(paths.iter().map(|p| (*p).to_owned()));
-        self.write(repo, &args)
+        check_output(&self.run_on_paths(repo, &["add"], paths)?, repo)
     }
 
     /// Stages arbitrary blob bytes into the index using `hash-object -w --stdin` + `update-index --cacheinfo`.
@@ -566,15 +586,10 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut args = svec(&["reset", "-q", "HEAD", "--"]);
-        args.extend(paths.iter().map(|p| (*p).to_owned()));
-        let out = self.run_trusted(repo, &args, b"", TimeLimit::Write)?;
-        if out.exit_code != 0
-            && String::from_utf8_lossy(&out.stderr).contains("ambiguous argument 'HEAD'")
-        {
-            let mut rm_args = svec(&["rm", "--cached", "-q", "--"]);
-            rm_args.extend(paths.iter().map(|p| (*p).to_owned()));
-            return self.write(repo, &rm_args);
+        let out = self.run_on_paths(repo, &["reset", "-q", "HEAD"], paths)?;
+        if out.exit_code != 0 && self.has_no_commit(repo)? {
+            let out = self.run_on_paths(repo, &["rm", "--cached", "-f", "-q"], paths)?;
+            return check_output(&out, repo);
         }
         check_output(&out, repo)
     }
@@ -584,9 +599,7 @@ impl GitEngine {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut args = svec(&["checkout", "--"]);
-        args.extend(paths.iter().map(|p| (*p).to_owned()));
-        self.write(repo, &args)
+        check_output(&self.run_on_paths(repo, &["checkout", "-q"], paths)?, repo)
     }
 
     /// Creates a commit (or amends HEAD when `amend == true`) and returns the new commit OID.
