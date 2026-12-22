@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
-    WindowOptions, point, px, size,
+    PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
@@ -383,8 +383,14 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
         Some(false)
     });
     if last.flatten() == Some(true) {
-        cx.quit();
+        crate::lifecycle::quit(cx);
     }
+}
+
+// MUST KILL: the app stays open without windows after this, until the caller calls `cx.quit()`.
+pub(crate) fn begin_quit(cx: &mut App) {
+    with_windows(cx, |windows| windows.quitting = true);
+    cx.set_quit_mode(QuitMode::Explicit);
 }
 
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
@@ -616,13 +622,15 @@ fn names_only_files(request: &ForwardedRequest) -> bool {
 /// Routes launches forwarded by a second process: `-n` with files opens them in a new window,
 /// everything else goes to the window used last, which comes to the front.
 pub(crate) fn take_forwarded(requests: Vec<ForwardedRequest>, cx: &mut App) {
+    let quitting = with_windows(cx, |windows| windows.quitting) == Some(true);
     let mut into_new = false;
     let mut into_active = false;
     for request in requests {
-        if request.files.is_empty() && crate::lifecycle::is_quit_review_open(cx) {
+        if request.files.is_empty() && (quitting || crate::lifecycle::is_quit_review_open(cx)) {
             crate::launch_handover::asked_while_quitting(cx);
         }
-        if cx.has_global::<MultipleWindows>()
+        if !quitting
+            && cx.has_global::<MultipleWindows>()
             && request.window == WindowRequest::New
             && names_only_files(&request)
         {

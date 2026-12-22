@@ -605,7 +605,7 @@ mod tests {
             session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, None, services, plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 settings.update(cx, |settings, cx| {
                     settings

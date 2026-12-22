@@ -1,23 +1,60 @@
 use gpui::App;
 use hikari_dock::{SideBarFrameState, SideBarSlot};
 use hikari_settings::{WindowId, ids as setting_ids};
-use hikari_shell::SettingsHandle;
+use hikari_shell::{SettingsChanged, SettingsEntity, SettingsHandle};
 use hikari_workspace::side_bars::{
     AiSideBarEdge, SideBar, SideBars, ai_side_bar_edge, ai_side_bar_edge_name, parse_side_bars,
     side_bars_json,
 };
 
 use super::saved::{qt_panel_name, rust_panel_name};
-use super::{ids, registered};
+use super::{Panels, dock, ids, registered};
+
+fn ai_on_start(settings: &SettingsEntity) -> bool {
+    ai_side_bar_edge(&settings.text(setting_ids::APPEARANCE_AI_SIDE_BAR, WindowId(0)))
+        == AiSideBarEdge::Start
+}
+
+/// Swaps the side bars when Settings puts the AI side bar on the other edge.
+pub(super) fn follow_setting(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&settings, |settings, event: &SettingsChanged, cx| {
+        if !event.full_reload
+            && !event
+                .changed_ids
+                .contains(&setting_ids::APPEARANCE_AI_SIDE_BAR)
+        {
+            return;
+        }
+        let on_start = ai_on_start(settings.read(cx));
+        let follow = move |state: &mut SideBarFrameState| {
+            if state.ai_on_start != on_start {
+                state.swap();
+            }
+        };
+        if let Some((_, before)) = &mut cx.global_mut::<Panels>().before_node_effects {
+            follow(before);
+        }
+        let Some(dock) = dock(cx) else { return };
+        if dock.read(cx).sidebars().ai_on_start != on_start {
+            dock.update(cx, |dock, cx| {
+                let mut state = dock.sidebars().clone();
+                follow(&mut state);
+                dock.set_sidebars(state, cx);
+            });
+        }
+    })
+    .detach();
+}
 
 /// `by_qt_final`: the side bars were saved by qt-final, which has no Plugins panel.
 pub(super) fn read(defaults: SideBarFrameState, by_qt_final: bool, cx: &App) -> SideBarFrameState {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
         return defaults;
     };
-    let ai_on_start =
-        ai_side_bar_edge(&settings.text(setting_ids::APPEARANCE_AI_SIDE_BAR, WindowId(0)))
-            == AiSideBarEdge::Start;
+    let ai_on_start = ai_on_start(settings);
     let saved = parse_side_bars(&settings.text(setting_ids::WORKSPACE_SIDE_BARS, WindowId(0)));
     let known = |panel: &str| ids::side_bar_may_hold(panel) && registered(panel, cx);
     from_qt(saved, ai_on_start, defaults, by_qt_final, known)
