@@ -26,7 +26,7 @@ use crate::processes::{
     PluginCall, answer_plugin, install_plugin_processes, queue_plugin_command, release_edit_turn,
     sync_processes, take_edit_turn, tell_plugins_changed,
 };
-use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal, PluginRuntimeState};
+use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{
     StatusItemOutcome, StatusItemsTable, publish_status_items, refresh_status_items,

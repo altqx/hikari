@@ -92,7 +92,8 @@ fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> on
 }
 
 fn serial_file(cx: &App) -> Option<PathBuf> {
-    let registry = &installer(cx)?.folders().registry;
+    let installer = installer(cx)?;
+    let registry = &installer.folders().registry;
     Some(registry.with_file_name("marketplace.json"))
 }
 
