@@ -277,12 +277,14 @@ include: op.hss
 font: 72 Gandhi Sans
 
 @k3m5x2qa 1 2
+style: Default
 status: checked
 > One
 ";
     const OP: &str = "HikariSub Source 1
 
 @b2b3c4d5 0 1
+style: Default
 > La la
 ";
 
