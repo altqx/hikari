@@ -8,7 +8,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolValue};
 
-use super::{Item, Popup, VisualSubBar, ordered_segments, popover};
+use super::{Item, Popup, VisualSubBar, ordered_segments, popover, tag_popup};
 use crate::chrome::handle_names;
 use crate::fullscreen_typesetting::{SegmentChoice, segmented, translate_args};
 use crate::guide::render_guide;
@@ -375,12 +375,7 @@ impl VisualSubBar {
                     root = root.child(self.render_choice_menu(opt, at, window, cx));
                 }
             }
-            Some(Popup::Tags(picker)) => {
-                if let Some(opt) = options.iter().find(|o| o.name == picker.name) {
-                    window.focus(focus, cx);
-                    root = root.child(self.render_tag_picker(opt, &picker, window, cx));
-                }
-            }
+            Some(Popup::Tags { at, picker, .. }) => root = root.child(tag_popup(at, picker)),
             Some(Popup::Guide { at }) => {
                 let body = render_guide(family, &hint, cx);
                 root = root.child(popover(at, "visual-inspector-guide-popover", body, cx));
