@@ -474,6 +474,10 @@ impl VideoPanelView {
             subscriptions.push(cx.subscribe(
                 &media_handle,
                 |this, entity, event: &MediaSessionChanged, cx| {
+                    let starts = event.clock_changed && entity.read(cx).is_playing();
+                    if starts && !this.playing {
+                        take_playback(this.shell, cx);
+                    }
                     let media = entity.read(cx);
                     if event.clock_changed {
                         this.playing = media.is_playing();
