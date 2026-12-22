@@ -124,7 +124,6 @@ options-load-audio-into-ram = ஆடியோவை ரேமில் ஏற்
 
 options-device = சாதனம்
 
-options-api = API
 
 options-lead-in = லீட்-இன்
 
@@ -530,7 +529,6 @@ options-warn-when-the-video-has-9c878c26 = வீடியோவில் HDR �
 
 options-output = வெளியீடு
 
-options-applies-when-the-output-opens = வெளியீடு மீண்டும் திறக்கும்போது பொருந்தும்.
 
 options-audio-delay = ஆடியோ தாமதம்
 

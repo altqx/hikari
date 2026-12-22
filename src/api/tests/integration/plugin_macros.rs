@@ -9,6 +9,7 @@ use hikari_api::{
     StatusItemSet, VideoFrameData, VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
+use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument};
 use hikari_subtitle::LineId;
 use serde_json::{Map, Value, json};
@@ -516,6 +517,41 @@ fn run_macro_is_for_plugins_only() {
         assert_eq!(err_code(&res), errors::NOT_GRANTED);
     }
     assert!(f.automation.requests.is_empty());
+}
+
+#[test]
+fn no_caller_runs_the_templater_on_lua_the_user_has_not_trusted() {
+    let mut f = Fixture::new();
+    f.automation.list = vec![MacroInfo {
+        file: BUILTIN_KARAOKE_TEMPLATER.to_owned(),
+        enabled: true,
+        ..f.automation.list[0].clone()
+    }];
+    let command = format!("macro:{BUILTIN_KARAOKE_TEMPLATER}:0");
+    let calls = [
+        (
+            "automation.run_macro",
+            json!({ "file": BUILTIN_KARAOKE_TEMPLATER, "macro": "Apply karaoke template" }),
+        ),
+        ("commands.run", json!({ "command": command })),
+    ];
+    for (operation, params) in calls.clone() {
+        f.call(&chains(), operation, params).unwrap();
+    }
+    assert_eq!(f.automation.requests.len(), 2);
+
+    let with_code =
+        format!("{SAMPLE_ASS}Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,code once,x = 1\n");
+    f.docs.sessions.insert(
+        DocumentId(1),
+        DocumentSession::from_loaded(load_ass(with_code.as_bytes())),
+    );
+    for (operation, params) in calls {
+        let res = f.call(&chains(), operation, params);
+        assert_eq!(err_code(&res), errors::REFUSED, "{operation}");
+        assert_eq!(err_reason(&res), "lua_not_trusted", "{operation}");
+    }
+    assert_eq!(f.automation.requests.len(), 2);
 }
 
 #[test]

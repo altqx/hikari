@@ -136,7 +136,11 @@ pub(super) fn open_panel_menu(
     }
     cx.global_mut::<Panels>().menu_target = Some(name.to_owned());
     let anchor = anchor.unwrap_or_else(|| point(px(0.0), px(0.0)));
-    let spec = ContextMenuSpec::new(anchor, items);
+    let target = name.to_owned();
+    let spec = ContextMenuSpec::new(anchor, items).on_activate(move |_, _, _, cx| {
+        cx.global_mut::<Panels>().menu_target = Some(target.clone());
+        false
+    });
     let spec = match button {
         Some(bounds) => spec.below(bounds),
         None => spec,

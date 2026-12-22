@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use crate::host::{
     ApiHost, DialogAnswer, DialogControlInfo, LuaScript, LuaStart, MacroRequest, MacroStart,
 };
+use crate::karaoke_ops::check_macro_may_run;
 use crate::operations::can_see_document;
 use crate::registry::{ApiResult, Caller, dialog_answer_to_json, errors, fail, fail_with};
 
@@ -116,9 +117,6 @@ pub(crate) fn op_automation_run_macro(
             json!({}),
         );
     }
-    let Some(automation) = host.automation.as_deref_mut() else {
-        return fail(errors::UNAVAILABLE, "Automation is not available.");
-    };
     let file = params["file"].as_str().unwrap_or("");
     let macro_name = params["macro"].as_str().unwrap_or("");
     let request = MacroRequest {
@@ -131,6 +129,10 @@ pub(crate) fn op_automation_run_macro(
             .flatten()
             .map(dialog_answer)
             .collect(),
+    };
+    check_macro_may_run(host, file)?;
+    let Some(automation) = host.automation.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Automation is not available.");
     };
     let run = match automation.run_macro(request) {
         Ok(run) => run,

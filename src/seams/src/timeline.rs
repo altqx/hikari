@@ -346,6 +346,12 @@ impl Default for MediaTimeline {
     }
 }
 
+/// Without a video, frames count at 23.976 fps.
+fn ms_without_video(frame: i32) -> i64 {
+    let frame_ms = 1000.0 / (24_000.0_f32 / 1_001.0_f32);
+    (f64::from(frame.max(0)) * f64::from(frame_ms)) as i64
+}
+
 impl MediaTimeline {
     pub fn new() -> Self {
         Self {
@@ -413,6 +419,17 @@ impl MediaTimeline {
 
     pub fn keyframes_ms(&self) -> &Arc<[i64]> {
         &self.keyframes_ms
+    }
+
+    /// The times lines snap to near keyframes.
+    pub fn keyframe_snap_ms(&self) -> Vec<i64> {
+        if self.frame_timeline.is_some() {
+            return self.keyframes_ms.to_vec();
+        }
+        self.keyframes_ms
+            .iter()
+            .map(|ms| (ms - 21) / 10 * 10)
+            .collect()
     }
 
     pub const fn current_frame(&self) -> Option<i64> {
@@ -632,11 +649,17 @@ impl MediaTimeline {
     }
 
     fn rebuild_keyframes_ms(&mut self) {
-        let ms: Vec<i64> = self
-            .keyframes
-            .iter()
-            .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
-            .collect();
+        let ms: Vec<i64> = if self.frame_timeline.is_some() {
+            self.keyframes
+                .iter()
+                .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
+                .collect()
+        } else {
+            self.keyframes
+                .iter()
+                .map(|&kf| ms_without_video(kf))
+                .collect()
+        };
         self.keyframes_ms = Arc::from(ms);
     }
 

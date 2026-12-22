@@ -8,6 +8,7 @@ use crate::host::{
     APP_SETTINGS, ApiHost, MacroInfo, MacroRequest, MacroStart, PanelHost, PanelState, PluginRun,
     SettingInfo, SettingRefusal,
 };
+use crate::karaoke_ops::check_macro_may_run;
 use crate::plugin_ops::{plugin_command_disabled, via_of};
 use crate::registry::{
     ApiError, ApiResult, Caller, err, err_with, errors, fail, fail_with, panel_json, project_json,
@@ -154,23 +155,25 @@ fn not_run() -> ApiResult {
 }
 
 fn run_macro(host: &mut ApiHost<'_>, command: &str) -> ApiResult {
-    let Some(automation) = host.automation.as_deref_mut() else {
-        return no_command(command);
-    };
-    let Some(info) = automation
-        .macros()
-        .into_iter()
-        .find(|info| macro_command(info) == command)
-    else {
+    let Some(info) = host.automation.as_deref().and_then(|automation| {
+        automation
+            .macros()
+            .into_iter()
+            .find(|info| macro_command(info) == command)
+    }) else {
         return no_command(command);
     };
     if !info.enabled {
         return disabled(&info.disabled_reason, "The macro is disabled.");
     }
+    check_macro_may_run(host, &info.file)?;
     let request = MacroRequest {
         file: info.file,
         macro_name: info.macro_name,
         ..MacroRequest::default()
+    };
+    let Some(automation) = host.automation.as_deref_mut() else {
+        return no_command(command);
     };
     match automation.run_macro(request) {
         Ok(_) => Ok(json!({ "command": command, "ran": true })),

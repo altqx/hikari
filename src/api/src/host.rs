@@ -552,6 +552,11 @@ pub trait KaraokeHost {
     fn templater(&mut self) -> Option<&mut dyn KaraokeTemplaterHost> {
         None
     }
+    /// The record the editors keep of which documents may run their Lua. Without one no document
+    /// is trusted.
+    fn lua_trust(&self) -> hikari_automation::SharedLuaTrust {
+        hikari_automation::SharedLuaTrust::default()
+    }
     fn align(&mut self, _request: &AlignRequest) -> AlignResult {
         AlignResult {
             outcome: "missing".to_owned(),

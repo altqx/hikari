@@ -83,6 +83,7 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
+hikari-text-services.workspace = true
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
