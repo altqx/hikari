@@ -69,7 +69,7 @@ pub use find_replace_panel::{
 };
 pub use minor_dialogs::{
     ScriptInfoOnSaveAnswer, ScriptInfoOnSaveCallback, ScriptInfoOnSaveRow, ask_script_info_on_save,
-    register_minor_dialogs,
+    lyrics_problem_text, register_minor_dialogs,
 };
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,

@@ -21,6 +21,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+pub use lyrics_import::lyrics_problem_text;
 pub use script_info_on_save::{
     ScriptInfoOnSaveAnswer, ScriptInfoOnSaveCallback, ScriptInfoOnSaveRow, ask_script_info_on_save,
 };

@@ -78,7 +78,8 @@ fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn problem_text(name: &str, problem: &LyricsProblem, cx: &App) -> String {
+/// Why the lyrics file `name` could not be read, in the program language.
+pub fn lyrics_problem_text(name: &str, problem: &LyricsProblem, cx: &App) -> String {
     let mut excerpt = String::from_utf8_lossy(&problem.excerpt).into_owned();
     if excerpt.chars().count() > 60 {
         excerpt = excerpt.chars().take(59).collect::<String>() + "\u{2026}";
@@ -294,7 +295,8 @@ impl LyricsImportDialog {
                         self.lyrics = Some(read);
                     }
                     Err(problem) => {
-                        self.problem = Some(problem_text(&self.file_name, &problem, cx).into())
+                        self.problem =
+                            Some(lyrics_problem_text(&self.file_name, &problem, cx).into())
                     }
                 },
             }
