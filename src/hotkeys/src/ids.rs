@@ -210,6 +210,12 @@ pub fn is_plugin_command(name: &str) -> bool {
     name.starts_with(PLUGIN_COMMAND_PREFIX)
 }
 
+/// Whether `name` is a source control command that isn't known to only show something.
+pub fn changes_repository(name: &str) -> bool {
+    const ONLY_SHOW: [&str; 1] = ["source_control.show_in_folder"];
+    name.starts_with("source_control.") && !ONLY_SHOW.contains(&name)
+}
+
 pub const fn is_retired_hotkey(id: i32) -> bool {
     matches!(
         id,

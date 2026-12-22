@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use gpui::{App, BorrowAppContext as _, Global, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_document::{
     DocumentId, LoadError, ReloadTarget, StagedOpen, load_subtitle_file_sync, parse_subtitle_file,
 };
@@ -12,7 +12,7 @@ use hikari_panel_tabs::DocumentTabBar;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, I18nHandle, InlineBarAction, InlineBarSeverity,
     InlineBarSpec, PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    inline_bar_order, register_inline_bar_source,
+    has_unapplied_work, inline_bar_order, register_inline_bar_source,
 };
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
@@ -324,6 +324,52 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     }
     remember(id, false, cx);
     Ok(Value::Null)
+}
+
+fn has_unsaved_work(id: DocumentId, cx: &App) -> bool {
+    is_dirty(id, cx) || has_unapplied_work(id, cx)
+}
+
+/// Reads `documents` again in the background if their files changed, without asking. One with
+/// unsaved changes keeps them and gets the disk-change bar when it is shown.
+pub fn reload_changed(documents: Vec<DocumentId>, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let reads: Vec<(PathBuf, Vec<u8>, ReloadTarget)> = documents
+        .into_iter()
+        .filter(|&id| !has_unsaved_work(id, cx))
+        .filter_map(|id| {
+            let read = ws.read(cx);
+            let path = read.destination(id)?.to_path_buf();
+            Some((path, read.known_bytes(id)?.to_vec(), reload_target(id, cx)?))
+        })
+        .collect();
+    let load = cx.background_spawn(async move {
+        let changed = reads
+            .into_iter()
+            .filter(|(path, known, _)| fs::read(path).is_ok_and(|now| now != *known));
+        let load = |(path, _, target): (PathBuf, _, _)| {
+            load_subtitle_file_sync(&path, Some(target), &load_options()).ok()
+        };
+        changed.filter_map(load).collect::<Vec<StagedOpen>>()
+    });
+    cx.spawn(async move |cx| {
+        let loaded = load.await;
+        cx.update(|cx| {
+            for staged in loaded {
+                let document = staged.replaces.map(|target| target.document);
+                if document.is_none_or(|id| has_unsaved_work(id, cx)) {
+                    continue;
+                }
+                if let Ok(id) = ws.update(cx, |ws, cx| ws.reload_in_place(staged, cx)) {
+                    remember(id, false, cx);
+                }
+            }
+            check_external_change(cx);
+        });
+    })
+    .detach();
 }
 
 /// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing

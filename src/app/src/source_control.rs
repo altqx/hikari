@@ -1,32 +1,33 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Window};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Window};
 use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectsHandle,
-    SettingsChanged, SettingsHandle, WorkspaceHandle, apply_unapplied_work, commit_pending_edits,
-    has_unapplied_work, post_notice,
+    LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectChanged,
+    ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, apply_unapplied_work,
+    command_window, commit_pending_edits, has_unapplied_work, post_notice, window_project,
 };
 use hikari_vcs::GitEngine;
 use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
-    SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration,
-    UnsavedDocument, install_source_control_commands,
+    SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration, Tab,
+    install_source_control_commands,
 };
 use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
 use crate::document_commands::{SaveFailure, try_save_document};
-use crate::projects;
+use crate::{file_bars, projects};
 
-const MAIN: WindowId = WindowId(0);
+const ANY_WINDOW: WindowId = WindowId(0);
 
 struct AppAround;
 
@@ -35,20 +36,23 @@ impl SourceControlApp for AppAround {
         let Some(settings) = cx.try_global::<SettingsHandle>() else {
             return false;
         };
-        let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, MAIN);
+        let folders = settings.0.read(cx).list(ids::TRUST_FOLDERS, ANY_WINDOW);
         let is_trusted = |folder: &str| folder_trusted(folder, &folders, cfg!(windows));
-        is_trusted(&folder.to_string_lossy()) || is_trusted(&trust_entry(folder))
+        is_trusted(&folder.to_string_lossy()) || is_trusted(&verbatim(folder))
     }
 
-    fn trust_folder(&self, folder: &Path, cx: &mut App) {
-        if project_folder(cx).as_deref() == Some(folder) {
-            let _ = CommandRegistry::dispatch_global(projects::TRUST, &Value::Null, None, cx);
+    fn trust_folder(&self, folder: &Path, window: &mut Window, cx: &mut App) {
+        let shell = command_window(Some(&*window), cx);
+        let project = shell.and_then(|shell| window_project(shell, cx));
+        if project.is_some_and(|project| trust_entry(&project.root) == trust_entry(folder)) {
+            let trust = projects::TRUST;
+            let _ = CommandRegistry::dispatch_global(trust, &Value::Null, Some(window), cx);
             return;
         }
         let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) else {
             return;
         };
-        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, MAIN);
+        let mut folders = settings.read(cx).list(ids::TRUST_FOLDERS, ANY_WINDOW);
         folders.push(trust_entry(folder));
         settings.update(cx, |settings, cx| {
             let _ = settings.set(ids::TRUST_FOLDERS, SettingValue::List(folders), cx);
@@ -56,16 +60,16 @@ impl SourceControlApp for AppAround {
         });
     }
 
-    fn unsaved_documents(&self, folder: &Path, cx: &mut App) -> Vec<UnsavedDocument> {
+    fn is_unsaved(&self, id: DocumentId, cx: &App) -> bool {
+        let is_dirty = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|workspace| workspace.0.read(cx).session(id, cx))
+            .is_some_and(|session| session.is_dirty());
+        is_dirty || has_unapplied_work(id, cx)
+    }
+
+    fn finish_edits(&self, cx: &mut App) {
         commit_pending_edits(cx);
-        open_files(cx)
-            .into_iter()
-            .filter(|(id, path)| path.starts_with(folder) && is_unsaved(*id, cx))
-            .map(|(id, path)| UnsavedDocument {
-                id,
-                title: relative_name(&path, folder),
-            })
-            .collect()
     }
 
     fn save_document(&self, id: DocumentId, cx: &mut App) -> bool {
@@ -83,6 +87,10 @@ impl SourceControlApp for AppAround {
                 false
             }
         }
+    }
+
+    fn reload_changed(&self, documents: Vec<DocumentId>, cx: &mut App) {
+        file_bars::reload_changed(documents, cx);
     }
 
     fn trash(&self) -> Trash {
@@ -179,65 +187,45 @@ fn trust_entry(folder: &Path) -> String {
     real.to_string_lossy().into_owned()
 }
 
-fn relative_name(path: &Path, folder: &Path) -> String {
-    let path = path.strip_prefix(folder).unwrap_or(path);
-    path.to_string_lossy().into_owned()
-}
-
-fn is_unsaved(id: DocumentId, cx: &App) -> bool {
-    let is_dirty = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).session(id, cx))
-        .is_some_and(|session| session.is_dirty());
-    is_dirty || has_unapplied_work(id, cx)
-}
-
-/// `fs::canonicalize` gives `\\?\` paths on Windows, which Git doesn't take as a working folder.
-fn real_path(path: &Path) -> PathBuf {
-    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !cfg!(windows) {
-        return real;
+/// `folder`, which is a real path, the way `fs::canonicalize` writes it on Windows.
+fn verbatim(folder: &Path) -> String {
+    let folder = folder.to_string_lossy();
+    match folder.strip_prefix(r"\\") {
+        Some(share) => format!(r"\\?\UNC\{share}"),
+        None => format!(r"\\?\{folder}"),
     }
-    let text = real.to_string_lossy();
-    match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
-        (Some(share), _) => PathBuf::from(format!(r"\\{share}")),
-        (None, Some(local)) => PathBuf::from(local),
-        (None, None) => real,
-    }
-}
-
-fn project_folder(cx: &App) -> Option<PathBuf> {
-    let projects = cx.try_global::<ProjectsHandle>()?.0.read(cx);
-    Some(real_path(projects.root(MAIN)?))
-}
-
-fn open_files(cx: &App) -> Vec<(DocumentId, PathBuf)> {
-    let Some(workspace) = cx.try_global::<WorkspaceHandle>() else {
-        return Vec::new();
-    };
-    let workspace = workspace.0.read(cx);
-    workspace
-        .open_documents()
-        .iter()
-        .filter_map(|id| Some((*id, real_path(workspace.destination(*id)?))))
-        .collect()
 }
 
 fn git_path(cx: &App) -> Option<PathBuf> {
     let settings = cx.try_global::<SettingsHandle>()?.0.read(cx);
-    let path = settings.text(ids::SCM_GIT_PATH, MAIN);
+    let path = settings.text(ids::SCM_GIT_PATH, ANY_WINDOW);
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-fn follow_open_files(source_control: &gpui::Entity<SourceControl>, cx: &mut App) {
-    let active = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|workspace| workspace.0.read(cx).active_document());
-    let files = open_files(cx);
-    let current = files.iter().find(|(id, _)| Some(*id) == active);
-    let current = current.map(|(_, path)| path.clone());
-    let files = files.into_iter().map(|(_, path)| path).collect();
-    source_control.update(cx, |it, cx| it.set_open_files(files, current, cx));
+fn follow_tabs(source_control: &Entity<SourceControl>, cx: &mut App) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|it| it.0.clone()) else {
+        return;
+    };
+    let workspace = workspace.read(cx);
+    let mut windows: BTreeMap<WindowId, (Vec<Tab>, Option<DocumentId>)> = source_control
+        .read(cx)
+        .windows()
+        .map(|window| (window, (Vec::new(), workspace.active_in(window))))
+        .collect();
+    for &document in workspace.open_documents() {
+        let window = workspace.window_of(document);
+        if let (Some(window), Some(path)) = (window, workspace.destination(document)) {
+            let of_window = || (Vec::new(), workspace.active_in(window));
+            let (tabs, _) = windows.entry(window).or_insert_with(of_window);
+            let path = path.to_path_buf();
+            tabs.push(Tab { document, path });
+        }
+    }
+    source_control.update(cx, |it, cx| {
+        for (window, (tabs, current)) in windows {
+            it.set_tabs(window, tabs, current, cx);
+        }
+    });
 }
 
 /// Installs the Source control panel and keeps it on the open project, documents and settings.
@@ -254,15 +242,18 @@ pub(crate) fn install(cx: &mut App) {
     }
     if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|it| it.0.clone()) {
         let it = source_control.clone();
-        cx.observe(&projects, move |_, cx| {
-            let folder = project_folder(cx);
-            it.update(cx, |it, cx| it.set_folder(folder, cx));
-        })
+        cx.subscribe(
+            &projects,
+            move |projects, &ProjectChanged { window }, cx| {
+                let project = projects.read(cx).root(window).map(Path::to_path_buf);
+                it.update(cx, |it, cx| it.set_project(window, project, cx));
+            },
+        )
         .detach();
     }
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|it| it.0.clone()) {
         let it = source_control.clone();
-        cx.observe(&workspace, move |_, cx| follow_open_files(&it, cx))
+        cx.observe(&workspace, move |_, cx| follow_tabs(&it, cx))
             .detach();
     }
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|it| it.0.clone()) {
@@ -271,7 +262,8 @@ pub(crate) fn install(cx: &mut App) {
             if changed(ids::SCM_GIT_PATH) {
                 let path = git_path(cx);
                 source_control.update(cx, |it, cx| it.set_git_path(path, cx));
-            } else if changed(ids::TRUST_FOLDERS) {
+            }
+            if changed(ids::TRUST_FOLDERS) {
                 source_control.update(cx, |it, cx| it.update_engines(cx));
             }
         })

@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, io};
 
 use hikari_vcs::{
-    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, StashedWork, TrustMode, VcsProblem,
-    branch_name_problem, find_git_executable, starter_gitignore,
+    FileStatus, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StashedWork, TrustMode,
+    VcsProblem, branch_name_problem, find_git_executable, starter_gitignore,
 };
 
 pub(crate) struct Repo {
@@ -149,6 +149,31 @@ fn stage_all_leaves_media_out_and_large_files_are_found() {
 }
 
 #[test]
+fn a_merge_asks_only_about_large_files_the_other_branch_does_not_have() {
+    let repo = Repo::new();
+    let (git, root) = (&repo.engine, &repo.root);
+    repo.write("ep01.ass", "base");
+    repo.commit(&["ep01.ass"]);
+    git.create_branch(root, "signs", None).unwrap();
+    repo.write("ep01.ass", "ours");
+    repo.commit(&["ep01.ass"]);
+    git.switch_branch(root, "signs").unwrap();
+    repo.write("ep01.ass", "theirs");
+    repo.write("font.ttf", "1234567890");
+    repo.commit(&["ep01.ass", "font.ttf"]);
+    git.switch_branch(root, "main").unwrap();
+    let stopped = git.merge(root, RefName::Branch("signs")).unwrap_err();
+    assert_eq!(stopped.problem, VcsProblem::Conflict);
+
+    repo.write("ep01.ass", "both");
+    repo.write("logo.ttf", "1234567890");
+    git.stage_files(root, &["ep01.ass", "logo.ttf"]).unwrap();
+    let large = git.large_staged_files(root, 9).unwrap();
+    let paths: Vec<&str> = large.iter().map(|file| &*file.path).collect();
+    assert_eq!(paths, ["logo.ttf"]);
+}
+
+#[test]
 fn a_leftover_index_lock_is_named_and_goes_only_while_it_is_the_one_asked_about() {
     let repo = Repo::new();
     repo.write("a.ass", "old");
@@ -261,7 +286,7 @@ fn a_commit_made_elsewhere_reaches_the_watcher_of_a_linked_worktree() {
     let (changed, changes) = std::sync::mpsc::channel();
     let watcher = repo
         .engine
-        .watch(&linked, move || changed.send(()).unwrap_or_default())
+        .watch(&linked, move |_| changed.send(()).unwrap_or_default())
         .unwrap();
     git(
         &linked,

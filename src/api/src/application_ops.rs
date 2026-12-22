@@ -1,6 +1,6 @@
 use hikari_hotkeys::{
-    hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_name, hotkey_window_of,
-    is_retired_hotkey,
+    changes_repository, hotkey_actions, hotkey_id_of, hotkey_name, hotkey_window_name,
+    hotkey_window_of, is_retired_hotkey,
 };
 use serde_json::{Map, Value, json};
 
@@ -236,6 +236,12 @@ pub(crate) fn op_commands_run(
             errors::REFUSED,
             "Only the user can keep AI changes.",
             json!({ "reason": "user_only" }),
+        );
+    }
+    if caller.is_plugin() && !caller.vcs_write && changes_repository(command) {
+        return fail(
+            errors::NOT_GRANTED,
+            "Only a plugin with vcs.write may change the Git repository.",
         );
     }
     let commands = host

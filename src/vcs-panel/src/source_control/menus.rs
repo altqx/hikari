@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandDescriptor, CommandRegistry, ContextMenuSpec, HotkeyWindow, MenuItem,
+    CommandDescriptor, CommandRegistry, ContextMenuSpec, HotkeyWindow, MenuItem, command_window,
     register_panel_menu, show_context_menu,
 };
 
@@ -62,26 +63,31 @@ impl<'a> Menu<'a> {
         }
     }
 
-    fn spec(self, source_control: Entity<SourceControl>, at: Point<Pixels>) -> ContextMenuSpec {
-        let actions = self.actions;
+    fn spec(
+        self,
+        (source_control, shell): (&Entity<SourceControl>, WindowId),
+        at: Point<Pixels>,
+    ) -> ContextMenuSpec {
+        let (actions, source_control) = (self.actions, source_control.clone());
         ContextMenuSpec::new(at, self.items).on_activate(move |id, _, window, cx| {
             let Some(action) = actions.get(id) else {
                 return false;
             };
-            action(&Actions::new(&source_control), window, cx);
+            action(&Actions::new(&source_control, shell), window, cx);
             true
         })
     }
 }
 
 pub(super) fn show_row_menu(
-    source_control: &Entity<SourceControl>,
+    within: (&Entity<SourceControl>, WindowId),
     row: &Row,
     at: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(repo) = source_control.read(cx).current() else {
+    let source_control = within.0.read(cx);
+    let Some(repo) = source_control.current(within.1) else {
         return;
     };
     let root = repo.root.clone();
@@ -92,7 +98,7 @@ pub(super) fn show_row_menu(
             let path = file.path.clone();
             let full = root.join(&path);
             let one = vec![path.clone()];
-            let app = source_control.read(cx).app();
+            let app = source_control.app();
             let opened = full.clone();
             menu.row("source-control-open-file", "open-subtitles", true, {
                 let app = Rc::clone(&app);
@@ -198,7 +204,7 @@ pub(super) fn show_row_menu(
     if menu.items.is_empty() {
         return;
     }
-    let spec = menu.spec(source_control.clone(), at);
+    let spec = menu.spec(within, at);
     show_context_menu(window, cx, spec);
 }
 
@@ -252,12 +258,12 @@ fn ref_rows(menu: &mut Menu<'_>, picked: &PickedRef, is_current: bool) {
 }
 
 pub(super) fn show_commit_menu(
-    source_control: &Entity<SourceControl>,
+    within: (&Entity<SourceControl>, WindowId),
     below: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(repo) = source_control.read(cx).current() else {
+    let Some(repo) = within.0.read(cx).current(within.1) else {
         return;
     };
     let Some(bar) = repo.side_bar().filter(|_| !repo.is_busy) else {
@@ -277,7 +283,7 @@ pub(super) fn show_commit_menu(
         bar.can_amend(&repo.message),
         |it, window, cx| it.amend(window, cx),
     );
-    let spec = menu.spec(source_control.clone(), below.bottom_left());
+    let spec = menu.spec(within, below.bottom_left());
     show_context_menu(window, cx, spec.below(below));
 }
 
@@ -338,34 +344,38 @@ pub fn install_source_control_commands(cx: &mut App) {
             }
         });
     }
-    register_panel_menu(cx, PANEL_SOURCE_CONTROL, |cx| panel_rows(cx));
+    register_panel_menu(cx, PANEL_SOURCE_CONTROL, panel_rows);
 }
 
 fn run_command(run: Run, window: Option<&mut Window>, cx: &mut App) {
     let Some(handle) = cx.try_global::<SourceControlHandle>().cloned() else {
         return;
     };
+    let run = move |window: &mut Window, cx: &mut App| {
+        if let Some(shell) = command_window(Some(&*window), cx) {
+            run(&Actions::new(&handle.0, shell), window, cx);
+        }
+    };
     match window {
-        Some(window) => run(&Actions::new(&handle.0), window, cx),
+        Some(window) => run(window, cx),
         None => {
             let Some(window) = cx.active_window() else {
                 return;
             };
             cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| {
-                    run(&Actions::new(&handle.0), window, cx);
-                });
+                let _ = window.update(cx, |_, window, cx| run(window, cx));
             });
         }
     }
 }
 
-fn panel_rows(cx: &App) -> Vec<MenuItem> {
-    let Some(handle) = cx.try_global::<SourceControlHandle>() else {
+fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
+    let shell = command_window(None, cx);
+    let (Some(shell), Some(handle)) = (shell, cx.try_global::<SourceControlHandle>()) else {
         return Vec::new();
     };
     let source_control = handle.0.read(cx);
-    let Some(repo) = source_control.current() else {
+    let Some(repo) = source_control.current(shell) else {
         return Vec::new();
     };
     let bar = repo.side_bar().filter(|_| !repo.is_busy);

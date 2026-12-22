@@ -1,4 +1,4 @@
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,16 +7,18 @@ use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task, Window};
+use hikari_document::DocumentId;
+use hikari_settings::WindowId;
 use hikari_vcs::{
     ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
     RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
 };
 
-use super::app::SourceControlApp;
+use super::app::{SourceControlApp, UnsavedDocument};
+use super::places::{Around, Found, KnownFolder, Place, Tab};
 use super::sign_in::{PromptSender, with_prompts};
 
-const DEEPEST_REPOSITORY: usize = 6;
 const SHOW_JOB_AFTER: Duration = Duration::from_millis(400);
 
 #[derive(Clone)]
@@ -89,19 +91,22 @@ impl Repository {
     }
 }
 
-/// The window's repositories and the Git jobs that run in them.
+/// Every window's repositories and the Git jobs that run in them. Windows on one repository share
+/// it, with its commit message.
 pub struct SourceControl {
     app: Rc<dyn SourceControlApp>,
     engine: GitEngine,
     git: GitState,
-    folder: Option<PathBuf>,
-    found: Vec<RepoLocation>,
-    open_files: Vec<PathBuf>,
-    current_file: Option<PathBuf>,
-    picked: Option<PathBuf>,
     repositories: Vec<Repository>,
+    places: BTreeMap<WindowId, Place>,
+    /// `None` while a folder is being looked up.
+    folders: HashMap<PathBuf, Option<KnownFolder>>,
+    /// Wide repositories the user chose to open.
+    chosen: HashSet<PathBuf>,
+    /// The commit messages of repositories that aren't open.
+    drafts: HashMap<PathBuf, String>,
+    was_shown: bool,
     _check: Task<()>,
-    _search: Task<()>,
 }
 
 impl SourceControl {
@@ -110,14 +115,13 @@ impl SourceControl {
             app,
             engine,
             git: GitState::Checking,
-            folder: None,
-            found: Vec::new(),
-            open_files: Vec::new(),
-            current_file: None,
-            picked: None,
             repositories: Vec::new(),
+            places: BTreeMap::new(),
+            folders: HashMap::new(),
+            chosen: HashSet::new(),
+            drafts: HashMap::new(),
+            was_shown: false,
             _check: Task::ready(()),
-            _search: Task::ready(()),
         };
         this.check_git(cx);
         this
@@ -131,12 +135,29 @@ impl SourceControl {
         &self.git
     }
 
-    pub fn folder(&self) -> Option<&Path> {
-        self.folder.as_deref()
+    pub fn windows(&self) -> impl Iterator<Item = WindowId> {
+        self.places.keys().copied()
     }
 
-    pub fn repositories(&self) -> &[Repository] {
-        &self.repositories
+    pub fn has_project(&self, window: WindowId) -> bool {
+        let place = self.places.get(&window);
+        place.is_some_and(|place| place.project.is_some())
+    }
+
+    pub(super) fn is_searching(&self, window: WindowId) -> bool {
+        self.has_project(window) && self.folder(window).is_none()
+    }
+
+    /// `window`'s Project folder, once it was searched.
+    pub(super) fn folder(&self, window: WindowId) -> Option<&Path> {
+        let found = self.places.get(&window)?.found.as_ref()?;
+        Some(&found.folder)
+    }
+
+    pub fn repositories_in(&self, window: WindowId) -> impl Iterator<Item = &Repository> {
+        let roots = self.places.get(&window).map(|place| &place.roots);
+        let roots = roots.into_iter().flatten();
+        roots.filter_map(|root| self.repository(root))
     }
 
     pub fn repository(&self, root: &Path) -> Option<&Repository> {
@@ -147,26 +168,31 @@ impl SourceControl {
         self.repositories.iter_mut().find(|repo| repo.root == root)
     }
 
-    /// The one picked in the side bar, else the one of the current tab's document.
-    pub fn current(&self) -> Option<&Repository> {
-        let picked = self
-            .picked
-            .as_deref()
-            .and_then(|root| self.repository(root));
-        picked
-            .or_else(|| self.repository_holding(self.current_file.as_deref()?))
-            .or_else(|| self.repositories.first())
+    /// The one picked in `window`'s side bar, else the one of its current tab's document.
+    pub fn current(&self, window: WindowId) -> Option<&Repository> {
+        let place = self.places.get(&window)?;
+        let of_tab = || {
+            let around = self.around(place.current_tab()?)?;
+            Some(&around.location.root)
+        };
+        let open = |root: &&PathBuf| place.roots.contains(root);
+        let root = place.picked.as_ref().filter(open);
+        let root = root
+            .or_else(|| of_tab().filter(open))
+            .or_else(|| place.roots.first())?;
+        self.repository(root)
     }
 
-    fn repository_holding(&self, file: &Path) -> Option<&Repository> {
-        self.repositories
-            .iter()
-            .filter(|repo| file.starts_with(&repo.root))
-            .max_by_key(|repo| repo.root.as_os_str().len())
+    fn known_folder(&self, tab: &Tab) -> Option<&KnownFolder> {
+        self.folders.get(tab.path.parent()?)?.as_ref()
     }
 
-    pub fn pick(&mut self, root: &Path, cx: &mut Context<Self>) {
-        self.picked = Some(root.to_path_buf());
+    fn around(&self, tab: &Tab) -> Option<&Around> {
+        self.known_folder(tab)?.around.as_ref()
+    }
+
+    pub fn pick(&mut self, window: WindowId, root: &Path, cx: &mut Context<Self>) {
+        self.places.entry(window).or_default().picked = Some(root.to_path_buf());
         cx.notify();
     }
 
@@ -206,7 +232,7 @@ impl SourceControl {
                 this.engine = engine;
                 this.git = git;
                 this.update_engines(cx);
-                this.search(cx);
+                this.search_all(cx);
                 cx.notify();
             });
         });
@@ -234,82 +260,187 @@ impl SourceControl {
         engine
     }
 
-    /// Shows the repositories in the project folder, or none when it is `None`.
-    pub fn set_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        if self.folder != folder {
-            self.folder = folder;
-            self.picked = None;
-            self.search(cx);
+    /// Shows the repositories in `window`'s Project folder.
+    pub fn set_project(
+        &mut self,
+        window: WindowId,
+        project: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let place = self.places.entry(window).or_default();
+        if place.project != project {
+            place.project = project;
+            place.found = None;
+            place.picked = None;
+            self.search(window, cx);
         }
     }
 
-    /// The files open in tabs, which can lie outside the project folder, and the current one.
-    pub fn set_open_files(
+    /// `window`'s tabs, whose files can lie outside the Project folder, and the current one.
+    pub fn set_tabs(
         &mut self,
-        files: Vec<PathBuf>,
-        current: Option<PathBuf>,
+        window: WindowId,
+        tabs: Vec<Tab>,
+        current: Option<DocumentId>,
         cx: &mut Context<Self>,
     ) {
-        if self.current_file != current {
-            self.current_file = current;
-            self.picked = None;
+        let place = self.places.entry(window).or_default();
+        if place.current != current {
+            place.current = current;
+            place.picked = None;
             cx.notify();
         }
-        if self.open_files != files {
-            self.open_files = files;
+        if place.tabs != tabs {
+            place.tabs = tabs;
+            let mut new = self.tab_folders();
+            new.retain(|folder| !self.folders.contains_key(folder));
+            self.look_up(new, cx);
             self.open_and_close_repositories(cx);
         }
+    }
+
+    fn tab_folders(&self) -> BTreeSet<PathBuf> {
+        let tabs = self.places.values().flat_map(|place| &place.tabs);
+        let folders = tabs.filter_map(|tab| tab.path.parent());
+        folders.map(Path::to_path_buf).collect()
+    }
+
+    fn look_up(&mut self, folders: BTreeSet<PathBuf>, cx: &mut Context<Self>) {
+        if folders.is_empty() {
+            return;
+        }
+        for folder in &folders {
+            self.folders.entry(folder.clone()).or_default();
+        }
+        let read = cx.background_spawn(async move {
+            let known = |folder: PathBuf| (KnownFolder::read(&folder), folder);
+            folders.into_iter().map(known).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                for (known, folder) in read {
+                    this.folders.insert(folder, Some(known));
+                }
+                this.open_and_close_repositories(cx);
+            });
+        })
+        .detach();
     }
 
     /// Looks for repositories again, which may have come or gone since the last search.
-    pub fn search(&mut self, cx: &mut Context<Self>) {
+    pub fn search_all(&mut self, cx: &mut Context<Self>) {
+        let in_use = self.tab_folders();
+        self.folders.retain(|folder, _| in_use.contains(folder));
+        self.look_up(in_use, cx);
+        let windows: Vec<WindowId> = self.places.keys().copied().collect();
+        for window in windows {
+            self.search(window, cx);
+        }
+    }
+
+    fn search(&mut self, window: WindowId, cx: &mut Context<Self>) {
         let is_ready = matches!(self.git, GitState::Ready(_));
-        let Some(folder) = self.folder.clone().filter(|_| is_ready) else {
-            self._search = Task::ready(());
-            self.found.clear();
+        let engine = self.engine.clone();
+        let Some(place) = self.places.get_mut(&window) else {
+            return;
+        };
+        let Some(project) = place.project.clone().filter(|_| is_ready) else {
+            place.search = Task::ready(());
+            place.found = None;
             self.open_and_close_repositories(cx);
             return;
         };
-        let engine = self.engine.clone();
-        let searched = cx.background_spawn(async move {
-            let mut found = engine.find_repositories(&folder, DEEPEST_REPOSITORY);
-            let around = folder.parent().and_then(repository_around);
-            if found.first().is_none_or(|first| first.root != folder) {
-                found.extend(around);
-            }
-            found
-        });
-        self._search = cx.spawn(async move |this, cx| {
+        let searched = cx.background_spawn(async move { Found::read(&engine, &project) });
+        place.search = cx.spawn(async move |this, cx| {
             let found = searched.await;
             let _ = this.update(cx, |this, cx| {
-                this.found = found;
+                if let Some(place) = this.places.get_mut(&window) {
+                    place.found = Some(found);
+                }
                 this.open_and_close_repositories(cx);
             });
         });
     }
 
-    fn open_and_close_repositories(&mut self, cx: &mut Context<Self>) {
-        let mut wanted = self.found.clone();
-        if matches!(self.git, GitState::Ready(_)) {
-            for file in &self.open_files {
-                let holder = file.parent().and_then(repository_around);
-                if let Some(holder) = holder.filter(|holder| !wanted.contains(holder)) {
-                    wanted.push(holder);
-                }
+    pub(super) fn was_shown(&self) -> bool {
+        self.was_shown
+    }
+
+    /// Opens the repositories of files outside the Projects too, from now on.
+    pub(super) fn note_shown(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.was_shown, true) {
+            self.open_and_close_repositories(cx);
+        }
+    }
+
+    /// A repository around `window`'s Project or current file that opens only when the user asks.
+    pub(super) fn offered(&self, window: WindowId) -> Option<&Path> {
+        let place = self.places.get(&window)?;
+        let around_project = place.found.as_ref().and_then(|found| found.around.as_ref());
+        let around_tab = place.current_tab().and_then(|tab| self.around(tab));
+        let offered = around_project.or(around_tab)?;
+        offered.is_too_wide.then_some(&*offered.location.root)
+    }
+
+    pub(super) fn open_offered(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.chosen.insert(root);
+        self.open_and_close_repositories(cx);
+    }
+
+    fn wanted_in(&self, place: &Place) -> Vec<RepoLocation> {
+        let found = place.found.as_ref();
+        let mut wanted = found.map_or_else(Vec::new, |found| found.inside.clone());
+        let around_project = found.and_then(|found| found.around.as_ref());
+        let tabs = place.tabs.iter().filter(|_| self.was_shown);
+        let around_tabs = tabs.filter_map(|tab| self.around(tab));
+        for around in around_project.into_iter().chain(around_tabs) {
+            let may_open = !around.is_too_wide || self.chosen.contains(&around.location.root);
+            if may_open && !wanted.contains(&around.location) {
+                wanted.push(around.location.clone());
             }
         }
-        let is_wanted = |root: &Path| wanted.iter().any(|location| location.root == root);
-        self.repositories.retain(|repo| is_wanted(&repo.root));
+        wanted
+    }
+
+    fn open_and_close_repositories(&mut self, cx: &mut Context<Self>) {
+        let is_ready = matches!(self.git, GitState::Ready(_));
+        self.places.retain(|_, place| !place.is_empty());
+        let mut wanted: Vec<RepoLocation> = Vec::new();
+        for window in self.places.keys().copied().collect::<Vec<_>>() {
+            let here = self
+                .places
+                .get(&window)
+                .filter(|_| is_ready)
+                .map_or_else(Vec::new, |place| self.wanted_in(place));
+            if let Some(place) = self.places.get_mut(&window) {
+                place.roots = here.iter().map(|it| it.root.clone()).collect();
+            }
+            wanted.extend(here);
+        }
+        let (open, closed): (Vec<_>, Vec<_>) = std::mem::take(&mut self.repositories)
+            .into_iter()
+            .partition(|repo| wanted.iter().any(|it| it.root == repo.root));
+        self.repositories = open;
+        let written = closed.into_iter().filter(|repo| !repo.message.is_empty());
+        self.drafts
+            .extend(written.map(|repo| (repo.root, repo.message)));
         for location in wanted {
             if self.repository(&location.root).is_none() {
-                let repository = self.open_repository(location, cx);
+                let message = self.drafts.remove(&location.root).unwrap_or_default();
+                let repository = self.open_repository(location, message, cx);
                 self.repositories.push(repository);
             }
         }
         cx.notify();
     }
 
-    fn open_repository(&self, location: RepoLocation, cx: &mut Context<Self>) -> Repository {
+    fn open_repository(
+        &self,
+        location: RepoLocation,
+        message: String,
+        cx: &mut Context<Self>,
+    ) -> Repository {
         let RepoLocation { root, is_submodule } = location;
         let engine = self.engine_for(&root, cx);
         let trust = engine.trust();
@@ -333,7 +464,7 @@ impl SourceControl {
             snapshot: None,
             groups: ChangeGroups::default(),
             cannot_read: None,
-            message: String::new(),
+            message,
             is_busy: false,
             jobs: Vec::new(),
             session,
@@ -368,9 +499,38 @@ impl SourceControl {
                     job.progress = Some(progress);
                 }
             }
-            RepoEvent::JobFinished(id, _) => repo.jobs.retain(|job| job.id != id),
+            RepoEvent::JobFinished(id, _) => {
+                repo.jobs.retain(|job| job.id != id);
+                let documents = self.tabs_in(root).map(|(tab, _)| tab.document).collect();
+                self.app().reload_changed(documents, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Every window's tabs with files in the repository at `root`, and their folders' real paths.
+    fn tabs_in(&self, root: &Path) -> impl Iterator<Item = (&Tab, &Path)> {
+        let tabs = self.places.values().flat_map(|place| &place.tabs);
+        tabs.filter_map(move |tab| {
+            let folder = self.known_folder(tab)?;
+            let around = folder.around.as_ref()?;
+            (around.location.root == root).then_some((tab, &*folder.real))
+        })
+    }
+
+    /// The open documents in the repository at `root` with changes that aren't on disk.
+    pub(super) fn unsaved_documents(&self, root: &Path, cx: &App) -> Vec<UnsavedDocument> {
+        let tabs = self.tabs_in(root);
+        let unsaved = tabs.filter(|(tab, _)| self.app.is_unsaved(tab.document, cx));
+        unsaved
+            .filter_map(|(tab, folder)| {
+                let path = folder.join(tab.path.file_name()?);
+                Some(UnsavedDocument {
+                    id: tab.document,
+                    title: path.strip_prefix(root).ok()?.to_string_lossy().into_owned(),
+                })
+            })
+            .collect()
     }
 
     /// Runs `job` after the repository's earlier ones.
@@ -448,14 +608,14 @@ impl SourceControl {
         })
     }
 
-    pub fn trust_folder(&mut self, root: &Path, cx: &mut Context<Self>) {
+    pub fn trust_folder(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let app = self.app();
-        app.trust_folder(root, cx);
+        app.trust_folder(root, window, cx);
         self.update_engines(cx);
     }
 
-    pub fn can_start_repository(&self, cx: &App) -> bool {
-        let folder = self.folder.as_deref();
+    pub fn can_start_repository(&self, window: WindowId, cx: &App) -> bool {
+        let folder = self.folder(window);
         folder.is_some_and(|folder| self.app.is_trusted(folder, cx))
     }
 
@@ -473,18 +633,8 @@ impl SourceControl {
             );
         cx.spawn(async move |this, cx| {
             started.await?;
-            let _ = this.update(cx, |this, cx| this.search(cx));
+            let _ = this.update(cx, |this, cx| this.search_all(cx));
             Ok(())
         })
     }
-}
-
-fn repository_around(folder: &Path) -> Option<RepoLocation> {
-    folder.ancestors().find_map(|folder| {
-        let meta = fs::symlink_metadata(folder.join(".git")).ok()?;
-        Some(RepoLocation {
-            root: folder.to_path_buf(),
-            is_submodule: meta.is_file(),
-        })
-    })
 }

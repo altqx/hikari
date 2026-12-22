@@ -17,12 +17,17 @@ pub struct UnsavedDocument {
 /// What source control needs from the app around it.
 pub trait SourceControlApp {
     fn is_trusted(&self, folder: &Path, cx: &App) -> bool;
-    fn trust_folder(&self, folder: &Path, cx: &mut App);
+    fn trust_folder(&self, folder: &Path, window: &mut Window, cx: &mut App);
 
-    /// The open documents under `folder` with changes that aren't on disk.
-    fn unsaved_documents(&self, folder: &Path, cx: &mut App) -> Vec<UnsavedDocument>;
+    /// Whether the document has changes that aren't on disk.
+    fn is_unsaved(&self, id: DocumentId, cx: &App) -> bool;
+    /// Puts what the user is typing into its document.
+    fn finish_edits(&self, cx: &mut App);
     /// Whether the document is on disk now. A failure was already shown.
     fn save_document(&self, id: DocumentId, cx: &mut App) -> bool;
+
+    /// Reads the documents without unsaved changes again if their files are different now.
+    fn reload_changed(&self, documents: Vec<DocumentId>, cx: &mut App);
 
     fn trash(&self) -> Trash;
     fn open_file(&self, path: &Path, window: &mut Window, cx: &mut App);

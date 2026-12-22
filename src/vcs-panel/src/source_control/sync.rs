@@ -35,14 +35,14 @@ impl Actions<'_> {
 
     pub fn fetch(&self, window: &Window, cx: &mut App) {
         if self.allows(|bar| bar.can_fetch(), cx) {
-            Flow::queue(self.source_control, FETCH, window, cx, GitEngine::fetch);
+            Flow::queue(self.within(), FETCH, window, cx, GitEngine::fetch);
         }
     }
 
     pub fn pull(&self, rebase: bool, window: &Window, cx: &mut App) {
         if self.allows(|bar| bar.can_pull(), cx) {
             Flow::start(
-                self.source_control,
+                self.within(),
                 PULL,
                 window,
                 cx,
@@ -57,7 +57,7 @@ impl Actions<'_> {
         };
         let work =
             async move |flow: &Flow, cx: &mut AsyncWindowContext| push(flow, cx, &branch).await;
-        Flow::start(self.source_control, PUSH, window, cx, work);
+        Flow::start(self.within(), PUSH, window, cx, work);
     }
 
     pub fn commit_and_push(&self, window: &Window, cx: &mut App) {

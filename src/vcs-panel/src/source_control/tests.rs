@@ -9,6 +9,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, AppContext as _, Entity, Window};
 use hikari_document::DocumentId;
+use hikari_settings::WindowId;
 use hikari_shell::install_shell_globals;
 use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
 use hikari_vcs::{GitEngine, TrustMode};
@@ -17,7 +18,8 @@ use super::actions::Actions;
 use super::{
     FolderChosen, Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash,
 };
-use crate::UnsavedDocument;
+
+const SHELL: WindowId = WindowId(0);
 
 struct TestApp;
 
@@ -25,10 +27,12 @@ impl SourceControlApp for TestApp {
     fn is_trusted(&self, _: &Path, _: &App) -> bool {
         true
     }
-    fn trust_folder(&self, _: &Path, _: &mut App) {}
-    fn unsaved_documents(&self, _: &Path, _: &mut App) -> Vec<UnsavedDocument> {
-        Vec::new()
+    fn trust_folder(&self, _: &Path, _: &mut Window, _: &mut App) {}
+    fn is_unsaved(&self, _: DocumentId, _: &App) -> bool {
+        false
     }
+    fn finish_edits(&self, _: &mut App) {}
+    fn reload_changed(&self, _: Vec<DocumentId>, _: &mut App) {}
     fn save_document(&self, _: DocumentId, _: &mut App) -> bool {
         false
     }
@@ -79,7 +83,14 @@ async fn wait_for(
             let _ = changed.unbounded_send(());
         })
     });
-    let now = || session.update(|cx| source_control.read(cx).current().is_some_and(&is_there));
+    let now = || {
+        session.update(|cx| {
+            source_control
+                .read(cx)
+                .current(SHELL)
+                .is_some_and(&is_there)
+        })
+    };
     while !now() {
         changes.next().await;
     }
@@ -115,7 +126,7 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
             })
             .await?;
         session.update(|cx| {
-            source_control.update(cx, |it, cx| it.set_folder(Some(opened.clone()), cx));
+            source_control.update(cx, |it, cx| it.set_project(SHELL, Some(opened.clone()), cx));
         });
         wait_for(&session, &source_control, |repo| {
             repo.groups.changes.len() == 2
@@ -126,14 +137,14 @@ fn commit_all_commits_new_subtitles_and_leaves_video_out() {
             source_control.update(cx, |it, cx| {
                 it.set_message(&opened, "Episode 1".to_owned(), cx);
             });
-            Actions::new(&source_control).commit(window, cx);
+            Actions::new(&source_control, SHELL).commit(window, cx);
         })?;
         wait_for(&session, &source_control, |repo| {
             !repo.is_busy && repo.groups.changes.len() == 1
         })
         .await;
         session.update(|cx| {
-            let repo = source_control.read(cx).current().unwrap();
+            let repo = source_control.read(cx).current(SHELL).unwrap();
             assert_eq!(repo.groups.changes[0].path, "ep01.mkv");
             assert_eq!(repo.message, "");
         });

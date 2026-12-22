@@ -30,6 +30,7 @@ use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
+mod workspace_reload;
 mod workspace_windows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1541,6 +1542,13 @@ impl WorkspaceEntity {
         self.sessions.get(&id).cloned()
     }
 
+    pub fn document_of(&self, session: &Entity<DocumentSessionEntity>) -> Option<DocumentId> {
+        self.sessions
+            .iter()
+            .find(|(_, entity)| *entity == session)
+            .map(|(id, _)| *id)
+    }
+
     pub fn active_session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
         self.active
             .and_then(|id| self.sessions.get(&id))
@@ -1712,31 +1720,11 @@ impl WorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Result<DocumentId, LoadError> {
         if let Some(target) = staged.replaces {
-            let meta = self
-                .meta
-                .get_mut(&target.document)
-                .ok_or(LoadError::UnknownDocument)?;
-            let entity = self
-                .sessions
-                .get(&target.document)
-                .cloned()
-                .ok_or(LoadError::UnknownDocument)?;
-            if meta.generation != target.expected_generation
-                || entity.read(cx).session().revision() != target.expected_revision
-            {
-                return Err(LoadError::StaleTarget);
-            }
-            entity.update(cx, |doc, cx| {
-                doc.replace_session(opened_session(staged.loaded), cx);
-            });
-            meta.known_bytes = Some(staged.file_bytes);
-            meta.generation += 1;
-            meta.last_save = None;
+            self.replace_loaded(target, staged, cx)?;
             if self.open_order.contains(&target.document) {
                 let window = self.window_of(target.document).unwrap_or(window);
                 self.show_in(window, Some(target.document), cx);
             }
-            cx.notify();
             return Ok(target.document);
         }
 
@@ -1763,6 +1751,36 @@ impl WorkspaceEntity {
             Some(staged.file_bytes),
             cx,
         ))
+    }
+
+    fn replace_loaded(
+        &mut self,
+        target: ReloadTarget,
+        staged: StagedOpen,
+        cx: &mut Context<Self>,
+    ) -> Result<(), LoadError> {
+        let meta = self
+            .meta
+            .get_mut(&target.document)
+            .ok_or(LoadError::UnknownDocument)?;
+        let entity = self
+            .sessions
+            .get(&target.document)
+            .cloned()
+            .ok_or(LoadError::UnknownDocument)?;
+        if meta.generation != target.expected_generation
+            || entity.read(cx).session().revision() != target.expected_revision
+        {
+            return Err(LoadError::StaleTarget);
+        }
+        entity.update(cx, |doc, cx| {
+            doc.replace_session(opened_session(staged.loaded), cx);
+        });
+        meta.known_bytes = Some(staged.file_bytes);
+        meta.generation += 1;
+        meta.last_save = None;
+        cx.notify();
+        Ok(())
     }
 
     /// Shows `id` in its window and activates that window.

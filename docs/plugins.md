@@ -937,7 +937,7 @@ end)
 - **Approval.** A trusted `read` tool runs without asking, like HikariSub's own reads. A `write` tool asks or runs by the thread's mode, like other writes.
 - **The read mark is enforced.** While a `read` tool runs, every write operation the plugin makes, and `net.fetch`, `files.write`, `hikari/settings.set` and `programs.*`, answer `refused` with reason `read_tool`.
 - **Who runs it.** The command runs as the plugin, with the plugin's grants, never the AI's.
-- **What stays always-ask.** `plugins.run`, `commands.run` of a `plugin.` command, and plugin commands without an `aiTools` entry stay on the always-ask list.
+- **What stays always-ask.** `plugins.run`, `commands.run` of a `plugin.` command or of one that changes the Git repository, and plugin commands without an `aiTools` entry stay on the always-ask list.
 - **Over MCP.** HikariSub's MCP server lists a plugin's trusted `read` tools with `readOnlyHint`. It lists no `write` tool, as it refuses every write but `document.apply`.
 - **How HikariSub does it.** [ai-agent.md](ai-agent.md) has the gate, [ai-mcp-clients.md](ai-mcp-clients.md#plugins-ai-tools) the link and the checks, and [ai-mcp.md](ai-mcp.md) the MCP listing. `problems.fix` is a write that asks by the thread's mode.
 

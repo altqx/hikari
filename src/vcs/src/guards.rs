@@ -116,24 +116,18 @@ impl GitEngine {
         Ok(all)
     }
 
-    /// Lists staged files whose stored content is over `limit`. A Git LFS file counts as its pointer.
+    /// Lists staged files whose stored content is over `limit`, without those an open merge brings
+    /// in. A Git LFS file counts as its pointer.
     pub fn large_staged_files(
         &self,
         repo: &Path,
         limit: u64,
     ) -> Result<Vec<LargeFile>, VcsFailure> {
-        let args = svec(&[
-            "diff",
-            "--cached",
-            "--raw",
-            "-z",
-            "--no-abbrev",
-            "--no-renames",
-            "--no-ext-diff",
-        ]);
-        let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
-        check_output(&out, repo)?;
-        let staged = staged_blobs(&out.stdout);
+        let mut staged = self.staged_blobs(repo, None)?;
+        if let Some(merged) = self.merge_head(repo)? {
+            let own = self.staged_blobs(repo, Some(merged))?;
+            staged.retain(|blob| own.contains(blob));
+        }
         if staged.is_empty() {
             return Ok(Vec::new());
         }
@@ -150,6 +144,27 @@ impl GitEngine {
                 (bytes > limit).then_some(LargeFile { path, bytes })
             })
             .collect())
+    }
+
+    /// The files whose staged content differs from `commit`, or from HEAD if there is one.
+    fn staged_blobs(
+        &self,
+        repo: &Path,
+        commit: Option<String>,
+    ) -> Result<Vec<(String, String)>, VcsFailure> {
+        let mut args = svec(&[
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-ext-diff",
+        ]);
+        args.extend(commit);
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
+        check_output(&out, repo)?;
+        Ok(parse_raw_diff(&out.stdout))
     }
 
     /// Puts tracked `paths` back as the index has them, and hands new files to `trash`.
@@ -289,7 +304,7 @@ fn has_unstaged_change(entry: &FileStatus) -> bool {
 }
 
 /// Reads `:mode mode id id status\0path\0` records and keeps the new blob of each regular file.
-fn staged_blobs(raw: &[u8]) -> Vec<(String, String)> {
+fn parse_raw_diff(raw: &[u8]) -> Vec<(String, String)> {
     const REGULAR_FILE: &str = "100";
     let mut fields = raw.split(|&b| b == 0);
     let mut blobs = Vec::new();
