@@ -1,5 +1,5 @@
 use crate::atomic::atomic_write;
-use crate::document_files::{ProjectGarbageEdit, apply_project_garbage_edits};
+use crate::document_files::{ProjectGarbageEdit, active_line_to_save, apply_project_garbage_edits};
 use crate::loader::{
     LoadCompletion, LoadHandle, ReloadTarget, StagedOpen, WakeFn, start_background_load,
 };
@@ -8,7 +8,7 @@ use crate::state::{
     ContentId, DocumentId, LoadError, PermitId, SaveError, SaveRefusal, SaveStatus, WriteOutcome,
 };
 use hikari_ass::{SaveOptions, encode_ass, with_generator_comment};
-use hikari_subtitle::{Document, SubtitleFormat};
+use hikari_subtitle::{Document, DocumentParts, SharedLine, SubtitleFormat};
 use hikari_task_pool::TaskPool;
 use std::collections::HashMap;
 use std::fs;
@@ -64,36 +64,39 @@ struct PendingSave {
     destination: PathBuf,
 }
 
-fn active_line_row(session: &DocumentSession) -> Option<Vec<u8>> {
-    if session.parts().format != SubtitleFormat::Ass {
-        return None;
-    }
-    let row = session
-        .selection()
-        .active
-        .and_then(|id| session.document().row(id))
-        .unwrap_or(0);
-    Some(row.to_string().into_bytes())
-}
-
 /// The plan's snapshot with its Active Line, layout and project garbage applied, if it carries any.
 pub fn document_with_save_extras(plan: &SavePlan) -> Option<SubtitleDocument> {
-    if plan.snapshot.parts.format != SubtitleFormat::Ass
-        || (plan.active_line.is_none() && plan.layout.is_none() && plan.project_garbage.is_empty())
+    let (active_line, layout) = (plan.active_line.as_deref(), plan.layout.as_deref());
+    with_save_extras(
+        &plan.snapshot.parts,
+        active_line,
+        layout,
+        &plan.project_garbage,
+    )
+}
+
+pub(crate) fn with_save_extras(
+    parts: &DocumentParts<SharedLine>,
+    active_line: Option<&[u8]>,
+    layout: Option<&[u8]>,
+    project_garbage: &[ProjectGarbageEdit],
+) -> Option<SubtitleDocument> {
+    if parts.format != SubtitleFormat::Ass
+        || (active_line.is_none() && layout.is_none() && project_garbage.is_empty())
     {
         return None;
     }
-    let mut doc = Document::new(plan.snapshot.parts.clone());
-    let mut garbage = plan.project_garbage.clone();
-    if let Some(ref row) = plan.active_line {
-        doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
+    let mut doc = Document::new(parts.clone());
+    let mut garbage = project_garbage.to_vec();
+    if let Some(row) = active_line {
+        doc.set_script_info(ACTIVE_LINE_KEY, row.to_vec());
         garbage.push(ProjectGarbageEdit {
             key: ACTIVE_LINE_KEY.to_vec(),
-            value: Some(row.clone()),
+            value: Some(row.to_vec()),
         });
     }
-    if let Some(ref layout) = plan.layout {
-        doc.set_hikari_property(LAYOUT_KEY, layout.clone());
+    if let Some(layout) = layout {
+        doc.set_hikari_property(LAYOUT_KEY, layout.to_vec());
     }
     apply_project_garbage_edits(&mut doc, garbage);
     Some(doc)
@@ -337,7 +340,7 @@ impl DocumentStore {
             .session
             .prepare_save()
             .map_err(|_| SaveRefusal::InvalidDraft)?;
-        let active_line = active_line_row(&entry.session);
+        let active_line = active_line_to_save(&entry.session);
         let layout = if snapshot.parts.format == SubtitleFormat::Ass {
             layout
         } else {
