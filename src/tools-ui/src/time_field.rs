@@ -1,8 +1,7 @@
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter,
-    Focusable as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Subscription,
-    Window, canvas, div, prelude::*,
+    App, AppContext as _, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, SharedString, Subscription, Window, canvas, div, prelude::*,
 };
 use gpui_component::input::{Backspace, Copy, Cut, Delete, InputEvent, InputState, Paste};
 use hikari_editor_core::{
