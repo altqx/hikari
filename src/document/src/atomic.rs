@@ -1,6 +1,6 @@
 use crate::state::{LoadError, SaveError, WriteOutcome};
 use hikari_file_port::{Durability, PermitId, WriteError, WriteOptions, write_file};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
