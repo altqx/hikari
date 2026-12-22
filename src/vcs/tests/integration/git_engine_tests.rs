@@ -38,6 +38,7 @@ fn configure_repo_identity(repo: &Path) {
         ("user.name", "Ana"),
         ("user.email", "ana@example.com"),
         ("commit.gpgSign", "false"),
+        ("core.autocrlf", "false"),
     ] {
         let st = Command::new(&git)
             .args(["config", k, v])
