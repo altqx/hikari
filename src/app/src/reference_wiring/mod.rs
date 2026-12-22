@@ -135,7 +135,9 @@ fn can_show_preview(cx: &App) -> bool {
         return false;
     };
     let ws = ws.read(cx);
-    ws.active_document().is_some() && ws.reference().is_none() && ws.open_documents().len() > 1
+    ws.active_document().is_some()
+        && ws.reference().is_none()
+        && ws.documents_in(ws.active_window()).count() > 1
 }
 
 fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
@@ -158,9 +160,7 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
             return Ok(json!({ "shown": false }));
         }
         let shown = guard
-            .open_documents()
-            .iter()
-            .copied()
+            .documents_in(guard.active_window())
             .find(|&id| id != target);
         (target, shown)
     };

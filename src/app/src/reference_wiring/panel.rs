@@ -324,6 +324,7 @@ pub(super) fn build_reference_panel(
     grid.update(cx, |g, cx| {
         g.set_i18n(i18n.clone(), cx);
         g.set_own_menus(false);
+        g.set_muted_number_and_times(true, cx);
         g.set_scrollbar_mode(ScrollbarMode::Standard, cx);
         if let Some(host) = announcements {
             g.set_announcements(host);
