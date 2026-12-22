@@ -25,7 +25,7 @@ use hikari_shell::{
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
-    ChangedFile, CommitAction, CommitBlocked, FileChange, LocalBranch, MIN_GIT_VERSION,
+    ChangedFile, CommitAction, CommitBlocked, FileState, LocalBranch, MIN_GIT_VERSION,
     RepoOperation, SideBarNotice, UpstreamDistance,
 };
 use hikari_workspace::explorer::{FileKind, classify};
@@ -1017,24 +1017,24 @@ fn needed_version() -> String {
     format!("{}.{}", MIN_GIT_VERSION.major, MIN_GIT_VERSION.minor)
 }
 
-fn change_colour(change: FileChange, cx: &App) -> Colour {
+fn change_colour(change: FileState, cx: &App) -> Colour {
     let roles = active_theme(cx).roles;
     match change {
-        FileChange::Modified | FileChange::Renamed => roles.accent(),
-        FileChange::Added | FileChange::New => roles.success(),
-        FileChange::Deleted => roles.danger(),
-        FileChange::Conflict => roles.warning(),
+        FileState::Modified | FileState::Renamed => roles.accent(),
+        FileState::Added | FileState::New => roles.success(),
+        FileState::Deleted => roles.danger(),
+        FileState::Conflict => roles.warning(),
     }
 }
 
-fn change_name(change: FileChange) -> &'static str {
+fn change_name(change: FileState) -> &'static str {
     match change {
-        FileChange::Modified => "source-control-modified",
-        FileChange::Added => "source-control-added",
-        FileChange::New => "source-control-new",
-        FileChange::Deleted => "source-control-deleted",
-        FileChange::Renamed => "source-control-renamed",
-        FileChange::Conflict => "source-control-in-conflict",
+        FileState::Modified => "source-control-modified",
+        FileState::Added => "source-control-added",
+        FileState::New => "source-control-new",
+        FileState::Deleted => "source-control-deleted",
+        FileState::Renamed => "source-control-renamed",
+        FileState::Conflict => "source-control-in-conflict",
     }
 }
 

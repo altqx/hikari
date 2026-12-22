@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_SCAN_DEPTH: usize = 64;
 
@@ -156,38 +154,6 @@ fn relative_slash(root: &Path, path: &Path) -> String {
     parts.join("/")
 }
 
-fn default_trash(path: &Path) -> Result<(), ExplorerOpError> {
-    default_trash_with_xdg(path, std::env::var_os("XDG_DATA_HOME").as_deref())
-}
-
-fn default_trash_with_xdg(
-    path: &Path,
-    xdg_data_home: Option<&OsStr>,
-) -> Result<(), ExplorerOpError> {
-    std::fs::symlink_metadata(path).map_err(|_| ExplorerOpError::TrashFailed)?;
-    let xdg = xdg_data_home
-        .filter(|v| !v.is_empty())
-        .ok_or(ExplorerOpError::TrashFailed)?;
-    let trash_files = PathBuf::from(xdg).join("Trash").join("files");
-    std::fs::create_dir_all(&trash_files).map_err(|_| ExplorerOpError::TrashFailed)?;
-    static TRASH_SEQ: AtomicU64 = AtomicU64::new(0);
-    let base = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "item".to_owned());
-    let mut dest = trash_files.join(&base);
-    if std::fs::symlink_metadata(&dest).is_ok() {
-        loop {
-            let seq = TRASH_SEQ.fetch_add(1, Ordering::Relaxed);
-            dest = trash_files.join(format!("{base}.{}-{seq}", std::process::id()));
-            if std::fs::symlink_metadata(&dest).is_err() {
-                break;
-            }
-        }
-    }
-    std::fs::rename(path, &dest).map_err(|_| ExplorerOpError::TrashFailed)
-}
-
 fn invalid_name_char(c: char) -> bool {
     #[cfg(windows)]
     {
@@ -248,7 +214,9 @@ impl ExplorerModel {
             current_path: None,
             filter_changes: 0,
             row_insertions: 0,
-            trash_handler: Arc::new(default_trash),
+            trash_handler: Arc::new(|path: &Path| {
+                trash::delete(path).map_err(|_| ExplorerOpError::TrashFailed)
+            }),
         }
     }
 
@@ -961,46 +929,9 @@ fn scan_folder(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
-
-    #[test]
-    fn default_trash_fails_closed_without_deleting_files_or_folders() {
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "hikari_ws_trash_closed_{}_{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let file = root.join("keep.ass");
-        let dir = root.join("keep_dir");
-        let nested = dir.join("inside.ass");
-        let blocked_xdg = root.join("not_a_dir");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&file, b"important").unwrap();
-        std::fs::write(&nested, b"nested").unwrap();
-        std::fs::write(&blocked_xdg, b"file").unwrap();
-
-        assert_eq!(
-            default_trash_with_xdg(&file, None),
-            Err(ExplorerOpError::TrashFailed)
-        );
-        assert_eq!(
-            default_trash_with_xdg(&dir, None),
-            Err(ExplorerOpError::TrashFailed)
-        );
-        assert_eq!(
-            default_trash_with_xdg(&file, Some(OsStr::new(""))),
-            Err(ExplorerOpError::TrashFailed)
-        );
-        assert_eq!(
-            default_trash_with_xdg(&file, Some(blocked_xdg.as_os_str())),
-            Err(ExplorerOpError::TrashFailed)
-        );
-        assert_eq!(std::fs::read(&file).unwrap(), b"important");
-        assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn explorer_excludes_apply_from_settings_and_project_overrides() {

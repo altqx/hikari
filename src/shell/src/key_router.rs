@@ -1,11 +1,12 @@
 use gpui::{
-    App, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent, Keystroke,
-    ModifiersChangedEvent, Subscription, Window, WindowId,
+    App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent,
+    Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
+use crate::controls::mark_focused_as_tab;
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
@@ -15,6 +16,8 @@ pub const AUDIO_KEY_CONTEXT: &str = "HikariAudio";
 pub const NODE_GRAPH_KEY_CONTEXT: &str = "HikariNodeGraph";
 /// Added to the key context of every element that takes typed text.
 pub const TEXT_INPUT_KEY_CONTEXT: &str = "TextInput";
+/// The key context `gpui-component` gives its text inputs.
+const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// Added to the key context of an element while it records keys. While it has focus, shortcuts,
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
@@ -39,7 +42,9 @@ pub fn key_dispatch_context(stack: &[KeyContext], cx: &App) -> KeyDispatchContex
                 .map(|(_, scope)| *scope)
         })
         .unwrap_or(HotkeyWindow::Global);
-    let in_text_field = stack.iter().any(|ctx| ctx.contains(TEXT_INPUT_KEY_CONTEXT));
+    let in_text_field = stack.iter().any(|ctx| {
+        ctx.contains(TEXT_INPUT_KEY_CONTEXT) || ctx.contains(COMPONENT_INPUT_KEY_CONTEXT)
+    });
     KeyDispatchContext::from_preferences(scope, in_text_field, cx)
 }
 
@@ -62,8 +67,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     }
     let subscription = cx.intercept_keystrokes(|event, window, cx| {
         if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
-            let shift = window.modifiers().shift;
-            keymap.update(cx, |keymap, _| keymap.set_shift_held(shift));
+            let details = PressDetails::of(event, window);
+            keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
@@ -95,7 +100,8 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
     }
 }
 
-pub(crate) fn menu_is_open(window: WindowId, cx: &App) -> bool {
+/// Whether a menu of `window` is open and takes the keys.
+pub fn menu_is_open(window: WindowId, cx: &App) -> bool {
     context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
         || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
 }
@@ -169,15 +175,76 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     }
 }
 
-/// Dispatches keymap shortcuts the focused panel left unhandled, once, and underlines menu bar
-/// mnemonics while Alt is held. Menu navigation, Alt+mnemonic, F10 and an Alt tap are taken
-/// before key bindings by an interceptor the menu hosts install.
+fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let m = event.keystroke.modifiers;
+    if event.keystroke.key != "tab"
+        || m.control
+        || m.alt
+        || m.platform
+        || m.function
+        || records_keys(window)
+    {
+        return false;
+    }
+    if m.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    mark_focused_as_tab(window, cx);
+    true
+}
+
+/// Dispatches keymap shortcuts the focused panel left unhandled, once, moves the focus for a Tab
+/// or Shift+Tab that nothing else took, and underlines menu bar mnemonics while Alt is held. Menu
+/// navigation, Alt+mnemonic, F10 and an Alt tap are taken before key bindings by an interceptor
+/// the menu hosts install.
 pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
     element
         .on_key_down(|event, window, cx| {
-            if dispatch_shortcut(event, window, cx) {
+            if dispatch_shortcut(event, window, cx) || move_focus_by_tab(event, window, cx) {
                 cx.stop_propagation();
             }
         })
         .on_modifiers_changed(show_mnemonics)
+}
+
+/// Gives `fallback` the focus while the window is active and no drawn element has it. Without a
+/// focused element GPUI sends keys to the window's root only, so [`route_shell_keys`] would get
+/// none. `fallback` must be tracked by an element inside the routed one.
+pub fn keep_shell_keys_reachable<T: 'static>(
+    fallback: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let after_loss = fallback.clone();
+    let focus_lost = cx.on_focus_lost(window, move |_, window, cx| {
+        if window.is_window_active() {
+            window.focus(&after_loss, cx);
+        } else {
+            window.blur(cx);
+        }
+        window.defer(cx, |window, _| window.refresh());
+    });
+    focus_if_none(fallback, window, cx);
+    let fallback = fallback.clone();
+    let activation = cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            if fallback.is_focused(window) {
+                window.blur(cx);
+            }
+            return;
+        }
+        focus_if_none(&fallback, window, cx);
+    });
+    Subscription::join(focus_lost, activation)
+}
+
+fn focus_if_none(fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let fallback = fallback.clone();
+    window.defer(cx, move |window, cx| {
+        if window.is_window_active() && window.focused(cx).is_none() {
+            window.focus(&fallback, cx);
+        }
+    });
 }

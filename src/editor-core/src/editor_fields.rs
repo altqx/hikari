@@ -86,6 +86,14 @@ impl LegacyTimebase {
         }
     }
 
+    pub(crate) fn timecodes(&self) -> &[i32] {
+        &self.timecodes
+    }
+
+    pub(crate) fn fps(&self) -> f32 {
+        self.fps
+    }
+
     pub fn ms_at(&self, frame: i32) -> i32 {
         if frame < 0 || self.is_empty() {
             return 0;

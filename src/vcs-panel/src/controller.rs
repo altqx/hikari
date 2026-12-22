@@ -257,20 +257,6 @@ impl ChangesTabState {
         Some(changed[self.active_change_index])
     }
 
-    /// Builds a patched index ASS file that stages only the specified diff row index.
-    pub fn stage_single_line_text(&self, row_index: usize) -> Option<String> {
-        let row = self.diff.lines.get(row_index)?;
-        if row.kind == LineDiffKind::Unchanged {
-            return None;
-        }
-        let bytes = build_patched_ass(
-            self.left_text.as_bytes(),
-            self.right_text.as_bytes(),
-            &[row_index],
-        );
-        String::from_utf8(bytes).ok()
-    }
-
     pub fn row_at(&self, index: usize) -> Option<&LineDiffRow> {
         self.diff.lines.get(index)
     }

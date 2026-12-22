@@ -9,6 +9,7 @@ mod popover;
 mod range;
 mod style;
 mod surface;
+mod tier_chip;
 mod tier_save;
 mod tier_transfer;
 mod toggle;
@@ -22,17 +23,20 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldAlign, FieldInput, FieldLook,
-    SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
-    padded_text_area, spin_box_height,
+    ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
+    number_format, padded_text_area, spin_box_height,
 };
-pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
 };
+pub(crate) use focus::{
+    is_space_click, note_push_button, push_button_focused, space_activates, space_held,
+};
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use popover::{Popover, PopoverHandler};
+pub(crate) use range::window_drag_listeners;
 pub use range::{
     ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, scroll_thumb, slider_value_at,
 };
@@ -45,6 +49,7 @@ pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
     frame, list_surface, popover_surface, row_focus_frame,
 };
+pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
 pub use toggle::{

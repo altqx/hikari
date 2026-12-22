@@ -16,8 +16,9 @@ use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, BatchPicker, Family, Gesture, HandleColours, LegacyTimebase, PointerShape,
     ShapePreset, ToolNotice, VideoView, VisualHost, VisualTool as LogicVisualTool,
-    default_all_tags, default_shape_presets,
 };
+
+use crate::preset_lists::PresetList;
 
 pub(crate) struct CachedPreviewBase {
     session_entity: EntityId,
@@ -48,8 +49,8 @@ pub(crate) struct VisualHostState {
     pub bells: u64,
     pub pending_notices: Vec<ToolNotice>,
     pub freehand_smoothing: BTreeMap<Family, i32>,
-    pub shape_presets: Option<Vec<ShapePreset>>,
-    pub all_tags_settings: Option<Vec<AllTagsSetting>>,
+    pub shape_presets: PresetList<ShapePreset>,
+    pub all_tags_settings: PresetList<AllTagsSetting>,
     pub editor_selection: (usize, usize),
     pub hidden_lines_filter: Option<BTreeSet<LineId>>,
     pub ignore_filtered: bool,
@@ -81,8 +82,8 @@ impl Default for VisualHostState {
             bells: 0,
             pending_notices: Vec::new(),
             freehand_smoothing: BTreeMap::new(),
-            shape_presets: Some(default_shape_presets()),
-            all_tags_settings: Some(default_all_tags()),
+            shape_presets: PresetList::default(),
+            all_tags_settings: PresetList::default(),
             editor_selection: (0, 0),
             hidden_lines_filter: None,
             ignore_filtered: false,
@@ -518,7 +519,7 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn shape_presets(&self) -> Option<&[ShapePreset]> {
-        self.state.shape_presets.as_deref()
+        Some(self.state.shape_presets.visible())
     }
 
     fn editor_selection(&self) -> (usize, usize) {
@@ -535,7 +536,7 @@ impl VisualHost for VisualHostBridge<'_> {
     }
 
     fn all_tags_settings(&self) -> Option<&[AllTagsSetting]> {
-        self.state.all_tags_settings.as_deref()
+        Some(self.state.all_tags_settings.visible())
     }
 
     fn bell(&mut self) {

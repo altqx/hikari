@@ -90,6 +90,10 @@ impl GitEngine {
         self.limits.list_bytes
     }
 
+    pub(crate) fn file_bytes(&self) -> usize {
+        self.limits.file_bytes
+    }
+
     pub fn trust(&self) -> TrustMode {
         self.trust
     }
@@ -209,7 +213,7 @@ impl GitEngine {
     }
 
     /// Runs a read that compares working-tree files, which Git passes through `filter.*` programs.
-    fn run_untrusted_on_files(
+    pub(crate) fn run_untrusted_on_files(
         &self,
         repo: &Path,
         args: &[String],
@@ -233,12 +237,33 @@ impl GitEngine {
         self.run_untrusted_with(repo, args, stdout_cap, b"", &filters_off)
     }
 
+    pub(crate) fn require_trust(&self) -> Result<(), VcsFailure> {
+        if self.trust == TrustMode::Trusted {
+            return Ok(());
+        }
+        Err(VcsFailure::new(
+            VcsProblem::Untrusted,
+            "This folder isn't trusted. Trust the folder before running Git writes or network operations.",
+        ))
+    }
+
     pub(crate) fn run_trusted(
         &self,
         cwd: &Path,
         args: &[String],
         stdin: &[u8],
         time: TimeLimit,
+    ) -> Result<GitCommandOutput, VcsFailure> {
+        self.run_trusted_up_to(cwd, args, stdin, time, self.limits.list_bytes)
+    }
+
+    pub(crate) fn run_trusted_up_to(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        stdin: &[u8],
+        time: TimeLimit,
+        stdout_cap: usize,
     ) -> Result<GitCommandOutput, VcsFailure> {
         self.require_trust()?;
         let _running = (time != TimeLimit::Read).then(|| RunningWrite::begin(cwd));
@@ -262,7 +287,7 @@ impl GitEngine {
             args: &full_args,
             env: &env,
             stdin,
-            stdout_cap: self.limits.list_bytes,
+            stdout_cap,
             stderr_cap: self.limits.error_bytes,
             timeout_ms: match time {
                 TimeLimit::Read => self.limits.timeout_ms,
@@ -1228,7 +1253,7 @@ pub(crate) fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
     ]
 }
 
-fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
+pub(crate) fn validate_ref_syntax(wanted: &str) -> Result<(), VcsFailure> {
     if wanted.is_empty()
         || wanted.starts_with('-')
         || wanted.contains(':')

@@ -3,6 +3,7 @@ use crate::providers::{
     search_service_from_id,
 };
 use crate::sidecar_host::{AiSidecarHost, SidecarRequest, rpc};
+use hikari_net_sys::{SystemProxy, system_proxy_for};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{Value, json};
@@ -54,6 +55,7 @@ pub type RelayRespond = Box<dyn FnOnce(Value) + Send>;
 pub type RelayFail = Box<dyn FnOnce(i32, String, Value) + Send>;
 pub type ResolveFn = Arc<dyn Fn(&str) -> Vec<IpAddr> + Send + Sync>;
 pub type LocalAddressesFn = Arc<dyn Fn() -> Vec<IpAddr> + Send + Sync>;
+pub type ProxyFn = Arc<dyn Fn(&Url) -> Option<SystemProxy> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct RelayTarget {
@@ -398,6 +400,9 @@ struct ExchangeCallbacks {
 pub struct RelayNetwork {
     pub resolve: ResolveFn,
     pub local_addresses: LocalAddressesFn,
+    /// Asked for `https` addresses only: whether a key may go out over `http` depends on the
+    /// address it is sent to.
+    pub proxy: ProxyFn,
 }
 
 impl RelayNetwork {
@@ -415,8 +420,14 @@ impl RelayNetwork {
                     IpAddr::V6(Ipv6Addr::LOCALHOST),
                 ]
             }),
+            proxy: Arc::new(system_proxy_for),
         }
     }
+}
+
+enum Route {
+    Direct(SocketAddr),
+    Proxy(SystemProxy),
 }
 
 fn error_data(error: &AiError) -> Value {
@@ -648,8 +659,13 @@ impl HttpRelay {
             let port = url.port_or_known_default().unwrap_or(80);
             let is_https = url.scheme() == "https";
 
-            let connect_ip: IpAddr =
-                if let Ok(literal) = host_str.trim_matches(['[', ']']).parse::<IpAddr>() {
+            let proxy = is_https.then(|| (network.proxy)(&url)).flatten();
+            let route = if let Some(proxy) = proxy {
+                Route::Proxy(proxy)
+            } else {
+                let ip: IpAddr = if let Ok(literal) =
+                    host_str.trim_matches(['[', ']']).parse::<IpAddr>()
+                {
                     if !destination.key.is_empty()
                         && !is_https
                         && !key_safe_over_plain_http(literal, &(network.local_addresses)())
@@ -681,6 +697,8 @@ impl HttpRelay {
                         unmap_ip(resolved[0])
                     }
                 };
+                Route::Direct(SocketAddr::new(ip, port))
+            };
 
             if cancelled_worker.load(Ordering::SeqCst) {
                 return;
@@ -702,8 +720,11 @@ impl HttpRelay {
                 }
             };
 
-            let sock_addr = SocketAddr::new(connect_ip, port);
-            let tcp = match TcpStream::connect_timeout(&sock_addr, connect_timeout) {
+            let connected = match &route {
+                Route::Proxy(proxy) => proxy.connect(&host_str, port, connect_timeout),
+                Route::Direct(address) => TcpStream::connect_timeout(address, connect_timeout),
+            };
+            let tcp = match connected {
                 Ok(s) => s,
                 Err(err) => {
                     if cancelled_worker.load(Ordering::SeqCst) {
@@ -1447,6 +1468,7 @@ mod tests {
         let net = RelayNetwork {
             resolve: Arc::new(|_| vec!["198.51.100.20".parse().unwrap()]),
             local_addresses: Arc::new(|| vec!["127.0.0.1".parse().unwrap()]),
+            proxy: Arc::new(|_| None),
         };
         let relay = HttpRelay::new(
             Arc::new(move |_| Ok(RelayTarget::new(tb.clone(), "sk-secret"))),
@@ -1464,6 +1486,50 @@ mod tests {
         let (code, _, data) = out.result.expect_err("must refuse plain http public IP");
         assert_eq!(code, rpc::PROVIDER_FAILED);
         assert_eq!(data["kind"], json!("insecureKey"));
+    }
+
+    #[test]
+    fn a_proxy_gets_the_providers_name_and_never_the_key() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = SystemProxy::parse(&listener.local_addr().unwrap().to_string());
+        let asked = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\n\r\n")
+                .unwrap();
+            String::from_utf8(head).unwrap()
+        });
+        let base = Url::parse("https://provider.example.invalid/v1").unwrap();
+        let target = RelayTarget::new(base, "sk-secret");
+        let net = RelayNetwork {
+            proxy: Arc::new(move |_| proxy.clone()),
+            ..RelayNetwork::system()
+        };
+        let relay = HttpRelay::new(Arc::new(move |_| Ok(target.clone())), net);
+        let out = run_relay(
+            &relay,
+            json!({
+                "stream": "proxied",
+                "target": { "kind": "provider", "id": "p" },
+                "method": "GET",
+                "url": "https://provider.example.invalid/v1/models",
+                "headers": [["authorization", format!("Bearer {KEY_PLACEHOLDER}")]],
+            }),
+        );
+        let (_, _, data) = out.result.expect_err("the proxy refused");
+        assert_eq!(data["kind"], json!("network"));
+        let asked = asked.join().unwrap();
+        assert!(
+            asked.starts_with("CONNECT provider.example.invalid:443 "),
+            "{asked}"
+        );
+        assert!(!asked.contains("sk-secret"));
     }
 
     #[test]
@@ -1489,6 +1555,7 @@ mod tests {
                 }
             }),
             local_addresses: Arc::new(|| vec!["127.0.0.1".parse().unwrap()]),
+            proxy: Arc::new(|_| None),
         };
         let relay = HttpRelay::new(
             Arc::new(move |_| Ok(RelayTarget::new(tb.clone(), "sk-secret"))),

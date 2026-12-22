@@ -8,8 +8,8 @@ use hikari_seams::{RowMarkKind, RowMarksStore};
 use hikari_subtitle::LineId;
 use hikari_vcs::{
     ChangeKind, ConflictResolution, DriverSetupStatus, GitEngine, HeaderResolution, LineDiffKind,
-    LineField, TextDiffKind, TrustMode, VCS_ROW_MARKS_SOURCE, VcsPort, build_patched_ass,
-    check_driver_setup, diff_ass, diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
+    LineField, TextDiffKind, TrustMode, VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass,
+    diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
     install_gitattributes_and_drivers, merge_ass_three_way, publish_vcs_row_marks,
     run_git_diff_driver, run_git_merge_driver, trace_line_history,
 };
@@ -155,53 +155,6 @@ fn inline_text_diff_treats_override_blocks_as_atomic_units() {
             .iter()
             .any(|s| s.kind == TextDiffKind::Added && s.text == "new")
     );
-}
-
-#[test]
-fn partial_line_staging_builds_blob_and_stages_one_line_via_git_engine() {
-    let tmp = TempDir::new("partial");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut engine = GitEngine::new();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_identity(&repo);
-
-    let file = repo.join("ep01.ass");
-    fs::write(&file, BASE_ASS).unwrap();
-    engine.stage_files(&repo, &["ep01.ass"]).unwrap();
-    engine.commit(&repo, "Initial", false).unwrap();
-
-    let working = BASE_ASS
-        .replace("Hello world!", "Hello staged!")
-        .replace("Keep this line.", "Keep unstaged!");
-    fs::write(&file, &working).unwrap();
-
-    let diff = diff_ass(BASE_ASS.as_bytes(), working.as_bytes());
-    let changed_rows = diff.changed_line_indices();
-    assert_eq!(changed_rows.len(), 2);
-
-    let patched = build_patched_ass(BASE_ASS.as_bytes(), working.as_bytes(), &[changed_rows[0]]);
-    let patched_text = String::from_utf8(patched.clone()).unwrap();
-    assert!(patched_text.contains("Hello staged!"));
-    assert!(patched_text.contains("Keep this line."));
-    assert!(!patched_text.contains("Keep unstaged!"));
-
-    engine
-        .stage_blob(&repo, "ep01.ass", "100644", &patched)
-        .unwrap();
-    engine
-        .commit(&repo, "Stage first line only", false)
-        .unwrap();
-
-    let head = engine.show(&file.to_string_lossy(), "HEAD").unwrap();
-    assert!(head.text.contains("Hello staged!"));
-    assert!(head.text.contains("Keep this line."));
-    let status = engine.status(&repo).unwrap();
-    assert_eq!(status.entries.len(), 1);
-    assert_eq!(status.entries[0].index_status, '.');
-    assert_eq!(status.entries[0].worktree_status, 'M');
 }
 
 #[test]
