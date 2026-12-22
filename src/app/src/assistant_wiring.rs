@@ -11,7 +11,7 @@ use hikari_shell::{
     I18nHandle, PanelRegistrationStore, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, ShownLines, TIMING_ASSISTANT_COMMAND_ID,
+    ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
     TRANSLATION_MODE_COMMAND_ID, open_timing_assistant, translation_mode_on,
     turn_off_translation_mode_now, turn_on_translation_mode,
 };
@@ -35,7 +35,6 @@ pub fn bind_assistant_hosts(
     window: &mut Window,
     cx: &mut App,
 ) {
-    cx.set_global(ShownLines(hikari_panel_grid::grid_action_lines));
     let main_window = window.window_handle();
     let original_sync = cx.new(|cx| OriginalSync::new(main_window, cx));
     cx.set_global(AssistantHosts {

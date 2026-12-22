@@ -1166,6 +1166,9 @@ impl ShellWindow {
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         assistant_wiring::bind_assistant_hosts(&dock, &dialogs, window, cx);
+        cx.set_global(hikari_tools_ui::ShownLines(
+            hikari_panel_grid::grid_action_lines,
+        ));
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
