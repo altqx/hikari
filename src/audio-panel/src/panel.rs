@@ -487,7 +487,7 @@ ScriptType: v4.00+
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k150}long{\\k50}short
-Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
+Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,dreams
 ";
             let mut doc_session = DocumentSession::new(
                 SubtitleDocument::new(load_ass(script.as_bytes()).document),
@@ -704,7 +704,7 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                     assert!(panel.play_around(cx));
                     assert_eq!(
                         panel.last_play_range().map(|r| (r.start, r.count)),
-                        Some((4130 * 48, 500 * 48))
+                        Some((5850 * 48, 500 * 48))
                     );
                     let expected_frame = panel.shared().timeline.lock().unwrap().frame_at_ms(5850);
                     assert_eq!(
