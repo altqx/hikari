@@ -381,10 +381,10 @@ impl SettingsPanelView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Vec<AnyElement>> {
+    ) -> Option<Vec<(String, AnyElement)>> {
         project_values(WINDOW, cx)?;
         let c = ControlColours::active(cx);
-        let mut stacked: Vec<(SharedString, Vec<AnyElement>)> = Vec::new();
+        let mut stacked: Vec<(String, SharedString, Vec<AnyElement>)> = Vec::new();
         for page in PROJECT_PAGE_IDS {
             let Some(sections) = self.render_project_page(page, window, cx) else {
                 continue;
@@ -394,7 +394,7 @@ impl SettingsPanelView {
                 .find(|p| p.id == page)
                 .map(|p| self.tr(p.name_ftl, cx))
                 .unwrap_or_else(|| SharedString::from(page));
-            stacked.push((title, sections));
+            stacked.push((page.to_owned(), title, sections));
         }
         let registered = cx
             .try_global::<SettingsPageRegistry>()
@@ -409,11 +409,12 @@ impl SettingsPanelView {
                 .find(|meta| meta.id == id)
                 .map(|meta| self.tr(meta.title_ftl.as_ref(), cx))
                 .unwrap_or_else(|| SharedString::from(id.as_str().to_owned()));
-            stacked.push((title, vec![view.into_any_element()]));
+            stacked.push((id.as_str().to_owned(), title, vec![view.into_any_element()]));
         }
         let mut pages = Vec::new();
-        for (title, sections) in stacked {
-            pages.push(
+        for (page, title, sections) in stacked {
+            pages.push((
+                page,
                 div()
                     .flex()
                     .flex_col()
@@ -431,7 +432,7 @@ impl SettingsPanelView {
                     .child(div().h(px(1.0)).bg(rgba(c.line)))
                     .children(sections)
                     .into_any_element(),
-            );
+            ));
         }
         Some(pages)
     }

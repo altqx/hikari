@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Styled as _, Subscription, Window, div, px, size,
+    FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Subscription, Window, div, px, size,
 };
+use gpui_component::input::InputState;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
@@ -26,6 +27,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
+use crate::column::{Anchor, ColumnScroll};
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{
@@ -115,7 +117,10 @@ pub struct SettingsPanelView {
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
     pub(crate) output_devices: crate::output_devices::OutputDevices,
-    pub(crate) content_scroll: ScrollHandle,
+    pub(crate) column: ColumnScroll,
+    pub(crate) menu_focus: HashMap<String, FocusHandle>,
+    pub(crate) flashed_row: Option<String>,
+    pub(crate) search_field: Option<Entity<InputState>>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -199,7 +204,10 @@ impl SettingsPanelView {
             input_subscriptions: Vec::new(),
             style_choices: None,
             output_devices: crate::output_devices::OutputDevices::default(),
-            content_scroll: ScrollHandle::new(),
+            column: ColumnScroll::default(),
+            menu_focus: HashMap::new(),
+            flashed_row: None,
+            search_field: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
@@ -217,6 +225,9 @@ impl SettingsPanelView {
             if cx.has_global::<SettingsLinkTarget>() {
                 cx.update_global::<SettingsLinkTarget, _>(|target, _| target.pending = None);
             }
+        }
+        if view.column.wanted_row().is_none() {
+            view.column.go_to(Anchor::Page(view.active_page.clone()));
         }
         view.sync_project_scope(cx);
         Self::follow_output_devices(cx);
@@ -272,6 +283,10 @@ impl SettingsPanelView {
 
     pub fn search_result(&self) -> Option<&CatalogueSearchResult> {
         self.search_result.as_ref()
+    }
+
+    pub(crate) fn plugin_rows(&self) -> &[PluginCatalogueRow] {
+        &self.plugin_rows
     }
 
     pub fn set_plugin_rows(&mut self, rows: Vec<PluginCatalogueRow>, cx: &mut Context<Self>) {
@@ -337,7 +352,7 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        self.scroll_to_active_section(cx);
+        self.column.go_to(Anchor::Page(page_id.to_owned()));
         cx.notify();
     }
 
@@ -354,11 +369,16 @@ impl SettingsPanelView {
             state.focus_setting = None;
             cx.notify();
         });
-        self.scroll_to_active_section(cx);
+        let external = self.external_page_of_section(section_id, cx).is_some();
+        self.column.go_to(if external {
+            Anchor::Page(page_id)
+        } else {
+            Anchor::Section(section_id.to_owned())
+        });
         cx.notify();
     }
 
-    fn persist_active_page(&self, page_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn persist_active_page(&self, page_id: &str, cx: &mut Context<Self>) {
         if !is_known_settings_page(page_id, cx) {
             return;
         }
@@ -421,6 +441,12 @@ impl SettingsPanelView {
 
         let focus_section = self.active_section.clone();
         let focus_setting = Some(link.setting.clone());
+        self.column.go_to(if section.is_empty() {
+            Anchor::Page(self.active_page.clone())
+        } else {
+            Anchor::Row(link.setting.clone())
+        });
+        self.flash_row(&link.setting, cx);
         self.page_state.update(cx, |state, cx| {
             state.focus_section = focus_section;
             state.focus_setting = focus_setting;
@@ -773,12 +799,13 @@ impl Panel for SettingsPanelView {
 impl Render for SettingsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dir = self.i18n.read(cx).direction();
+        self.follow_scroll(cx);
         div()
             .flex()
             .flex_row_for(dir)
             .size_full()
             .child(self.render_qt_sidebar(window, cx))
-            .child(self.render_qt_content(window, cx))
+            .child(self.render_column(window, cx))
     }
 }
 

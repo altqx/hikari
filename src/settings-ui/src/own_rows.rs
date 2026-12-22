@@ -1,9 +1,10 @@
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{
@@ -32,6 +33,7 @@ use crate::renderers::subtitle_renderers;
 const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
+const FADE: Duration = Duration::from_secs(2);
 const OPEN_USER_FOLDER: &str = "app.open_user_folder";
 
 static PACKAGE: LazyLock<PackageInfo> = LazyLock::new(detect_current_package_kind);
@@ -53,6 +55,28 @@ fn muted_note(text: SharedString, c: &ControlColours) -> gpui::Div {
         .line_height(px(NOTE_LINE))
         .text_color(rgba(c.muted))
         .child(text)
+}
+
+/// The row a link leads to lights up and fades in two seconds.
+fn row_flash(c: &ControlColours) -> AnyElement {
+    let select = rgba(c.select);
+    div()
+        .absolute()
+        .top(px(-4.0))
+        .bottom(px(-4.0))
+        .left(px(-8.0))
+        .right(px(-8.0))
+        .rounded(px(2.0))
+        .with_animation(
+            "settings-row-flash",
+            Animation::new(FADE),
+            move |el, done| {
+                let mut fill = select;
+                fill.a *= 1.0 - done;
+                el.bg(fill)
+            },
+        )
+        .into_any_element()
 }
 
 fn row_of(controls: Vec<AnyElement>) -> AnyElement {
@@ -121,7 +145,7 @@ impl SettingsPanelView {
             "hidden-questions",
             self.tr("options-questions-hidden-with-don-t", cx),
         );
-        let row = self.render_frame(frame, vec![ask.into_any_element()], cx);
+        let row = self.render_frame(frame, vec![ask.into_any_element()], window, cx);
         self.rows_with(rows, None, vec![row], window, cx)
     }
 
@@ -165,6 +189,7 @@ impl SettingsPanelView {
             self.render_frame(
                 frame,
                 vec![path.into_any_element(), open.into_any_element()],
+                window,
                 cx,
             )
         });
@@ -322,7 +347,7 @@ impl SettingsPanelView {
         }));
         let mut frame = RowFrame::plain("last-answers", self.tr("options-last-answers", cx));
         frame.note = self.tr("options-presets-are-kept-delete-them", cx);
-        self.render_frame(frame, vec![clear.into_any_element()], cx)
+        self.render_frame(frame, vec![clear.into_any_element()], window, cx)
     }
 
     /// Asks with the title, text, detail and button texts of `texts`, then runs `then`.
@@ -387,7 +412,12 @@ impl SettingsPanelView {
             }));
             let frame = RowFrame::plain("skipped-version", self.tr("options-skipped-version", cx));
             let version = div().child(skipped).into_any_element();
-            extra.push(self.render_frame(frame, vec![version, again.into_any_element()], cx));
+            extra.push(self.render_frame(
+                frame,
+                vec![version, again.into_any_element()],
+                window,
+                cx,
+            ));
             extra.push(
                 muted_note(self.tr("options-skip-this-version-hides-one", cx), &c)
                     .into_any_element(),
@@ -546,7 +576,7 @@ impl SettingsPanelView {
         }));
         controls.push(second);
         let frame = RowFrame::plain(key, self.tr(label, cx));
-        self.render_frame(frame, controls, cx)
+        self.render_frame(frame, controls, window, cx)
     }
 
     pub(crate) fn playback_section(
@@ -643,7 +673,12 @@ impl SettingsPanelView {
             });
         });
         let field = div().w(px(FPS_WIDTH)).child(combo).into_any_element();
-        let row = self.render_frame(RowFrame::plain("frame-rate", label), vec![field], cx);
+        let row = self.render_frame(
+            RowFrame::plain("frame-rate", label),
+            vec![field],
+            window,
+            cx,
+        );
         self.rows_with(
             rows,
             Some(ids::CONVERT_FPS_FROM_VIDEO),
@@ -725,6 +760,7 @@ impl SettingsPanelView {
         self.render_frame(
             frame,
             vec![write.into_any_element(), field.into_any_element()],
+            window,
             cx,
         )
     }
@@ -785,6 +821,7 @@ impl SettingsPanelView {
         &mut self,
         frame: RowFrame,
         controls: Vec<AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
@@ -814,13 +851,18 @@ impl SettingsPanelView {
                         self.tr("options-reset-to-the-default", cx),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        for id in &settings {
-                            this.show_stored_value(id);
-                            this.reset_setting(id, cx);
-                        }
+                        this.reset_shown(&settings, cx);
                     })),
                 )
         });
+        let more = (!frame.settings.is_empty()).then(|| {
+            let hovered = self.hovered_row.as_ref() == Some(&frame.key);
+            let label = frame.label.clone();
+            self.row_menu_button(&frame.key, &frame.settings, label, hovered, window, cx)
+        });
+        let flashed = self.flashed_row.as_ref() == Some(&frame.key);
+        let landing = (self.column.wanted_row() == Some(frame.key.as_str()))
+            .then(|| self.column.row_bounds.clone());
         let inline = frame.inline;
         let (head, below) = match inline {
             Some(control) => (control, None),
@@ -856,6 +898,12 @@ impl SettingsPanelView {
                     .rounded(px(2.0))
                     .when(hovered, |el| el.bg(rgba(c.raised))),
             )
+            .children(flashed.then(|| row_flash(&c)))
+            .when_some(landing, |el, bounds| {
+                el.on_children_prepainted(move |children, _, _| {
+                    bounds.set(children.last().copied());
+                })
+            })
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
                 this.set_hovered_row(hovering.then(|| key.clone()), cx);
             }))
@@ -870,7 +918,8 @@ impl SettingsPanelView {
                         el.child(muted_note(frame.note, &c))
                     })
                     .children(frame.under)
-                    .children(below),
+                    .children(below)
+                    .children(more),
             )
             .into_any_element()
     }
