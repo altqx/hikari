@@ -2,11 +2,71 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use gpui::{Bounds, WindowId as GpuiWindowId, point, px, size};
+use gpui::{AppContext as _, Bounds, TestAppContext, WindowId as GpuiWindowId, point, px, size};
+use hikari_document::Selection;
+use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_shell::{
-    InlineOverlayPlacement, OcclusionRegion, OverlayOcclusion, OverlayOcclusionHandle,
-    PrepareOutcome, compute_inline_overlay_bounds, install_shell_globals,
+    CommandRegistry, InlineOverlayPlacement, MediaSessionEntity, MediaSessionHandle, Need,
+    OcclusionRegion, OverlayOcclusion, OverlayOcclusionHandle, PrepareOutcome, WorkspaceEntity,
+    WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
 };
+use serde_json::Value;
+
+#[gpui::test]
+fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppContext) {
+    const COMMANDS: [(&str, &[Need]); 5] = [
+        ("needs.document", &[Need::Document, Need::AssDocument]),
+        ("needs.line", &[Need::ActiveLine, Need::Selection]),
+        ("needs.video", &[Need::Video]),
+        ("needs.video_and_document", &[Need::Document, Need::Video]),
+        ("needs.audio", &[Need::Audio]),
+    ];
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let media = cx.new(|_| MediaSessionEntity::new());
+        cx.set_global(WorkspaceHandle(ws.clone()));
+        cx.set_global(MediaSessionHandle(media.clone()));
+        let mut reg = CommandRegistry::new();
+        for (id, needs) in COMMANDS {
+            reg.register_handler(id, |_, _, _| Ok(Value::Null));
+            reg.set_needs(id, needs);
+        }
+        cx.set_global(reg);
+        let runs = |cx: &mut gpui::App| {
+            COMMANDS
+                .map(|(id, _)| CommandRegistry::dispatch_global(id, &Value::Null, None, cx).is_ok())
+        };
+
+        assert_eq!(runs(cx), [false; 5]);
+
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    timeline.set_video(None, VideoMetadata::default(), Timecodes::None, vec![]);
+                },
+                cx,
+            )
+        });
+        assert_eq!(runs(cx), [false, false, true, false, false]);
+
+        let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+        assert_eq!(runs(cx), [true, true, true, true, false]);
+
+        let session = ws.read(cx).session_entity(id).expect("open document");
+        session.update(cx, |s, cx| s.set_selection(Selection::default(), cx));
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    timeline.clear_video();
+                    timeline.set_audio(None, AudioMetadata::default());
+                },
+                cx,
+            )
+        });
+        assert_eq!(runs(cx), [true, false, false, false, true]);
+    });
+}
 
 #[test]
 fn inline_overlay_bounds_clamps_and_auto_flips_above() {
