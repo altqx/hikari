@@ -21,8 +21,8 @@ pub const MAX_STARTED_PER_PLUGIN: usize = 8;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EVENT_CHUNK_BYTES: usize = 64 * 1024;
 pub const MAX_STDERR_LINES_PER_MINUTE: usize = 20;
-pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
-pub const MAX_TIMEOUT_MS: u64 = 120_000;
+pub const DEFAULT_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_TIMEOUT_MS: u64 = 86_400_000;
 const EXIT_POLL: Duration = Duration::from_millis(10);
 
 static PROCESS_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -485,9 +485,17 @@ impl PluginPrograms {
         let too_large = Arc::new(AtomicBool::new(false));
 
         let out_flag = Arc::clone(&too_large);
-        let out_handle = thread::spawn(move || read_bounded_stream(stdout_pipe, &out_flag));
+        let out_handle = thread::spawn(move || read_bounded_stream(stdout_pipe, &out_flag, |_| {}));
         let err_flag = Arc::clone(&too_large);
-        let err_handle = thread::spawn(move || read_bounded_stream(stderr_pipe, &err_flag));
+        let (log, owner) = (self.log.clone(), plugin_id.to_owned());
+        let err_handle = thread::spawn(move || {
+            let mut lines = LogLines::default();
+            let read = read_bounded_stream(stderr_pipe, &err_flag, |piece| {
+                lines.push(piece, |line| log.line(&owner, line));
+            });
+            lines.finish(|line| log.line(&owner, line));
+            read
+        });
         let in_handle = thread::spawn(move || {
             if !stdin_bytes.is_empty() {
                 let _ = stdin_pipe.write_all(&stdin_bytes);
@@ -543,16 +551,11 @@ impl PluginPrograms {
             });
         }
 
-        let stderr_lossy = String::from_utf8_lossy(&stderr_bytes);
-        for line in stderr_lossy.lines() {
-            self.log_line(plugin_id, line);
-        }
-
         let exit_code = status.unwrap_or(-1);
         let (stdout, stderr) = match req.encoding {
             ProgramEncoding::Utf8 => (
                 String::from_utf8_lossy(&stdout_bytes).into_owned(),
-                stderr_lossy.into_owned(),
+                String::from_utf8_lossy(&stderr_bytes).into_owned(),
             ),
             ProgramEncoding::Base64 => (b64_encode(&stdout_bytes), b64_encode(&stderr_bytes)),
         };
@@ -860,13 +863,18 @@ fn read_pieces(mut pipe: impl Read, mut hear: impl FnMut(&[u8])) {
     }
 }
 
-fn read_bounded_stream(mut pipe: impl Read, overflow: &AtomicBool) -> (Vec<u8>, bool) {
+fn read_bounded_stream(
+    mut pipe: impl Read,
+    overflow: &AtomicBool,
+    mut hear: impl FnMut(&[u8]),
+) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
         match pipe.read(&mut chunk) {
             Ok(0) => return (out, false),
             Ok(n) => {
+                hear(&chunk[..n]);
                 if out.len().saturating_add(n) > MAX_RUN_OUTPUT_BYTES {
                     overflow.store(true, Ordering::SeqCst);
                     return (out, true);

@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -52,7 +52,6 @@ impl ProcessHandle for TestProcess {
 struct RecordingLauncher {
     missing: Mutex<String>,
     started: Mutex<Vec<(SandboxProfile, ProcessStart)>>,
-    on_start: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 impl SandboxLauncher for RecordingLauncher {
@@ -83,9 +82,6 @@ impl SandboxLauncher for RecordingLauncher {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        if let Some(on_start) = &*self.on_start.lock().unwrap() {
-            on_start.send(()).unwrap();
-        }
         Ok(StartedProcess {
             stdin: Box::new(child.stdin.take().unwrap()),
             stdout: Box::new(child.stdout.take().unwrap()),
@@ -291,20 +287,21 @@ fn run_answers_output_and_exit_code() {
 }
 
 #[test]
-fn a_program_that_never_ends_stops_with_its_plugin() {
+fn a_program_that_never_ends_logs_as_it_runs_and_stops_with_its_plugin() {
     let f = ProgramsFixture::new("prog-run-stop");
-    let (started, on_start) = mpsc::channel();
-    *f.launcher.on_start.lock().unwrap() = Some(started);
     let sleep = ProgramRunRequest {
         program: "sleep".to_owned(),
         ..Default::default()
     };
     thread::scope(|scope| {
         let run = scope.spawn(|| f.programs.run(&ProgramsFixture::caller(), &sleep));
-        on_start.recv().unwrap();
+        while f.log.lock().unwrap().is_empty() && !run.is_finished() {
+            thread::yield_now();
+        }
         f.programs.end("tester");
         let refused = run.join().unwrap().unwrap_err();
         assert_eq!(refused.reason(), Some("stopped"));
+        assert_eq!(*f.log.lock().unwrap(), ["sleeping"]);
     });
 }
 

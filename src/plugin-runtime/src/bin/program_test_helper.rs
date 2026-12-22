@@ -67,6 +67,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "sleep" => {
+            eprintln!("sleeping");
             for _ in 0..600 {
                 thread::sleep(Duration::from_millis(50));
             }
