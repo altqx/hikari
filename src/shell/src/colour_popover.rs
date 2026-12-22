@@ -757,7 +757,7 @@ impl ColourPopover {
     }
 
     fn watch_sampler(&mut self, cx: &mut Context<Self>) {
-        self.pointer = self.backend.poll_pointer().unwrap_or_default();
+        self.pointer = self.backend.poll_pointer().pop().unwrap_or_default();
         self.sampler_polls = 0;
         self.sampler_watch = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -774,12 +774,12 @@ impl ColourPopover {
         if self.sampler_polls.is_multiple_of(POLLS_PER_REGRAB) {
             self.sampler.on_regrab_tick(self.backend.as_mut());
         }
-        if self.dropping
-            && let Some(now) = self.backend.poll_pointer()
-        {
-            let before = std::mem::replace(&mut self.pointer, now);
-            for (kind, button) in now.changes_since(before) {
-                self.handle_sampler_pointer(kind, now.position, button, now.buttons(), cx);
+        if self.dropping {
+            for now in self.backend.poll_pointer() {
+                let before = std::mem::replace(&mut self.pointer, now);
+                for (kind, button) in now.changes_since(before) {
+                    self.handle_sampler_pointer(kind, now.position, button, now.buttons(), cx);
+                }
             }
         }
         if self.sampler.portal_busy() {

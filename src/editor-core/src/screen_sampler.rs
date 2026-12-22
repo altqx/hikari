@@ -235,9 +235,10 @@ pub trait ScreenSamplerBackend {
     fn poll_portal_pick(&mut self) -> Option<PortalPickResult> {
         None
     }
-    /// Where the pointer is and which buttons are down; `None` when the platform cannot tell.
-    fn poll_pointer(&mut self) -> Option<PointerSample> {
-        None
+    /// The pointer since the last call, oldest first and ending with its state now, so a click
+    /// between two calls is not lost. Empty when the platform cannot tell.
+    fn poll_pointer(&mut self) -> Vec<PointerSample> {
+        Vec::new()
     }
 }
 

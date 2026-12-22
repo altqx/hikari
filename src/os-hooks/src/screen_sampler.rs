@@ -220,18 +220,20 @@ impl ScreenSamplerBackend for NativeScreenSampler {
         })
     }
 
-    fn poll_pointer(&mut self) -> Option<PointerSample> {
+    fn poll_pointer(&mut self) -> Vec<PointerSample> {
         #[cfg(target_os = "linux")]
         {
-            self.ensure_x11()?.poll_pointer()
+            self.ensure_x11()
+                .map(|x11| x11.poll_pointer())
+                .unwrap_or_default()
         }
         #[cfg(windows)]
         {
-            Some(win32::poll_pointer())
+            win32::poll_pointer()
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
-            None
+            Vec::new()
         }
     }
 }
@@ -397,6 +399,7 @@ mod linux {
     use ashpd::desktop::{Color, ResponseError};
     use hikari_editor_core::{PointerSample, SAMPLE_GRID_SIZE, ScreenPoint, ScreenRect, TagColour};
     use x11rb::connection::Connection as _;
+    use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
         ConnectionExt as _, EventMask, GrabMode, GrabStatus, ImageFormat, ImageOrder, KeyButMask,
         Visualid,
@@ -409,6 +412,14 @@ mod linux {
     pub struct X11Connection {
         conn: Arc<RustConnection>,
         screen_num: usize,
+    }
+
+    fn pointer_sample(x: i16, y: i16, held: KeyButMask) -> PointerSample {
+        PointerSample {
+            position: ScreenPoint::new(i32::from(x), i32::from(y)),
+            left: held.contains(KeyButMask::BUTTON1),
+            right: held.contains(KeyButMask::BUTTON3),
+        }
     }
 
     impl X11Connection {
@@ -472,15 +483,27 @@ mod linux {
             ScreenPoint::new(i32::from(reply.root_x), i32::from(reply.root_y))
         }
 
-        pub fn poll_pointer(&self) -> Option<PointerSample> {
-            while let Ok(Some(_)) = self.conn.poll_for_event() {}
-            let (root, _, _, _) = self.root()?;
-            let reply = self.conn.query_pointer(root).ok()?.reply().ok()?;
-            Some(PointerSample {
-                position: ScreenPoint::new(i32::from(reply.root_x), i32::from(reply.root_y)),
-                left: reply.mask.contains(KeyButMask::BUTTON1),
-                right: reply.mask.contains(KeyButMask::BUTTON3),
-            })
+        pub fn poll_pointer(&self) -> Vec<PointerSample> {
+            let mut samples = Vec::new();
+            while let Ok(Some(event)) = self.conn.poll_for_event() {
+                let (button, pressed) = match event {
+                    Event::ButtonPress(button) => (button, true),
+                    Event::ButtonRelease(button) => (button, false),
+                    _ => continue,
+                };
+                let mut sample = pointer_sample(button.root_x, button.root_y, button.state);
+                match button.detail {
+                    1 => sample.left = pressed,
+                    3 => sample.right = pressed,
+                    _ => continue,
+                }
+                samples.push(sample);
+            }
+            let now = self
+                .root()
+                .and_then(|(root, ..)| self.conn.query_pointer(root).ok()?.reply().ok());
+            samples.extend(now.map(|now| pointer_sample(now.root_x, now.root_y, now.mask)));
+            samples
         }
 
         pub fn set_pointer_grab(&self, grab: bool) -> bool {
@@ -640,12 +663,14 @@ mod win32 {
         }
     }
 
-    fn held(button: VIRTUAL_KEY) -> bool {
+    /// Whether `button` is down now, and whether it went down since the last call.
+    fn button_state(button: VIRTUAL_KEY) -> (bool, bool) {
         // SAFETY: `GetAsyncKeyState` takes a key code by value and only reads input state.
-        unsafe { GetAsyncKeyState(i32::from(button)) < 0 }
+        let state = unsafe { GetAsyncKeyState(i32::from(button)) };
+        (state < 0, state & 1 != 0)
     }
 
-    pub fn poll_pointer() -> PointerSample {
+    pub fn poll_pointer() -> Vec<PointerSample> {
         // SAFETY: `GetSystemMetrics` takes an index by value and only reads a system setting.
         let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
         let (left, right) = if swapped {
@@ -653,11 +678,20 @@ mod win32 {
         } else {
             (VK_LBUTTON, VK_RBUTTON)
         };
-        PointerSample {
-            position: cursor_position(),
-            left: held(left),
-            right: held(right),
-        }
+        let position = cursor_position();
+        let (left, left_pressed) = button_state(left);
+        let (right, right_pressed) = button_state(right);
+        let now = PointerSample {
+            position,
+            left,
+            right,
+        };
+        let clicked = PointerSample {
+            position,
+            left: left || left_pressed,
+            right: right || right_pressed,
+        };
+        vec![clicked, now]
     }
 
     pub fn available_geometry_at(global: ScreenPoint) -> ScreenRect {
