@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + CRT + licences) and PDB
-symbols."""
+"""Stage the Windows Cargo payload (HikariSub.exe + helper executables + Csri/ VSFilterMod + language data + CRT +
+licences) and PDB symbols."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packaging"))
+import language_data  # noqa: E402
+
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 BINARIES = (
@@ -150,6 +153,7 @@ def check_dumpbin_imports(stage_dir: Path, system_dir: Path | None = None) -> No
 def stage_windows_payload(
     bin_dir: Path,
     out_dir: Path,
+    language_data_dir: Path,
     symbols_out: Path | None = None,
     vcpkg_prefix: Path | None = None,
     crt_dir: Path | None = None,
@@ -251,6 +255,9 @@ def stage_windows_payload(
     if vcpkg_prefix is None or not vcpkg_prefix.is_dir():
         raise RuntimeError("vcpkg installed prefix is required (--vcpkg-prefix or HIKARI_VCPKG_INSTALLED)")
 
+    language_data.stage("windows-x86_64", language_data_dir, vcpkg_prefix, out_dir)
+    language_data.list_dictionaries(out_dir)
+
     for pkg in REQUIRED_VCPKG_LICENSES:
         src = vcpkg_prefix / "share" / pkg / "copyright"
         if not src.is_file():
@@ -298,10 +305,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
     )
+    parser.add_argument(
+        "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
+    )
     args = parser.parse_args(argv)
     files = stage_windows_payload(
         bin_dir=args.bin_dir.resolve(),
         out_dir=args.out.resolve(),
+        language_data_dir=args.language_data.resolve(),
         symbols_out=args.symbols_out.resolve() if args.symbols_out else None,
         vcpkg_prefix=args.vcpkg_prefix.resolve() if args.vcpkg_prefix else None,
         crt_dir=args.crt_dir.resolve() if args.crt_dir else None,
