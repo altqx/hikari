@@ -7,14 +7,16 @@ use gpui_component::Placement;
 use hikari_dock::{DockPlacement, DockWorkspace, InsertTarget, find_panel_placement};
 use hikari_document::DocumentId;
 use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
     I18nHandle, PanelRegistrationStore, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID,
-    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, open_timing_assistant,
-    translation_mode_on, turn_off_translation_mode_now, turn_on_translation_mode,
+    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
+    TranslationModeHook, open_timing_assistant, translation_mode_on, turn_off_translation_mode_now,
+    turn_on_translation_mode,
 };
 use serde_json::json;
 
@@ -43,6 +45,16 @@ pub fn bind_assistant_hosts(
         dialogs: dialogs.downgrade(),
         _original_sync: original_sync,
     });
+    cx.set_global(TranslationModeHook(|change, cx| {
+        update_grid_original_columns(
+            |columns, document, show_original| match change {
+                TranslationModeChange::TurnedOn => columns.turned_on(document, show_original),
+                TranslationModeChange::TurnedOff => columns.turned_off(document),
+                TranslationModeChange::Pasted => columns.pasted(document),
+            },
+            cx,
+        );
+    }));
 }
 
 struct OriginalSync {
