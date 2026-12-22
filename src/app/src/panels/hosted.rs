@@ -81,12 +81,6 @@ impl HostedRegistration {
         self.minimum = Some(size(px(width), px(height)));
         self
     }
-
-    pub(crate) fn middle_only(mut self, placement: DockPlacement) -> Self {
-        self.placement = placement;
-        self.allowed_in_sidebar = false;
-        self
-    }
 }
 
 impl PanelRegistration for HostedRegistration {

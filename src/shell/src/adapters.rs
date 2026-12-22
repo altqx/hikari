@@ -15,13 +15,15 @@ use hikari_document::{
     SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
     SubtitleFormat, WakeFn, start_background_load_with_options,
 };
-use hikari_i18n::{FluentArgs, I18n, Pseudo};
+use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
-    AutomationHotkey, Defaults, FileStore, HotkeyOverride, Hub, MemoryStorage, Reloaded,
-    SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting, ids,
+    AutomationHotkey, Defaults, FileStorage, FileStore, HotkeyOverride, Hub, MemoryStorage,
+    Reloaded, SETTING_DEFINITIONS, SetError, SettingValue, SettingsFile, WindowId, find_setting,
+    ids,
 };
 use hikari_task_pool::TaskPool;
 
+use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
@@ -491,6 +493,19 @@ impl I18nEntity {
         }
     }
 
+    /// Bundled catalogs plus the developer switches `HIKARI_PSEUDOLOCALE` (`accents` or `rtl`)
+    /// and `HIKARI_I18N_MISSING_LOG` (file that collects unresolved Fluent ids).
+    pub fn bundled_from_env() -> Self {
+        let mut runtime = I18n::bundled();
+        if let Some(name) = std::env::var_os("HIKARI_PSEUDOLOCALE") {
+            runtime.set_pseudo(Pseudo::from_name(&name.to_string_lossy()));
+        }
+        if let Some(path) = std::env::var_os("HIKARI_I18N_MISSING_LOG") {
+            let _ = runtime.log_missing_to(std::path::Path::new(&path));
+        }
+        Self::new(runtime)
+    }
+
     pub fn new(runtime: I18n) -> Self {
         Self {
             runtime,
@@ -584,16 +599,52 @@ impl I18nEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         let tag = settings.read(cx).text(ids::PROGRAM_LANGUAGE, window);
-        self.set_language(&tag, cx)
+        let changed = self.set_language(&tag, cx);
+        if !resolve(&tag, self.runtime.available_languages()).1 {
+            let title = self.get("options-language").into_owned();
+            let text = self
+                .get("options-cannot-find-translation-language-change")
+                .into_owned();
+            cx.defer(move |cx| log_notice(cx, LogSeverity::Warning, title, text));
+        }
+        changed
     }
 
     /// Syncs from `settings` immediately and keeps the active language updated on `program.language` changes.
+    ///
+    /// On a first start (no settings files yet) under a Polish OS UI language, stores `pl` as the
+    /// program and dictionary language first; legacy English values `0` and `1` become `""`.
     pub fn bind_settings(
         &mut self,
         settings: &Entity<SettingsEntity>,
         window: WindowId,
         cx: &mut Context<Self>,
     ) {
+        let system_languages: Vec<String> = sys_locale::get_locales().collect();
+        self.bind_settings_with_system_languages(settings, window, &system_languages, cx);
+    }
+
+    /// [`Self::bind_settings`] with the OS UI languages given, most preferred first.
+    pub fn bind_settings_with_system_languages(
+        &mut self,
+        settings: &Entity<SettingsEntity>,
+        window: WindowId,
+        system_languages: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let first_start = settings
+            .read(cx)
+            .file_store()
+            .is_some_and(|store| !FileStorage::exists(store.files().folder()));
+        settings.update(cx, |s, cx| {
+            if matches!(s.text(ids::PROGRAM_LANGUAGE, window).as_str(), "0" | "1") {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "", cx);
+            }
+            if first_start && first_start_language(system_languages) == "pl" {
+                let _ = s.set(ids::PROGRAM_LANGUAGE, "pl", cx);
+                let _ = s.set(ids::EDITOR_DICTIONARY_LANGUAGE, "pl", cx);
+            }
+        });
         let _ = self.sync_from_settings(settings, window, cx);
         let settings_clone = settings.clone();
         self._settings_sub = Some(cx.subscribe(
@@ -810,7 +861,7 @@ struct ActiveLoad {
     receiver: mpsc::Receiver<LoadCompletion>,
 }
 
-/// Callback registered by the edit box to flush buffered edits before history moves or saves.
+/// Writes the edits an editor still holds, before history moves, saves, script runs and exports with steps.
 pub type DraftFlushHook = Arc<dyn Fn(&mut DocumentSession, &mut App) + Send + Sync>;
 
 /// Thin GPUI [`gpui::Entity`] adapter over [`DocumentSession`] with lock-free background load bridging.
@@ -1050,7 +1101,6 @@ impl DocumentSessionEntity {
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
         let before = self.session.generations();
-        self.flush_before_history_move(cx);
         let res = self.session.run(command);
         self.finish_mutation(before, cx);
         res
@@ -1298,6 +1348,7 @@ pub struct WindowDocumentChanged {
 
 struct DocumentMeta {
     destination: Option<PathBuf>,
+    imported_from: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
     generation: u64,
     last_save: Option<SaveStatus>,
@@ -1448,6 +1499,14 @@ impl WorkspaceEntity {
             .and_then(|entry| entry.destination.as_deref())
     }
 
+    /// The file `id` was opened from: its own, or the one a format that can't be saved was read from.
+    pub fn source_file(&self, id: DocumentId) -> Option<&Path> {
+        let meta = self.meta.get(&id)?;
+        meta.destination
+            .as_deref()
+            .or(meta.imported_from.as_deref())
+    }
+
     pub fn set_destination(
         &mut self,
         id: DocumentId,
@@ -1536,6 +1595,7 @@ impl WorkspaceEntity {
             id,
             DocumentMeta {
                 destination,
+                imported_from: None,
                 known_bytes,
                 generation: 1,
                 last_save: None,
@@ -1592,6 +1652,21 @@ impl WorkspaceEntity {
             }
             cx.notify();
             return Ok(target.document);
+        }
+
+        if staged.is_import() {
+            let mut session = opened_session(staged.loaded);
+            session.mark_unsaved();
+            let entity = cx.new(|_| DocumentSessionEntity::new(session));
+            let title = staged.path.with_extension("ass");
+            let id = self.open_tab(window, entity, None, None, cx);
+            if let Some(name) = title.file_name() {
+                self.set_title(id, name.to_string_lossy(), cx);
+            }
+            if let Some(meta) = self.meta.get_mut(&id) {
+                meta.imported_from = Some(staged.path);
+            }
+            return Ok(id);
         }
 
         let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
