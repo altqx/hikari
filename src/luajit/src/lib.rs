@@ -78,6 +78,25 @@ mod runtime {
         }
     }
 
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetDllDirectoryW(folder: *const u16) -> i32;
+    }
+
+    /// Takes the current folder out of Windows' search for a library that is named without a path.
+    pub fn leave_current_folder_out_of_library_search() -> bool {
+        #[cfg(windows)]
+        {
+            // SAFETY: the argument is an empty NUL-terminated UTF-16 string.
+            unsafe { SetDllDirectoryW([0].as_ptr()) != 0 }
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
+    }
+
     fn begin_ffi_cast(lua: &Lua, opaque_types: &[&str]) -> Result<Function> {
         let require: Function = lua.globals().get("require")?;
         let ffi: Table = require.call("ffi")?;

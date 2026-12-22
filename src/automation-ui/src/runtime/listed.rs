@@ -879,13 +879,39 @@ impl AutomationRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use crate::wiring::show_question;
+    use gpui::{
+        Empty, FocusHandle, Focusable, IntoElement, PromptLevel, PromptResponse, Render,
+        TestAppContext, Window,
+    };
     use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
     use hikari_settings::Defaults;
     use hikari_shell::{
-        ProjectsEntity, SettingsEntity, SharedSessionEntity, WorkspaceEntity, set_project_trusted,
+        ProjectsEntity, SettingsEntity, SharedSessionEntity, WorkspaceEntity,
+        register_shell_window, set_project_trusted,
     };
+
+    struct TestPrompt(FocusHandle);
+
+    impl EventEmitter<PromptResponse> for TestPrompt {}
+
+    impl Focusable for TestPrompt {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.0.clone()
+        }
+    }
+
+    impl Render for TestPrompt {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Empty
+        }
+    }
+
+    #[derive(Default)]
+    struct ShownPrompts(Vec<WeakEntity<TestPrompt>>);
+
+    impl Global for ShownPrompts {}
 
     struct World {
         folder: PathBuf,
@@ -986,6 +1012,70 @@ mod tests {
     }
 
     const PROJECT_SCRIPT: &str = "proj/.hikari/automation/autoload/a.lua";
+
+    #[gpui::test]
+    fn a_question_waits_for_an_open_one_and_comes_back_when_replaced(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let window = cx.add_window(|window, cx| {
+            register_shell_window(window, cx);
+            Empty
+        });
+        let (world, script) = cx.update(|cx| {
+            cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
+                let prompt = cx.new(|cx| TestPrompt(cx.focus_handle()));
+                cx.default_global::<ShownPrompts>()
+                    .0
+                    .push(prompt.downgrade());
+                handle.with_view(prompt, window, cx)
+            });
+            let world = World::new("asking", cx);
+            let script = world.write(PROJECT_SCRIPT, "-- 1");
+            (world, script)
+        });
+        let ask_to_save = |cx: &mut TestAppContext| {
+            let asked = window.update(cx, |_, window, cx| {
+                window.prompt(PromptLevel::Info, "Save?", None, &["Save", "Cancel"], cx)
+            });
+            asked.unwrap()
+        };
+        let press_first = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let prompt = cx.global::<ShownPrompts>().0.last().unwrap().upgrade();
+                prompt
+                    .unwrap()
+                    .update(cx, |_, cx| cx.emit(PromptResponse(0)));
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+        };
+
+        let mut save = ask_to_save(cx);
+        cx.update(|cx| {
+            world.open_project(false, cx);
+            world.projects_changed(cx);
+            show_question(&world.runtime, cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(save.try_recv(), Ok(None));
+        press_first(cx);
+        assert_eq!(save.try_recv(), Ok(Some(0)));
+
+        let mut save = ask_to_save(cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(save.try_recv(), Ok(None));
+        assert_eq!(
+            cx.update(|cx| world.asked(cx)),
+            std::slice::from_ref(&script)
+        );
+        press_first(cx);
+        press_first(cx);
+        cx.update(|cx| {
+            assert!(world.asked(cx).is_empty());
+            assert!(world.loaded(&script, cx));
+        });
+    }
 
     #[gpui::test]
     fn a_projects_scripts_wait_for_one_answer_however_it_opens(cx: &mut TestAppContext) {

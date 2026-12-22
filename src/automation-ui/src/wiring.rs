@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Modifiers, SharedString,
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Global, Modifiers,
+    SharedString,
 };
 use hikari_automation::{RecommendedScriptSpec, measure_service_handler, script_file_name};
 use hikari_i18n::FluentArgs;
@@ -16,7 +17,8 @@ use hikari_shell::{
     LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
     ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle,
-    ToastLevel, ask_message, register_panel_menu,
+    ToastLevel, ask_message, is_question_open, next_shell_window, register_panel_menu,
+    shell_window_handle,
 };
 use serde_json::{Value, json};
 
@@ -40,6 +42,7 @@ pub const COMMAND_SHOW_PANEL: &str = "GLOBAL_AUTOMATION_SHOW_PANEL";
 pub const COMMAND_SHORTCUTS_IN_SETTINGS: &str = "automation.shortcuts_in_settings";
 const COMMAND_CLEAR_RUNS: &str = "automation.clear_runs";
 pub const MACRO_COMMAND_PREFIX: &str = "automation.macro:";
+const ASK_AGAIN: Duration = Duration::from_millis(250);
 const AUTOMATION_MENU: &str = "automation";
 
 /// Opens a panel in the dock; the app supplies it because the dock lives in the main window.
@@ -229,34 +232,74 @@ fn question_spec(question: &ScriptQuestion, cx: &App) -> MessageBoxSpec {
 }
 
 fn shell_window(window: WindowId, cx: &App) -> Option<AnyWindowHandle> {
-    shell_window_handle(window, cx).or_else(|| cx.windows().first().copied())
+    shell_window_handle(window, cx)
+        .or_else(|| shell_window_handle(next_shell_window(window, cx), cx))
 }
 
-fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
+/// The question to the user is on the screen or waits for its turn.
+struct AskingUser;
+
+impl Global for AskingUser {}
+
+/// Asks the question whose turn it is, once no other question is open in its window.
+pub(crate) fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
+    if cx.has_global::<AskingUser>() {
+        return;
+    }
     let Some(question) = runtime.read(cx).question().cloned() else {
         return;
     };
-    let spec = question_spec(&question, cx);
-    let runtime = runtime.clone();
-    let (id, asked_in) = (question.id, question.window);
-    let answer = move |choice: String, cx: &mut App| {
-        let answer = match choice.as_str() {
-            "show" => {
-                for file in &question.files {
-                    show_unapproved(&file.path, cx);
-                }
-                let runtime = runtime.clone();
-                return cx.defer(move |cx| show_question(&runtime, cx));
-            }
-            "load" => ScriptAnswer::Load,
-            "always" => ScriptAnswer::AlwaysLoad,
-            _ => ScriptAnswer::DontLoad,
-        };
-        runtime.update(cx, |rt, cx| rt.answer_question(id, answer, cx));
+    let Some(window) = shell_window(question.window, cx) else {
+        return;
     };
-    if let Some(window) = shell_window(asked_in, cx) {
-        let _ = window.update(cx, |_, window, cx| ask_message(spec, window, cx, answer));
+    cx.set_global(AskingUser);
+    let asked = window.update(cx, |_, window, cx| {
+        let free = !is_question_open(window, cx);
+        if free {
+            let spec = question_spec(&question, cx);
+            let runtime = runtime.clone();
+            ask_message(spec, window, cx, move |choice, cx| {
+                cx.remove_global::<AskingUser>();
+                if let Some(choice) = choice {
+                    take_answer(&runtime, &question, &choice, cx);
+                }
+                show_question(&runtime, cx);
+            });
+        }
+        free
+    });
+    if asked.unwrap_or(false) {
+        return;
     }
+    let runtime = runtime.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(ASK_AGAIN).await;
+        cx.update(|cx| {
+            cx.remove_global::<AskingUser>();
+            show_question(&runtime, cx);
+        });
+    })
+    .detach();
+}
+
+fn take_answer(
+    runtime: &Entity<AutomationRuntime>,
+    question: &ScriptQuestion,
+    choice: &str,
+    cx: &mut App,
+) {
+    let answer = match choice {
+        "show" => {
+            for file in &question.files {
+                show_unapproved(&file.path, cx);
+            }
+            return;
+        }
+        "load" => ScriptAnswer::Load,
+        "always" => ScriptAnswer::AlwaysLoad,
+        _ => ScriptAnswer::DontLoad,
+    };
+    runtime.update(cx, |rt, cx| rt.answer_question(question.id, answer, cx));
 }
 
 fn pin_progress_card(runtime: &Entity<AutomationRuntime>, show_panel: ShowPanelHook, cx: &mut App) {
