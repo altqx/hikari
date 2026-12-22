@@ -11,16 +11,15 @@ use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptStatus;
 use hikari_shell::{
-    CommandRegistry, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba,
+    CommandRegistry, HkTooltip as _, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
+    active_theme, colour_to_rgba,
 };
 use hikari_theme::ThemeMetrics;
 
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
 use crate::widgets::{
-    TextField, TextFieldEvent, TooltipText as _, checkbox, chevron, icon, icon_tool_button,
-    segmented, small_px,
+    TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
 };
 
 pub const COMMAND_LOAD_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_SCRIPT";
@@ -361,23 +360,23 @@ impl AutomationPanelView {
         );
         let load = icon_tool_button("automation-load", "automation", true, window, cx)
             .a11y_button(self.tr("automation-load-script", cx))
-            .tooltip_text(self.tr("automation-load-script", cx))
+            .hk_tooltip(self.tr("automation-load-script", cx))
             .on_click(|_, window, cx| Self::dispatch(COMMAND_LOAD_SCRIPT, window, cx));
         let refresh = icon_tool_button("automation-refresh", "refresh", !running, window, cx)
             .a11y_button(self.tr("main-window-refresh-autoload-scripts", cx))
-            .tooltip_text(self.tr("main-window-refresh-autoload-scripts", cx))
+            .hk_tooltip(self.tr("main-window-refresh-autoload-scripts", cx))
             .when(!running, |b| {
                 b.on_click(|_, window, cx| Self::dispatch(COMMAND_RELOAD_AUTOLOAD, window, cx))
             });
         let rerun = icon_tool_button("automation-rerun", "rerun-macro", can_rerun, window, cx)
             .a11y_button(self.tr("main-window-run-the-last-macro-again", cx))
-            .tooltip_text(self.tr("main-window-run-the-last-macro-again", cx))
+            .hk_tooltip(self.tr("main-window-run-the-last-macro-again", cx))
             .when(can_rerun, |b| {
                 b.on_click(|_, window, cx| Self::dispatch(COMMAND_RERUN_LAST, window, cx))
             });
         let repeat = icon_tool_button("automation-repeat", "repeat-run", can_repeat, window, cx)
             .a11y_button(self.tr("main-window-repeat-last-run", cx))
-            .tooltip_text(repeat_tip)
+            .hk_tooltip(repeat_tip)
             .when(can_repeat, |b| {
                 b.on_click(|_, window, cx| Self::dispatch(COMMAND_REPEAT_LAST, window, cx))
             });
@@ -471,7 +470,7 @@ impl AutomationPanelView {
                     ),
                     checked,
                 )
-                .tooltip_text(self.tr("automation-load-at-start-5b894005", cx));
+                .hk_tooltip(self.tr("automation-load-at-start-5b894005", cx));
             if !busy {
                 let runtime = self.runtime.clone();
                 cb = cb.on_click(move |_, _, cx| {
@@ -484,7 +483,7 @@ impl AutomationPanelView {
             header = header.child(
                 div()
                     .id(("builtIn", index))
-                    .tooltip_text(self.tr("automation-built-in", cx))
+                    .hk_tooltip(self.tr("automation-built-in", cx))
                     .child(icon("builtin-script", 14.0, roles.text(), window, cx)),
             );
         }
@@ -504,7 +503,7 @@ impl AutomationPanelView {
             .text_color(colour_to_rgba(title_colour))
             .child(script.name.clone());
         if !script.description.is_empty() {
-            title = title.tooltip_text(SharedString::from(script.description.clone()));
+            title = title.hk_tooltip(SharedString::from(script.description.clone()));
         }
         header = header.child(title);
         let state_text = match state {
@@ -528,7 +527,7 @@ impl AutomationPanelView {
             header = header.child(
                 icon_tool_button(("reload", index), "refresh", !busy, window, cx)
                     .a11y_button(self.tr("automation-reload", cx))
-                    .tooltip_text(self.tr("automation-reload", cx))
+                    .hk_tooltip(self.tr("automation-reload", cx))
                     .when(!busy, |b| {
                         b.on_click(move |_, _, cx| {
                             runtime.update(cx, |rt, cx| {
@@ -542,7 +541,7 @@ impl AutomationPanelView {
         header = header.child(
             icon_tool_button(("scriptMenu", index), "panel-menu", true, window, cx)
                 .a11y_button(self.tr("workspace-more-options", cx))
-                .tooltip_text(self.tr("workspace-more-options", cx))
+                .hk_tooltip(self.tr("workspace-more-options", cx))
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     let at = event.position();
                     let at = if at == Point::default() {
@@ -677,7 +676,7 @@ impl AutomationPanelView {
             row = row.bg(select.opacity(0.45));
         }
         if !description.is_empty() {
-            row = row.tooltip_text(SharedString::from(description.to_owned()));
+            row = row.hk_tooltip(SharedString::from(description.to_owned()));
         }
         let label_colour = if ready {
             roles.text()
@@ -702,7 +701,7 @@ impl AutomationPanelView {
             row = row.child(
                 icon_tool_button(("run", index), "media-play", runnable, window, cx)
                     .a11y_button(self.tr("automation-run", cx))
-                    .tooltip_text(self.tr("automation-run-enter", cx))
+                    .hk_tooltip(self.tr("automation-run-enter", cx))
                     .when(runnable, |b| {
                         b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -773,7 +772,7 @@ impl AutomationPanelView {
                             div()
                                 .id("scriptsEmptyLoad")
                                 .a11y_button(load_label.clone())
-                                .tooltip_text(self.tr("automation-load-an-automation-script", cx))
+                                .hk_tooltip(self.tr("automation-load-an-automation-script", cx))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -1047,7 +1046,7 @@ impl AutomationPanelView {
             .child(
                 icon_tool_button("runLogCopy", "edit-copy", can_copy, window, cx)
                     .a11y_button(self.tr("automation-copy", cx))
-                    .tooltip_text(self.tr("automation-copy-the-lines-shown", cx))
+                    .hk_tooltip(self.tr("automation-copy-the-lines-shown", cx))
                     .when(can_copy, |b| {
                         b.on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));

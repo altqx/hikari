@@ -325,35 +325,3 @@ impl Render for TextField {
             .child(content)
     }
 }
-
-struct TipView(SharedString);
-
-impl Render for TipView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .max_w(px(360.0))
-            .px(px(8.0))
-            .py(px(4.0))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(self.0.clone())
-    }
-}
-
-pub(crate) trait TooltipText: Sized {
-    fn tooltip_text(self, text: impl Into<SharedString>) -> Self;
-}
-
-impl TooltipText for gpui::Stateful<gpui::Div> {
-    fn tooltip_text(self, text: impl Into<SharedString>) -> Self {
-        let text = text.into();
-        if text.is_empty() {
-            return self;
-        }
-        self.tooltip(move |_window, cx| cx.new(|_| TipView(text.clone())).into())
-    }
-}
