@@ -24,8 +24,8 @@ use hikari_shell::{
     InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
     LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, panel_padding_px,
+    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WindowSpelling,
+    WorkspaceHandle, active_theme, colour_to_rgba, panel_padding_px, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -98,7 +98,7 @@ pub struct EditorPanel {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
-    settings_window: WindowId,
+    pub(crate) settings_window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
     flush_hook_id: Option<u64>,
     state: LineEditorState,
@@ -399,6 +399,7 @@ impl EditorPanel {
         });
 
         panel._subscriptions = vec![
+            cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
             sub_ws,
             sub_shared,
             sub_settings,
@@ -886,7 +887,7 @@ impl EditorPanel {
         &self,
         role: EditorTextRole,
         offset_utf8: usize,
-        cx: &App,
+        cx: &mut App,
     ) -> (Vec<String>, Option<std::ops::Range<usize>>) {
         if !self.state.text_state().is_spell_checked() {
             return (Vec::new(), None);
@@ -905,7 +906,7 @@ impl EditorPanel {
         let Some(word) = text.get(mark.range.clone()) else {
             return (Vec::new(), None);
         };
-        let checker = cx.global::<ServiceRegistryGlobal>().spell_checker();
+        let checker = window_spell_checker(self.settings_window, cx);
         if checker.is_noop() || !checker.ready() {
             return (Vec::new(), None);
         }
@@ -3332,7 +3333,7 @@ impl EditorPanel {
         cx.notify();
     }
 
-    fn refresh_spell_marks(&mut self, role: EditorTextRole, cx: &App) {
+    fn refresh_spell_marks(&mut self, role: EditorTextRole, cx: &mut App) {
         let idx = role as usize;
         self.spell_marks[idx].clear();
         let enabled = self
@@ -3345,7 +3346,7 @@ impl EditorPanel {
         if self.state.translation_mode() && role == EditorTextRole::Original {
             return;
         }
-        let checker = cx.global::<ServiceRegistryGlobal>().spell_checker();
+        let checker = window_spell_checker(self.settings_window, cx);
         if checker.is_noop() || !checker.ready() {
             return;
         }
