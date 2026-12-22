@@ -9,6 +9,7 @@ mod popover;
 mod range;
 mod style;
 mod surface;
+mod tier_chip;
 mod tier_save;
 mod toggle;
 mod tooltip;
@@ -21,8 +22,9 @@ pub use date_picker::{
     parse_date, short_date_pattern,
 };
 pub use field::{
-    ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldAlign, FieldInput, FieldLook,
-    SelectHandler, SpinBox, SpinBoxEvent, TextField, field_frame, int_input, spin_box_height,
+    ComboBox, ComboPopupList, ComboTier, DismissHandler, EditableComboBox, FieldAlign, FieldInput,
+    FieldLook, SelectHandler, SpinBox, SpinBoxEvent, TextField, field_frame, int_input,
+    spin_box_height,
 };
 pub(crate) use focus::push_button_focused;
 pub use focus::{
@@ -44,6 +46,7 @@ pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
     frame, list_surface, popover_surface, row_focus_frame,
 };
+pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
