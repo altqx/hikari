@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use hikari_document::{
     Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, Selection,
     SessionSerial, SubtitleDocument,
 };
+use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
+use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
 use hikari_settings::{Settings, SettingsStorage, ids};
 use hikari_subtitle::{DocumentTime, Line, LineId, LineVisibility, SubtitleFormat, TimeField};
 
@@ -272,68 +275,6 @@ fn with_run_order_extradata(
         });
     }
     out
-}
-
-fn active_override_prefix_before(raw: &str, byte_offset: usize) -> String {
-    let bytes = raw.as_bytes();
-    let end = byte_offset.min(bytes.len());
-    let mut tags = String::new();
-    let mut i = 0;
-    while i < end {
-        if bytes[i] == b'{' {
-            let start = i + 1;
-            if let Some(rel) = bytes[start..end].iter().position(|&b| b == b'}') {
-                let inner = &raw[start..start + rel];
-                if inner.contains('\\') {
-                    tags.push_str(inner);
-                }
-                i = start + rel + 1;
-                continue;
-            }
-            break;
-        }
-        i += 1;
-    }
-    if tags.is_empty() {
-        String::new()
-    } else {
-        format!("{{{tags}}}")
-    }
-}
-
-fn split_raw_at_utf16(raw: &str, caret_utf16: usize) -> Option<(String, String)> {
-    let units = to_utf16(raw);
-    let pos = caret_utf16.min(units.len());
-    let mut in_brace = false;
-    for &u in &units[..pos] {
-        if u == u16::from(b'{') {
-            in_brace = true;
-        } else if u == u16::from(b'}') {
-            in_brace = false;
-        }
-    }
-    if in_brace {
-        return None;
-    }
-    let left_raw = to_utf8(&units[..pos]);
-    let right_raw = to_utf8(&units[pos..]);
-    let left_trim = left_raw.trim_end().to_owned();
-    let right_trim = right_raw.trim_start().to_owned();
-    let left_vis = project(&left_trim).text;
-    let right_vis = project(&right_trim).text;
-    if left_vis.trim().is_empty() || right_vis.trim().is_empty() {
-        return None;
-    }
-    let carry = active_override_prefix_before(raw, left_raw.len());
-    let right_full = if carry.is_empty() {
-        right_trim
-    } else if let Some(rest) = right_trim.strip_prefix('{') {
-        let carry_inner = &carry[1..carry.len() - 1];
-        format!("{{{carry_inner}{rest}")
-    } else {
-        format!("{carry}{right_trim}")
-    };
-    Some((left_trim, right_full))
 }
 
 /// Caret or selection range requested by an editor command (UTF-16 offsets in displayed text).
@@ -673,6 +614,59 @@ impl LineEditorState {
         &self.raw_text[role.index()]
     }
 
+    /// UTF-16 length of the original's leading tags that the translation field leaves out.
+    pub fn carried_lead_utf16(&self, session: &DocumentSession, role: EditorTextRole) -> usize {
+        if role == EditorTextRole::Original {
+            return 0;
+        }
+        self.active_record(session)
+            .filter(|line| !line.translation.is_empty())
+            .and_then(|line| self.carry_for_line(&line))
+            .map_or(0, |carry| carry.tags.leading.len())
+    }
+
+    /// Maps a UTF-16 span of the shown text to the line's stored text.
+    pub fn raw_span(
+        &self,
+        session: &DocumentSession,
+        role: EditorTextRole,
+        shown: Range<usize>,
+    ) -> Range<usize> {
+        let lead = self.carried_lead_utf16(session, role);
+        let raw = if self.show_tags {
+            shown
+        } else {
+            let projection = project(self.raw_text(role));
+            let start = raw_offset(&projection, shown.start, true);
+            let end = if shown.is_empty() {
+                start
+            } else {
+                raw_offset(&projection, shown.end, false)
+            };
+            start..end
+        };
+        raw.start + lead..raw.end + lead
+    }
+
+    /// Maps a UTF-16 span of the line's stored text to the shown text.
+    pub fn shown_span(
+        &self,
+        session: &DocumentSession,
+        role: EditorTextRole,
+        raw: Range<usize>,
+    ) -> Range<usize> {
+        let lead = self.carried_lead_utf16(session, role);
+        let text = self.raw_text(role);
+        let len = text.encode_utf16().count();
+        let start = raw.start.saturating_sub(lead).min(len);
+        let end = raw.end.saturating_sub(lead).min(len);
+        if self.show_tags {
+            return start..end;
+        }
+        let projection = project(text);
+        display_offset(&projection, start)..display_offset(&projection, end)
+    }
+
     pub fn syntax_runs(&self, role: EditorTextRole) -> &[SyntaxRun] {
         &self.syntax_runs[role.index()]
     }
@@ -774,17 +768,29 @@ impl LineEditorState {
     }
 
     pub fn chars_text(&self) -> String {
-        if !self.has_line || self.comment {
+        let limits = self.effective_limits;
+        if !self.has_line {
+            return format!("0/{}", limits.line_length * limits.max_lines);
+        }
+        if self.comment {
             return String::new();
         }
-        format!(
-            "{}/{}",
-            self.measures.wraps, self.effective_limits.line_length
-        )
+        let mut wraps = format!("{}/", self.measures.wraps);
+        if wraps.chars().count() >= 50 {
+            let head: String = wraps.chars().take(50).collect();
+            wraps = match head.rfind('/') {
+                Some(slash) => format!("{}/.../", &head[..slash]),
+                None => "/.../".to_owned(),
+            };
+        }
+        format!("{wraps}{}", limits.line_length)
     }
 
     pub fn cps_text(&self) -> String {
-        if !self.has_line || self.comment {
+        if !self.has_line {
+            return format!("0/{}", self.effective_limits.cps_warning);
+        }
+        if self.comment {
             return String::new();
         }
         format!("{}/{}", self.cps, self.effective_limits.cps_warning)
@@ -1170,6 +1176,21 @@ impl LineEditorState {
     }
 
     /// Synchronizes cached editor fields from `session`; only rebuilds document-wide lists when revision changes.
+    /// Forgets the document and its line; the user's options and the video's timebase stay.
+    pub fn close_document(&mut self) {
+        *self = Self {
+            editable: self.editable,
+            options: self.options,
+            effective_limits: self.options.limits,
+            show_tags: self.show_tags,
+            show_frames: self.show_frames,
+            show_as_it_was: self.show_as_it_was,
+            move_tags: self.move_tags,
+            timebase: self.timebase.take(),
+            ..Self::new()
+        };
+    }
+
     pub fn reload_from_session(&mut self, session: &DocumentSession) {
         let serial = session.serial();
         let revision = session.revision();
@@ -1837,15 +1858,72 @@ impl LineEditorState {
         true
     }
 
+    /// Replaces the selection in the shown text with how many milliseconds `video_ms` lies after
+    /// the line's start (or before its end), when the video time is inside the line.
+    pub fn insert_time_difference(
+        &mut self,
+        session: &mut DocumentSession,
+        from_end: bool,
+        video_ms: i64,
+        selection_start: usize,
+        selection_end: usize,
+    ) -> bool {
+        if !self.editable() {
+            return false;
+        }
+        let Some(line) = self.active_record(session) else {
+            return false;
+        };
+        let start = line.start.value.microseconds() / 1000;
+        let end = line.end.value.microseconds() / 1000;
+        if video_ms < start || video_ms > end {
+            return false;
+        }
+        let zero_it = |ms: i64| ms / 10 * 10;
+        let diff = if from_end {
+            (video_ms - zero_it(end)).abs()
+        } else {
+            video_ms - zero_it(start)
+        };
+        let role = if self.translation_mode {
+            EditorTextRole::Translation
+        } else {
+            EditorTextRole::Original
+        };
+        let number = to_utf16(&diff.to_string());
+        let shown = to_utf16(&self.shown_text[role.index()]);
+        let from = selection_start.min(selection_end).min(shown.len());
+        let to = selection_start.max(selection_end).min(shown.len());
+        let mut next = Vec::with_capacity(shown.len() + number.len());
+        next.extend_from_slice(&shown[..from]);
+        next.extend_from_slice(&number);
+        next.extend_from_slice(&shown[to..]);
+        let caret = from + number.len();
+        let next_str = to_utf8(&next);
+        self.edit_text_role(session, role, &next_str, caret);
+        if self.shown_text[role.index()] != next_str {
+            return false;
+        }
+        self.pending_selection = Some(SelectionRequest {
+            role,
+            start: caret,
+            end: caret,
+        });
+        true
+    }
+
     /// Returns whether the active line can be split into two non-empty lines at `caret_utf16`.
     pub fn can_split_here(&self, role: EditorTextRole, caret_utf16: usize) -> bool {
+        if role != EditorTextRole::Original || !self.editable() {
+            return false;
+        }
         let raw_pos = if self.show_tags {
             caret_utf16
         } else {
-            let proj = project(&self.raw_text[role.index()]);
+            let proj = project(&self.raw_text[0]);
             raw_offset(&proj, caret_utf16, true)
         };
-        split_raw_at_utf16(&self.raw_text[role.index()], raw_pos).is_some()
+        split_text_at(&to_utf16(&self.raw_text[0]), raw_pos).is_some()
     }
 
     /// Splits the active line at `caret_utf16` into two lines as one `"Splitting lines"` undo step.
@@ -1856,88 +1934,45 @@ impl LineEditorState {
         caret_utf16: usize,
         mode: SplitTimeMode,
     ) -> bool {
+        if role != EditorTextRole::Original || !self.editable() {
+            return false;
+        }
         let Some(active) = session.selection().active else {
             return false;
         };
         let raw_pos = if self.show_tags {
             caret_utf16
         } else {
-            let proj = project(&self.raw_text[role.index()]);
+            let proj = project(&self.raw_text[0]);
             raw_offset(&proj, caret_utf16, true)
         };
-        let Some((left_text, right_text)) =
-            split_raw_at_utf16(&self.raw_text[role.index()], raw_pos)
-        else {
-            self.problem = EditorProblem::NothingToSplit;
-            return false;
+        let (times, tb, video_ms) = match mode {
+            SplitTimeMode::Estimate => (SplitTimes::Estimate, GridTimebase::default(), 0),
+            SplitTimeMode::Keep => (SplitTimes::Keep, GridTimebase::default(), 0),
+            SplitTimeMode::AtVideoMs(ms) => {
+                let Some(tb) = self.timebase.as_ref() else {
+                    return false;
+                };
+                (
+                    SplitTimes::Video,
+                    GridTimebase::new(tb.timecodes().to_vec(), f64::from(tb.fps())),
+                    ms,
+                )
+            }
         };
         if session.draft_line().is_some() && !self.commit(session) {
             return false;
         }
-        let Some(orig) = session.document().line(active).cloned() else {
-            return false;
-        };
-        let start_ms = orig.start.value.microseconds() / 1000;
-        let end_ms = orig.end.value.microseconds() / 1000;
-        let split_ms = match mode {
-            SplitTimeMode::Keep => None,
-            SplitTimeMode::AtVideoMs(ms) => {
-                Some(ms.clamp(start_ms.min(end_ms), start_ms.max(end_ms)))
-            }
-            SplitTimeMode::Estimate => {
-                let lc = project(&left_text).text.chars().count();
-                let rc = project(&right_text).text.chars().count();
-                let total = (lc + rc).max(1);
-                let raw_ms = start_ms
-                    + ((end_ms - start_ms) as f64 * (lc as f64 / total as f64)).round() as i64;
-                Some(((raw_ms + 5) / 10) * 10)
-            }
-        };
-        let mut first = (*orig).clone();
-        let mut second = (*orig).clone();
-        match role {
-            EditorTextRole::Original => {
-                first.text = left_text.into_bytes();
-                second.text = right_text.into_bytes();
-            }
-            EditorTextRole::Translation => {
-                first.translation = left_text.into_bytes();
-                second.translation = right_text.into_bytes();
-            }
-        }
-        if let Some(mid) = split_ms {
-            let t = DocumentTime::from_microseconds(mid * 1000);
-            first.end = TimeField {
-                lexeme: Vec::new(),
-                value: t,
-            };
-            second.start = TimeField {
-                lexeme: Vec::new(),
-                value: t,
-            };
-        }
-        first.edited = true;
-        second.edited = true;
-        let rev = session.revision();
-        let mut touches = BTreeSet::new();
-        touches.insert(active);
-        let res = session.run(Command::new(
-            b"Splitting lines".to_vec(),
-            rev,
-            touches,
-            false,
-            move |doc| {
-                let ok1 = doc.replace_line(first.into());
-                let ok2 = doc.insert_line_after(active, &second.into()).is_some();
-                ok1 && ok2
-            },
-        ));
-        match res {
+        match split_at_cursor(session, active, raw_pos, times, &tb, video_ms) {
             Ok(()) => {
                 session.set_selection(Selection::single(active));
                 self.problem = EditorProblem::None;
                 self.reload_from_session(session);
                 true
+            }
+            Err(CommandRefusal::Invalid) => {
+                self.problem = EditorProblem::NothingToSplit;
+                false
             }
             Err(err) => {
                 self.problem = EditorProblem::CommandRefused(err);
@@ -2004,6 +2039,13 @@ impl LineEditorState {
         }
         self.reload_from_session(session);
         true
+    }
+
+    pub fn choose_actor(&mut self, session: &mut DocumentSession, actor: &str) -> bool {
+        if !self.set_actor(session, actor) {
+            return false;
+        }
+        self.commit(session) || session.draft_line().is_none()
     }
 
     pub fn choose_effect(&mut self, session: &mut DocumentSession, effect: &str) -> bool {
