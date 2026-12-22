@@ -7,6 +7,7 @@ use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics};
 
 use crate::I18nHandle;
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::menu_hosts::context_menu_for;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Qt's `TypeRoles.bodySize`: the reference size every other typography role scales from.
@@ -49,7 +50,13 @@ struct TextTooltip {
 }
 
 impl Render for TextTooltip {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let covered_by_menu = context_menu_for(window.window_handle().window_id(), cx)
+            .is_some_and(|menu| menu.read(cx).is_open());
+        // gpui still shows a tooltip that was waiting for its delay when the menu opened.
+        if covered_by_menu {
+            return div();
+        }
         let roles = active_theme(cx).roles;
         div()
             .max_w(px(420.0))
