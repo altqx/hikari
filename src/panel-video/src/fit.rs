@@ -625,4 +625,26 @@ mod tests {
             assert!(grid.height >= least.height, "{video_at:?}: {grid:?}");
         }
     }
+
+    #[gpui::test]
+    fn a_video_alone_in_the_middle_moves_the_dock_next_to_it(cx: &mut TestAppContext) {
+        for (grid_at, room) in [
+            (DockPlacement::Right, size(px(1400.0), px(700.0))),
+            (DockPlacement::Left, size(px(1400.0), px(700.0))),
+            (DockPlacement::Bottom, size(px(900.0), px(900.0))),
+        ] {
+            let (_dock, video, vcx) = docked_video(DockPlacement::Center, grid_at, cx);
+            vcx.simulate_resize(room);
+            video.update(vcx, |video, cx| {
+                video.set_dummy_video(1280, 720, cx);
+                let settings = VideoScrollSettings {
+                    always_fit: true,
+                    ..video.scroll_settings()
+                };
+                video.set_scroll_settings(settings, cx);
+            });
+            let stage = shown_stage(&video, vcx);
+            assert!(has_no_bars(stage, WIDE), "{grid_at:?}: {stage:?}");
+        }
+    }
 }

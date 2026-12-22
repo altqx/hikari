@@ -45,7 +45,12 @@ enum Border {
         mins: Vec<f32>,
         index: usize,
     },
-    Edge(Reach),
+    /// The border of an open edge dock: the panel's own, or one next to the middle it is in.
+    Dock {
+        edge: DockPlacement,
+        size: f32,
+        reach: Reach,
+    },
 }
 
 impl Border {
@@ -54,7 +59,7 @@ impl Border {
             Self::Split {
                 sizes, mins, index, ..
             } => Reach::within(sizes, mins, *index),
-            Self::Edge(reach) => *reach,
+            Self::Dock { reach, .. } => *reach,
         }
     }
 }
@@ -115,7 +120,15 @@ impl DockWorkspace {
                         let sizes = sizes.into_iter().map(px).collect();
                         area.set_split_sizes(node, sizes, window, cx);
                     }
-                    Border::Edge(_) => area.set_dock_size(placement, px(extent), window, cx),
+                    Border::Dock { edge, size, reach } => {
+                        let grown = extent - reach.now;
+                        let size = if edge == placement {
+                            size + grown
+                        } else {
+                            size - grown
+                        };
+                        area.set_dock_size(edge, px(size), window, cx);
+                    }
                 });
         }
         if resized {
@@ -148,22 +161,32 @@ impl DockWorkspace {
         let target = tree.find_panel_node(panel)?;
         let mut node = tree.root();
         let (mut width, mut height) = (None, None);
-        let edge_axis = match placement {
-            DockPlacement::Center => None,
-            DockPlacement::Left | DockPlacement::Right => Some(Axis::Horizontal),
-            DockPlacement::Bottom => Some(Axis::Vertical),
-        };
-        if let Some(axis) = edge_axis {
-            let spare = area.layout(DockPlacement::Center).map_or(0.0, |tree| {
-                along(middle, axis) - layout_least(tree.root(), axis, &least)
-            });
-            let now = along(room, axis);
+        let own_least = |axis| layout_least(node, axis, &least);
+        let across = |edge, axis| {
+            let size = f32::from(area.dock_size(edge).filter(|_| area.is_dock_open(edge))?);
+            let (now, beside, beside_at) = if edge == placement {
+                (size, along(middle, axis), DockPlacement::Center)
+            } else {
+                (along(middle, axis), size, edge)
+            };
+            let beside_least = layout_least(area.layout(beside_at)?.root(), axis, &least);
             let reach = Reach {
                 now,
-                least: layout_least(node, axis, &least).min(now),
-                most: now + spare.max(0.0),
+                least: own_least(axis).min(now),
+                most: now + (beside - beside_least).max(0.0),
             };
-            *side(axis, &mut width, &mut height) = Some(Border::Edge(reach));
+            Some(Border::Dock { edge, size, reach })
+        };
+        match placement {
+            DockPlacement::Center => {
+                width = across(DockPlacement::Right, Axis::Horizontal)
+                    .or_else(|| across(DockPlacement::Left, Axis::Horizontal));
+                height = across(DockPlacement::Bottom, Axis::Vertical);
+            }
+            DockPlacement::Left | DockPlacement::Right => {
+                width = across(placement, Axis::Horizontal);
+            }
+            DockPlacement::Bottom => height = across(placement, Axis::Vertical),
         }
         while node.id() != target {
             let PaneRef::Split {
