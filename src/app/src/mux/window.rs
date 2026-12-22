@@ -682,7 +682,7 @@ impl MuxWindow {
                     let _ = settings.set(ids::MUX_MKVTOOLNIX_FOLDER, folder, cx);
                 });
             }
-            let video = this.video.clone();
+            let video = this.video.as_ref().map(|video| video.file.clone());
             this.look_for_tools(video, window, cx);
         });
         if let Some(dialogs) = dialogs(cx) {
@@ -1106,8 +1106,7 @@ impl MuxWindow {
             SharedString::from(self.script.title.clone())
         };
         let was_muxed_before = self
-            .source
-            .as_ref()
+            .source()
             .and_then(|source| source.tracks.get(index))
             .is_some_and(|from| track.from_source && from.from_earlier_hikarisub_mux);
         let note = if !track.from_source {
