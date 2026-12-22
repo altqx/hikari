@@ -529,6 +529,51 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
     }
 
     #[test]
+    fn a_moved_shortcut_replaces_the_default_one() {
+        use gpui::Keystroke;
+        use hikari_shell::{HotkeyKey, HotkeyWindow, KeymapHandle, hotkey_id_of};
+
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let (doc, _) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(doc),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| AudioPanelView::new(shared, cx))
+                })
+                .await?;
+            session.update_window(win, |view, window, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                let mut runs = |key: &str, cx: &mut App| {
+                    let key = Keystroke::parse(key).expect("key");
+                    entity.update(cx, |panel, cx| {
+                        panel.handle_keystroke(HotkeyWindow::Audio, &key, Some(&mut *window), cx)
+                    })
+                };
+                assert_eq!((runs("c", cx), runs("f9", cx)), (true, false));
+
+                let keymap = cx.global::<KeymapHandle>().0.clone();
+                keymap.update(cx, |keymap, cx| {
+                    let lead_in = HotkeyKey {
+                        id: hotkey_id_of("AUDIO_LEAD_IN").expect("lead-in"),
+                        window: HotkeyWindow::Audio,
+                    };
+                    let mut map = keymap.hotkey_map().clone();
+                    map.get_mut(&lead_in).expect("bound by default").accel = "F9".to_owned();
+                    keymap.apply_hotkey_map(map, cx);
+                });
+                assert_eq!((runs("c", cx), runs("f9", cx)), (false, true));
+            })?;
+            Ok(())
+        })
+        .expect("moved shortcut");
+    }
+
+    #[test]
     fn next_steps_through_syllables_and_default_timing_sets_the_next_line() {
         run_headless(|session| async move {
             let (doc, ids) = two_line_document();
@@ -587,9 +632,9 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
         };
         use hikari_seams::Timecodes;
         use hikari_settings::{Defaults, SettingValue, ids};
-        use hikari_shell::{HotkeyWindow, Keymap, SettingsEntity, SettingsHandle};
+        use hikari_shell::{HotkeyWindow, KeymapEntity, SettingsEntity, SettingsHandle};
 
-        let keymap = Keymap::with_defaults();
+        let keymap = KeymapEntity::with_defaults();
         let play_key = Keystroke::parse("s").expect("valid keystroke");
         let arrow = Keystroke::parse("left").expect("valid keystroke");
         assert_eq!(
@@ -941,6 +986,7 @@ Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Three
                 session: Some(Arc::clone(&doc_arc)),
                 ..AudioPanelShared::default()
             };
+            session.update(install_shell_globals);
             let win = session
                 .open_window(viewport(640, 200), |_, cx| {
                     cx.new(|cx| AudioPanelView::new(shared, cx))

@@ -27,7 +27,7 @@ use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
-    I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem,
+    I18nEntity, I18nHandle, KeymapChanged, KeymapEntity, KeymapHandle, LocaleChanged, MenuItem,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
     active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
     show_context_menu, shown_keys,
@@ -92,53 +92,28 @@ fn is_panel_owned_navigation_key(ks: &Keystroke) -> bool {
 }
 
 pub fn resolve_audio_action_with_policy(
-    keymap: &Keymap,
+    keymap: &KeymapEntity,
     scope: HotkeyWindow,
     ks: &Keystroke,
     policy: TimingKeysEverywhere,
     timing_layout_active: bool,
     in_text_field: bool,
 ) -> Option<String> {
-    match scope {
-        HotkeyWindow::Audio => keymap
-            .resolve_keystroke(HotkeyWindow::Audio, ks, false, true)
-            .filter(|action| action.starts_with("AUDIO_"))
-            .map(str::to_owned),
-        HotkeyWindow::Grid => {
-            if is_grid_owned_audio_key(ks) {
-                return None;
-            }
-            keymap
-                .resolve_keystroke(HotkeyWindow::Audio, ks, false, true)
-                .filter(|action| action.starts_with("AUDIO_"))
-                .map(str::to_owned)
-        }
+    let allowed = match scope {
+        HotkeyWindow::Audio => true,
+        HotkeyWindow::Grid => !is_grid_owned_audio_key(ks),
         HotkeyWindow::Video | HotkeyWindow::Editor | HotkeyWindow::NodeGraph => {
-            if !policy.allows_other_panels(timing_layout_active) {
-                return None;
-            }
-            if is_panel_owned_navigation_key(ks) {
-                return None;
-            }
             let m = ks.modifiers;
-            if in_text_field && !(m.control || m.alt || m.platform) {
-                return None;
-            }
-            keymap
-                .resolve_keystroke(HotkeyWindow::Audio, ks, false, true)
-                .filter(|action| action.starts_with("AUDIO_"))
-                .map(str::to_owned)
+            let types_text = in_text_field && !(m.control || m.alt || m.platform);
+            policy.allows_other_panels(timing_layout_active)
+                && !is_panel_owned_navigation_key(ks)
+                && !types_text
         }
-        HotkeyWindow::Global => None,
-    }
-}
-
-pub fn resolve_audio_action(
-    keymap: &Keymap,
-    scope: HotkeyWindow,
-    ks: &Keystroke,
-) -> Option<String> {
-    resolve_audio_action_with_policy(keymap, scope, ks, TimingKeysEverywhere::Never, false, false)
+        HotkeyWindow::Global => false,
+    };
+    allowed
+        .then(|| keymap.action_for_window(HotkeyWindow::Audio, ks, true, 0))
+        .flatten()
 }
 
 #[derive(Clone)]
@@ -147,7 +122,6 @@ pub struct AudioPanelShared {
     pub timeline: Arc<Mutex<MediaTimeline>>,
     pub session: Option<Arc<Mutex<DocumentSession>>>,
     pub audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
-    pub keymap: Arc<Mutex<Keymap>>,
 }
 
 /// What the Video panel shows, as the Audio panel marks it.
@@ -165,7 +139,6 @@ impl Default for AudioPanelShared {
             timeline: Arc::new(Mutex::new(MediaTimeline::default())),
             session: None,
             audio: Arc::new(Mutex::new(None)),
-            keymap: Arc::new(Mutex::new(Keymap::with_defaults())),
         }
     }
 }
@@ -1466,19 +1439,35 @@ impl AudioPanelView {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let action = self.shared.keymap.lock().ok().and_then(|keymap| {
-            resolve_audio_action_with_policy(
-                &keymap,
-                scope,
-                ks,
-                self.audio_settings.timing_keys_everywhere,
-                self.timing_layout_active,
-                scope == HotkeyWindow::Editor,
-            )
-        });
-        let Some(action) = action else {
+        if !self.shared.audio.lock().is_ok_and(|audio| audio.is_some()) {
+            return false;
+        }
+        let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
             return false;
         };
+        let Some(action) = resolve_audio_action_with_policy(
+            keymap.read(cx),
+            scope,
+            ks,
+            self.audio_settings.timing_keys_everywhere,
+            self.timing_layout_active,
+            scope == HotkeyWindow::Editor,
+        ) else {
+            return false;
+        };
+        if !action.starts_with("AUDIO_") {
+            if let Some(window) = window {
+                window.defer(cx, move |window, cx| {
+                    let _ = CommandRegistry::dispatch_global(
+                        &action,
+                        &serde_json::Value::Null,
+                        Some(window),
+                        cx,
+                    );
+                });
+            }
+            return true;
+        }
         let handled = self.dispatch_audio_action(&action, cx);
         if handled
             && scope == HotkeyWindow::Grid
