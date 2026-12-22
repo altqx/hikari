@@ -4767,6 +4767,7 @@ dependencies = [
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-perf",
