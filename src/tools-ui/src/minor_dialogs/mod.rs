@@ -1,5 +1,6 @@
 mod columns;
 mod interpolate;
+mod kanji_timer;
 mod karaoke_check;
 mod kit;
 mod lyrics_import;
@@ -15,7 +16,7 @@ use hikari_grid_core::LegacyTimebase;
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, DocumentSessionEntity,
-    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle,
+    HotkeyWindow, MediaSessionHandle, SettingsHandle, WorkspaceHandle, register_unapplied_work,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +25,7 @@ pub use lyrics_import::lyrics_problem_text;
 pub const SPLIT_EVERY_COMMAND_ID: &str = "GRID_SPLIT_EVERY_N";
 pub const REMOVE_TAGS_COMMAND_ID: &str = "GLOBAL_REMOVE_TAGS";
 pub const CHECK_KARAOKE_COMMAND_ID: &str = "GLOBAL_CHECK_KARAOKE";
+pub const KANJI_TIMER_COMMAND_ID: &str = "GLOBAL_KANJI_TIMER";
 pub const INTERPOLATE_COMMAND_ID: &str = "GLOBAL_INTERPOLATE_LINES";
 pub const IMPORT_TEXT_COMMAND_ID: &str = "GLOBAL_IMPORT_TEXT";
 pub const IMPORT_LYRICS_COMMAND_ID: &str = "GLOBAL_IMPORT_LYRICS";
@@ -97,8 +99,9 @@ pub fn register_minor_dialogs(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    register_unapplied_work(kanji_timer::AcceptedTiming, cx);
     type Opener = (&'static str, fn(&mut App), fn(&App) -> CommandAvailability);
-    let openers: [Opener; 7] = [
+    let openers: [Opener; 8] = [
         (
             COPY_COLUMNS_COMMAND_ID,
             columns::open_copy,
@@ -127,6 +130,11 @@ pub fn register_minor_dialogs(cx: &mut App) {
         (
             CHECK_KARAOKE_COMMAND_ID,
             karaoke_check::open,
+            require_open_document,
+        ),
+        (
+            KANJI_TIMER_COMMAND_ID,
+            kanji_timer::open,
             require_open_document,
         ),
         (

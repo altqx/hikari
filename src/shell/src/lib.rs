@@ -210,16 +210,16 @@ pub use occlusion::{
     cuts_into_web_views,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
-    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
-    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
-    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
-    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
-    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
-    same_dialog,
+    AdmitClose, ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec,
+    DialogAction, DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState,
+    DialogCallback, DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore,
+    DialogRequest, DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle,
+    DialogWindowSpec, LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues,
+    SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost,
+    ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
+    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result,
+    is_modal_dialog_open, is_question, last_dialog_answer, named_dialog_values, open_dialog_window,
+    replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,

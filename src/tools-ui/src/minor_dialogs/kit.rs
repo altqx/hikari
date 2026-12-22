@@ -43,6 +43,7 @@ pub(crate) struct Palette {
     pub text: Hsla,
     pub muted: Hsla,
     pub line: Hsla,
+    pub select: Hsla,
     pub danger: Hsla,
     pub roles: Roles,
 }
@@ -57,6 +58,7 @@ impl Palette {
             text: c(roles.text()),
             muted: c(roles.muted()),
             line: c(roles.line()),
+            select: c(roles.select()),
             danger: c(roles.danger()),
             roles,
         }
@@ -105,6 +107,14 @@ pub(crate) trait DialogBody: DialogContent + Focusable {
     }
     fn press_enter(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
     fn closed(&mut self, _cx: &mut App) {}
+    /// qt-final's `onClosing`, under the rules of `DialogWindowSpec::admit_close`.
+    fn admit_close(&mut self, _cx: &mut Context<Self>) -> bool {
+        true
+    }
+    /// How far below its natural height a resizable dialog may shrink.
+    fn shrink_height(&self) -> f32 {
+        0.0
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +205,13 @@ fn open_deferred<V: DialogBody + 'static>(
                     } else {
                         Modality::None
                     };
+                    spec.shrink.height = px(v.shrink_height());
+                    let closing_view = view.downgrade();
+                    spec.admit_close = Some(Rc::new(move |cx| {
+                        closing_view
+                            .update(cx, |view, cx| view.admit_close(cx))
+                            .unwrap_or(true)
+                    }));
                     let enter_view = view.downgrade();
                     spec.on_enter = Some(Rc::new(move |window, cx| {
                         let _ = enter_view.update(cx, |view, cx| view.press_enter(window, cx));
