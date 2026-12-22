@@ -170,6 +170,34 @@ impl ShiftTimesStateEntity {
     }
 }
 
+/// The Audio panel's mark in milliseconds. The app keeps it up to date.
+#[derive(Default)]
+pub struct AudioMark(pub Option<i32>);
+
+impl Global for AudioMark {}
+
+pub fn audio_mark(cx: &App) -> Option<i32> {
+    cx.try_global::<AudioMark>()?.0
+}
+
+/// Where a run of Shift times moves the active line to, when it moves to the video or the mark.
+pub fn shift_target(window: WindowId, cx: &mut App) -> Option<i32> {
+    let settings = run_settings(ShiftTool::Shift, window, cx);
+    with_shift_context(cx, |context, _| {
+        if settings.move_to_video_time && context.video_frame.is_some() {
+            if settings.from_start_time {
+                context.video_frame_start_ms
+            } else {
+                context.video_frame_end_ms
+            }
+        } else if settings.move_to_audio_time {
+            context.audio_mark_ms
+        } else {
+            None
+        }
+    })
+}
+
 pub fn has_exact_timebase(cx: &App) -> bool {
     cx.try_global::<MediaSessionHandle>()
         .is_some_and(|m| has_shift_timebase(m.0.read(cx)))
@@ -201,7 +229,7 @@ fn with_shift_context<R>(cx: &mut App, run: impl FnOnce(&ShiftContext<'_>, &mut 
         video_frame,
         video_frame_start_ms: frame_time(|t, f| t.start_time_for(f)),
         video_frame_end_ms: frame_time(|t, f| t.end_time_for(f)),
-        audio_mark_ms: None,
+        audio_mark_ms: audio_mark(cx),
         keyframes: &keyframes,
     };
     run(&context, cx)

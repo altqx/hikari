@@ -810,6 +810,11 @@ impl AudioPanelView {
         &mut self.karaoke
     }
 
+    /// The mark set on the waveform, if there is one.
+    pub fn mark_ms(&self) -> Option<i32> {
+        self.timing.has_mark().then(|| self.timing.mark_ms())
+    }
+
     pub fn view_state(&self) -> &AudioView {
         &self.view
     }
@@ -818,7 +823,7 @@ impl AudioPanelView {
         if self.tap_blocks_play() {
             return false;
         }
-        let mark = self.timing.has_mark().then(|| self.timing.mark_ms());
+        let mark = self.mark_ms();
         let Some(req) = legacy_play_request(
             mode,
             self.selection_start_ms,

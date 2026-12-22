@@ -17,6 +17,7 @@ gpui-component.workspace = true
 hikari-ass.workspace = true
 hikari-dock.workspace = true
 hikari-document.workspace = true
+hikari-editor-core = { path = "../editor-core" }
 hikari-export = { path = "../export" }
 hikari-i18n.workspace = true
 hikari-line-measures.workspace = true
