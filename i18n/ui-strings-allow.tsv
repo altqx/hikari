@@ -6,3 +6,4 @@ src/dock/src/chrome.rs	HikariSub	application brand name prefix in DockLabels::fr
 src/theme/src/parse.rs	{fore_path} {} on {back_name} {}{} measures {}:1, below {}:1	theme-author contrast diagnostic log message (non-UI prose)
 src/shell/src/controls/gallery.rs	Control gallery	debug-build-only control gallery window title (HIKARI_CONTROL_GALLERY), never shipped
 src/ai-ui/src/component_section.rs	Bun {}	product name and version, untranslated in qt-final too
+src/settings-ui/src/qt_page.rs	HikariSub	application brand name of the built-in icon theme, untranslated as in qt-final AppearancePage.qml
