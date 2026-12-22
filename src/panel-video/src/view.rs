@@ -25,14 +25,14 @@ use hikari_shell::controls::{
     Button, CheckBox, ControlColours, HkTooltip as _, ProgressBar, focus_outline, tab_focused,
 };
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
-    LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
-    SettingsChanged, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
-    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
-    VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, open_shortcut_gesture,
-    program_direction,
+    CommandRegistry, EmptyStateView, FULLSCREEN_BAR_COMMAND, HotkeyWindow, I18nEntity, Keymap,
+    KeymapChanged, KeymapHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
+    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
+    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
+    VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
+    open_shortcut_gesture, program_direction,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2482,6 +2482,8 @@ impl VideoPanelView {
                 .resolve_keystroke(HotkeyWindow::Video, &ev.keystroke, false, allow_numpad)
                 .map(str::to_owned)
         };
+        let resolved =
+            resolved.filter(|id| id != FULLSCREEN_BAR_COMMAND || self.is_fullscreen_window(window));
         if let Some(action) = resolved {
             if self.execute_video_action(&action, Some(window), cx) {
                 cx.stop_propagation();

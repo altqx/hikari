@@ -537,10 +537,52 @@ mod tests {
     use hikari_settings::Defaults;
     use hikari_shell::{
         I18nHandle, SettingsEntity, WorkspaceEntity, install_shell_globals, register_shell_window,
-        shell_window_of,
+        route_shell_keys, shell_window_of,
     };
 
     use super::*;
+
+    struct DockedPanel(Entity<VideoPanelView>);
+
+    impl Render for DockedPanel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            route_shell_keys(div().size_full()).child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn tab_in_the_docked_panel_moves_the_focus_and_leaves_the_full_screen_bar(
+        cx: &mut TestAppContext,
+    ) {
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            crate::commands::register_video_commands(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            cx.new(|_| I18nEntity::bundled())
+        });
+        let (root, vcx) =
+            cx.add_window_view(|_, cx| DockedPanel(cx.new(|cx| VideoPanelView::new(i18n, cx))));
+        let view = root.read_with(vcx, |root, _| root.0.clone());
+        let (panel, seek_bar, bar_mode) = view.update(vcx, |v, cx| {
+            let _ = v.set_dummy_video(1280, 720, cx);
+            (
+                v.focus_handle.clone(),
+                v.seek_focus.clone(),
+                v.fullscreen_settings.bar_mode,
+            )
+        });
+        vcx.update(|window, cx| window.focus(&panel, cx));
+        vcx.run_until_parked();
+
+        vcx.simulate_keystrokes("tab");
+        assert!(vcx.update(|window, _| seek_bar.is_focused(window)));
+        vcx.simulate_keystrokes("tab");
+        assert!(!vcx.update(|window, _| seek_bar.is_focused(window)));
+        view.read_with(vcx, |v, _| {
+            assert_eq!(v.fullscreen_settings.bar_mode, bar_mode);
+        });
+    }
 
     #[gpui::test]
     fn fullscreen_window_opener_idle_timer_and_leave_paths(cx: &mut TestAppContext) {
@@ -687,6 +729,20 @@ mod tests {
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));
         vcx.run_until_parked();
         view.read_with(vcx, |v, _| assert!(!v.fullscreen_bar_shown()));
+
+        let tab = KeyDownEvent {
+            keystroke: Keystroke::parse("tab").expect("tab keystroke"),
+            is_held: false,
+            prefer_character_input: false,
+            numpad: false,
+        };
+        let bar_mode = view.read_with(vcx, |v, _| v.fullscreen_settings.bar_mode);
+        let _ = fs_handle.update(vcx, |_, win, cx| {
+            view.update(cx, |v, cx| v.handle_key_down(&tab, win, cx));
+        });
+        view.read_with(vcx, |v, _| {
+            assert_ne!(v.fullscreen_settings.bar_mode, bar_mode);
+        });
 
         let pick_cancelled = Arc::new(AtomicBool::new(false));
         let pick_flag = Arc::clone(&pick_cancelled);
