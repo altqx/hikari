@@ -177,6 +177,7 @@ pub(crate) struct StagePrepaint {
     viewport: VideoViewport,
     viewport_changed: bool,
     cursor: CursorStyle,
+    cursor_hidden: bool,
 }
 
 impl Element for VideoStageElement {
@@ -226,10 +227,11 @@ impl Element for VideoStageElement {
         } else {
             (CursorStyle::Arrow, false)
         };
+        let cursor_hidden = hides_cursor || self.input.force_hide_cursor;
         {
             let mut shared = self.input.shared.borrow_mut();
             shared.stats.last_cursor = Some(cursor);
-            shared.stats.cursor_hidden = hides_cursor || self.input.force_hide_cursor;
+            shared.stats.cursor_hidden = cursor_hidden;
         }
 
         StagePrepaint {
@@ -237,6 +239,7 @@ impl Element for VideoStageElement {
             viewport,
             viewport_changed,
             cursor,
+            cursor_hidden,
         }
     }
 
@@ -250,7 +253,11 @@ impl Element for VideoStageElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.set_cursor_style(prepaint.cursor, &prepaint.hitbox);
+        if !prepaint.cursor_hidden {
+            window.set_cursor_style(prepaint.cursor, &prepaint.hitbox);
+        } else {
+            // MUST KILL: gpui 0.3.0 has no CursorStyle::None or Window::hide_cursor yet
+        }
         window.paint_quad(fill(bounds, self.input.matte));
 
         let viewport = prepaint.viewport;
