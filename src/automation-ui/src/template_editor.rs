@@ -260,6 +260,7 @@ pub struct TemplateEditorController {
     preview_on_video: bool,
     seen_document: Option<SessionSerial>,
     seen_revision: Option<u64>,
+    seen_active: Option<LineId>,
     seen_draft: String,
     apply_revision: u64,
     current: Option<LineId>,
@@ -322,6 +323,7 @@ impl TemplateEditorController {
             preview_on_video: true,
             seen_document: None,
             seen_revision: None,
+            seen_active: None,
             seen_draft: String::new(),
             apply_revision: 0,
             current: None,
@@ -1644,7 +1646,7 @@ impl TemplateEditorController {
         let active_template = active
             .and_then(|id| session.document().line(id))
             .is_some_and(|l| template_kind_of(l).is_some());
-        if active_template {
+        if std::mem::replace(&mut self.seen_active, active) != active && active_template {
             self.set_current(active, session);
         }
         self.follow(session);
@@ -1716,6 +1718,7 @@ impl TemplateEditorController {
     fn start_over(&mut self, document: Option<SessionSerial>) {
         self.seen_document = document;
         self.seen_revision = None;
+        self.seen_active = None;
         self.pending = None;
         self.commit_timer_active = false;
         self.current = None;
@@ -2433,7 +2436,7 @@ impl TemplateEditorController {
 mod tests {
     use super::*;
     use hikari_ass::load_ass;
-    use hikari_document::DocumentSession;
+    use hikari_document::{DocumentSession, Selection};
 
     const SAMPLE_ASS: &str = "\
 [Script Info]
@@ -2602,6 +2605,25 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         let starts = ctrl.preview_timer_starts();
         ctrl.refresh(&mut second);
         assert_eq!(ctrl.preview_timer_starts(), starts + 1);
+    }
+
+    #[test]
+    fn typing_stays_in_the_chosen_template_while_the_grid_is_on_another() {
+        let mut session = sample_session();
+        let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        session.set_selection(Selection::single(ids[0]));
+        let mut ctrl = shown_for(&mut session);
+        ctrl.set_current(Some(ids[1]), &mut session);
+        ctrl.set_text("{\\blur2}", &mut session);
+        ctrl.commit(&mut session);
+        ctrl.refresh(&mut session);
+        assert_eq!(ctrl.current(), Some(ids[1]));
+
+        session.set_selection(Selection::single(ids[1]));
+        ctrl.refresh(&mut session);
+        session.set_selection(Selection::single(ids[0]));
+        ctrl.refresh(&mut session);
+        assert_eq!(ctrl.current(), Some(ids[0]));
     }
 
     #[test]
