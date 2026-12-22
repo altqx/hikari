@@ -1,10 +1,12 @@
-use crate::{MemoryIncludes, line_of, open};
+use crate::{MemoryIncludes, encode, line_of, open};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, TextDirection, format_hss_time, parse_hss,
 };
-use hikari_hss_session::{FsIncludeResolver, HssBinding, HssSaveRefusal, UnsupportedEdit};
-use hikari_subtitle::{AttachmentKind, Extradata, Line, Record, SectionKind, SharedLine};
+use hikari_hss_session::{FsIncludeResolver, HssSaveRefusal, UnsupportedEdit};
+use hikari_subtitle::{
+    AttachmentKind, Extradata, Line, OpaqueRecord, Record, SectionKind, SharedLine, SourceSpan,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 
@@ -45,6 +47,8 @@ comment
 
 [ass]
 info: TLMode: Yes
+data: p7d4n2ce _tool e1#3Astrip
+data: x2b6t7mq _odd zraw
 ";
 
 const OP: &str = "HikariSub Source 1
@@ -110,7 +114,11 @@ fn shown(doc: &SubtitleDocument) -> Shown {
                 text(&l.actor),
                 text(&l.text),
                 text(&l.translation),
-                l.extra.clone(),
+                {
+                    let mut extra = l.extra.clone();
+                    extra.sort_by(|a, b| (&a.key, &a.value).cmp(&(&b.key, &b.value)));
+                    extra
+                },
             )
         })
         .collect();
@@ -142,21 +150,21 @@ fn style_fields(doc: &SubtitleDocument, index: usize) -> Vec<Vec<u8>> {
         .unwrap()
 }
 
-fn change(doc: &mut SubtitleDocument, binding: &HssBinding, id: &str, edit: impl Fn(&mut Line)) {
-    let mut line = line_of(doc, binding, id, 0);
+fn change(doc: &mut SubtitleDocument, id: &str, edit: impl Fn(&mut Line)) {
+    let mut line = line_of(doc, id, 0);
     edit(&mut line);
     line.edited = false;
     assert!(doc.replace_line(SharedLine::new(line)));
 }
 
-type Edit = fn(&mut SubtitleDocument, &HssBinding);
+type Edit = fn(&mut SubtitleDocument);
 
-const KEPT: [(&str, Edit); 14] = [
-    ("nothing", |_, _| {}),
-    ("text, without the edited flag", |d, b| {
-        change(d, b, "k3m5x2qa", |l| l.text = b"Where to?".to_vec());
+const KEPT: [(&str, Edit); 15] = [
+    ("nothing", |_| {}),
+    ("text, without the edited flag", |d| {
+        change(d, "k3m5x2qa", |l| l.text = b"Where to?".to_vec());
     }),
-    ("every line at once", |d, _| {
+    ("every line at once", |d| {
         assert_eq!(
             d.update_lines(|line| {
                 let mut line: Line = (**line).clone();
@@ -168,8 +176,8 @@ const KEPT: [(&str, Edit); 14] = [
             3
         );
     }),
-    ("translation source and plane", |d, b| {
-        change(d, b, "k3m5x2qa", |l| {
+    ("translation source and plane", |d| {
+        change(d, "k3m5x2qa", |l| {
             l.translation = "どこ？".as_bytes().to_vec();
             l.extra = vec![Extradata {
                 key: b"_aegi_perspective_ambient_plane".to_vec(),
@@ -177,49 +185,70 @@ const KEPT: [(&str, Edit); 14] = [
             }];
         });
     }),
-    ("insert, move, delete", |d, b| {
-        let first = line_of(d, b, "k3m5x2qa", 0);
-        let last = line_of(d, b, "x2b6t7mq", 0).id;
+    ("extradata of tools", |d| {
+        let entry = |key: &[u8], value: &[u8]| Extradata {
+            key: key.to_vec(),
+            value: value.to_vec(),
+        };
+        change(d, "p7d4n2ce", |l| {
+            l.extra.clear();
+            l.extra
+                .push(entry(b"_aegi_perspective_ambient_plane", b"1;2"));
+        });
+        change(d, "k3m5x2qa", |l| {
+            l.extra = vec![
+                entry(b"_tool", b"a,b|c:d #1\n "),
+                entry(b"_tool", b"second"),
+                entry(b"a key", b""),
+                entry(b"_bytes", b"\xff\x00 \xfe"),
+                entry(b"_hikari_tm_order", b"2;later"),
+                entry(b"_hikari_tm_order", b"1;abc;2,1"),
+            ];
+        });
+    }),
+    ("insert, move, delete", |d| {
+        let first = line_of(d, "k3m5x2qa", 0);
+        let last = line_of(d, "x2b6t7mq", 0).id;
         assert!(
             d.insert_line_after(last, &SharedLine::new(first.clone()))
                 .is_some()
         );
         assert!(d.move_line(last, Some(first.id)));
-        assert!(d.remove_line(line_of(d, b, "p7d4n2ce", 0).id));
+        assert!(d.remove_line(line_of(d, "p7d4n2ce", 0).id));
     }),
-    ("line to the style with a comma", |d, b| {
-        change(d, b, "k3m5x2qa", |l| l.style = b"Sign; large".to_vec());
+    ("line to the style with a comma", |d| {
+        change(d, "k3m5x2qa", |l| l.style = b"Sign; large".to_vec());
     }),
-    ("edit the style with a comma", |d, _| {
+    ("edit the style with a comma", |d| {
         let mut fields = style_fields(d, 2);
         fields[2] = b"50".to_vec();
         assert!(d.edit_style(2, fields));
     }),
-    ("rename and restyle a style with its lines", |d, b| {
+    ("rename and restyle a style with its lines", |d| {
         let mut fields = style_fields(d, 2);
         fields[0] = b"Board".to_vec();
         fields[2] = b"51".to_vec();
         assert!(d.edit_style(2, fields));
-        change(d, b, "p7d4n2ce", |l| l.style = b"Board".to_vec());
+        change(d, "p7d4n2ce", |l| l.style = b"Board".to_vec());
     }),
-    ("add and remove styles", |d, _| {
+    ("add and remove styles", |d| {
         let mut fields = style_fields(d, 1);
         fields[0] = b"Note".to_vec();
         assert!(d.append_style(fields));
         assert!(d.remove_style(b"Default"));
     }),
-    ("script info in and out of fields", |d, _| {
+    ("script info in and out of fields", |d| {
         assert!(d.set_script_info(b"Title", b"Episode 5".to_vec()));
         assert!(d.set_script_info(b"Hikari CPS Warning", b"18".to_vec()));
         assert!(d.set_script_info(b"TLMode Style", b"Default".to_vec()));
         assert!(d.remove_script_info(b"PlayResY"));
     }),
-    ("override an included style", |d, _| {
+    ("override an included style", |d| {
         let mut fields = style_fields(d, 0);
         fields[7] = b"-1".to_vec();
         assert!(d.edit_style(0, fields));
     }),
-    ("project files", |d, _| {
+    ("project files", |d| {
         assert!(d.set_project_garbage(b"Video File", b"../raws/ep04v2.mkv".to_vec()));
         assert!(d.set_project_garbage(b"Audio File", b"ep04.flac".to_vec()));
         assert!(d.set_project_garbage(b"Video AR Mode", b"4".to_vec()));
@@ -227,22 +256,34 @@ const KEPT: [(&str, Edit); 14] = [
         assert!(d.set_project_garbage(b"Export Filters", b"Clean tags|Shift".to_vec()));
         assert!(d.remove_project_garbage(b"Automation Scripts"));
     }),
-    ("no project files", |d, _| {
+    ("no project files", |d| {
         assert!(d.remove_project_garbage(b"Video File"));
         assert!(d.remove_project_garbage(b"Automation Scripts"));
     }),
-    ("the view state Save adds", |d, _| {
+    ("the view state Save adds", |d| {
         assert!(d.set_script_info(b"Active Line", b"2".to_vec()));
         assert!(d.set_project_garbage(b"Active Line", b"2".to_vec()));
         assert!(d.set_hikari_property(b"Layout", b"{}".to_vec()));
     }),
 ];
 
+fn add_text(doc: &mut SubtitleDocument, kind: SectionKind, text: &str) {
+    let mut parts = doc.parts().clone();
+    let at = parts.sections.iter().position(|s| s.kind == kind).unwrap();
+    parts.sections[at]
+        .records
+        .push(Record::Opaque(OpaqueRecord {
+            span: SourceSpan::default(),
+            inserted: Some(text.as_bytes().into()),
+        }));
+    *doc = SubtitleDocument::new(parts);
+}
+
 fn refused(edit: Edit) -> Vec<UnsupportedEdit> {
     let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
-    let (mut doc, binding) = open(EPISODE, &includes);
-    edit(&mut doc, &binding);
-    match binding.encode(&doc) {
+    let mut doc = open(EPISODE, &includes);
+    edit(&mut doc);
+    match encode(&doc) {
         Err(HssSaveRefusal::Unsupported(problems)) => problems,
         other => panic!("not refused: {other:?}"),
     }
@@ -252,17 +293,15 @@ fn refused(edit: Edit) -> Vec<UnsupportedEdit> {
 fn every_kind_of_edit_reopens_the_same() {
     let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
     for (name, edit) in KEPT {
-        let (mut doc, binding) = open(EPISODE, &includes);
-        edit(&mut doc, &binding);
-        let save = binding
-            .encode(&doc)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let mut doc = open(EPISODE, &includes);
+        edit(&mut doc);
+        let save = encode(&doc).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         let written = String::from_utf8(save.bytes.clone()).unwrap();
-        let (reopened, _) = open(&written, &includes);
+        let reopened = open(&written, &includes);
         assert_eq!(shown(&reopened), shown(&doc), "{name}\n{written}");
         assert!(save.local_paths.is_empty(), "{name}");
         assert_eq!(
-            save.binding.encode(&doc).unwrap().bytes,
+            encode(&doc).unwrap().bytes,
             save.bytes,
             "{name}, saved again"
         );
@@ -274,14 +313,14 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
     let project_key = |key: &str| UnsupportedEdit::ProjectKeyNotKept {
         key: key.to_owned(),
     };
-    let line_break = refused(|d, b| {
-        change(d, b, "k3m5x2qa", |l| l.text = b"one\n@two".to_vec());
+    let line_break = refused(|d| {
+        change(d, "k3m5x2qa", |l| l.text = b"one\n@two".to_vec());
     });
     assert!(
         matches!(line_break[..], [UnsupportedEdit::LineNotKept { .. }, ..]),
         "{line_break:?}"
     );
-    let style_break = refused(|d, _| {
+    let style_break = refused(|d| {
         let mut fields = style_fields(d, 1);
         fields[0] = b"a]b".to_vec();
         assert!(d.append_style(fields));
@@ -293,23 +332,36 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
         "{style_break:?}"
     );
     assert_eq!(
-        refused(|d, _| assert!(d.add_attachment(AttachmentKind::Font, b"a.ttf", b"font"))),
+        refused(|d| assert!(d.add_attachment(AttachmentKind::Font, b"a.ttf", b"font"))),
         [UnsupportedEdit::AttachmentsNotKept]
     );
     assert_eq!(
-        refused(|d, _| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
+        refused(|d| assert!(d.set_project_garbage(b"Someone's Key", b"1".to_vec()))),
         [project_key("Someone's Key")]
     );
     assert_eq!(
-        refused(|d, _| assert!(d.remove_style(b"Song"))),
+        refused(|d| {
+            add_text(d, SectionKind::ScriptInfo, "; checked by Mika");
+            add_text(d, SectionKind::Styles, "  ");
+            add_text(d, SectionKind::Styles, "Stile: Sign");
+            add_text(d, SectionKind::Events, "; part B");
+        }),
+        ["; checked by Mika", "Stile: Sign", "; part B"].map(|text| {
+            UnsupportedEdit::RecordNotKept {
+                text: text.to_owned(),
+            }
+        })
+    );
+    assert_eq!(
+        refused(|d| assert!(d.remove_style(b"Song"))),
         [UnsupportedEdit::IncludedStyleRemoved {
             name: "Song".to_owned()
         }]
     );
     assert_eq!(
-        refused(|d, b| {
-            let first = line_of(d, b, "b2b3c4d5", 0).id;
-            let second = line_of(d, b, "c2b3c4d5", 0).id;
+        refused(|d| {
+            let first = line_of(d, "b2b3c4d5", 0).id;
+            let second = line_of(d, "c2b3c4d5", 0).id;
             assert!(d.move_line(second, Some(first)));
         }),
         [UnsupportedEdit::IncludedLinesMoved]
@@ -319,18 +371,18 @@ fn edits_that_dont_fit_refuse_the_save_and_name_what() {
 #[test]
 fn an_edit_keeps_what_the_document_cant_show() {
     let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
-    let (mut doc, binding) = open(EPISODE, &includes);
+    let mut doc = open(EPISODE, &includes);
     let mut fields = style_fields(&doc, 2);
     fields[0] = b"Board".to_vec();
     fields[2] = b"51".to_vec();
     assert!(doc.edit_style(2, fields));
-    change(&mut doc, &binding, "p7d4n2ce", |l| {
+    change(&mut doc, "p7d4n2ce", |l| {
         l.style = b"Board".to_vec();
     });
-    change(&mut doc, &binding, "k3m5x2qa", |l| l.text = b"Hm?".to_vec());
+    change(&mut doc, "k3m5x2qa", |l| l.text = b"Hm?".to_vec());
     assert!(doc.set_project_garbage(b"Audio File", b"/home/me/ep04.flac".to_vec()));
 
-    let save = binding.encode(&doc).unwrap();
+    let save = encode(&doc).unwrap();
     assert_eq!(save.local_paths.len(), 1);
     assert_eq!(save.local_paths[0].key, "Audio File");
     assert_eq!(save.local_paths[0].path, "/home/me/ep04.flac");
@@ -345,6 +397,8 @@ fn an_edit_keeps_what_the_document_cant_show() {
             _ => None,
         })
         .unwrap();
+    let written = String::from_utf8_lossy(&save.bytes);
+    assert!(written.contains("\ndata: p7d4n2ce _tool e1#3Astrip\ndata: x2b6t7mq _odd zraw\n"));
     assert_eq!(style.srv3.as_deref(), Some("glow - #FFE45C - -"));
     assert_eq!(style.direction, TextDirection::Rtl);
     assert_eq!(style.meta.x_items.len(), 1);
@@ -394,4 +448,18 @@ fn includes_stay_inside_the_project() {
         Err(IncludeError::InvalidPath("../shared".to_owned()))
     );
     fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_style_renamed_and_later_restyled_keeps_what_the_document_cant_show() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut doc = open(EPISODE, &includes);
+    assert!(doc.remove_line(line_of(&doc, "p7d4n2ce", 0).id));
+    for (column, value) in [(0, "Board"), (2, "51"), (0, "Notice")] {
+        let mut fields = style_fields(&doc, 2);
+        fields[column] = value.as_bytes().to_vec();
+        assert!(doc.edit_style(2, fields));
+        let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
+        assert_eq!(written.matches("direction: rtl").count(), 1, "{written}");
+    }
 }

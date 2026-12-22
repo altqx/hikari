@@ -642,7 +642,7 @@ Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
 Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
-Data: 5,custom_key,ecustom_val
+Data: 5,custom_key,ecustom#3Aval#2Cx
 
 [Custom Extra]
 alpha=beta
@@ -816,7 +816,7 @@ alpha=beta
     );
     let has_custom_extradata = final_ass.document.lines().any(|l| {
         l.extra()
-            .any(|(k, v)| k == b"custom_key" && v == b"custom_val")
+            .any(|(k, v)| k == b"custom_key" && v == b"custom:val,x")
     });
     assert!(has_custom_extradata);
     assert_eq!(

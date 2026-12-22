@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +15,7 @@ use hikari_shell::{
     SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, audio_filters,
     keyframes_filters, picker_folder, video_filters, with_picker_folder,
 };
+use hikari_subtitle::{LineId, LineVisibility};
 use hikari_tools::center_times_in_frames;
 use hikari_tools::subtitle_boundary::{
     LineFrames, next_boundary_in_line, previous_boundary_in_line,
@@ -285,7 +285,7 @@ pub(crate) fn post_notice(
     }
 }
 
-pub(super) fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
+pub(crate) fn post_error_notice(title: SharedString, message: SharedString, cx: &mut App) {
     post_notice(ToastLevel::Error, title, message, cx);
 }
 
@@ -514,31 +514,27 @@ fn step_subtitle_boundary(forward: bool, cx: &mut App) -> Result<Value, CommandE
 }
 
 fn step_active_line(session: &mut DocumentSession, forward: bool) -> bool {
-    let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
-    let Some(pos) = session
-        .selection()
-        .active
-        .and_then(|active| ids.iter().position(|&id| id == active))
-    else {
+    let Some(target) = shown_line_beside_active(session, forward) else {
         return false;
     };
-    let target = if forward {
-        pos + 1
-    } else if let Some(previous) = pos.checked_sub(1) {
-        previous
-    } else {
+    if !session.navigate_to(target) {
         return false;
-    };
-    let Some(&id) = ids.get(target) else {
-        return false;
-    };
-    session.set_selection(Selection {
-        active: Some(id),
-        anchor: Some(id),
-        extent: Some(id),
-        selected: BTreeSet::from([id]),
-    });
+    }
+    session.set_selection(Selection::single(target));
     true
+}
+
+fn shown_line_beside_active(session: &DocumentSession, forward: bool) -> Option<LineId> {
+    let active = session.selection().active?;
+    let lines: Vec<_> = session.document().lines().collect();
+    let mut at = lines.iter().position(|line| line.id == active)?;
+    loop {
+        at = if forward { at + 1 } else { at.checked_sub(1)? };
+        let line = lines.get(at)?;
+        if line.visibility != LineVisibility::Hidden {
+            return Some(line.id);
+        }
+    }
 }
 
 pub(super) fn live_video(cx: &App) -> Option<Arc<crate::video_source::LiveVideoFrameSource>> {
@@ -779,23 +775,43 @@ fn apply_keyframes(keyframes: Vec<i32>, cx: &mut App) {
 
 fn load_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
     let path = media_path(path.to_path_buf());
-    let file = path.to_string_lossy().into_owned();
-    let parsed = hikari_keyframes::parse_file(&path).map_err(|err| err.to_string());
-    remember_recent(ids::RECENT_KEYFRAMES, &file, cx);
-    apply_keyframes(parsed?, cx);
+    let read = read_keyframes_file(&path, cx);
+    remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
+    read
+}
+
+fn read_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
+    let keyframes = hikari_keyframes::parse_file(path).map_err(|err| err.to_string())?;
+    apply_keyframes(keyframes, cx);
+    keep_keyframes_file(path, cx);
+    Ok(())
+}
+
+fn keep_keyframes_file(path: &Path, cx: &mut App) {
     if !video_is_shown(cx) {
         keep_keyframes_for_next_video(cx);
     }
+    let file = path.to_string_lossy().into_owned();
     update_shown_media(cx, |media| {
         media.keyframes = file;
         media.mark_dropped(MediaFile::Keyframes, false);
     });
-    Ok(())
+}
+
+/// Opens a keyframes file that was dropped or sent to the app. With neither video nor audio
+/// open, it waits for the next video.
+pub(crate) fn open_dropped_keyframes(path: PathBuf, cx: &mut App) {
+    let path = media_path(path);
+    if !video_is_shown(cx) && loaded_audio(cx).is_none() {
+        keep_keyframes_file(&path, cx);
+    } else if read_keyframes_file(&path, cx).is_err() {
+        tell_invalid_keyframes(ToastLevel::Error, cx);
+    }
 }
 
 pub(crate) fn open_keyframes(path: PathBuf, cx: &mut App) {
     if load_keyframes_file(&path, cx).is_err() {
-        tell_invalid_keyframes(cx);
+        tell_invalid_keyframes(ToastLevel::Warning, cx);
     }
 }
 
@@ -807,14 +823,14 @@ pub(crate) fn show_tab_keyframes(cx: &mut App) {
     };
     match hikari_keyframes::parse_file(Path::new(&file)) {
         Ok(keyframes) => apply_keyframes(keyframes, cx),
-        Err(_) => tell_invalid_keyframes(cx),
+        Err(_) => tell_invalid_keyframes(ToastLevel::Warning, cx),
     }
 }
 
-fn tell_invalid_keyframes(cx: &mut App) {
+fn tell_invalid_keyframes(level: ToastLevel, cx: &mut App) {
     let title = translate("main-window-open-keyframes-34f85b9c", cx);
     let problem = translate("video-invalid-keyframes-format", cx);
-    post_notice(ToastLevel::Warning, title, problem, cx);
+    post_notice(level, title, problem, cx);
 }
 
 /// Why [`replace_keyframes`] kept the old keyframes.
@@ -908,4 +924,36 @@ fn seek_to_line(start: bool, cx: &mut App) -> Result<Value, CommandError> {
         active_video_panel(cx).ok_or_else(|| CommandError::Execution("no video panel".into()))?;
     let moved = view.update(cx, |view, cx| view.seek_to_active_line(start, cx));
     Ok(json!({ "moved": moved }))
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+
+    use super::*;
+
+    #[test]
+    fn stepping_to_another_line_skips_hidden_ones() {
+        let event =
+            |name: &str| format!("Dialogue: 0,0:00:01.00,0:00:02.00,Default,{name},0,0,0,,\n");
+        let ass = format!(
+            "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{}{}{}{}",
+            event(""),
+            event("[hidden]"),
+            event(""),
+            event("[hidden]"),
+        );
+        let document = SubtitleDocument::new(load_ass(ass.as_bytes()).document);
+        let lines: Vec<_> = document.lines().map(|line| line.id).collect();
+        let mut session = DocumentSession::new(document, false);
+        session.set_selection(Selection::single(lines[0]));
+
+        assert!(step_active_line(&mut session, true));
+        assert_eq!(*session.selection(), Selection::single(lines[2]));
+        assert!(!step_active_line(&mut session, true));
+        assert!(step_active_line(&mut session, false));
+        assert_eq!(*session.selection(), Selection::single(lines[0]));
+    }
 }

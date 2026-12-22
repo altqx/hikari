@@ -5,7 +5,7 @@ mod session;
 
 use hikari_document::SubtitleDocument;
 use hikari_hss::{IncludeError, IncludeResolver};
-use hikari_hss_session::{HssBinding, IncludeSource, open_hss};
+use hikari_hss_session::{HssBinding, HssSave, HssSaveRefusal, IncludeSource, open_hss};
 use hikari_subtitle::{Line, LineId, SharedLine};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,23 +25,27 @@ impl IncludeResolver for MemoryIncludes {
     }
 }
 
-pub fn open(text: &str, includes: &MemoryIncludes) -> (SubtitleDocument, HssBinding) {
-    let opened = open_hss(
-        text.as_bytes(),
-        Some(IncludeSource {
-            root_path: "ep.hss",
-            resolver: includes,
-        }),
-    );
-    (
-        SubtitleDocument::new(opened.loaded.document),
-        opened.binding,
+pub fn open(text: &str, includes: &MemoryIncludes) -> SubtitleDocument {
+    SubtitleDocument::new(
+        open_hss(
+            text.as_bytes(),
+            Some(IncludeSource {
+                root_path: "ep.hss",
+                resolver: includes,
+            }),
+        )
+        .document,
     )
 }
 
-pub fn line_of(doc: &SubtitleDocument, binding: &HssBinding, id: &str, nth: usize) -> Line {
+pub fn encode(doc: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
+    HssBinding::of(doc).expect("an .hss document").encode(doc)
+}
+
+pub fn line_of(doc: &SubtitleDocument, id: &str, nth: usize) -> Line {
+    let binding = HssBinding::of(doc).expect("an .hss document");
     doc.lines()
-        .filter(|line| binding.hss_id(line.id).map(|h| h.as_str()) == Some(id))
+        .filter(|line| binding.hss_id(line.id).is_some_and(|h| h.as_str() == id))
         .nth(nth)
         .map(|line| (**line).clone())
         .expect("line for id")

@@ -1444,16 +1444,12 @@ impl WorkspaceEntity {
 
     /// The file name, else the title, else the translated "Untitled".
     pub fn tab_name(&self, id: DocumentId, cx: &App) -> Option<String> {
-        let meta = self.meta.get(&id)?;
-        let file = meta.destination.as_deref().and_then(Path::file_name);
-        Some(match (file, self.titles.get(&id)) {
-            (Some(file), _) => file.to_string_lossy().into_owned(),
-            (None, Some(title)) => title.clone(),
-            (None, None) => cx
-                .try_global::<I18nHandle>()
+        self.meta.get(&id)?;
+        Some(self.name(id).unwrap_or_else(|| {
+            cx.try_global::<I18nHandle>()
                 .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
-                .unwrap_or_default(),
-        })
+                .unwrap_or_default()
+        }))
     }
 
     /// The tab's text, cut to `program.tabTextMaxChars` with the undo step and its star counted in.
@@ -1562,6 +1558,14 @@ impl WorkspaceEntity {
 
     pub fn title(&self, id: DocumentId) -> Option<&str> {
         self.titles.get(&id).map(String::as_str)
+    }
+
+    /// The name of the document's file, or its title while it has none.
+    pub fn name(&self, id: DocumentId) -> Option<String> {
+        self.destination(id)
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| self.title(id).map(str::to_owned))
     }
 
     pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
