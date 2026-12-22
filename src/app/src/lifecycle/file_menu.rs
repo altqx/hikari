@@ -351,7 +351,7 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
             CloseKind::Command(_) => run_pending_step(cx),
-            CloseKind::Quit => cx.quit(),
+            CloseKind::Quit => super::updates_ui::quit(cx),
         }
         run_waiting(cx);
     });
