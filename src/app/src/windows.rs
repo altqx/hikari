@@ -641,6 +641,7 @@ mod tests {
     use super::*;
     use gpui::{Empty, TestAppContext};
     use hikari_ass::load_ass;
+    use hikari_document::Document;
     use hikari_shell::{I18nEntity, WorkspaceEntity};
 
     #[gpui::test]
@@ -707,7 +708,7 @@ mod tests {
             cx.set_global(WorkspaceHandle(workspace.clone()));
             cx.set_global(CommandRegistry::with_builtin_actions());
             install(cx);
-            let document = load_ass(b"[Script Info]\nTitle: Edited\n").document;
+            let document = Document::new(load_ass(b"[Script Info]\nTitle: Edited\n").document);
             let edited = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
             (workspace, edited)
         });
