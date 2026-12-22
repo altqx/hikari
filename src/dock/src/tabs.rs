@@ -117,6 +117,8 @@ impl TabLayoutController {
             floating: Vec::new(),
             floating_windows: live_floating,
             places: Default::default(),
+            float_bounds: Default::default(),
+            closed_floating: Default::default(),
         };
         self.tabs[self.active_index].arrangement = live_envelope.clone();
         self.active_index = target_index;

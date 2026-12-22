@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,8 +7,8 @@ use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TitlebarOptions, Window, WindowDecorations, WindowId, WindowKind,
-    WindowOptions, accesskit, div, point, prelude::FluentBuilder as _, px, size,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
+    WindowKind, WindowOptions, accesskit, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex};
@@ -675,6 +675,25 @@ impl FloatingHost {
 
     pub fn remembered_bounds(&self, panel_name: &str) -> Option<&SavedWindowBounds> {
         self.remembered_bounds.get(panel_name)
+    }
+
+    /// The last bounds of every panel that floated and doesn't now.
+    pub(crate) fn past_bounds(&self) -> BTreeMap<String, SavedWindowBounds> {
+        self.remembered_bounds
+            .iter()
+            .filter(|(name, _)| !self.entries.contains_key(*name))
+            .map(|(name, bounds)| (name.clone(), bounds.clone()))
+            .collect()
+    }
+
+    pub(crate) fn set_past_bounds(&mut self, bounds: BTreeMap<String, SavedWindowBounds>) {
+        self.remembered_bounds = bounds.into_iter().collect();
+    }
+
+    pub(crate) fn float_first_at(&mut self, panel_name: &str, bounds: Bounds<Pixels>) {
+        self.remembered_bounds
+            .entry(panel_name.to_owned())
+            .or_insert_with(|| SavedWindowBounds::from_gpui(WindowBounds::Windowed(bounds)));
     }
 
     fn active_panel_in_window(

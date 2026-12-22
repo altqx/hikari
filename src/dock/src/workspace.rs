@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::{
@@ -33,7 +33,7 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
-use crate::place::PanelPlace;
+use crate::place::{PanelPlace, docked_rect};
 use crate::sidebars::{
     SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
@@ -96,7 +96,7 @@ pub struct DockWorkspace {
     center_overlay: Option<CenterOverlay>,
     places: BTreeMap<String, PanelPlace>,
     sidebar_origins: HashMap<String, (SideBarEdge, usize)>,
-    closed_floating: HashSet<String>,
+    closed_floating: BTreeSet<String>,
     dock_at_first_place: Option<DockAtFirstPlace>,
 }
 
@@ -225,7 +225,7 @@ impl DockWorkspace {
             center_overlay: None,
             places: BTreeMap::new(),
             sidebar_origins: HashMap::new(),
-            closed_floating: HashSet::new(),
+            closed_floating: BTreeSet::new(),
             dock_at_first_place: None,
         }
     }
@@ -570,7 +570,7 @@ impl DockWorkspace {
     }
 
     pub fn capture_envelope(ws: &Entity<Self>, cx: &mut App) -> WorkspaceEnvelope {
-        let (preset, saved_layout, dock_area, floating_host, places) = {
+        let (preset, saved_layout, dock_area, floating_host, places, closed_floating) = {
             let state = ws.read(cx);
             let active = &state.tabs.active_tab().arrangement;
             (
@@ -579,6 +579,7 @@ impl DockWorkspace {
                 state.dock_area.clone(),
                 state.floating_host.clone(),
                 state.places.clone(),
+                state.closed_floating.clone(),
             )
         };
         let locked = dock_area.read(cx).is_locked();
@@ -593,6 +594,8 @@ impl DockWorkspace {
             floating: Vec::new(),
             floating_windows,
             places,
+            float_bounds: floating_host.read(cx).past_bounds(),
+            closed_floating,
         }
     }
 
@@ -636,7 +639,10 @@ impl DockWorkspace {
         }
 
         self.places = target.places.clone();
-        self.closed_floating.clear();
+        self.closed_floating = target.closed_floating.clone();
+        self.floating_host.update(cx, |host, _| {
+            host.set_past_bounds(target.float_bounds.clone());
+        });
         self.tabs.set_active_arrangement(target.clone());
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
@@ -668,6 +674,7 @@ impl DockWorkspace {
             ws.update(cx, |ws, cx| {
                 ws.closed_floating.remove(panel_name);
                 ws.remember_place(panel_name, cx);
+                ws.float_over_place(panel_name, window, cx);
                 ws.take_from_sidebar(panel_name, cx);
             });
         }
@@ -690,6 +697,21 @@ impl DockWorkspace {
         if let Some(place) = PanelPlace::of(&docked, panel_name) {
             self.places.insert(panel_name.to_owned(), place);
         }
+    }
+
+    /// A panel that never floated opens over its docked place, at the size of its body.
+    fn float_over_place(&mut self, panel_name: &str, window: &Window, cx: &mut Context<Self>) {
+        let area = self.dock_area.read(cx);
+        let Some(docked) = docked_rect(&area.dump(cx), area.bounds(), panel_name) else {
+            return;
+        };
+        let header = Size {
+            width: px(0.0),
+            height: px(DOCK_HEADER_HEIGHT),
+        };
+        let over = Bounds::new(window.bounds().origin + docked.origin, docked.size - header);
+        self.floating_host
+            .update(cx, |host, _| host.float_first_at(panel_name, over));
     }
 
     fn take_from_sidebar(&mut self, panel_name: &str, cx: &mut Context<Self>) {
@@ -2159,7 +2181,7 @@ impl Render for DockWorkspace {
 }
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
-const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
 fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {

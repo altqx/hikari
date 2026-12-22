@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
 use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
@@ -300,6 +300,11 @@ pub struct WorkspaceEnvelope {
     /// Where each floating or closed panel was docked.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, PanelPlace>,
+    /// The last window bounds of each panel that floated and doesn't now.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub float_bounds: BTreeMap<String, SavedWindowBounds>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub closed_floating: BTreeSet<String>,
 }
 
 /// Result of parsing and validating a serialized [`WorkspaceEnvelope`].
@@ -323,6 +328,8 @@ impl WorkspaceEnvelope {
             floating: Vec::new(),
             floating_windows: Vec::new(),
             places: BTreeMap::new(),
+            float_bounds: BTreeMap::new(),
+            closed_floating: BTreeSet::new(),
         }
     }
 
@@ -364,6 +371,9 @@ impl WorkspaceEnvelope {
                 }
             }
         }
+        for bounds in copy.float_bounds.values_mut() {
+            *bounds = bounds.relative_to(main_origin);
+        }
         copy
     }
 
@@ -395,6 +405,9 @@ impl WorkspaceEnvelope {
                     fp.bounds = Some(resolve(bounds));
                 }
             }
+        }
+        for bounds in copy.float_bounds.values_mut() {
+            *bounds = resolve(bounds);
         }
         copy
     }

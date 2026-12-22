@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{App, Axis, Context, Pixels, Window, px};
+use gpui::{App, Axis, Bounds, Context, Pixels, Window, px};
 use gpui_component::Placement;
 use gpui_component::dock::{NodeId, PaneNode, PaneRef, PanelId};
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,7 @@ use crate::panel::{
     DockArea, DockAreaState, DockPanelEntry, DockPlacement, InsertTarget, PaneTree, PanelCatalog,
     PanelInfo, PanelState,
 };
+use crate::workspace::SPLIT_HANDLE_WIDTH;
 
 /// Where a panel was docked, told by the panels around it, so it can go back there after it
 /// floated or closed.
@@ -216,6 +217,29 @@ fn find_group(
     }
 }
 
+/// The middle group holding `panel_name`, in the window, once its splits have been laid out.
+pub(crate) fn docked_rect(
+    state: &DockAreaState,
+    middle: Bounds<Pixels>,
+    panel_name: &str,
+) -> Option<Bounds<Pixels>> {
+    let place = PanelPlace::of(state, panel_name).filter(|p| p.dock == DockPlacement::Center)?;
+    let mut rect = middle;
+    for split in place.splits.iter().rev() {
+        let before = split.sizes.get(..split.index)?;
+        let extent = px(*split.sizes.get(split.index)?);
+        let offset = px(before.iter().map(|size| size + SPLIT_HANDLE_WIDTH).sum());
+        if split.vertical {
+            rect.origin.y += offset;
+            rect.size.height = extent;
+        } else {
+            rect.origin.x += offset;
+            rect.size.width = extent;
+        }
+    }
+    (rect.size.width > px(0.0) && rect.size.height > px(0.0)).then_some(rect)
+}
+
 fn names_in(state: &PanelState) -> Vec<String> {
     match state.info {
         PanelInfo::Panel(_) => vec![state.panel_name.clone()],
@@ -268,6 +292,8 @@ fn split_around(node: &PaneNode, panel: PanelId, wanted: Axis) -> Option<&PaneNo
 
 #[cfg(test)]
 mod tests {
+    use gpui::{point, size};
+
     use super::*;
     use crate::panel::RootKind;
 
@@ -347,6 +373,14 @@ mod tests {
             ..Default::default()
         };
         let place = PanelPlace::of(&saved, "Video").expect("docked");
+        let middle = Bounds::new(point(px(0.0), px(30.0)), size(px(1201.0), px(701.0)));
+        assert_eq!(
+            docked_rect(&saved, middle, "Editor"),
+            Some(Bounds::new(
+                point(px(701.0), px(30.0)),
+                size(px(500.0), px(400.0))
+            ))
+        );
         let mut tree = editing_tree();
         let before = order(&tree);
         tree.remove_panel(id("Video").unwrap());
