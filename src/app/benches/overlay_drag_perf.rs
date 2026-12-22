@@ -25,10 +25,12 @@ use hikari_seams::{
     Point2D, ServiceRegistry, TextExtents, TextMeasurePort, TextMeasureStyle, Timecodes,
     VideoMetadata, VideoViewport,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
     I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle, VideoPointerEvent,
     VideoPointerKind, WorkspaceEntity, WorkspaceHandle, document_on_video, install_shell_globals,
+    register_shell_window,
 };
 use hikari_visual_overlay::{
     VisualToolsChanged, activate_family, register as register_visual, visual_tools,
