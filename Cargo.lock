@@ -4239,6 +4239,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-seams",
  "hikari-tool-process",
 ]
 
@@ -4386,6 +4387,7 @@ dependencies = [
  "hikari-luajit",
  "hikari-motion-data",
  "hikari-node-effects",
+ "hikari-os-hooks",
  "hikari-pcre2",
  "hikari-perf",
  "hikari-seams",
