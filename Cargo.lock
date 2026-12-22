@@ -3974,6 +3974,7 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
+ "hikari-tool-process",
  "hikari-tools",
  "serde_json",
  "sha2 0.11.3",
@@ -4094,6 +4095,7 @@ dependencies = [
 name = "hikari-external-aligner"
 version = "0.1.0"
 dependencies = [
+ "hikari-tool-process",
  "serde_json",
 ]
 
@@ -4185,6 +4187,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde_json",
 ]
 
@@ -4222,6 +4225,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-tool-process",
 ]
 
 [[package]]
@@ -4787,6 +4791,7 @@ dependencies = [
  "hikari-net-sys",
  "hikari-plugin-protocol",
  "hikari-seams",
+ "hikari-tool-process",
  "regex",
  "ring",
  "serde",
