@@ -17,8 +17,8 @@ use hikari_matroska::mux::{
 use hikari_settings::ids;
 use hikari_shell::controls::{EditableComboBox, FooterRole, ProgressBar, RadioButton, TextField};
 use hikari_shell::{
-    FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, OpenFileRequest,
-    OpenFolderRequest, SaveFileRequest, SettingsHandle, video_filters,
+    FileDialogCallback, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
+    OpenFileRequest, OpenFolderRequest, SaveFileRequest, SettingsHandle, video_filters,
 };
 use hikari_tools_ui::is_valid_language_tag;
 
@@ -458,7 +458,7 @@ impl MuxWindow {
         window: &Window,
         cx: &Context<Self>,
         then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Box<dyn FnOnce(FileDialogOutcome, &mut App)> {
+    ) -> FileDialogCallback {
         let weak = cx.entity().downgrade();
         let handle = window.window_handle();
         Box::new(move |outcome, cx| {
