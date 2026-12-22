@@ -246,24 +246,24 @@ pub(crate) fn try_save_document(
 
 fn switch_tab(step: isize, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
-    let (docs, active) = {
-        let guard = ws.read(cx);
-        (guard.open_documents().to_vec(), guard.active_document())
+    let (tabs, current) = {
+        let ws = ws.read(cx);
+        (ws.tabs().to_vec(), ws.current_tab(ws.active_window()))
     };
-    if docs.is_empty() {
+    if tabs.is_empty() {
         return Err(CommandError::Execution("no open tabs".into()));
     }
-    let current_idx = active
-        .and_then(|id| docs.iter().position(|&d| d == id))
+    let current_idx = current
+        .and_then(|current| tabs.iter().position(|&tab| tab == current))
         .unwrap_or(0);
-    let len = docs.len() as isize;
+    let len = tabs.len() as isize;
     let next_idx = ((current_idx as isize + step).rem_euclid(len)) as usize;
-    let target = docs[next_idx];
-    ws.update(cx, |w, cx| w.set_active(target, cx));
+    let target = tabs[next_idx];
+    ws.update(cx, |ws, cx| ws.select_tab(target, cx));
     Ok(json!({
-        "document": target.0,
+        "document": target.document().map(|id| id.0),
         "index": next_idx,
-        "tabs": docs.len(),
+        "tabs": tabs.len(),
     }))
 }
 

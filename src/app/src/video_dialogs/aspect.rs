@@ -337,6 +337,7 @@ impl Render for AspectRatioWindow {
             return div()
                 .id("aspect-ratio-popover")
                 .occlude()
+                .child(hikari_shell::covers_web_views())
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::on_key))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.accept(cx)))

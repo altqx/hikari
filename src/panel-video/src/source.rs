@@ -171,6 +171,11 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         None
     }
 
+    /// Whether the picture of the last seek is still being decoded.
+    fn is_seeking(&self) -> bool {
+        false
+    }
+
     /// The frame's start time in ms on the source's own timeline.
     fn frame_time_ms(&self, _frame: i64) -> Option<i64> {
         None
