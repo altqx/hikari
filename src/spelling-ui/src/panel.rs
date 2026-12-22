@@ -7,10 +7,11 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context,
     Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement,
     IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative, size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, accesskit,
+    canvas, div, prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
+use hikari_a11y::ControlA11yExt as _;
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
 use hikari_i18n::FluentArgs;
@@ -654,6 +655,8 @@ impl SpellCheckerPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let open = self.language_open;
+        let name = self.i18n.read(cx).get("spelling-dictionary-language");
+        let name = SharedString::from(name.into_owned());
         let anchor = self.language_anchor.clone();
         let chevron = rgba(c.muted);
         let look = FieldLook {
@@ -664,6 +667,7 @@ impl SpellCheckerPanel {
         let down = over(c.pressed, Some(c.raised));
         field_frame(look, c)
             .id("spell-language")
+            .a11y_combobox(name, shown.clone(), open)
             .bg(rgba(c.raised))
             .pl(px(8.0))
             .pr(px(26.0))
@@ -817,6 +821,14 @@ impl SpellCheckerPanel {
         let i18n = self.i18n.read(cx).runtime();
         let replace_with = i18n.get("spelling-replace-with").into_owned();
         let no_suggestions = i18n.get("spelling-no-suggestions").into_owned();
+        let suggestions_name = i18n.get("spelling-suggestions").into_owned();
+        let word_name = if grammar {
+            found.text.clone()
+        } else {
+            let mut args = FluentArgs::new();
+            args.set("arg1", found.text.clone());
+            i18n.format("spelling-misspelled-word", &args)
+        };
         let labels = [
             i18n.get("spelling-replace").into_owned(),
             i18n.get("spelling-replace-all").into_owned(),
@@ -851,6 +863,8 @@ impl SpellCheckerPanel {
                     .gap(px(8.0))
                     .child(
                         div()
+                            .id("spell-found-text")
+                            .a11y_static_text(word_name)
                             .text_size(px(20.0))
                             .line_height(relative(1.4))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -902,6 +916,8 @@ impl SpellCheckerPanel {
             );
         let mut list = div()
             .id("spell-suggestions")
+            .role(accesskit::Role::List)
+            .aria_label(suggestions_name)
             .flex()
             .flex_col()
             .size_full()
@@ -921,6 +937,9 @@ impl SpellCheckerPanel {
             list = list.child(
                 div()
                     .id(("spell-suggestion", i))
+                    .role(accesskit::Role::ListItem)
+                    .aria_label(text.clone())
+                    .aria_selected(on)
                     .relative()
                     .h(px(22.0))
                     .flex_shrink_0()

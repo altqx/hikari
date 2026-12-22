@@ -4976,6 +4976,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
