@@ -880,6 +880,11 @@ pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<
     })
 }
 
+pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
+    let hosts = &cx.try_global::<DialogHosts>()?.0;
+    hosts.values().find_map(WeakEntity::upgrade)
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
 /// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
 /// measures the dialog before its window opens. `None` when there is no host.
