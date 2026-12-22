@@ -11,8 +11,8 @@ use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_shell::{
     EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    LogNoticeRequest, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel, active_theme,
-    colour_to_rgba, panel_padding_px,
+    LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -447,16 +447,27 @@ pub fn app_log(cx: &mut App) -> AppLog {
     }));
     cx.set_global(AppLogHandle(log.clone()));
     let sink = log.clone();
-    hikari_shell::set_app_log_sink(cx, move |request, cx| {
-        pop_notice(&request, cx);
-        let window = request.window.map_or(0, |window| window.0 as i32);
-        sink.lock().notice(
-            request.severity,
-            request.title,
-            request.text,
-            request.details,
-            window,
-        );
+    hikari_shell::set_app_log_sink(cx, move |post, cx| {
+        match post {
+            LogPost::Line {
+                severity,
+                title,
+                text,
+            } => {
+                sink.lock().log(text, severity, title);
+            }
+            LogPost::Notice(request) => {
+                pop_notice(&request, cx);
+                let window = request.window.map_or(0, |window| window.0 as i32);
+                sink.lock().notice(
+                    request.severity,
+                    request.title,
+                    request.text,
+                    request.details,
+                    window,
+                );
+            }
+        }
         cx.refresh_windows();
     });
     log
