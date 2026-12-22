@@ -226,7 +226,6 @@ fn build_harness(
             let mut view = VideoPanelView::new(i18n, pcx);
             let dummy = view.set_dummy_video(1920, 1080, pcx);
             dummy.set_subtitle_overlay(1920, 1080, None);
-            view.set_script_resolution(1920.0, 1080.0, pcx);
             view
         });
         panel_slot = Some(panel.clone());
