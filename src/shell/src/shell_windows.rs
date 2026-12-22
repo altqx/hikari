@@ -84,6 +84,16 @@ pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId>
     shell
 }
 
+/// The shell window whose dock holds a panel that is being built in `window`.
+pub fn panel_window(window: &Window, cx: &App) -> WindowId {
+    shell_window_of(window.window_handle().window_id(), cx).unwrap_or_else(|| {
+        cx.try_global::<WorkspaceHandle>()
+            .map_or(WindowId(0), |workspace| {
+                workspace.0.read(cx).active_window()
+            })
+    })
+}
+
 /// Whether `window` is still open, for work that finishes after its window may have closed.
 pub fn is_shell_window_open(window: WindowId, cx: &App) -> bool {
     cx.try_global::<ShellWindows>()

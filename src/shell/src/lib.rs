@@ -291,8 +291,8 @@ pub use settings_page::{
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
-    note_window_panel, other_shell_windows, panel_in, register_shell_window, shared_session,
-    shell_window_handle, shell_window_of,
+    note_window_panel, other_shell_windows, panel_in, panel_window, register_shell_window,
+    shared_session, shell_window_handle, shell_window_of,
 };
 pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{

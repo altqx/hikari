@@ -1,6 +1,8 @@
 mod dock_panel;
 mod panel;
 
+use std::collections::HashMap;
+
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity, Window};
 use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, DocumentSession, Selection};
@@ -8,6 +10,7 @@ use hikari_panel_grid::{GridComparisonTables, GridTopRow, GridView, PANEL_GRID};
 use hikari_panel_reference::{
     AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferenceToolbar,
 };
+use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
     DocumentSessionChanged, DocumentSessionEntity, PanelRegistrationStore, WorkspaceChanged,
@@ -25,8 +28,8 @@ const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 #[derive(Default)]
 pub(super) struct ReferenceState {
     pub(super) navigation: ReferenceNavigation,
-    pub(super) grid: Option<WeakEntity<GridView>>,
-    pub(super) toolbar: Option<WeakEntity<ReferenceToolbar>>,
+    pub(super) grids: HashMap<WindowId, WeakEntity<GridView>>,
+    pub(super) toolbars: HashMap<WindowId, WeakEntity<ReferenceToolbar>>,
     pub(super) occurrences: Vec<AlsoInRow>,
     editing_session_sub: Option<Subscription>,
     pub(super) reference_session_sub: Option<Subscription>,
@@ -34,6 +37,18 @@ pub(super) struct ReferenceState {
 }
 
 impl Global for ReferenceState {}
+
+pub(super) fn reference_grids(cx: &App) -> Vec<Entity<GridView>> {
+    cx.try_global::<ReferenceState>()
+        .map(|state| {
+            state
+                .grids
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 pub(super) fn workspace_entity(cx: &App) -> Option<Entity<WorkspaceEntity>> {
     cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())
@@ -122,12 +137,9 @@ pub(super) fn show_reference_row(row: usize, cx: &mut App) {
     session.update(cx, |s, cx| {
         s.set_selection(selection.clone(), cx);
     });
-    let grid = cx
-        .try_global::<ReferenceState>()
-        .and_then(|state| state.grid.as_ref()?.upgrade());
-    if let Some(grid) = grid {
+    for grid in reference_grids(cx) {
         grid.update(cx, |g, cx| {
-            g.set_selection(selection, Some(line_id), cx);
+            g.set_selection(selection.clone(), Some(line_id), cx);
             g.reveal_active_row(cx);
         });
     }
@@ -278,7 +290,7 @@ pub(crate) fn install(cx: &mut App) {
             &ws,
             |_, event: &WorkspaceChanged, cx| match event {
                 WorkspaceChanged::Reference(reference) => {
-                    panel::bind_reference_grid(cx);
+                    panel::bind_reference_grids(cx);
                     follow_and_show(true, cx);
                     publish_title(cx);
                     sync_reference_dock(reference.is_some(), cx);
