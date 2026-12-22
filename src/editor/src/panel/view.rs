@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, DispatchPhase, Div, ElementId, Entity, FontWeight, Hsla,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent,
-    SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas, deferred, div,
-    point, prelude::*, px, size, svg,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollDelta,
+    ScrollEvent, SharedString, Size, Stateful, TextRun, WeakEntity, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
@@ -31,6 +31,7 @@ use crate::fields::{
     DraggedField, EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role,
 };
 use crate::tag_buttons::visual_button_indices;
+use crate::tag_popup::LINES_PER_NOTCH;
 
 pub(super) const COLUMN_MARGIN_X: f32 = 8.0;
 const STRIP_SPACING: f32 = 2.0;
@@ -740,12 +741,11 @@ impl EditorPanel {
     }
 }
 
-fn wheel_notches(event: &ScrollEvent, rest: &mut f32) -> i32 {
-    let dy = match event.delta {
-        gpui::ScrollDelta::Lines(l) => l.y * 120.0,
-        gpui::ScrollDelta::Pixels(p) => f32::from(p.y) * 3.0,
+fn wheel_notches(delta: ScrollDelta, rest: &mut f32) -> i32 {
+    *rest += match delta {
+        ScrollDelta::Lines(lines) => lines.y / LINES_PER_NOTCH * 120.0,
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) * 3.0,
     };
-    *rest += dy;
     let notches = (*rest / 120.0).trunc();
     *rest -= notches * 120.0;
     notches as i32
@@ -756,5 +756,18 @@ fn tag_button_text(button: &hikari_editor_core::TagButton) -> &str {
         &button.tag
     } else {
         &button.name
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_wheel_notch_is_one_step() {
+        let mut rest = 0.0;
+        let mut turn = |lines: f32| wheel_notches(ScrollDelta::Lines(point(0.0, lines)), &mut rest);
+        assert_eq!([turn(3.0), turn(-3.0), turn(6.0)], [1, -1, 2]);
+        assert_eq!([turn(1.5), turn(1.5)], [0, 1]);
     }
 }

@@ -143,7 +143,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let notches = wheel_notches(event, &mut self.wheel_rest);
+        let notches = wheel_notches(event.delta, &mut self.wheel_rest);
         if notches == 0 {
             return;
         }
@@ -226,7 +226,7 @@ impl EditorPanel {
                     .child(h)
             }))
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                let notches = wheel_notches(event, &mut this.wheel_rest);
+                let notches = wheel_notches(event.delta, &mut this.wheel_rest);
                 if notches != 0 {
                     this.wheel_number_field(n, notches, cx);
                     this.mirror_field_inputs(window, cx);

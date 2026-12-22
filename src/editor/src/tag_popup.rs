@@ -22,7 +22,7 @@ const DETAIL_GAP: f32 = 24.0;
 const MAXIMUM_WIDTH: f32 = 800.0;
 const REOPENED_MINIMUM_WIDTH: f32 = 100.0;
 const OPTIONS_ICON: f32 = 14.0;
-const LINES_PER_NOTCH: f32 = 3.0;
+pub(crate) const LINES_PER_NOTCH: f32 = 3.0;
 
 /// Pointer events of [`TagListPopup`]; rows are counted from the first visible one.
 #[derive(Debug, Clone, PartialEq)]
