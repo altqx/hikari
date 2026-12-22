@@ -9,13 +9,13 @@ use hikari_vcs::{
     starter_gitignore,
 };
 
-struct Repo {
-    root: PathBuf,
-    engine: GitEngine,
+pub(crate) struct Repo {
+    pub(crate) root: PathBuf,
+    pub(crate) engine: GitEngine,
 }
 
 impl Repo {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikari-vcs-guards-{}-{id}", std::process::id());
@@ -35,15 +35,24 @@ impl Repo {
         Self { root, engine }
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(crate) fn write(&self, name: &str, text: &str) {
         fs::write(self.root.join(name), text).unwrap();
+    }
+
+    pub(crate) fn git(&self, args: &[&str]) {
+        let git = find_git_executable(None, None).unwrap();
+        let done = Command::new(git)
+            .args(args)
+            .current_dir(&self.root)
+            .status();
+        assert!(done.unwrap().success());
     }
 
     fn read(&self, name: &str) -> String {
         fs::read_to_string(self.root.join(name)).unwrap()
     }
 
-    fn commit(&self, names: &[&str]) {
+    pub(crate) fn commit(&self, names: &[&str]) {
         self.engine.stage_files(&self.root, names).unwrap();
         self.engine.commit(&self.root, "Work", false).unwrap();
     }

@@ -14,6 +14,7 @@ pub mod hosts;
 pub mod porcelain;
 pub mod progress;
 pub mod runner;
+pub mod snapshot;
 pub mod types;
 pub mod watch;
 
@@ -50,6 +51,7 @@ pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_hi
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
+pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
     RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,

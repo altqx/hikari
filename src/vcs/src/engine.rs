@@ -86,6 +86,10 @@ impl GitEngine {
         self.limits = limits;
     }
 
+    pub(crate) fn list_bytes(&self) -> usize {
+        self.limits.list_bytes
+    }
+
     pub fn trust(&self) -> TrustMode {
         self.trust
     }
@@ -711,11 +715,25 @@ impl GitEngine {
     /// Merges `branch` into the current one. [`VcsProblem::Conflict`] leaves the merge open.
     pub fn merge(&self, repo: &Path, branch: &str) -> Result<(), VcsFailure> {
         validate_ref_syntax(branch)?;
+        let full_name = format!("refs/heads/{branch}");
+        let shares_its_name_with_a_tag = self.has_ref(repo, &full_name)?
+            && self.has_ref(repo, &format!("refs/tags/{branch}"))?;
+        let target = if shares_its_name_with_a_tag {
+            &full_name
+        } else {
+            branch
+        };
         self.write_that_merges(
             repo,
-            &svec(&["merge", "--no-edit", branch]),
+            &svec(&["merge", "--no-edit", target]),
             TimeLimit::Write,
         )
+    }
+
+    fn has_ref(&self, repo: &Path, full_name: &str) -> Result<bool, VcsFailure> {
+        let args = svec(&["rev-parse", "-q", "--verify", full_name]);
+        let out = self.run_untrusted(repo, &args, self.limits.list_bytes, b"")?;
+        Ok(out.started && out.exit_code == 0)
     }
 
     /// The merge or rebase that waits for its conflicts, if there is one.
@@ -1134,7 +1152,7 @@ pub(crate) fn svec(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
+pub(crate) fn list_refs_args(prefix: &str, format: &str) -> Vec<String> {
     vec![
         "for-each-ref".to_owned(),
         "--sort=-creatordate".to_owned(),
@@ -1210,7 +1228,7 @@ pub(crate) fn check_output(o: &GitCommandOutput, folder: &Path) -> Result<(), Vc
     ))
 }
 
-fn split_lines(out: &[u8]) -> Vec<&[u8]> {
+pub(crate) fn split_lines(out: &[u8]) -> Vec<&[u8]> {
     let mut lines: Vec<&[u8]> = out
         .split(|&b| b == b'\n')
         .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
