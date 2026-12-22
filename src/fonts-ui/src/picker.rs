@@ -21,7 +21,7 @@ use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, Modality,
     WorkspaceEntity,
     controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
-    dialog_body, dialog_window_handle, show_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window, with_text_menu,
 };
 use hikari_subtitle::SubtitleFormat;
 
@@ -936,7 +936,7 @@ impl FontPickerView {
             .into_any_element()
     }
 
-    fn characters_popover(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn characters_popover(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let focused = self.characters.read(cx).focus_handle(cx).is_focused(window);
         popup_frame("font-picker-characters", cx)
@@ -952,12 +952,17 @@ impl FontPickerView {
                     )),
             )
             .child(
-                field_frame(
-                    FieldLook {
-                        editing: focused,
-                        ..FieldLook::default()
-                    },
-                    &c,
+                with_text_menu(
+                    field_frame(
+                        FieldLook {
+                            editing: focused,
+                            ..FieldLook::default()
+                        },
+                        &c,
+                    ),
+                    &self.characters,
+                    window,
+                    cx,
                 )
                 .w(px(260.0))
                 .child(body_input(&self.characters, cx)),
@@ -1214,12 +1219,17 @@ impl Render for FontPickerView {
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let size_focused = self.size.read(cx).focus_handle(cx).is_focused(window);
 
-        let search = field_frame(
-            FieldLook {
-                editing: search_focused,
-                ..FieldLook::default()
-            },
-            &c,
+        let search = with_text_menu(
+            field_frame(
+                FieldLook {
+                    editing: search_focused,
+                    ..FieldLook::default()
+                },
+                &c,
+            ),
+            &self.search,
+            window,
+            cx,
         )
         .w(px(236.0))
         .pl(px(28.0))
@@ -1326,12 +1336,17 @@ impl Render for FontPickerView {
                 rgba(c.muted),
             ))
             .child(
-                field_frame(
-                    FieldLook {
-                        editing: size_focused,
-                        ..FieldLook::default()
-                    },
-                    &c,
+                with_text_menu(
+                    field_frame(
+                        FieldLook {
+                            editing: size_focused,
+                            ..FieldLook::default()
+                        },
+                        &c,
+                    ),
+                    &self.size,
+                    window,
+                    cx,
                 )
                 .w(px(96.0))
                 .px(px(4.0))
