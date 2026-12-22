@@ -25,7 +25,7 @@ pub use settings_page::{
     SpellingSettingsPageRegistration, SpellingSettingsPageView, credits_entries,
     register_spelling_settings_page,
 };
-pub use windows::window_spelling_service;
+pub use windows::{load_dictionaries, window_spelling_service};
 
 use gpui::{App, Entity};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};

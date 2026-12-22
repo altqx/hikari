@@ -39,6 +39,8 @@ pub struct EditorFocusRequest {
     pub space: TextOffsetSpace,
     pub select_all: bool,
     pub reveal_panel: bool,
+    /// False keeps keyboard focus where it is and only shows the line and selection.
+    pub take_focus: bool,
     pub seq: u64,
 }
 
@@ -66,9 +68,7 @@ impl EditorFocusChannel {
         select_all: bool,
         reveal_panel: bool,
     ) -> u64 {
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.wrapping_add(1).max(1);
-        self.latest = Some(EditorFocusRequest {
+        self.push(EditorFocusRequest {
             document_id: None,
             line,
             field,
@@ -76,8 +76,37 @@ impl EditorFocusChannel {
             space,
             select_all,
             reveal_panel,
-            seq,
-        });
+            take_focus: true,
+            seq: 0,
+        })
+    }
+
+    /// Shows `line` and selects `byte_range` in the edit box without taking keyboard focus.
+    pub fn select_only(
+        &mut self,
+        line: Option<LineId>,
+        field: EditorField,
+        byte_range: Option<Range<usize>>,
+        space: TextOffsetSpace,
+    ) -> u64 {
+        self.push(EditorFocusRequest {
+            document_id: None,
+            line,
+            field,
+            byte_range,
+            space,
+            select_all: false,
+            reveal_panel: false,
+            take_focus: false,
+            seq: 0,
+        })
+    }
+
+    fn push(&mut self, mut request: EditorFocusRequest) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1).max(1);
+        request.seq = seq;
+        self.latest = Some(request);
         seq
     }
 
