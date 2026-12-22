@@ -947,10 +947,15 @@ impl TemplateEditorController {
             return;
         }
         self.trust.borrow_mut().trust(session);
+        self.trust_changed(session);
+        self.document_trusted_count += 1;
+    }
+
+    /// Starts the preview that waited for trust, wherever the user gave it.
+    pub fn trust_changed(&mut self, session: &DocumentSession) {
         self.preview_snapshot_key.clear();
         self.update_source(session);
         self.schedule_preview(session);
-        self.document_trusted_count += 1;
     }
 
     pub fn changed_number(&self, session: &DocumentSession) -> usize {

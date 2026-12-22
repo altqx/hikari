@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,16 +7,21 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
+    Window,
+};
 use hikari_automation::{
     BUILTIN_KARAOKE_TEMPLATER, KaraokePreviewRunner, KaraokeTemplaterPort, PreviewRun,
-    SharedLuaTrust, measure_service_handler,
+    measure_service_handler,
 };
 use hikari_document::{DocumentSession, SessionSerial};
 use hikari_lua_protocol::MacroSnapshot;
-use hikari_seams::{GlyphOutlinePort, TextMeasurePort};
+use hikari_settings::WindowId;
 use hikari_shell::{
-    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nEntity, LocaleChanged,
+    DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
+    LuaTrustGlobal, ServiceRegistryGlobal, WindowDocumentChanged, WorkspaceHandle, lua_trust,
+    lua_trust_given, shell_window_of,
 };
 
 use crate::template_editor::TemplateEditorController;
@@ -26,14 +32,14 @@ pub enum TemplateEditorEvent {
     Changed,
     /// What the preview shows on the video changed.
     VideoChanged,
-    /// The user trusted the document's Lua.
-    DocumentTrusted,
     /// Run the templater on the document now; every pending edit is in it.
     ApplyRequested { selected_only: bool },
 }
 
-/// One per shell window: the template editor's controller and the document it edits.
+/// One per shell window: the template editor's controller and the document it edits. Its window's
+/// views keep it alive.
 pub struct TemplateEditor {
+    window: Option<WindowId>,
     controller: TemplateEditorController,
     preview: Rc<RefCell<PreviewPort>>,
     session: Option<Entity<DocumentSessionEntity>>,
@@ -42,8 +48,10 @@ pub struct TemplateEditor {
     video_changes: u64,
     flush_hook: Option<u64>,
     _results: Task<()>,
+    follows_workspace: bool,
+    follows_i18n: bool,
     _session_sub: Option<Subscription>,
-    _i18n_sub: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Default)]
@@ -92,6 +100,26 @@ impl KaraokeTemplaterPort for PreviewPort {
     }
 }
 
+fn preview_runner(
+    results: mpsc::UnboundedSender<FromHelper>,
+    cx: &mut Context<TemplateEditor>,
+) -> KaraokePreviewRunner {
+    let windows = cx.default_global::<TemplateEditorWindows>();
+    let runner = KaraokePreviewRunner::new(
+        windows.helper.clone(),
+        windows.shared_include.to_string_lossy(),
+    );
+    let services = cx.try_global::<ServiceRegistryGlobal>();
+    runner.set_service_handler(measure_service_handler(
+        services.map(|s| Arc::clone(s.text_measure())),
+        services.map(|s| Arc::clone(s.glyph_outlines())),
+    ));
+    runner.on_ready_changed(Arc::new(move || {
+        let _ = results.unbounded_send(FromHelper::Ready);
+    }));
+    runner
+}
+
 impl PreviewPort {
     fn finished(&mut self, run: u64, preview: PreviewRun) {
         if let Some((_, done)) = self.waiting.take_if(|(waiting, _)| *waiting == run) {
@@ -100,43 +128,69 @@ impl PreviewPort {
     }
 }
 
-/// Where the Lua helper is and what it measures text with.
-pub struct TemplaterHelper {
-    pub helper: PathBuf,
-    pub shared_include: PathBuf,
-    pub text_measure: Option<Arc<dyn TextMeasurePort>>,
-    pub glyph_outlines: Option<Arc<dyn GlyphOutlinePort>>,
+#[derive(Default)]
+struct TemplateEditorWindows {
+    open: HashMap<WindowId, WeakEntity<TemplateEditor>>,
+    helper: PathBuf,
+    shared_include: PathBuf,
+}
+
+impl Global for TemplateEditorWindows {}
+
+/// Sets the Lua helper that previews run in, for the windows opened after this.
+pub fn set_up_template_editor(helper: PathBuf, shared_include: PathBuf, cx: &mut App) {
+    let windows = cx.default_global::<TemplateEditorWindows>();
+    windows.helper = helper;
+    windows.shared_include = shared_include;
 }
 
 impl TemplateEditor {
-    pub fn new(
-        helper: TemplaterHelper,
-        trust: SharedLuaTrust,
-        i18n: &Entity<I18nEntity>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    /// The template editor of the shell window that `window` belongs to, created on first use. A
+    /// window that belongs to none gets one that never has a document.
+    pub fn of(window: &Window, cx: &mut App) -> Entity<Self> {
+        let shell = shell_window_of(window.window_handle().window_id(), cx);
+        if let Some(editor) = shell.and_then(|shell| Self::in_window(shell, cx)) {
+            return editor;
+        }
+        let editor = cx.new(|cx| Self::new(shell, cx));
+        if let Some(shell) = shell {
+            let open = &mut cx.default_global::<TemplateEditorWindows>().open;
+            open.retain(|_, editor| editor.upgrade().is_some());
+            open.insert(shell, editor.downgrade());
+        }
+        editor
+    }
+
+    /// Like [`Self::of`], without creating one.
+    pub fn try_of(window: &Window, cx: &App) -> Option<Entity<Self>> {
+        Self::in_window(shell_window_of(window.window_handle().window_id(), cx)?, cx)
+    }
+
+    fn in_window(shell: WindowId, cx: &App) -> Option<Entity<Self>> {
+        let windows = cx.try_global::<TemplateEditorWindows>()?;
+        windows.open.get(&shell)?.upgrade()
+    }
+
+    fn new(window: Option<WindowId>, cx: &mut Context<Self>) -> Self {
         let (results, mut from_helper) = mpsc::unbounded();
-        let runner =
-            KaraokePreviewRunner::new(helper.helper, helper.shared_include.to_string_lossy());
-        runner.set_service_handler(measure_service_handler(
-            helper.text_measure,
-            helper.glyph_outlines,
-        ));
-        let ready = results.clone();
-        runner.on_ready_changed(Arc::new(move || {
-            let _ = ready.unbounded_send(FromHelper::Ready);
-        }));
+        let mut controller = TemplateEditorController::new(lua_trust(cx));
+        controller.set_editable(true);
         let preview = Rc::new(RefCell::new(PreviewPort {
-            runner,
+            runner: preview_runner(results.clone(), cx),
             results,
             waiting: None,
             runs: 0,
         }));
-        let mut controller = TemplateEditorController::new(trust);
-        controller.set_editable(true);
         controller.set_templater(Some(preview.clone()));
-        controller.set_i18n_runtime(i18n.read(cx).runtime());
-        Self {
+        let subscriptions = vec![
+            cx.observe_global::<WorkspaceHandle>(Self::follow_globals),
+            cx.observe_global::<I18nHandle>(Self::follow_globals),
+            cx.observe_global::<LuaTrustGlobal>(|this, cx| {
+                this.edit(cx, |c, session| c.trust_changed(session));
+            }),
+        ];
+        let mut this = Self {
+            window,
             controller,
             preview,
             session: None,
@@ -151,11 +205,42 @@ impl TemplateEditor {
                     }
                 }
             }),
+            follows_workspace: false,
+            follows_i18n: false,
             _session_sub: None,
-            _i18n_sub: cx.subscribe(i18n, |this, i18n, _: &LocaleChanged, cx| {
-                this.controller.set_i18n_runtime(i18n.read(cx).runtime());
-                this.after_change(cx);
-            }),
+            _subscriptions: subscriptions,
+        };
+        this.follow_globals(cx);
+        this
+    }
+
+    fn follow_globals(&mut self, cx: &mut Context<Self>) {
+        if !self.follows_i18n
+            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
+        {
+            self.follows_i18n = true;
+            self.controller.set_i18n_runtime(i18n.read(cx).runtime());
+            self._subscriptions
+                .push(cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
+                    this.controller.set_i18n_runtime(i18n.read(cx).runtime());
+                    this.after_change(cx);
+                }));
+        }
+        if !self.follows_workspace
+            && let Some(window) = self.window
+            && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+        {
+            self.follows_workspace = true;
+            self._subscriptions.push(cx.subscribe(
+                &workspace,
+                move |this, _, event: &WindowDocumentChanged, cx| {
+                    if event.window == window {
+                        this.bind_session(event.session.clone(), cx);
+                    }
+                },
+            ));
+            let session = workspace.read(cx).active_session_in(window);
+            self.bind_session(session, cx);
         }
     }
 
@@ -168,7 +253,7 @@ impl TemplateEditor {
     }
 
     /// Follows the window's document; a pending edit goes into the old one first.
-    pub fn bind_session(
+    fn bind_session(
         &mut self,
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
@@ -231,10 +316,10 @@ impl TemplateEditor {
         Some(out)
     }
 
-    /// Lets the document's Lua run.
+    /// Lets the document's Lua run, here and in Node effects.
     pub fn trust_document(&mut self, cx: &mut Context<Self>) {
         self.edit(cx, |c, session| c.trust_document(session));
-        cx.emit(TemplateEditorEvent::DocumentTrusted);
+        lua_trust_given(cx);
     }
 
     /// Asks for a templater run with every pending edit in the document.
@@ -325,5 +410,58 @@ impl Timer {
                 let _ = this.update(cx, |this, cx| this.edit(cx, fire));
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, TestAppContext};
+    use hikari_ass::{SaveOptions, encode_ass};
+    use hikari_shell::{WorkspaceEntity, register_shell_window};
+
+    use super::*;
+
+    fn open_window(cx: &mut TestAppContext) -> Entity<TemplateEditor> {
+        cx.add_window(|_, _| Empty)
+            .update(cx, |_, window, cx| {
+                register_shell_window(window, cx);
+                TemplateEditor::of(window, cx)
+            })
+            .expect("open")
+    }
+
+    #[gpui::test]
+    fn a_save_right_after_an_edit_includes_it_in_that_windows_document(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let first = open_window(cx);
+        let second = open_window(cx);
+        let documents = workspace.update(cx, |w, cx| {
+            [WindowId(0), WindowId(1)].map(|window| w.create_new_in(window, cx))
+        });
+        cx.run_until_parked();
+
+        second.update(cx, |e, cx| {
+            assert_eq!(
+                e.edit(cx, |c, s| c.insert_template("template syl", s)),
+                Some(true)
+            );
+            e.edit(cx, |c, s| c.set_text("{\\blur2}", s));
+        });
+        let [one, two] = documents.map(|document| {
+            let session = workspace
+                .read_with(cx, |w, _| w.session_entity(document))
+                .expect("open");
+            let saved = session
+                .update(cx, |s, cx| s.prepare_save_with_flush(cx))
+                .expect("saves");
+            String::from_utf8_lossy(&encode_ass(&saved.parts, SaveOptions::default())).into_owned()
+        });
+        assert!(two.contains("template syl,{\\blur2}"));
+        assert!(!one.contains("template syl"));
+        first.read_with(cx, |e, cx| {
+            let session = e.session(cx).expect("bound");
+            assert_eq!(e.controller().template_count(session), 0);
+        });
     }
 }

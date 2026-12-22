@@ -11,9 +11,9 @@ use hikari_i18n::I18n;
 use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, MediaSessionChanged,
-    MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle,
+    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
+    MediaSessionChanged, MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton,
+    ToastHandle, ToastLevel, WorkspaceHandle, lua_trust, lua_trust_given,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -93,6 +93,7 @@ impl NodeEffects {
         let mut controller = NodeEffectsController::new();
         controller.set_editable(true);
         controller.set_i18n(current_i18n(cx));
+        controller.set_trust(lua_trust(cx));
         let started = Instant::now();
         controller.set_compare_clock(Box::new(move || started.elapsed().as_millis() as i64));
         let subscriptions = vec![
@@ -100,6 +101,9 @@ impl NodeEffects {
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
+            cx.observe_global::<LuaTrustGlobal>(|this, cx| {
+                this.with_document(cx, NodeEffectsController::trust_changed);
+            }),
         ];
         let mut this = Self {
             controller,
@@ -337,6 +341,12 @@ impl NodeEffects {
         let out = f(&mut self.controller, session.read(cx).session());
         self.after_change(cx);
         Some(out)
+    }
+
+    /// Lets the document's Lua run, here and in the Template editor.
+    pub fn trust_document(&mut self, cx: &mut Context<Self>) {
+        self.edit(cx, NodeEffectsController::trust_document);
+        lua_trust_given(cx);
     }
 
     /// Writes a pending graph edit to the document now.

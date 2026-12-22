@@ -1490,8 +1490,14 @@ impl NodeEffectsController {
     pub fn trust_document(&mut self, session: &mut DocumentSession) {
         self.commit(session);
         self.trust.borrow_mut().trust(session);
+        self.trust_changed(session);
+    }
+
+    /// Runs the preview that waited for trust, wherever the user gave it.
+    pub fn trust_changed(&mut self, session: &DocumentSession) {
+        let was_trusted = self.lua_trusted;
         self.check_trust(session);
-        if self.shown {
+        if self.shown && self.lua_trusted != was_trusted {
             self.run_preview_sync(session);
         }
     }

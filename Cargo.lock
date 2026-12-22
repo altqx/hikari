@@ -4810,6 +4810,7 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-automation",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",

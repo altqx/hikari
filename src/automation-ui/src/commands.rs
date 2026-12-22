@@ -8,10 +8,11 @@ use hikari_automation::{
 use hikari_document::DocumentSession;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, ServiceRegistryGlobal, SharedSessionHandle,
+    lua_trust,
 };
 use serde_json::{Value, json};
 
-use crate::trust::lua_trust;
+use crate::template_state::set_up_template_editor;
 
 pub const COMMAND_AUTOMATION_RUN_MACRO: &str = "automation.run_macro";
 pub const COMMAND_KARAOKE_APPLY_TEMPLATE: &str = "karaoke.apply_template";
@@ -170,6 +171,7 @@ pub fn register_automation_commands(
             )
         })
         .unwrap_or((None, None));
+    set_up_template_editor(helper_path.clone(), shared_include.clone(), cx);
     let executor = Arc::new(
         AutomationMacroExecutor::new(helper_path, shared_include)
             .with_text_measure(text_measure)
