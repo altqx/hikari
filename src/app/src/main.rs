@@ -12,10 +12,13 @@ mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod banners;
+mod chapters_wiring;
 mod chrome;
+mod comparison;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
+mod mcp_switch;
 mod media_association;
 mod media_commands;
 mod node_mode;
@@ -24,6 +27,7 @@ mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod tab_media;
 mod tab_menu;
 mod update_transport;
 mod video_source;
@@ -98,7 +102,7 @@ use hikari_spelling::{
 };
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
-    SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
+    SpellingServiceEntity, SpellingServiceHandle, load_dictionaries, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
@@ -108,6 +112,9 @@ use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
+
+use mcp_switch::McpSwitch;
+
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
@@ -204,6 +211,7 @@ enum AppMode {
     Version,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
+    Mcp(McpSwitch),
     Desktop(Config),
 }
 
@@ -255,6 +263,7 @@ impl Config {
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
         let mut health_file = None;
+        let mut mcp = McpSwitch::default();
         let mut positional = Vec::new();
         let mut after_double_dash = false;
         let mut idx = 0;
@@ -282,6 +291,9 @@ impl Config {
                 "-n" | "--new-window" => window_request = WindowRequest::New,
                 "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--pick-folder" => pick_folder = true,
+                "--mcp" | "--channel" | "--channel-url" => {
+                    idx += usize::from(mcp.take(arg, collected.get(idx + 1)));
+                }
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
                         idle_ms = v.parse().unwrap_or(0);
@@ -298,6 +310,10 @@ impl Config {
                 _ => {}
             }
             idx += 1;
+        }
+
+        if mcp.on {
+            return AppMode::Mcp(mcp);
         }
 
         let files = launch_files(&positional, cwd);
@@ -683,7 +699,7 @@ fn install_standard_globals(
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.new(|cx| {
-            let mut entity = I18nEntity::bundled();
+            let mut entity = I18nEntity::bundled_from_env();
             entity.bind_settings(&settings, WindowId(0), cx);
             entity
         });
@@ -718,6 +734,7 @@ fn install_standard_globals(
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
+    chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
@@ -739,9 +756,6 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
-        if let Some(folder) = settings_folder {
-            merge_old_dictionary_folder(folder);
-        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -1292,6 +1306,7 @@ fn main() -> ExitCode {
                 }
             };
         }
+        AppMode::Mcp(switch) => return switch.run(),
         AppMode::Desktop(cfg) => cfg,
     };
 
@@ -1377,6 +1392,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
@@ -1419,11 +1435,20 @@ fn main() -> ExitCode {
             let bounds =
                 lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
+            let old_dictionaries_in = settings_folder.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::first_frame(cx);
+                    load_dictionaries(
+                        move || {
+                            if let Some(folder) = &old_dictionaries_in {
+                                merge_old_dictionary_folder(folder);
+                            }
+                        },
+                        cx,
+                    );
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());

@@ -1,0 +1,88 @@
+use gpui::{
+    App, ElementId, Entity, IntoElement, RenderOnce, Window, accesskit, div, prelude::*, px,
+};
+use hikari_settings::Tier;
+use hikari_theme::IconBridge;
+
+use super::style::{ControlColours, rgba};
+use crate::adapters::I18nEntity;
+
+const HEIGHT: f32 = 20.0;
+const ICON: f32 = 14.0;
+const TEXT: f32 = 11.0;
+
+/// qt-final's `TierChip`: a 20 px outlined pill naming the tier an item is saved in.
+#[derive(IntoElement)]
+pub struct TierChip {
+    id: ElementId,
+    i18n: Entity<I18nEntity>,
+    tier: Tier,
+    disabled: bool,
+    on_accent: bool,
+}
+
+impl TierChip {
+    pub fn new(id: impl Into<ElementId>, i18n: &Entity<I18nEntity>, tier: Tier) -> Self {
+        Self {
+            id: id.into(),
+            i18n: i18n.clone(),
+            tier,
+            disabled: false,
+            on_accent: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Draws for a row filled with the accent colour.
+    pub fn on_accent(mut self, on_accent: bool) -> Self {
+        self.on_accent = on_accent;
+        self
+    }
+}
+
+impl RenderOnce for TierChip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let (role, key) = match self.tier {
+            Tier::Project => ("project", "main-window-project"),
+            Tier::Mine => ("mine", "main-window-yours"),
+        };
+        let text = self.i18n.read(cx).get(key).into_owned();
+        let project = self.tier == Tier::Project;
+        let (border, ink, icon_ink, icon_accent) = if self.disabled {
+            (c.disabled, c.disabled, c.disabled, c.disabled)
+        } else if self.on_accent {
+            (c.on_accent, c.on_accent, c.on_accent, c.on_accent)
+        } else if project {
+            (c.accent, c.accent, c.text, c.accent)
+        } else {
+            (c.line, c.text, c.text, c.accent)
+        };
+        let icon = IconBridge::try_global(cx).and_then(|bridge| {
+            bridge.icon_element(role, px(ICON), icon_ink, icon_accent, false, window)
+        });
+        div()
+            .id(self.id)
+            .role(accesskit::Role::Label)
+            .aria_label(text.clone())
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
+            .h(px(HEIGHT))
+            .pl(px(4.0))
+            .pr(px(6.0))
+            .gap(px(4.0))
+            .rounded(px(HEIGHT / 2.0))
+            .border_1()
+            .border_color(rgba(border))
+            .text_size(px(TEXT))
+            .text_color(rgba(ink))
+            .children(icon)
+            .child(text)
+    }
+}

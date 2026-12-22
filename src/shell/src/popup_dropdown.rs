@@ -13,7 +13,10 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
 };
-use crate::popup_window::{PopupSide, PopupWindowSpec, popup_window_options};
+use crate::popup_window::{
+    PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_host_open,
+    popup_window_options,
+};
 
 /// qt-final's combo box list never shows a filter field; typing jumps to a matching item.
 pub const DEFAULT_FILTER_THRESHOLD: usize = usize::MAX;
@@ -446,6 +449,7 @@ pub struct PopupDropdownWindow {
     window_id: Option<WindowId>,
     on_outcome: Option<PopupDropdownCallback>,
     resolved: bool,
+    _host_hold: Option<PopupHold>,
     _window_closed_sub: gpui::Subscription,
 }
 
@@ -585,6 +589,7 @@ impl PopupDropdownWindow {
             return;
         }
         self.resolved = true;
+        self._host_hold = None;
         release_global_occlusion(&mut self.occlusion_id, cx);
         cx.emit(PopupDropdownEvent::Resolved(outcome));
         if let Some(cb) = self.on_outcome.take() {
@@ -795,6 +800,7 @@ pub fn open_popup_dropdown(
         gap: px(0.0),
     });
     let options = popup_window_options(layout.bounds, host_spec.as_ref(), cx);
+    let host_hold = host_spec.map(|spec| hold_host_open(spec.host, cx));
 
     let aria_label = spec.aria_label;
     let i18n = spec.i18n;
@@ -807,6 +813,9 @@ pub fn open_popup_dropdown(
         window.focus(&focus_handle, cx);
         let entity = cx.new(move |cx| {
             let target_window_id = window.window_handle().window_id();
+            close_on_focus_loss(window, cx, |this: &mut PopupDropdownWindow, window, cx| {
+                this.dismiss(Some(window), cx);
+            });
             cx.on_release(|this: &mut PopupDropdownWindow, cx| {
                 release_global_occlusion(&mut this.occlusion_id, cx);
             })
@@ -836,6 +845,7 @@ pub fn open_popup_dropdown(
                 window_id: Some(target_window_id),
                 on_outcome: Some(callback),
                 resolved: false,
+                _host_hold: host_hold,
                 _window_closed_sub: window_closed_sub,
             }
         });

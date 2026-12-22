@@ -2,9 +2,9 @@ use crate::scan::{SpellMarks, SpellScratch, check_text_and_brackets_into, legacy
 use crate::scripts::{Script, Scripts, scripts_of_dictionary, word_scripts};
 use crate::segment::SpellingText;
 use crate::user_dict::{
-    append_to_word_list, append_user_word, available_dictionaries_in_folders, read_user_dictionary,
-    read_word_list, remove_user_words, user_dictionary_entries, user_dictionary_words,
-    write_user_dictionary,
+    append_to_project_words, append_user_word, available_dictionaries_in_folders,
+    read_user_dictionary, read_word_list, remove_user_words, user_dictionary_entries,
+    user_dictionary_words, write_user_dictionary,
 };
 use hashbrown::HashMap;
 use hikari_subtitle::SubtitleFormat;
@@ -66,6 +66,8 @@ pub enum SpellCheckStatus {
     Pending,
 }
 
+const USER_WORDS: &str = "UserDic.udic";
+
 type PendingSlot = Arc<(Mutex<Option<Option<Box<dyn SpellingBackend>>>>, Condvar)>;
 
 struct PendingLoad {
@@ -111,6 +113,110 @@ fn load_with_user_words(
     Some(backend)
 }
 
+fn available_pairs(
+    folders: &[PathBuf],
+    plugin_dictionaries: &[PluginDictionary],
+) -> Vec<(String, PathBuf, PathBuf)> {
+    let mut out = Vec::new();
+    let mut seen = hashbrown::HashSet::new();
+    for folder in folders {
+        for symbol in crate::user_dict::available_dictionaries(folder) {
+            if seen.insert(symbol.clone()) {
+                let aff = folder.join(format!("{symbol}.aff"));
+                let dic = folder.join(format!("{symbol}.dic"));
+                out.push((symbol, aff, dic));
+            }
+        }
+    }
+    for plugin in plugin_dictionaries {
+        if !seen.contains(&plugin.language) && plugin.aff.exists() && plugin.dic.exists() {
+            seen.insert(plugin.language.clone());
+            out.push((
+                plugin.language.clone(),
+                plugin.aff.clone(),
+                plugin.dic.clone(),
+            ));
+        }
+    }
+    out
+}
+
+/// Everything a worker needs to load the dictionaries of a language, without the checker.
+pub struct DictionaryRequest {
+    language: String,
+    folders: Vec<PathBuf>,
+    plugin_dictionaries: Vec<PluginDictionary>,
+    loader: Option<SpellingBackendLoader>,
+    project_words: PathBuf,
+    user_generation: u64,
+    retired: Vec<DictionaryEntry>,
+}
+
+/// What [`DictionaryRequest::load`] read, for [`SpellChecker::finish_opening`].
+pub struct LoadedDictionaries {
+    language: String,
+    project_words: PathBuf,
+    user_generation: u64,
+    entries: Result<Vec<DictionaryEntry>, SpellStatus>,
+}
+
+impl DictionaryRequest {
+    /// Loads the language's own dictionary, and lists the others for loading when their script is met.
+    pub fn load(self) -> LoadedDictionaries {
+        drop(self.retired);
+        let entries = load_primary(
+            &self.language,
+            available_pairs(&self.folders, &self.plugin_dictionaries),
+            self.loader.as_ref(),
+            &self.folders[0].join(USER_WORDS),
+            &self.project_words,
+        );
+        LoadedDictionaries {
+            language: self.language,
+            project_words: self.project_words,
+            user_generation: self.user_generation,
+            entries,
+        }
+    }
+}
+
+fn load_primary(
+    language: &str,
+    mut pairs: Vec<(String, PathBuf, PathBuf)>,
+    loader: Option<&SpellingBackendLoader>,
+    user_dictionary: &Path,
+    project_words: &Path,
+) -> Result<Vec<DictionaryEntry>, SpellStatus> {
+    let name = if language.is_empty() {
+        "en_US"
+    } else {
+        language
+    };
+    let primary = pairs
+        .iter()
+        .position(|(symbol, _, _)| symbol == name)
+        .ok_or(SpellStatus::NoDictionary)?;
+    pairs[..=primary].rotate_right(1);
+    let (_, aff, dic) = &pairs[0];
+    let backend = load_with_user_words(loader, aff, dic, user_dictionary, project_words)
+        .ok_or(SpellStatus::LoadFailed)?;
+    let mut entries: Vec<_> = pairs
+        .into_iter()
+        .map(|(symbol, aff, dic)| DictionaryEntry {
+            scripts: scripts_of_dictionary(&symbol, &aff),
+            symbol,
+            aff,
+            dic,
+            backend: None,
+            loaded: false,
+            pending: None,
+        })
+        .collect();
+    entries[0].backend = Some(backend);
+    entries[0].loaded = true;
+    Ok(entries)
+}
+
 /// Multi-script spell checker with lazy background dictionary loading, bounded word caching,
 /// user/project word lists, and immediate toggle invalidation (#1793).
 pub struct SpellChecker {
@@ -122,6 +228,7 @@ pub struct SpellChecker {
     results: HashMap<String, bool>,
     user_generation: u64,
     enabled: bool,
+    opening: bool,
     configured_language: String,
     generation: Arc<AtomicU64>,
     on_invalidated: Option<InvalidationHandler>,
@@ -146,6 +253,7 @@ impl SpellChecker {
             results: HashMap::new(),
             user_generation: 0,
             enabled: true,
+            opening: false,
             configured_language: String::new(),
             generation: Arc::new(AtomicU64::new(1)),
             on_invalidated: None,
@@ -198,7 +306,7 @@ impl SpellChecker {
     }
 
     pub fn user_dictionary(&self) -> PathBuf {
-        self.folders[0].join("UserDic.udic")
+        self.folders[0].join(USER_WORDS)
     }
 
     pub fn generation(&self) -> u64 {
@@ -207,10 +315,6 @@ impl SpellChecker {
 
     pub fn is_enabled(&self) -> bool {
         self.enabled
-    }
-
-    pub fn configured_language(&self) -> &str {
-        &self.configured_language
     }
 
     /// Symbol of the currently loaded primary dictionary, if any.
@@ -230,35 +334,17 @@ impl SpellChecker {
         self.enabled && self.ready()
     }
 
-    /// Toggles spell checking on or off. Turning it on when no dictionary has been loaded yet
-    /// immediately initializes the configured language and invalidates marks (#1793).
-    pub fn set_enabled(&mut self, enabled: bool) -> Option<SpellStatus> {
-        if self.enabled == enabled {
-            return None;
-        }
-        self.enabled = enabled;
-        if enabled {
-            if !self.ready() {
-                let lang = self.configured_language.clone();
-                return Some(self.initialize(&lang));
-            }
-            self.bump_generation();
-            Some(SpellStatus::Ready)
-        } else {
-            self.bump_generation();
-            None
-        }
+    /// True while the first dictionary of the language is still being loaded.
+    pub fn is_opening(&self) -> bool {
+        self.enabled && self.opening && !self.ready()
     }
 
-    /// Updates the configured dictionary language, re-initializing immediately when enabled.
-    pub fn set_language(&mut self, language: impl Into<String>) -> Option<SpellStatus> {
-        self.configured_language = language.into();
-        if self.enabled {
-            let lang = self.configured_language.clone();
-            Some(self.initialize(&lang))
-        } else {
-            self.clear();
-            None
+    /// Turns spell checking on or off. Turning it on doesn't load a dictionary: open one after it.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.opening = false;
+            self.bump_generation();
         }
     }
 
@@ -267,65 +353,74 @@ impl SpellChecker {
         self.symbols()
     }
 
-    /// Loads `language` (or `en_US` when empty) synchronously as the primary dictionary and
-    /// registers other installed dictionaries for lazy per-script background loading.
+    /// Loads `language` (or `en_US` when empty) as the primary dictionary, and registers the other
+    /// installed dictionaries for loading when their script is met.
     pub fn initialize(&mut self, language: &str) -> SpellStatus {
-        self.configured_language = language.to_owned();
-        self.clear_internal();
-        let name = if language.is_empty() {
-            "en_US"
-        } else {
-            language
-        };
-        let mut pairs = self.available_pairs();
-        let Some(pos) = pairs.iter().position(|(sym, _, _)| sym == name) else {
+        let mut loaded = self.start_opening(language).load();
+        self.finish_opening(&mut loaded)
+            .unwrap_or(SpellStatus::LoadFailed)
+    }
+
+    /// [`Self::initialize`] in two parts, so that a worker can do the loading. Until
+    /// [`Self::finish_opening`], words are pending; the same language again keeps its dictionaries
+    /// in use instead.
+    pub fn start_opening(&mut self, language: &str) -> DictionaryRequest {
+        let mut retired = Vec::new();
+        if self.configured_language != language {
+            self.configured_language = language.to_owned();
+            retired = std::mem::take(&mut self.dictionaries);
+            self.results.clear();
             self.bump_generation();
-            return SpellStatus::NoDictionary;
-        };
-        let (symbol, aff, dic) = pairs.remove(pos);
-        let user = self.user_dictionary();
-        let Some(backend) =
-            load_with_user_words(self.loader.as_ref(), &aff, &dic, &user, &self.project_words)
-        else {
-            self.bump_generation();
-            return SpellStatus::LoadFailed;
-        };
-        let scripts = scripts_of_dictionary(&symbol, &aff);
-        self.dictionaries.reserve(1 + pairs.len());
-        self.dictionaries.push(DictionaryEntry {
-            symbol,
-            aff,
-            dic,
-            scripts,
-            backend: Some(backend),
-            loaded: true,
-            pending: None,
-        });
-        for (other_symbol, other_aff, other_dic) in pairs {
-            let other_scripts = scripts_of_dictionary(&other_symbol, &other_aff);
-            self.dictionaries.push(DictionaryEntry {
-                symbol: other_symbol,
-                aff: other_aff,
-                dic: other_dic,
-                scripts: other_scripts,
-                backend: None,
-                loaded: false,
-                pending: None,
-            });
         }
+        self.opening = true;
+        DictionaryRequest {
+            language: language.to_owned(),
+            folders: self.folders.clone(),
+            plugin_dictionaries: self.plugin_dictionaries.clone(),
+            loader: self.loader.clone(),
+            project_words: self.project_words.clone(),
+            user_generation: self.user_generation,
+            retired,
+        }
+    }
+
+    /// Puts what was loaded into use, and leaves the dictionaries it replaces in `loaded`. Returns
+    /// `None`, and changes nothing, when the language or the words changed since the request: open
+    /// again then.
+    pub fn finish_opening(&mut self, loaded: &mut LoadedDictionaries) -> Option<SpellStatus> {
+        if loaded.language != self.configured_language
+            || loaded.project_words != self.project_words
+            || loaded.user_generation != self.user_generation
+        {
+            return None;
+        }
+        self.opening = false;
+        self.results.clear();
+        let status = match &mut loaded.entries {
+            Ok(entries) => {
+                std::mem::swap(&mut self.dictionaries, entries);
+                SpellStatus::Ready
+            }
+            Err(status) => {
+                self.dictionaries.clear();
+                *status
+            }
+        };
         self.bump_generation();
-        SpellStatus::Ready
+        Some(status)
     }
 
     /// Unloads all dictionaries and clears the word cache.
     pub fn clear(&mut self) {
-        self.clear_internal();
+        self.opening = false;
+        self.results.clear();
+        self.dictionaries.clear();
         self.bump_generation();
     }
 
     /// Checks a single word. Returns `true` when inactive, when a dictionary of the word's script
     /// accepts it, when one of its scripts has no installed dictionary, or while a matching
-    /// dictionary is still loading with `wait == false`.
+    /// dictionary is still loading with `wait == false`, and always while the language is opened.
     pub fn check_word(&mut self, word: &str, wait: bool) -> bool {
         self.check_word_with_status(word, wait).0
     }
@@ -333,7 +428,7 @@ impl SpellChecker {
     /// Checks a single word and also reports whether a script dictionary is still loading.
     pub fn check_word_with_status(&mut self, word: &str, wait: bool) -> (bool, bool) {
         if !self.is_active() {
-            return (true, false);
+            return (true, self.is_opening());
         }
         if let Some(&cached) = self.results.get(word) {
             return (cached, false);
@@ -418,7 +513,11 @@ impl SpellChecker {
                 scratch,
                 out,
             );
-            return SpellCheckStatus::Ready;
+            return if self.is_opening() {
+                SpellCheckStatus::Pending
+            } else {
+                SpellCheckStatus::Ready
+            };
         }
         let mut any_pending = false;
         check_text_and_brackets_into(
@@ -535,7 +634,7 @@ impl SpellChecker {
         if self.project_words.as_os_str().is_empty()
             || word.is_empty()
             || legacy_is_number(word)
-            || !append_to_word_list(&self.project_words, word)
+            || !append_to_project_words(&self.project_words, word)
         {
             return false;
         }
@@ -588,11 +687,6 @@ impl SpellChecker {
             .unwrap_or_default()
     }
 
-    fn clear_internal(&mut self) {
-        self.results.clear();
-        self.dictionaries.clear();
-    }
-
     fn bump_generation(&self) {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(handler) = &self.on_invalidated {
@@ -605,31 +699,6 @@ impl SpellChecker {
         for plugin in &self.plugin_dictionaries {
             if !out.iter().any(|s| s == &plugin.language) {
                 out.push(plugin.language.clone());
-            }
-        }
-        out
-    }
-
-    fn available_pairs(&self) -> Vec<(String, PathBuf, PathBuf)> {
-        let mut out = Vec::new();
-        let mut seen = hashbrown::HashSet::new();
-        for folder in &self.folders {
-            for symbol in crate::user_dict::available_dictionaries(folder) {
-                if seen.insert(symbol.clone()) {
-                    let aff = folder.join(format!("{symbol}.aff"));
-                    let dic = folder.join(format!("{symbol}.dic"));
-                    out.push((symbol, aff, dic));
-                }
-            }
-        }
-        for plugin in &self.plugin_dictionaries {
-            if !seen.contains(&plugin.language) && plugin.aff.exists() && plugin.dic.exists() {
-                seen.insert(plugin.language.clone());
-                out.push((
-                    plugin.language.clone(),
-                    plugin.aff.clone(),
-                    plugin.dic.clone(),
-                ));
             }
         }
         out
