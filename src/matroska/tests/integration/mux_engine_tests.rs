@@ -8,21 +8,23 @@ use hikari_matroska::mux::chapters::{
 };
 use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
 use hikari_matroska::mux::recipes::{
-    build_mkvmerge_options, build_plan_from_preset, export_recipe_bundle, import_mtxcfg,
-    parse_mux_preset_toml, preset_from_plan,
+    AddedSubtitle, MuxInputs, MuxPreset, NotImported, build_mkvmerge_options,
+    build_plan_from_preset, export_recipe_bundle, import_mtxcfg, parse_mux_preset_toml,
+    preset_from_plan,
 };
 #[cfg(windows)]
 use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
     AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, MuxJobState, MuxQueue,
-    VideoHashCache, build_attachment_propedit_args, build_header_propedit_args,
-    check_mkvmerge_version, compute_mux_input_hash, edit_attachments_in_place, parse_gui_line,
-    parse_mux_cli_args, verify_muxed_output,
+    build_attachment_propedit_args, build_header_propedit_args, edit_attachments_in_place,
+    parse_gui_line, parse_mux_cli_args,
 };
 use hikari_matroska::mux::{
-    LEGACY_FONT_TYPES_MIN_VERSION, MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MuxAttachmentPlan,
-    MuxProblem, OutputTokens, TrackFlags, deterministic_seed, expand_output_pattern,
-    font_mime_type, parse_mkvmerge_version,
+    ChapterSourceChoice, ENABLED_FLAG_MIN_VERSION, LEGACY_FONT_TYPES_MIN_VERSION,
+    MIN_MKVTOOLNIX_VERSION, MkvToolNixTools, MkvToolNixVersion, MuxAttachmentPlan, MuxError,
+    MuxMismatch, MuxPlan, MuxTrackPlan, OutputTokens, TrackFlags, TrackMismatch, TrackType,
+    VideoHashCache, compute_mux_input_hash, deterministic_seed, expand_output_pattern,
+    font_mime_type, mkvmerge_version, parse_mkvmerge_version, verify_muxed_output,
 };
 use hikari_matroska::timecodes::Timecodes;
 
@@ -46,6 +48,42 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
+}
+
+const NEWEST: MkvToolNixVersion = MkvToolNixVersion::new(104, 0);
+
+fn plan_with(
+    preset: &MuxPreset,
+    source_file: &Path,
+    subtitles: &[AddedSubtitle<'_>],
+    hss_chapters: Option<&Path>,
+    output: impl Into<PathBuf>,
+) -> MuxPlan {
+    let source = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
+    let inputs = MuxInputs {
+        source_file,
+        source: &source,
+        subtitles,
+        hss_chapters,
+        tokens: &tokens(),
+    };
+    build_plan_from_preset(preset, inputs, output.into()).unwrap()
+}
+
+fn tokens() -> OutputTokens {
+    OutputTokens {
+        video: "ep04".to_owned(),
+        hss: "ep04".to_owned(),
+        episode: "04".to_owned(),
+        title: "Show".to_owned(),
+        lang: "en".to_owned(),
+        height: "1080".to_owned(),
+        crc32: None,
+    }
+}
+
+fn has_pair(options: &[String], option: &str, value: &str) -> bool {
+    options.windows(2).any(|pair| pair == [option, value])
 }
 
 const IDENTIFY_54_JSON: &str = r#"{
@@ -95,7 +133,7 @@ const IDENTIFY_104_JSON: &str = r#"{
     { "id": 1, "file_name": "NotoSans.otf", "content_type": "font/otf", "size": 8192, "properties": { "uid": 4242 } }
   ],
   "chapters": [ { "num_entries": 6 } ],
-  "global_tags": [ { "HIKARISUB_MUX_INPUT": "deadbeef" } ]
+  "global_tags": [ { "num_entries": 1 } ]
 }"#;
 
 #[test]
@@ -117,7 +155,6 @@ fn identify_parses_mkvtoolnix_54_and_104_schemas_and_versions() {
     assert_eq!(s104.tracks[1].effective_language(), "ja");
     assert_eq!(s104.tracks[1].flags.original, Some(true));
     assert!(s104.tracks[2].from_earlier_hikarisub_mux);
-    assert_eq!(s104.hikarisub_mux_input_hash.as_deref(), Some("deadbeef"));
 }
 
 #[test]
@@ -129,6 +166,7 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
     <EditionFlagDefault>1</EditionFlagDefault>
     <EditionFlagHidden>0</EditionFlagHidden>
     <EditionFlagOrdered>1</EditionFlagOrdered>
+    <EditionDisplay><EditionString>Main</EditionString><EditionLanguageIETF>en</EditionLanguageIETF></EditionDisplay>
     <ChapterAtom>
       <ChapterUID>1</ChapterUID>
       <ChapterTimeStart>00:00:00.000000000</ChapterTimeStart>
@@ -160,9 +198,12 @@ fn chapters_xml_ogm_marked_lines_interval_and_frame_snapping_round_trip() {
         parsed.editions[0].atoms[0].children[0].displays[0].title,
         "Title & Card!"
     );
-    let written = write_chapters_xml(&parsed).unwrap();
+    let written = write_chapters_xml(&parsed, NEWEST).unwrap();
     let round_tripped = parse_chapters_xml(written.as_bytes()).unwrap();
     assert_eq!(round_tripped, parsed);
+    assert_eq!(parsed.editions[0].displays[0].title, "Main");
+    let for_54 = write_chapters_xml(&parsed, MIN_MKVTOOLNIX_VERSION).unwrap();
+    assert!(!for_54.contains("EditionDisplay"));
 
     let ogm = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Intro\nCHAPTER02=00:01:30.050\nCHAPTER02NAME=Part A\n";
     let mut from_ogm = parse_chapters_ogm(ogm, "en").unwrap();
@@ -216,34 +257,39 @@ from = "source"
 keep = false
 "#;
     let cfg = parse_mux_preset_toml(toml_cfg).unwrap();
-    let src = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
-    let tokens = OutputTokens {
-        video: "ep04".to_owned(),
-        hss: "ep04".to_owned(),
-        episode: "04".to_owned(),
-        title: "Show".to_owned(),
-        lang: "en".to_owned(),
-        height: "1080".to_owned(),
-        crc32: None,
-    };
+    let tokens = tokens();
     let expanded =
         expand_output_pattern(cfg.default_preset.output.as_deref().unwrap(), &tokens).unwrap();
     assert_eq!(expanded, "mux/ep04_1080p_{crc32}.mkv");
     assert_eq!(
-        expand_output_pattern("{resolution}.mkv", &tokens)
-            .unwrap_err()
-            .problem,
-        MuxProblem::UnknownNameToken
+        expand_output_pattern("{resolution}.mkv", &tokens),
+        Err(MuxError::UnknownNamePart {
+            part: "resolution".to_owned()
+        })
+    );
+    let climbing = OutputTokens {
+        title: "../../a:b".to_owned(),
+        episode: "..".to_owned(),
+        ..tokens
+    };
+    assert_eq!(
+        expand_output_pattern("mux/{episode}/{title}.mkv", &climbing).unwrap(),
+        "mux/__/.._.._a_b.mkv"
     );
 
-    let mut plan = build_plan_from_preset(
+    let subtitle = AddedSubtitle {
+        file: Path::new("ep04.ass"),
+        name: Some("English"),
+        language: Some("en"),
+    };
+    let mut plan = plan_with(
         &cfg.default_preset,
         Path::new("ep04.mkv"),
-        &src,
-        &[(Path::new("ep04.ass"), Some("English"), Some("en"))],
-        PathBuf::from(&expanded),
-    )
-    .unwrap();
+        &[subtitle],
+        None,
+        &expanded,
+    );
+    assert_eq!(plan.title.as_deref(), Some("Show – 04"));
     assert!(!plan.tracks[2].keep);
     assert!(plan.tracks[3].keep);
     plan.deterministic_seed = Some(deterministic_seed("series-seed", "04"));
@@ -260,7 +306,7 @@ keep = false
         is_font: true,
     });
 
-    let opts = build_mkvmerge_options(&plan).unwrap();
+    let opts = build_mkvmerge_options(&plan, NEWEST).unwrap();
     assert!(opts.contains(&"--deterministic".to_owned()));
     assert!(opts.contains(&"font/ttf".to_owned()));
     assert!(opts.contains(&"--track-order".to_owned()));
@@ -268,7 +314,7 @@ keep = false
     let saved = preset_from_plan(&plan, Some("mux/{video}.mkv".to_owned()));
     assert_eq!(saved.rule.len(), 4);
 
-    let bundle = export_recipe_bundle(&plan, "mkvmerge").unwrap();
+    let bundle = export_recipe_bundle(&plan, "mkvmerge", NEWEST).unwrap();
     assert!(bundle.mux_hss.contains("[mux]"));
     assert!(bundle.options_json.contains("--deterministic"));
     assert!(bundle.command_txt.contains("mkvmerge"));
@@ -276,15 +322,17 @@ keep = false
     let mut bad_hss = plan.clone();
     bad_hss.attachments[0].path = PathBuf::from("ep04.hss");
     assert_eq!(
-        build_mkvmerge_options(&bad_hss).unwrap_err().problem,
-        MuxProblem::HssForbidden
+        build_mkvmerge_options(&bad_hss, NEWEST),
+        Err(MuxError::HssForbidden {
+            file: PathBuf::from("ep04.hss")
+        })
     );
 
     let mut bad_overwrite = plan.clone();
     bad_overwrite.output_path = PathBuf::from("ep04.mkv");
     assert_eq!(
-        build_mkvmerge_options(&bad_overwrite).unwrap_err().problem,
-        MuxProblem::OutputReplacesInput
+        build_mkvmerge_options(&bad_overwrite, NEWEST),
+        Err(MuxError::OutputReplacesInput)
     );
 
     let mtxcfg_json = r#"{
@@ -316,17 +364,15 @@ keep = false
     assert_eq!(imported.plan.title.as_deref(), Some("My Episode"));
     assert_eq!(imported.plan.tracks.len(), 1);
     assert_eq!(imported.plan.attachments.len(), 1);
-    assert!(
-        imported
-            .not_imported
-            .iter()
-            .any(|m| m.contains("Playlists aren't supported"))
+    assert_eq!(
+        imported.not_imported,
+        [NotImported::ChapterGeneration, NotImported::Playlist]
     );
 
     let mtxcfg_v4 = r#"{"version": 4, "type": "MuxConfig"}"#;
     assert_eq!(
-        import_mtxcfg(mtxcfg_v4.as_bytes()).unwrap_err().problem,
-        MuxProblem::UnsupportedMtxcfgVersion
+        import_mtxcfg(mtxcfg_v4.as_bytes()).unwrap_err(),
+        MuxError::UnsupportedMtxcfgVersion { version: 4 }
     );
 
     let mtxcfg_ini = "[General]\nversion=2\n[global]\ntitle=Legacy Title\ndestination=out.mkv\n";
@@ -382,22 +428,26 @@ fn verifier_propedit_queue_and_cli_work() {
     let tools = MkvToolNixTools {
         mkvmerge: fake_merge,
         mkvextract: tmp.path.join("mkvextract"),
-        mkvpropedit: fake_propedit,
-        version: None,
+        mkvpropedit: Some(fake_propedit),
+        version: NEWEST,
         bundled: false,
     };
-    assert!(check_mkvmerge_version(&tools).unwrap() >= MIN_MKVTOOLNIX_VERSION);
+    assert_eq!(mkvmerge_version(&tools.mkvmerge).unwrap(), NEWEST);
 
     let src = parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap();
     let cfg = parse_mux_preset_toml("[mux]\n").unwrap();
-    let plan = build_plan_from_preset(
+    let subtitle = AddedSubtitle {
+        file: &sub_ass,
+        name: Some("English"),
+        language: Some("en"),
+    };
+    let plan = plan_with(
         &cfg.default_preset,
         &src_mkv,
-        &src,
-        &[(sub_ass.as_path(), Some("English"), Some("en"))],
+        &[subtitle],
+        None,
         tmp.path.join("out.mkv"),
-    )
-    .unwrap();
+    );
 
     let att_args = build_attachment_propedit_args(
         &src_mkv,
@@ -434,10 +484,36 @@ fn verifier_propedit_queue_and_cli_work() {
     assert!(hdr_args.contains(&"flag-default=1".to_owned()));
 
     let mut bad_actual = src.clone();
-    bad_actual.tracks.truncate(3);
+    bad_actual.tracks[2].from_earlier_hikarisub_mux = false;
+    bad_actual.tracks[2].name = Some("English".to_owned());
+    bad_actual.tracks[2].flags.default = Some(true);
+    assert_eq!(verify_muxed_output(&plan, &bad_actual, None, None), []);
+    bad_actual.tracks[1].codec = "AAC".to_owned();
     bad_actual.tracks[2].language_bcp47 = Some("und".to_owned());
-    let mismatches = verify_muxed_output(&plan, &bad_actual, None, None);
-    assert!(!mismatches.is_empty());
+    bad_actual.tracks[2].language_legacy = Some("und".to_owned());
+    bad_actual.attachments.clear();
+    assert_eq!(
+        verify_muxed_output(&plan, &bad_actual, None, None),
+        [
+            MuxMismatch::Track {
+                number: 2,
+                what: TrackMismatch::Codec {
+                    expected: "FLAC".to_owned(),
+                    found: "AAC".to_owned(),
+                },
+            },
+            MuxMismatch::Track {
+                number: 3,
+                what: TrackMismatch::Language {
+                    expected: "en".to_owned(),
+                    found: "und".to_owned(),
+                },
+            },
+            MuxMismatch::AttachmentMissing {
+                name: "NotoSans.otf".to_owned(),
+            },
+        ]
+    );
 
     let mut q = MuxQueue::default();
     let jid = q.enqueue("ep01", plan.clone());
@@ -451,12 +527,20 @@ fn verifier_propedit_queue_and_cli_work() {
     assert_eq!(q2.take_for_edit(jid).unwrap().id, jid);
 
     let mut cache = VideoHashCache::default();
-    let h1 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
-    let h2 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
-    assert_eq!(h1, h2);
-    fs::write(&sub_ass, b"[Script Info]\nTitle: Changed\n").unwrap();
-    let h3 = compute_mux_input_hash(&plan, &[&src_mkv, &sub_ass], &mut cache, None).unwrap();
-    assert_ne!(h1, h3);
+    let mut hash = |plan: &MuxPlan| compute_mux_input_hash(plan, &mut cache, None).unwrap();
+    let first = hash(&plan);
+    let recompiled = tmp.path.join("another-run.ass");
+    fs::copy(&sub_ass, &recompiled).unwrap();
+    let mut again = plan.clone();
+    again.tracks.last_mut().unwrap().source_file = recompiled.clone();
+    again.output_path = tmp.path.join("moved/out.mkv");
+    again.input_hash = Some(first.clone());
+    assert_eq!(hash(&again), first);
+    fs::write(&recompiled, b"[Script Info]\nTitle: Changed\n").unwrap();
+    assert_ne!(hash(&again), first);
+    let mut renamed = plan.clone();
+    renamed.tracks[1].name = Some("Japanese 2.0".to_owned());
+    assert_ne!(hash(&renamed), first);
 
     let cli = parse_mux_cli_args(&[
         "--changed".to_owned(),
@@ -477,6 +561,76 @@ fn verifier_propedit_queue_and_cli_work() {
 }
 
 #[test]
+fn options_hold_every_choice_and_only_what_the_version_knows() {
+    let chapters = Path::new("chapters.xml");
+    let from_hss = plan_with(
+        &MuxPreset::default(),
+        Path::new("ep04.mkv"),
+        &[],
+        Some(chapters),
+        "out.mkv",
+    );
+    assert_eq!(from_hss.chapters_choice, ChapterSourceChoice::Hss);
+
+    let mut plan = plan_with(
+        &MuxPreset::default(),
+        Path::new("ep04.mkv"),
+        &[],
+        None,
+        "out.mkv",
+    );
+    assert_eq!(plan.chapters_choice, ChapterSourceChoice::Video);
+    let mut signs = MuxTrackPlan::new("signs.ass", 0, TrackType::Subtitles, "SubStationAlpha");
+    signs.stretch_by = Some("24/25".to_owned());
+    signs.tags_file = Some(PathBuf::from("signs.xml"));
+    signs.flags.enabled = Some(true);
+    let mut unticked = signs.clone();
+    unticked.source_file = PathBuf::from("unticked.ass");
+    unticked.keep = false;
+    plan.tracks.insert(0, signs);
+    plan.tracks.insert(0, unticked);
+    plan.tracks[2].properties = vec![
+        ("color-range".to_owned(), "1".to_owned()),
+        ("reduce-to-core".to_owned(), "yes".to_owned()),
+    ];
+    plan.source_attachments[0].keep = false;
+    plan.additional_options = vec![
+        "--title".to_owned(),
+        "it's \"4\"  x".to_owned(),
+        String::new(),
+    ];
+
+    let options = build_mkvmerge_options(&plan, NEWEST).unwrap();
+    let video = options.iter().position(|o| o == "ep04.mkv").unwrap();
+    let (before_video, from_video) = options.split_at(video);
+    assert!(has_pair(&options, "--sync", "0:0,24/25"));
+    assert!(has_pair(&options, "--tags", "0:signs.xml"));
+    assert!(has_pair(&options, "--colour-range", "0:1"));
+    assert!(has_pair(&options, "--reduce-to-core", "0"));
+    assert!(has_pair(&options, "--track-order", "0:0,1:0,1:1"));
+    assert!(before_video.contains(&"--no-attachments".to_owned()));
+    let no_chapters = |options: &[String]| options.iter().filter(|o| *o == "--no-chapters").count();
+    assert_eq!((no_chapters(before_video), no_chapters(from_video)), (1, 0));
+    assert!(!options.contains(&"unticked.ass".to_owned()));
+
+    let for_54 = build_mkvmerge_options(&plan, MIN_MKVTOOLNIX_VERSION).unwrap();
+    assert!(options.contains(&"--track-enabled-flag".to_owned()));
+    assert!(!for_54.contains(&"--track-enabled-flag".to_owned()));
+    plan.tracks[1].flags.enabled = Some(false);
+    assert_eq!(
+        build_mkvmerge_options(&plan, MIN_MKVTOOLNIX_VERSION),
+        Err(MuxError::ToolTooOld {
+            found: MIN_MKVTOOLNIX_VERSION,
+            needed: ENABLED_FLAG_MIN_VERSION,
+        })
+    );
+
+    let template = preset_from_plan(&plan, None);
+    let reused = plan_with(&template, Path::new("ep05.mkv"), &[], None, "out.mkv");
+    assert_eq!(reused.additional_options, plan.additional_options);
+}
+
+#[test]
 fn chapter_xml_nesting_depth_is_bounded() {
     let build_nested = |depth: usize| {
         let mut xml = String::from("<Chapters><EditionEntry>");
@@ -492,7 +646,7 @@ fn chapter_xml_nesting_depth_is_bounded() {
 
     assert!(parse_chapters_xml(build_nested(64).as_bytes()).is_ok());
     let err = parse_chapters_xml(build_nested(65).as_bytes()).unwrap_err();
-    assert_eq!(err.problem, MuxProblem::InvalidInput);
+    assert!(matches!(err, MuxError::BadChapters { .. }));
 }
 
 #[cfg(windows)]
@@ -501,22 +655,21 @@ fn an_output_that_is_an_input_in_another_case_is_refused() {
     let tmp = TempDir::new("case");
     let source = tmp.path.join("Episode.mkv");
     fs::write(&source, b"SOURCE").unwrap();
-    let plan = build_plan_from_preset(
-        &parse_mux_preset_toml("[mux]\n").unwrap().default_preset,
+    let plan = plan_with(
+        &MuxPreset::default(),
         &source,
-        &parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap(),
         &[],
+        None,
         tmp.path.join("EPISODE.MKV"),
-    )
-    .unwrap();
+    );
     let tools = MkvToolNixTools {
         mkvmerge: tmp.path.join("mkvmerge"),
         mkvextract: tmp.path.join("mkvextract"),
-        mkvpropedit: tmp.path.join("mkvpropedit"),
-        version: None,
+        mkvpropedit: None,
+        version: NEWEST,
         bundled: false,
     };
     let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}).unwrap_err();
-    assert_eq!(refused.problem, MuxProblem::OutputReplacesInput);
+    assert_eq!(refused, MuxError::OutputReplacesInput);
     assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
 }

@@ -1,0 +1,778 @@
+use std::collections::{BTreeSet, HashMap};
+
+use gpui::{
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
+    Subscription, Window, accesskit, canvas, div, prelude::*, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use hikari_dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
+use hikari_document::{Command, Selection};
+use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{ScrollBar, TextField, focus_as_tab, tab_focused};
+use hikari_shell::{
+    ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
+    LocaleChanged, SettingsChanged, SettingsEntity, UiFontStyled as _, WorkspaceEntity,
+    active_theme, colour_to_rgba,
+};
+use hikari_subtitle::{LineId, StyleValues};
+use hikari_tools::style_manager::{document_styles, set_document_styles};
+use serde_json::json;
+
+use crate::style_manager_panel::STYLE_MANAGER_PANEL_NAME;
+use crate::style_row::{RowData, RowMarks, StyleRowOptions, missing_font, style_row};
+
+pub struct StylesPanelView {
+    focus_handle: FocusHandle,
+    list_focus: FocusHandle,
+    list_scroll: ScrollHandle,
+    workspace: Entity<WorkspaceEntity>,
+    i18n: Entity<I18nEntity>,
+    filter_input: Entity<InputState>,
+    filter_placeholder: SharedString,
+    filter_text: String,
+    preview_text: String,
+    rows: Vec<RowData>,
+    available: bool,
+    has_selected_lines: bool,
+    active_line_style: Option<Vec<u8>>,
+    chosen_at: Option<usize>,
+    chosen_name: String,
+    _session_sub: Option<Subscription>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelEvent> for StylesPanelView {}
+
+impl Focusable for StylesPanelView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl StylesPanelView {
+    pub fn new(
+        workspace: Entity<WorkspaceEntity>,
+        settings: Entity<SettingsEntity>,
+        i18n: Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        let list_focus = cx.focus_handle().tab_stop(true);
+        let filter_placeholder =
+            SharedString::from(i18n.read(cx).get("styles-filter").into_owned());
+        let filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(filter_placeholder.clone()));
+        let preview_text = settings
+            .read(cx)
+            .text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+        let subscriptions = vec![
+            cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
+            cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
+                if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
+                    let next = entity.read(cx).text(ids::STYLES_PREVIEW_TEXT, WindowId(0));
+                    if this.preview_text != next {
+                        this.preview_text = next;
+                        cx.notify();
+                    }
+                }
+            }),
+            cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
+                this.attach_session(event.session.clone(), true, cx);
+            }),
+            cx.subscribe_in(
+                &filter_input,
+                window,
+                |this, input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let next = input.read(cx).value().to_string();
+                        if this.filter_text != next {
+                            this.filter_text = next;
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
+            cx.on_focus(&list_focus, window, |this, _window, cx| {
+                if this.chosen_row().is_none()
+                    && let Some(first) = this.shown_row_indices().into_iter().next()
+                {
+                    this.choose_row(first, cx);
+                }
+            }),
+        ];
+        let initial_session = workspace.read(cx).active_session_entity();
+        let mut view = Self {
+            focus_handle,
+            list_focus,
+            list_scroll: ScrollHandle::new(),
+            workspace,
+            i18n,
+            filter_input,
+            filter_placeholder,
+            filter_text: String::new(),
+            preview_text,
+            rows: Vec::new(),
+            available: false,
+            has_selected_lines: false,
+            active_line_style: None,
+            chosen_at: None,
+            chosen_name: String::new(),
+            _session_sub: None,
+            _subscriptions: subscriptions,
+        };
+        view.attach_session(initial_session, true, cx);
+        view
+    }
+
+    pub fn can_apply(&self) -> bool {
+        self.chosen_row().is_some()
+            && !self.chosen_name.trim().is_empty()
+            && self.available
+            && self.has_selected_lines
+    }
+
+    pub fn can_change_chosen(&self) -> bool {
+        self.chosen_row().is_some()
+    }
+
+    pub fn chosen_row(&self) -> Option<usize> {
+        self.chosen_at.filter(|&row| {
+            self.rows.get(row).is_some_and(|entry| {
+                filter_matches(
+                    &String::from_utf8_lossy(&entry.style.name),
+                    &self.filter_text,
+                )
+            })
+        })
+    }
+
+    pub fn apply_chosen(&mut self, cx: &mut Context<Self>) {
+        if !self.can_apply() {
+            return;
+        }
+        let Some(row) = self.chosen_row() else {
+            return;
+        };
+        let Some(entry) = self.rows.get(row) else {
+            return;
+        };
+        let style_bytes = entry.style.name.clone();
+        if style_bytes.iter().all(u8::is_ascii_whitespace) {
+            return;
+        }
+        let Some(session_entity) = self.active_session(cx) else {
+            return;
+        };
+        session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let ids = session.selection().selected.clone();
+                if ids.is_empty() {
+                    return;
+                }
+                let rev = session.revision();
+                let target_ids = ids.clone();
+                let _ = session.run(Command::new("Apply style", rev, ids, false, move |doc| {
+                    doc.update_lines(|line| {
+                        if !target_ids.contains(&line.id) {
+                            return None;
+                        }
+                        let mut next = (**line).clone();
+                        next.style = style_bytes.clone();
+                        Some(next.into())
+                    }) > 0
+                }));
+            });
+        });
+        self.reload(false, cx);
+    }
+
+    pub fn remove_chosen(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.chosen_row() else {
+            return;
+        };
+        let Some(session_entity) = self.active_session(cx) else {
+            return;
+        };
+        let Some(current) = document_styles(session_entity.read(cx).session()) else {
+            return;
+        };
+        if row >= current.len() {
+            return;
+        }
+        let (kept, origin): (Vec<StyleValues>, Vec<Option<usize>>) = current
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| *i != row)
+            .map(|(i, s)| (s, Some(i)))
+            .unzip();
+        let _ = session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |s| set_document_styles(s, &kept, &origin, None, None))
+        });
+        self.reload(false, cx);
+    }
+
+    pub fn select_lines_with_chosen(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.chosen_row() else {
+            return;
+        };
+        let Some(entry) = self.rows.get(row) else {
+            return;
+        };
+        let needle = entry.style.name.clone();
+        let Some(session_entity) = self.active_session(cx) else {
+            return;
+        };
+        session_entity.update(cx, |ent, cx| {
+            ent.update_session(cx, |session| {
+                let matches: Vec<LineId> = session
+                    .document()
+                    .lines()
+                    .filter(|l| l.style == needle)
+                    .map(|l| l.id)
+                    .collect();
+                if matches.is_empty() {
+                    let prev_active = session.selection().active;
+                    session.set_selection(Selection {
+                        active: prev_active,
+                        anchor: prev_active,
+                        extent: None,
+                        selected: BTreeSet::new(),
+                    });
+                    return;
+                }
+                let active = session
+                    .selection()
+                    .active
+                    .filter(|id| matches.contains(id))
+                    .unwrap_or(matches[0]);
+                let selected: BTreeSet<LineId> = matches.into_iter().collect();
+                session.set_selection(Selection {
+                    active: Some(active),
+                    anchor: Some(active),
+                    extent: None,
+                    selected,
+                });
+            });
+        });
+        self.reload(false, cx);
+    }
+
+    fn t(&self, key: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(key).into_owned())
+    }
+
+    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        self.workspace.read(cx).active_session_entity()
+    }
+
+    fn attach_session(
+        &mut self,
+        session: Option<Entity<DocumentSessionEntity>>,
+        retargeted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self._session_sub = session.as_ref().map(|entity| {
+            cx.subscribe(entity, |this, _, event: &DocumentSessionChanged, cx| {
+                if event.diff.document || event.diff.selection || event.diff.draft {
+                    this.reload(false, cx);
+                }
+            })
+        });
+        self.reload(retargeted, cx);
+    }
+
+    fn reload(&mut self, retargeted: bool, cx: &mut Context<Self>) {
+        let prev_len = self.rows.len();
+        let (next_rows, available, has_selected_lines, active_line_style) =
+            match self.active_session(cx) {
+                Some(session_entity) => {
+                    let (styles, counts, has_selected, active_style) = {
+                        let session = session_entity.read(cx).session();
+                        let styles = document_styles(session);
+                        let mut counts: HashMap<Vec<u8>, usize> = HashMap::new();
+                        if styles.is_some() {
+                            for line in session.document().lines() {
+                                *counts.entry(line.style.clone()).or_default() += 1;
+                            }
+                        }
+                        let selection = session.selection();
+                        let has_selected = !selection.selected.is_empty();
+                        let active_style = selection
+                            .active
+                            .and_then(|id| session.document().line(id))
+                            .map(|line| line.style.clone());
+                        (styles, counts, has_selected, active_style)
+                    };
+                    match styles {
+                        Some(styles) => {
+                            let rows = styles
+                                .into_iter()
+                                .map(|style| RowData {
+                                    lines: Some(counts.get(&style.name).copied().unwrap_or(0)),
+                                    missing: missing_font(&style, cx),
+                                    style,
+                                })
+                                .collect();
+                            (rows, true, has_selected, active_style)
+                        }
+                        None => (Vec::new(), false, has_selected, active_style),
+                    }
+                }
+                None => (Vec::new(), false, false, None),
+            };
+
+        let next_names: Vec<String> = next_rows
+            .iter()
+            .map(|r| String::from_utf8_lossy(&r.style.name).into_owned())
+            .collect();
+        let active_style_name = active_line_style
+            .as_deref()
+            .map(|b| String::from_utf8_lossy(b).into_owned());
+        let (chosen_at, chosen_name) = retarget_choice(
+            retargeted,
+            prev_len,
+            &self.chosen_name,
+            self.chosen_at,
+            &next_names,
+            active_style_name.as_deref(),
+        );
+        self.rows = next_rows;
+        self.available = available;
+        self.has_selected_lines = has_selected_lines;
+        self.active_line_style = active_line_style;
+        self.chosen_at = chosen_at;
+        self.chosen_name = chosen_name;
+        cx.notify();
+    }
+
+    fn shown_row_indices(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                filter_matches(&String::from_utf8_lossy(&row.style.name), &self.filter_text)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn choose_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if let Some(entry) = self.rows.get(row) {
+            self.chosen_at = Some(row);
+            self.chosen_name = String::from_utf8_lossy(&entry.style.name).into_owned();
+            cx.notify();
+        }
+    }
+
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_text.clear();
+        self.filter_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn append_to_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.filter_input.read(cx).value().to_string();
+        next.push_str(text);
+        self.filter_text = next.clone();
+        self.filter_input
+            .update(cx, |input, cx| input.set_value(next, window, cx));
+        let focus = self.filter_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    fn focus_list_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown_row_indices();
+        if shown.is_empty() {
+            return;
+        }
+        if self.chosen_row().is_none() {
+            self.choose_row(shown[0], cx);
+        }
+        focus_as_tab(&self.list_focus, window, cx);
+        cx.notify();
+    }
+
+    fn handle_filter_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "down" if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform => {
+                self.focus_list_from_keyboard(window, cx);
+                cx.stop_propagation();
+            }
+            "escape" if !self.filter_text.is_empty() => {
+                self.clear_filter(window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_list_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        let shown = self.shown_row_indices();
+        match ks.key.as_str() {
+            "enter" => {
+                self.apply_chosen(cx);
+                cx.stop_propagation();
+            }
+            "delete" => {
+                if self.can_change_chosen() {
+                    self.remove_chosen(cx);
+                }
+                cx.stop_propagation();
+            }
+            "home" => {
+                if let Some(&first) = shown.first() {
+                    self.choose_row(first, cx);
+                    self.list_scroll.scroll_to_item(0);
+                }
+                cx.stop_propagation();
+            }
+            "end" => {
+                if let Some(&last) = shown.last() {
+                    self.choose_row(last, cx);
+                    self.list_scroll.scroll_to_item(shown.len() - 1);
+                }
+                cx.stop_propagation();
+            }
+            "up" => {
+                if !shown.is_empty() {
+                    let current_vis = self
+                        .chosen_at
+                        .and_then(|row| shown.iter().position(|&r| r == row));
+                    let next_vis = current_vis.map_or(0, |i| i.saturating_sub(1));
+                    self.choose_row(shown[next_vis], cx);
+                    self.list_scroll.scroll_to_item(next_vis);
+                }
+                cx.stop_propagation();
+            }
+            "down" => {
+                if !shown.is_empty() {
+                    let current_vis = self
+                        .chosen_at
+                        .and_then(|row| shown.iter().position(|&r| r == row));
+                    let next_vis = current_vis.map_or(0, |i| (i + 1).min(shown.len() - 1));
+                    self.choose_row(shown[next_vis], cx);
+                    self.list_scroll.scroll_to_item(next_vis);
+                }
+                cx.stop_propagation();
+            }
+            _ if !ks.modifiers.control
+                && !ks.modifiers.alt
+                && !ks.modifiers.platform
+                && !ks.modifiers.function =>
+            {
+                if let Some(ch) = ks
+                    .key_char
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty() && !t.chars().any(char::is_control))
+                {
+                    self.append_to_filter(ch, window, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn filter_matches(name: &str, filter: &str) -> bool {
+    let needle = filter.trim().to_lowercase();
+    needle.is_empty() || name.to_lowercase().contains(&needle)
+}
+
+fn retarget_choice(
+    retargeted: bool,
+    prev_len: usize,
+    prev_name: &str,
+    prev_at: Option<usize>,
+    next_names: &[String],
+    active_line_style: Option<&str>,
+) -> (Option<usize>, String) {
+    let mut name = prev_name.to_owned();
+    let mut at = prev_at;
+
+    if !retargeted
+        && !next_names.iter().any(|n| n.as_str() == name.as_str())
+        && let Some(idx) = at
+        && idx < next_names.len()
+        && next_names.len() == prev_len
+    {
+        name = next_names[idx].clone();
+    } else if !next_names.iter().any(|n| n.as_str() == name.as_str()) {
+        name = active_line_style
+            .filter(|&s| next_names.iter().any(|n| n.as_str() == s))
+            .map(str::to_owned)
+            .or_else(|| next_names.first().cloned())
+            .unwrap_or_default();
+        at = None;
+    }
+
+    if at.and_then(|i| next_names.get(i)).map(String::as_str) != Some(name.as_str()) {
+        at = next_names.iter().position(|n| n.as_str() == name.as_str());
+    }
+    if at.is_none() {
+        name.clear();
+    }
+    (at, name)
+}
+
+impl BasePanel for StylesPanelView {
+    fn panel_name(&self) -> &'static str {
+        STYLE_MANAGER_PANEL_NAME
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        let mut state = PanelState::new(STYLE_MANAGER_PANEL_NAME);
+        state.info = PanelInfo::panel(json!({
+            "count": self.rows.len(),
+            "chosen": self.chosen_row(),
+        }));
+        state
+    }
+}
+
+impl Panel for StylesPanelView {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        SharedString::from(self.i18n.read(cx).get("styles-styles").into_owned())
+    }
+}
+
+impl Render for StylesPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let placeholder = self.t("styles-filter", cx);
+        if self.filter_placeholder != placeholder {
+            self.filter_placeholder = placeholder.clone();
+            self.filter_input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
+
+        let roles = active_theme(cx).roles;
+        let filter_row = div()
+            .w_full()
+            .flex_none()
+            .capture_key_down(cx.listener(Self::handle_filter_key_down))
+            .child(
+                TextField::new("stylesFilter", &self.filter_input)
+                    .aria_label(self.t("styles-filter-styles", cx)),
+            );
+
+        let shown = self.shown_row_indices();
+        let mut root = div()
+            .id("stylesPanel")
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap(px(4.0))
+            .ui_font(cx)
+            .bg(colour_to_rgba(roles.field()))
+            .text_color(colour_to_rgba(roles.text()))
+            .child(filter_row);
+
+        if shown.is_empty() {
+            let empty_key = if !self.available {
+                "styles-no-styles-the-file-has"
+            } else if self.rows.is_empty() {
+                "styles-no-styles"
+            } else {
+                "styles-no-matching-styles"
+            };
+            return root.child(
+                div()
+                    .id("stylesEmpty")
+                    .p(px(6.0))
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(self.t(empty_key, cx)),
+            );
+        }
+
+        let list_keyboard_focus = tab_focused(&self.list_focus, window, cx);
+        let sample = self.preview_text.clone();
+        let i18n = self.i18n.clone();
+        let mut row_elements = Vec::with_capacity(shown.len());
+        for (vis_index, row_index) in shown.into_iter().enumerate() {
+            let row = &self.rows[row_index];
+            let chosen = self.chosen_at == Some(row_index);
+            let marks = RowMarks {
+                chosen,
+                unapplied: false,
+                marked: self.active_line_style.as_deref() == Some(row.style.name.as_slice()),
+                focused: chosen && list_keyboard_focus,
+            };
+            let id = SharedString::from(format!("stylesRow{vis_index}"));
+            let on_click = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.choose_row(row_index, cx);
+                window.focus(&this.list_focus, cx);
+                if event.click_count() >= 2 {
+                    this.apply_chosen(cx);
+                }
+            });
+            row_elements.push(style_row(
+                StyleRowOptions {
+                    id,
+                    row,
+                    marks,
+                    sample: &sample,
+                    trailing_count: false,
+                    i18n: &i18n,
+                },
+                on_click,
+                window,
+                cx,
+            ));
+        }
+
+        let overflows = f32::from(self.list_scroll.max_offset().y) > 0.5;
+        let scroll_watch = {
+            let scroll = self.list_scroll.clone();
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let now_overflows = f32::from(scroll.max_offset().y) > 0.5;
+                    if now_overflows != overflows {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+        };
+        let list_label = self.t("styles-styles", cx);
+        let list = div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("stylesList")
+                    .track_focus(&self.list_focus)
+                    .role(accesskit::Role::List)
+                    .aria_label(list_label)
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
+                    .flex()
+                    .flex_col()
+                    .on_key_down(cx.listener(Self::handle_list_key_down))
+                    .children(row_elements),
+            )
+            .child(scroll_watch)
+            .when(overflows, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .child(ScrollBar::vertical("stylesScrollBar", &self.list_scroll)),
+                )
+            });
+
+        root = root.child(list);
+        root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{filter_matches, retarget_choice};
+
+    #[test]
+    fn filter_and_choice_retarget_follow_qt_final_rules() {
+        assert!(filter_matches("SignTop", "   "));
+        assert!(filter_matches("SignTop", "  sign "));
+        assert!(filter_matches("ÜberTitle", "über"));
+        assert!(!filter_matches("Default", "sign"));
+
+        let names = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+        assert_eq!(
+            retarget_choice(
+                true,
+                0,
+                "",
+                None,
+                &names(&["Default", "Sign"]),
+                Some("Sign")
+            ),
+            (Some(1), "Sign".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(
+                true,
+                0,
+                "",
+                None,
+                &names(&["Default", "Sign"]),
+                Some("Missing")
+            ),
+            (Some(0), "Default".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(
+                false,
+                2,
+                "Sign",
+                Some(1),
+                &names(&["Default", "SignRenamed"]),
+                Some("Default")
+            ),
+            (Some(1), "SignRenamed".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(
+                false,
+                2,
+                "Default",
+                Some(1),
+                &names(&["Default", "Default"]),
+                Some("Default")
+            ),
+            (Some(1), "Default".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(
+                false,
+                2,
+                "Default",
+                Some(1),
+                &names(&["Default"]),
+                Some("Default")
+            ),
+            (Some(0), "Default".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(
+                false,
+                2,
+                "Sign",
+                Some(1),
+                &names(&["Default"]),
+                Some("Default")
+            ),
+            (Some(0), "Default".to_owned())
+        );
+        assert_eq!(
+            retarget_choice(false, 1, "Default", Some(0), &names(&[]), None),
+            (None, String::new())
+        );
+    }
+}

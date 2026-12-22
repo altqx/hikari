@@ -464,3 +464,5 @@ styles-enter-applies-to-line-and = Enter applies “{ $arg1 }” to line { $arg2
 styles-enter-applies-to-line = Enter applies “{ $arg1 }” to line { $arg2 }.
 
 styles-choose-a-style = Choose a style
+
+styles-styles = Styles

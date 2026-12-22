@@ -1,0 +1,103 @@
+mod list_files;
+
+use gpui::{App, BorrowAppContext as _};
+use hikari_panel_video::VideoFrameSource as _;
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, MediaSessionHandle, WorkspaceHandle,
+};
+use hikari_tools::timebase::LegacyTimebase;
+use hikari_tools::timing_helpers::snap_to_scene;
+use hikari_visual_overlay::open_align_to_video;
+use serde_json::json;
+
+use crate::video_wiring::LiveVideoHandle;
+
+fn has_editing_target(cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .is_some_and(|h| h.0.read(cx).active_document().is_some())
+}
+
+fn has_video(cx: &App) -> bool {
+    cx.try_global::<MediaSessionHandle>()
+        .is_some_and(|h| h.0.read(cx).timeline().video().is_some())
+}
+
+fn exact_timebase(cx: &App) -> Option<LegacyTimebase> {
+    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+    let timeline = media.timeline();
+    if timeline.video().is_none() || !timeline.has_exact_timebase() {
+        return None;
+    }
+    let timecodes = timeline.timecodes();
+    let count = timecodes.frame_count();
+    let (start, end) = timecodes.frame_bounds_ms(0)?;
+    if count <= 0 || end <= start {
+        return None;
+    }
+    let starts = (0..count)
+        .map(|f| timecodes.ms_at_frame(f).unwrap_or(0) as i32)
+        .collect();
+    Some(LegacyTimebase::new(starts, 1000.0 / (end - start) as f64))
+}
+
+fn shown_frame(cx: &App) -> Option<i64> {
+    let live = cx.try_global::<LiveVideoHandle>()?;
+    live.0.metadata()?;
+    Some(live.0.metrics_snapshot().current_frame)
+}
+
+fn when_video_and_editing(cx: &App) -> CommandAvailability {
+    if has_video(cx) && has_editing_target(cx) {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+fn snap_selection_to_scene(cx: &mut App) -> bool {
+    let Some(entity) = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).active_session_entity())
+    else {
+        return false;
+    };
+    let Some(timebase) = exact_timebase(cx) else {
+        return false;
+    };
+    let Some(media) = cx.try_global::<MediaSessionHandle>() else {
+        return false;
+    };
+    let keyframes = media.0.read(cx).timeline().keyframes().to_vec();
+    let frame = shown_frame(cx)
+        .and_then(|f| i32::try_from(f).ok())
+        .unwrap_or(0);
+    entity
+        .update(cx, |doc, dcx| {
+            doc.update_session(dcx, |session| {
+                snap_to_scene(session, &timebase, &keyframes, frame)
+            })
+        })
+        .is_ok()
+}
+
+pub(crate) fn install(cx: &mut App) {
+    list_files::install(cx);
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("GLOBAL_SNAP_TO_SCENE", |_args, _window, cx| {
+            Ok(json!({ "applied": snap_selection_to_scene(cx) }))
+        });
+        reg.set_availability("GLOBAL_SNAP_TO_SCENE", when_video_and_editing);
+        reg.register_handler("GLOBAL_ALIGN_TO_VIDEO", |_args, window, cx| {
+            let Some(window) = window else {
+                return Ok(json!({ "opened": false }));
+            };
+            open_align_to_video(shown_frame(cx), window, cx)
+                .map(|opened| json!({ "opened": opened }))
+                .map_err(CommandError::Execution)
+        });
+        reg.set_availability("GLOBAL_ALIGN_TO_VIDEO", when_video_and_editing);
+    });
+}

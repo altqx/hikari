@@ -157,13 +157,36 @@ The Grid's own row marks replace the Git-ref line marks plugin (Q839). They sit 
 
     | Host | Token scopes |
     | --- | --- |
-    | GitHub (classic) | `repo`, `workflow`, `read:user` |
+    | GitHub (classic) | `repo`, `workflow`, `read:org` |
     | GitHub (fine-grained) | Contents read and write, Pull requests read and write, Commit statuses read, Actions read and write, Metadata read |
-    | GitLab | `api`, `read_user`, `write_repository` |
-    | Forgejo | `write:repository`, `read:user` |
+    | GitLab | `api` |
+    | Forgejo | `write:repository`, `write:issue`, `read:user`, `read:organization`; add `write:user` or `write:organization` to publish there |
 
-    Part 7 checks these lists against each Host before they ship.
+    [Rights per call](#rights-per-call) says what each one is for.
+- **Staying signed in.** The credential store holds one entry per Host instance: the tokens, their end, and the user name. A token that ends is renewed a minute before, by one running HikariSub at a time, and the others take the new one. When the site refuses that, the user signs in again. When only the network fails, the sign-in stays. If the credential store refuses the new token, it lasts until HikariSub closes, and the app says so. **Stay signed in until HikariSub closes** does that by choice, asked each time. Nothing ever goes into a plain file.
+- **A token only goes to its own site:** to its API address, and to Git for the same host and port over HTTPS. A redirect, a submodule or a Git LFS address elsewhere gets none.
 - **The app's own client IDs (Q850).** HikariSub is registered on github.com, gitlab.com and codeberg.org as a public client with no secret, by the owner, through [the registration wizard](#implementing). A self-hosted instance takes the user's own client ID (the dialog says how to register one), or a token.
+
+### Rights per call
+
+Checked on 2026-12-22 against GitHub's REST documentation, GitLab's OAuth scopes and its `auth.rb`, and the routes of Forgejo 17.0, which Codeberg runs. Browser and device sign-ins ask for exactly these rights, never for an empty list, which Forgejo reads as every right. Forgejo ties them to the first sign-in: with another list it refuses until the user removes HikariSub in the site's settings.
+
+| What HikariSub does | GitHub | GitLab | Forgejo |
+| --- | --- | --- | --- |
+| The user name (`/user`) | any | `api` | `read:user` |
+| Clone, fetch, pull and push over HTTPS | `repo` | `api` | `write:repository` |
+| Push or merge a change to GitHub's workflow files | `workflow` | none | none |
+| List the user's repositories | `repo` | `api` | `read:user`, `read:repository` |
+| List the user's organisations or groups | `read:org` | `api` | `read:user`, `read:organization` |
+| Pull requests: list, read, create, edit, check out, merge | `repo` | `api` | `write:repository` |
+| Reviews, comments on Lines, and asking for a review | `repo` | `api` | `write:repository` |
+| Resolve or unresolve a thread | `repo` | `api` | no call exists |
+| Comments in the conversation, labels and assignees | `repo` | `api` | `write:issue` |
+| Search for "waiting for your review" and "yours" | `repo` | `api` | `read:issue` |
+| Checks, and running failed ones again | `repo` | `api` | `write:repository` |
+| Create a repository | `repo` | `api` | `write:user` or `write:organization`, with `write:repository` |
+
+HikariSub doesn't ask Forgejo for the last one, because `write:user` also lets it change the account. After a browser sign-in there, **Publish to…** opens the site's New repository page and asks for the address, then pushes. With a pasted token that has the right, it creates the repository itself.
 
 ### Connect this host
 
@@ -275,7 +298,7 @@ None of these can be set by a Project.
 
 ### Settings › Accounts
 
-A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes or "All rights" (Forgejo browser sign-ins), and **Sign out**. Under the list:
+A new node after AI (glyph `account`). It lists one row per Host instance with an Account: the Host's glyph, the instance ("github.com", "git.example.org"), the user name, how it signed in (Device code, Browser or Token), the token's scopes, and **Sign out**. Under the list:
 
 - **Add account ▸** lists GitHub, GitLab, Codeberg and Another host…, which opens [Connect this host](#connect-this-host);
 - **Saved hosts** lists the self-hosted instances, with their kind and client ID, plus **Edit…** and **Remove**.
