@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, TestAppContext,
-    VisualTestContext, Window, actions, div, point, px, size,
+    KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, Subscription,
+    TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -19,7 +19,8 @@ use hikari_shell::{
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
     RECORDS_KEYS_CONTEXT, TopMenu, ensure_theme_initialized, hotkey_id_of, install_shell_globals,
-    open_dialog_window, register_submenu_provider, route_shell_keys, update_context_menu,
+    keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
+    update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -526,6 +527,71 @@ fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
     in_dialog.run_until_parked();
     assert_eq!(chosen.lock().unwrap().len(), 2);
     assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
+}
+
+struct ClosingPanel {
+    panel: Option<FocusHandle>,
+    fallback: FocusHandle,
+    _focus_lost: Subscription,
+}
+
+impl Render for ClosingPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(div().track_focus(&self.fallback))
+            .children(self.panel.as_ref().map(|panel| div().track_focus(panel)))
+    }
+}
+
+#[gpui::test]
+fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_cb = runs.clone();
+    cx.update(|cx| {
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
+            runs_cb.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+        install_shell_globals(cx);
+    });
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let (panel, fallback) = (cx.focus_handle(), cx.focus_handle());
+        ClosingPanel {
+            _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
+            panel: Some(panel),
+            fallback,
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+    let panel = root.update(vcx, |root, _| root.panel.clone().unwrap());
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    vcx.run_until_parked();
+    let closed = root.update(vcx, |root, cx| {
+        cx.notify();
+        root.panel.take().unwrap()
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+    vcx.update(|window, cx| window.focus(&closed, cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 3);
+
+    vcx.deactivate_window();
+    vcx.run_until_parked();
+    assert!(vcx.update(|window, cx| window.focused(cx).is_none()));
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("ctrl-s");
+    assert_eq!(runs.load(Ordering::SeqCst), 4);
 }
 
 #[gpui::test]
