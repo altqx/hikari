@@ -56,11 +56,13 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 mod questions;
+pub mod quick_input;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
+pub mod text_menu;
 pub mod theme_bridge;
 pub mod unapplied_work;
 pub mod video_overlay;
@@ -247,6 +249,10 @@ pub use projects::{
     put_project_setting, set_project_trusted, window_project,
 };
 pub use questions::{ask_hidable, ask_question, question_layer, withdraw_question};
+pub use quick_input::{
+    InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
+    pick_from,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -271,6 +277,10 @@ pub use status_bar::{
     StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
+};
+pub use text_menu::{
+    TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
+    build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
 };
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,

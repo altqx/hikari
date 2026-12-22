@@ -11,6 +11,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 
 use crate::launch::parse_file_url;
+use crate::menu_bar::parse_mnemonic;
 use crate::overlays::{
     DialogButton, DialogButtonRole, DialogSpec, any_dialog_host, dialog_host_of,
 };
@@ -665,7 +666,8 @@ pub fn confirm_completed_name(
 }
 
 fn dialog_title(prompt: SharedString) -> Option<SharedString> {
-    Some(prompt).filter(|title| !title.is_empty())
+    let title = parse_mnemonic(&prompt).text.into_owned();
+    (!title.is_empty()).then(|| title.into())
 }
 
 fn prompt_filters(filters: &[FileFilter], cx: &App) -> Vec<PathPromptFilter> {

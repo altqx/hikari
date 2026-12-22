@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod catalogue_text;
 mod control_specs;
 pub mod dialog;
 mod file_notices;
@@ -13,6 +14,7 @@ pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
 
+pub use catalogue_text::catalogue_text;
 pub use dialog::{open_settings_dialog, open_settings_page};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
