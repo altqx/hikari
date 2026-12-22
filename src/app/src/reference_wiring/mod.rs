@@ -1,7 +1,8 @@
 mod dock_panel;
 mod panel;
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
+use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity, Window};
+use hikari_dock::DockWorkspace;
 use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_panel_grid::{GridComparisonTables, GridTopRow, GridView, PANEL_GRID};
 use hikari_panel_reference::{
@@ -9,8 +10,8 @@ use hikari_panel_reference::{
 };
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
-    DocumentSessionChanged, DocumentSessionEntity, PanelAction, PanelRegistrationStore,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, request_panel,
+    DocumentSessionChanged, DocumentSessionEntity, PanelRegistrationStore, WorkspaceChanged,
+    WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
 
@@ -83,11 +84,21 @@ fn reference_panel_open(cx: &App) -> bool {
 
 fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     if has_reference && grid_panel_open(cx) {
-        request_panel(PANEL_REFERENCE, PanelAction::Show, cx);
+        crate::panels::in_main_window(cx, show_reference_panel);
     } else if reference_panel_open(cx) {
         crate::panels::in_main_window(cx, |dock, window, cx| {
             crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
         });
+    }
+}
+
+/// Opens the panel but leaves the keyboard where it was, as qt-final does.
+fn show_reference_panel(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    crate::panels::show_panel(dock, PANEL_REFERENCE, window, cx);
+    match focused {
+        Some(focused) => window.focus(&focused, cx),
+        None => window.blur(cx),
     }
 }
 
