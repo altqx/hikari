@@ -135,6 +135,7 @@ use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
 
+use ai_agents::ProjectFolders;
 use mcp_switch::McpSwitch;
 
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
@@ -456,8 +457,10 @@ fn install_ai_runtime(
             let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
         });
     }
+    let agent_folders = ProjectFolders::default();
+    ai_agents::agent_ports(user_folder, &agent_folders, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
-    ai_agents::keep_out_of_projects(&features, cx);
+    agent_folders.follow(&features, cx);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
     }

@@ -1,7 +1,7 @@
 use crate::broker::{ANTIGRAVITY_SECRET, AgentBroker, AgentSpec, TokenFileLease};
 use crate::cli::{
-    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, canonical_agent_path,
-    start_agent_update,
+    AgentCatalog, AgentCli, AgentInstall, AgentUpdateOutcome, UPDATE_TIMEOUT_MS,
+    canonical_agent_path, start_agent_update,
 };
 use crate::http_relay::{HttpRelay, with_registry_targets, with_search_targets};
 use crate::mcp_clients::{
@@ -552,6 +552,15 @@ fn lost_verdict(
         crashes.pop_front();
     }
     (crashes.len() >= 2).then_some("crashed")
+}
+
+/// Whether `program`, with its links followed, is in one of `folders`.
+pub fn is_inside(program: &str, folders: &[PathBuf]) -> bool {
+    let program = canonical_agent_path(program);
+    folders.iter().any(|folder| {
+        let folder = canonical_agent_path(&folder.to_string_lossy());
+        !folder.is_empty() && (program == folder || program.starts_with(&format!("{folder}/")))
+    })
 }
 
 struct Live {
@@ -1915,7 +1924,6 @@ impl AiFeatures {
         if program.is_empty() {
             return String::new();
         }
-        let canon_prog = canonical_agent_path(program);
         let roots = self
             .state
             .inner
@@ -1925,14 +1933,8 @@ impl AiFeatures {
             .as_ref()
             .map(|f| f())
             .unwrap_or_default();
-        for root in roots {
-            let root_str = root.to_string_lossy();
-            let canon_root = canonical_agent_path(&root_str);
-            if !canon_root.is_empty()
-                && (canon_prog == canon_root || canon_prog.starts_with(&format!("{canon_root}/")))
-            {
-                return "Custom agent executable is inside an open Project folder.".to_owned();
-            }
+        if is_inside(program, &roots) {
+            return "Custom agent executable is inside an open Project folder.".to_owned();
         }
         String::new()
     }
@@ -2791,13 +2793,14 @@ pub fn update_agent_cli(
     install: &AgentInstall,
     current_path: &Path,
     current_version: &str,
-    _cancel: &AtomicBool,
+    cancel: &Arc<AtomicBool>,
 ) -> (AgentUpdateOutcome, String, String) {
     let handle = start_agent_update(
         install.clone(),
         current_path.to_string_lossy().into_owned(),
         current_version.to_owned(),
-        60_000,
+        UPDATE_TIMEOUT_MS,
+        Arc::clone(cancel),
     );
     let res = handle.wait();
     (res.outcome, res.version, res.last_line)
