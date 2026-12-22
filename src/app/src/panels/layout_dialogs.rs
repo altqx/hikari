@@ -13,7 +13,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{
     ClashAction as TierClash, ClashChoice, SettingValue, Tier, WindowId, ids as setting_ids,
-    remember_save_tier, remembered_save_tier,
+    other_tier, remember_save_tier, remembered_save_tier,
 };
 use hikari_shell::controls::{
     BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip,
@@ -26,7 +26,7 @@ use hikari_shell::{
 };
 use hikari_theme::{HikariTheme, IconBridge};
 
-use super::saved::{SavedLayoutRow, same_name};
+use super::saved::{LayoutSource, SavedLayoutRow, same_name};
 use super::{
     current_saved_layout, delete_saved_layout, dock, i18n, ids, in_shell_window, is_locked,
     move_panel_to_placement, panel_entries, panel_size, rename_saved_layout, resize_panel_to,
@@ -582,7 +582,7 @@ impl ManageLayoutsBody {
         let Some(current) = self.selected_row(cx) else {
             return;
         };
-        if current.hidden {
+        if !current.can_change() {
             return;
         }
         let field = TextField::new(&current.name, window, cx);
@@ -629,14 +629,16 @@ impl ManageLayoutsBody {
         else {
             return;
         };
+        let Some(tier) = current.tier() else {
+            return;
+        };
         let from = current.name;
-        let tier = current.tier;
         self.end_rename(window, cx);
         if new_name != from && rename_saved_layout(self.shell, tier, &from, &new_name, cx) {
             let rows = saved_layout_rows(self.shell, cx).0;
             self.current_index = rows
                 .iter()
-                .position(|row| row.tier == tier && row.name == new_name)
+                .position(|row| row.tier() == Some(tier) && row.name == new_name)
                 .or(self.current_index);
             cx.notify();
             cx.refresh_windows();
@@ -656,8 +658,10 @@ impl ManageLayoutsBody {
         if !saved_layout_rows(self.shell, cx).1 {
             return;
         }
+        let Some(tier) = row.tier() else {
+            return;
+        };
         let entity = cx.entity().downgrade();
-        let tier = row.tier;
         let menu = tier_transfer_menu(tier, true, at, &self.i18n, cx, move |choice, window, cx| {
             let _ = entity.update(cx, |this, cx| this.transfer(&row, choice, window, cx));
         });
@@ -678,7 +682,10 @@ impl ManageLayoutsBody {
         cx: &mut Context<Self>,
     ) {
         let moves = choice == TierTransfer::Move;
-        let (tier, name) = (row.tier, row.name.clone());
+        let Some(tier) = row.tier() else {
+            return;
+        };
+        let name = row.name.clone();
         let Some(suggestion) = saved_layout_clash(self.shell, tier, &name, cx) else {
             self.send(tier, &name, moves, &ClashChoice::default(), cx);
             return;
@@ -707,7 +714,7 @@ impl ManageLayoutsBody {
         spec.name_taken = Some(Rc::new(move |wanted, _, cx| {
             let rows = saved_layout_rows(shell, cx).0;
             rows.iter()
-                .any(|row| row.tier != tier && same_name(&row.name, wanted))
+                .any(|row| row.tier() == Some(other_tier(tier)) && same_name(&row.name, wanted))
         }));
         let entity = cx.entity().downgrade();
         open_clash_review(
@@ -744,7 +751,7 @@ impl ManageLayoutsBody {
             let rows = saved_layout_rows(self.shell, cx).0;
             if let Some(index) = rows
                 .iter()
-                .position(|row| row.tier != tier && row.name == landed)
+                .position(|row| row.tier() == Some(other_tier(tier)) && row.name == landed)
             {
                 self.select(index, cx);
             }
@@ -757,11 +764,10 @@ impl ManageLayoutsBody {
         let Some(current) = self.selected_row(cx) else {
             return;
         };
-        if current.hidden {
+        let Some(tier) = current.tier().filter(|_| current.can_change()) else {
             return;
-        }
+        };
         let name = current.name;
-        let tier = current.tier;
         let message = {
             let i18n = self.i18n.read(cx);
             let question = format_arg1(i18n, "workspace-delete-the-layout", name.clone());
@@ -805,7 +811,7 @@ impl ManageLayoutsBody {
         let rows = saved_layout_rows(self.shell, cx).0;
         let Some(at) = rows
             .iter()
-            .position(|row| row.tier == tier && row.name == name)
+            .position(|row| row.tier() == Some(tier) && row.name == name)
         else {
             return;
         };
@@ -833,6 +839,7 @@ impl ManageLayoutsBody {
 impl Render for ManageLayoutsBody {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, has_project) = saved_layout_rows(self.shell, cx);
+        let grouped = has_project || rows.iter().any(|row| row.tier().is_none());
         let c = ControlColours::active(cx);
         let i18n = self.i18n.read(cx);
         let list_label = SharedString::from(i18n.get("workspace-saved-layouts").into_owned());
@@ -890,10 +897,11 @@ impl Render for ManageLayoutsBody {
             }));
 
         for (index, row) in rows.iter().enumerate() {
-            if has_project && (index == 0 || rows[index - 1].tier != row.tier) {
-                let header = match row.tier {
-                    Tier::Project => project_header.clone(),
-                    Tier::Mine => yours_header.clone(),
+            if grouped && (index == 0 || rows[index - 1].source != row.source) {
+                let header = match &row.source {
+                    LayoutSource::Tier(Tier::Project) => project_header.clone(),
+                    LayoutSource::Tier(Tier::Mine) => yours_header.clone(),
+                    LayoutSource::Plugin(plugin) => SharedString::from(plugin.clone()),
                 };
                 list = list.child(
                     div()
@@ -907,24 +915,40 @@ impl Render for ManageLayoutsBody {
             }
             let selected = self.current_index == Some(index);
             let editing = selected && self.renaming;
-            let row_aria = if row.hidden {
-                SharedString::from(format_arg1(
-                    self.i18n.read(cx),
+            let i18n = self.i18n.read(cx);
+            let problem_text = row.problem.map(|id| i18n.get(id).into_owned());
+            let row_aria = SharedString::from(if row.hidden {
+                format_arg1(
+                    i18n,
                     "workspace-hidden-by-the-project-s-8f556a28",
                     row.name.clone(),
-                ))
+                )
+            } else if problem_text.is_some() {
+                format_arg1(i18n, "workspace-cannot-be-used-a9ca0735", row.name.clone())
             } else {
-                SharedString::from(row.name.clone())
+                row.name.clone()
+            });
+            let note = if row.hidden {
+                Some(hidden_note.clone())
+            } else if let Some(problem) = &problem_text {
+                let text = format_arg1(i18n, "workspace-cannot-be-used-a802490b", problem.clone());
+                Some(SharedString::from(text))
+            } else if selected && row.tier().is_none() {
+                let text = i18n.get("workspace-comes-with-a-plugin-so").into_owned();
+                Some(SharedString::from(text))
+            } else {
+                None
             };
             let mut item = div()
                 .id(("manage-layout-row", index))
                 .role(accesskit::Role::ListBoxOption)
                 .aria_label(row_aria)
+                .when_some(problem_text, |item, text| item.aria_description(text))
                 .aria_selected(selected)
                 .relative()
                 .flex_shrink_0()
                 .w_full()
-                .h(px(if row.hidden { 44.0 } else { 32.0 }))
+                .h(px(if note.is_some() { 44.0 } else { 32.0 }))
                 .px(px(8.0))
                 .flex()
                 .flex_row()
@@ -983,10 +1007,10 @@ impl Render for ManageLayoutsBody {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_color(rgba(if row.hidden { c.muted } else { c.text }))
+                        .text_color(rgba(if row.can_apply() { c.text } else { c.muted }))
                         .child(row.name.clone()),
                 );
-                if row.hidden {
+                if let Some(note) = note {
                     text_col = text_col.child(
                         div()
                             .overflow_hidden()
@@ -994,17 +1018,17 @@ impl Render for ManageLayoutsBody {
                             .text_ellipsis()
                             .text_size(px(12.0))
                             .text_color(rgba(c.muted))
-                            .child(hidden_note.clone()),
+                            .child(note),
                     );
                 }
                 item = item.child(text_col);
-                if has_project {
+                if let Some(tier) = row.tier().filter(|_| has_project) {
                     item = item.child(
-                        TierChip::new(("manage-layout-tier", index), &self.i18n, row.tier)
+                        TierChip::new(("manage-layout-tier", index), &self.i18n, tier)
                             .disabled(row.hidden),
                     );
                 }
-                if selected && has_project {
+                if selected && has_project && row.tier().is_some() {
                     let more =
                         ToolButton::new("manage-layouts-more", "panel-menu", more_label.clone())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1020,7 +1044,7 @@ impl Render for ManageLayoutsBody {
                             .child(record_bounds(&self.more_bounds)),
                     );
                 }
-                if selected && !row.hidden {
+                if selected && row.can_change() {
                     item = item
                         .child(
                             ToolButton::new("manage-layouts-rename", "edit", rename_tip.clone())

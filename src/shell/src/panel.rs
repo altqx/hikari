@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -303,6 +304,25 @@ pub fn api_focus_panel(name: &str, cx: &mut App) -> bool {
         .iter()
         .any(|status| status.panel == name && status.open);
     open && request_panel(&panel, PanelAction::Show, cx)
+}
+
+/// A layout file of an enabled plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginLayoutFile {
+    pub plugin_name: String,
+    pub title: String,
+    pub file: PathBuf,
+}
+
+/// The layouts that enabled plugins bring, in the order the layout lists show them.
+#[derive(Default)]
+pub struct PluginLayoutFiles(pub Vec<PluginLayoutFile>);
+
+impl Global for PluginLayoutFiles {}
+
+/// Replaces the layouts that plugins bring. The layout lists of every window follow.
+pub fn set_plugin_layouts(files: Vec<PluginLayoutFile>, cx: &mut App) {
+    cx.set_global(PluginLayoutFiles(files));
 }
 
 type PanelMenuRows = Rc<dyn Fn(&mut App) -> Vec<MenuItem>>;

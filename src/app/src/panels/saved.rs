@@ -3,12 +3,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Bounds, Pixels, WindowBounds, point, px, size};
-use hikari_dock::{BasePanelView, DockLayout, WorkspaceEnvelope};
+use hikari_dock::{
+    BasePanelView, DEFAULT_MAX_PANELS, DockLayout, RestoreOutcome, WorkspaceEnvelope,
+};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{
     ClashAction, ClashChoice, Tier, landing_name_by, numbered_name, other_tier, project_path_of,
     write_file_atomically,
 };
+use hikari_shell::PluginLayoutFile;
 use serde_json::{Map, Value, json};
 
 use super::ids;
@@ -89,6 +92,7 @@ pub(crate) struct QtFloat {
     pub(crate) bounds: Option<WindowBounds>,
 }
 
+#[derive(Clone, Debug)]
 pub(crate) enum Arrangement {
     Envelope(String),
     Qt {
@@ -111,6 +115,29 @@ impl Arrangement {
         };
         PRESETS.contains(&preset.as_str()).then_some(preset)
     }
+}
+
+/// The arrangement in `value`, or the text id of why it can't be used.
+pub(crate) fn usable(value: &Value) -> Result<Arrangement, &'static str> {
+    if !value.is_object() {
+        return Err("workspace-it-is-not-a-layout");
+    }
+    let version = value.get("schema").or_else(|| value.get("version"));
+    if version.and_then(Value::as_i64) > Some(QT_LAYOUT_SCHEMA) {
+        return Err("workspace-it-was-written-by-a");
+    }
+    let arrangement = parse_arrangement(value).ok_or(if value.get("payload").is_some() {
+        "workspace-it-holds-no-layout"
+    } else {
+        "workspace-its-format-is-not-known"
+    })?;
+    if let Arrangement::Envelope(raw) = &arrangement
+        && let RestoreOutcome::Rejected { .. } =
+            WorkspaceEnvelope::parse_and_validate(raw, DEFAULT_MAX_PANELS)
+    {
+        return Err("workspace-the-docking-engine-could-not");
+    }
+    Ok(arrangement)
 }
 
 pub(crate) fn parse_arrangement(value: &Value) -> Option<Arrangement> {
@@ -508,8 +535,19 @@ impl TierFile {
     }
 
     fn arrangement(&self, name: &str) -> Option<Arrangement> {
-        let record = &self.records[self.index(name)?];
-        parse_arrangement(record.get("arrangement")?)
+        usable(self.records[self.index(name)?].get("arrangement")?).ok()
+    }
+
+    fn rows(&self, tier: Tier) -> impl Iterator<Item = SavedLayoutRow> {
+        self.records.iter().filter_map(move |record| {
+            let arrangement = record.get("arrangement").unwrap_or(&Value::Null);
+            Some(SavedLayoutRow {
+                name: record_name(record)?.to_owned(),
+                source: LayoutSource::Tier(tier),
+                hidden: false,
+                problem: usable(arrangement).err(),
+            })
+        })
     }
 
     fn put(&mut self, name: &str, envelope: &WorkspaceEnvelope) {
@@ -565,10 +603,61 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutSource {
+    Tier(Tier),
+    Plugin(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SavedLayoutRow {
     pub(crate) name: String,
-    pub(crate) tier: Tier,
+    pub(crate) source: LayoutSource,
     pub(crate) hidden: bool,
+    /// The text id of why the layout can't be used.
+    pub(crate) problem: Option<&'static str>,
+}
+
+impl SavedLayoutRow {
+    /// Whose list the layout is in, `None` when it comes with a plugin.
+    pub(crate) fn tier(&self) -> Option<Tier> {
+        match self.source {
+            LayoutSource::Tier(tier) => Some(tier),
+            LayoutSource::Plugin(_) => None,
+        }
+    }
+
+    pub(crate) fn can_change(&self) -> bool {
+        !self.hidden && self.tier().is_some()
+    }
+
+    pub(crate) fn can_apply(&self) -> bool {
+        !self.hidden && self.problem.is_none()
+    }
+}
+
+#[derive(Debug)]
+struct PluginLayout {
+    name: String,
+    plugin_name: String,
+    arrangement: Result<Arrangement, &'static str>,
+}
+
+impl PluginLayout {
+    fn read(layout: &PluginLayoutFile, i18n: &I18n) -> Self {
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(layout.title.as_str()));
+        args.set("arg2", FluentValue::from(layout.plugin_name.as_str()));
+        let small = |raw: &Vec<u8>| raw.len() <= MAX_LAYOUT_BYTES;
+        let arrangement = match fs::read(&layout.file).ok().filter(small) {
+            Some(raw) => usable(&serde_json::from_slice(&raw).unwrap_or_default()),
+            None => Err("workspace-the-file-can-t-be"),
+        };
+        Self {
+            name: i18n.format("workspace-text", &args),
+            plugin_name: layout.plugin_name.clone(),
+            arrangement,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -576,6 +665,7 @@ pub(crate) struct SavedLayouts {
     mine_path: Option<PathBuf>,
     mine: TierFile,
     project: Option<(PathBuf, TierFile)>,
+    plugins: Vec<PluginLayout>,
     notices: Vec<LayoutNotice>,
 }
 
@@ -595,6 +685,7 @@ impl SavedLayouts {
             mine_path,
             mine,
             project: None,
+            plugins: Vec::new(),
             notices,
         };
         layouts.set_project_root(project_root, i18n);
@@ -611,6 +702,20 @@ impl SavedLayouts {
             });
         for notice in notices {
             self.notice(notice);
+        }
+    }
+
+    pub(crate) fn set_plugin_layouts(&mut self, files: &[PluginLayoutFile], i18n: &I18n) {
+        self.plugins.clear();
+        for file in files {
+            let layout = PluginLayout::read(file, i18n);
+            if !self
+                .plugins
+                .iter()
+                .any(|l| same_name(&l.name, &layout.name))
+            {
+                self.plugins.push(layout);
+            }
         }
     }
 
@@ -664,21 +769,26 @@ impl SavedLayouts {
     }
 
     pub(crate) fn rows(&self) -> Vec<SavedLayoutRow> {
-        let project: Vec<&str> = self
-            .tier(Tier::Project)
-            .map(|file| file.names().collect())
-            .unwrap_or_default();
-        let project_rows = project.iter().map(|name| SavedLayoutRow {
-            name: (*name).to_owned(),
-            tier: Tier::Project,
-            hidden: false,
+        let project = self.tier(Tier::Project);
+        let taken = |name: &str| project.is_some_and(|file| file.index(name).is_some());
+        let mine = self.mine.rows(Tier::Mine).map(|row| SavedLayoutRow {
+            hidden: taken(&row.name),
+            ..row
         });
-        let mine_rows = self.mine.names().map(|name| SavedLayoutRow {
-            name: name.to_owned(),
-            tier: Tier::Mine,
-            hidden: project.iter().any(|p| same_name(p, name)),
-        });
-        project_rows.chain(mine_rows).collect()
+        let plugins = self
+            .plugins
+            .iter()
+            .filter(|layout| self.resolve(&layout.name).is_none())
+            .map(|layout| SavedLayoutRow {
+                name: layout.name.clone(),
+                source: LayoutSource::Plugin(layout.plugin_name.clone()),
+                hidden: false,
+                problem: layout.arrangement.as_ref().err().copied(),
+            });
+        let project_rows = project
+            .into_iter()
+            .flat_map(|file| file.rows(Tier::Project));
+        project_rows.chain(mine).chain(plugins).collect()
     }
 
     fn resolve(&self, name: &str) -> Option<&TierFile> {
@@ -688,8 +798,17 @@ impl SavedLayouts {
             .find(|file| file.index(name).is_some())
     }
 
+    fn plugin_layout(&self, name: &str) -> Option<&PluginLayout> {
+        self.plugins
+            .iter()
+            .find(|layout| same_name(&layout.name, name))
+    }
+
     pub(crate) fn named(&self, name: &str) -> Option<&str> {
-        self.resolve(name)?.named(name)
+        match self.resolve(name) {
+            Some(file) => file.named(name),
+            None => self.plugin_layout(name).map(|layout| layout.name.as_str()),
+        }
     }
 
     pub(crate) fn named_in(&self, tier: Tier, name: &str) -> Option<&str> {
@@ -697,7 +816,10 @@ impl SavedLayouts {
     }
 
     pub(crate) fn arrangement(&self, name: &str) -> Option<Arrangement> {
-        self.resolve(name)?.arrangement(name)
+        match self.resolve(name) {
+            Some(file) => file.arrangement(name),
+            None => self.plugin_layout(name)?.arrangement.clone().ok(),
+        }
     }
 
     pub(crate) fn save_tier(&self, wanted: Tier) -> Tier {
@@ -832,7 +954,7 @@ impl SavedLayouts {
         }
         if !renaming.is_empty()
             && !same_name(trimmed, renaming)
-            && let Some(existing) = self.named(trimmed)
+            && let Some(existing) = self.resolve(trimmed).and_then(|file| file.named(trimmed))
         {
             return Some(with_arg(
                 i18n,
@@ -880,6 +1002,8 @@ fn with_args(i18n: &I18n, id: &str, values: &[String]) -> String {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use gpui_component::dock::{DockAreaState, PanelInfo, PanelState};
+
     use super::*;
 
     pub(in crate::panels) const QT_LAYOUTS: &str = r#"{
@@ -926,6 +1050,19 @@ pub(super) mod tests {
         }}
       ]
     }"#;
+
+    fn envelope() -> WorkspaceEnvelope {
+        let grid = PanelState {
+            panel_name: ids::GRID.to_owned(),
+            info: PanelInfo::panel(Value::Null),
+            ..Default::default()
+        };
+        let dock = DockAreaState {
+            center: grid,
+            ..Default::default()
+        };
+        WorkspaceEnvelope::new("Editing", dock)
+    }
 
     fn tabs(panels: &[&str], active: usize) -> QtNode {
         QtNode::Tabs {
@@ -996,10 +1133,7 @@ pub(super) mod tests {
         );
 
         let qt_record = saved.records[0].clone();
-        saved.put(
-            "Mine",
-            &WorkspaceEnvelope::new("Editing", Default::default()),
-        );
+        saved.put("Mine", &envelope());
         let (reread, _) = TierFile::parse(&saved.to_json())
             .ok()
             .expect("rewritten file parses");
@@ -1017,6 +1151,72 @@ pub(super) mod tests {
             renamed.arrangement("Tall grid"),
             Some(Arrangement::Qt { .. })
         ));
+    }
+
+    #[test]
+    fn plugin_layouts_are_listed_last_and_unusable_ones_say_why() {
+        let i18n = I18n::bundled();
+        let dir =
+            std::env::temp_dir().join(format!("hikari-plugin-layouts-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let write = |name: &str, text: &str| {
+            let path = dir.join(name);
+            fs::write(&path, text).expect("written");
+            path
+        };
+        write(
+            SAVED_LAYOUTS_FILE,
+            r#"{"schema": 1, "layouts": [
+                {"name": "Newer", "arrangement": {"schema": 2, "preset": "Timing"}},
+                {"name": "Taken (Kit)", "arrangement": {"schema": 1, "preset": "Timing"}}
+            ]}"#,
+        );
+        let usable = write("usable.json", r#"{"schema": 1, "preset": "Karaoke"}"#);
+        let plugin_layout = |title: &str, file: &Path| PluginLayoutFile {
+            plugin_name: "Kit".into(),
+            title: title.into(),
+            file: file.to_path_buf(),
+        };
+        let mut layouts = SavedLayouts::read(Some(&dir), None, &i18n);
+        layouts.set_plugin_layouts(
+            &[
+                plugin_layout("Karaoke desk", &usable),
+                plugin_layout("Karaoke desk", &usable),
+                plugin_layout("Broken", &write("broken.json", "[]")),
+                plugin_layout("Gone", &dir.join("gone.json")),
+                plugin_layout("Taken", &usable),
+            ],
+            &i18n,
+        );
+
+        let rows = layouts.rows();
+        let listed: Vec<_> = rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.tier(), row.problem))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "Newer",
+                    Some(Tier::Mine),
+                    Some("workspace-it-was-written-by-a")
+                ),
+                ("Taken (Kit)", Some(Tier::Mine), None),
+                ("Karaoke desk (Kit)", None, None),
+                ("Broken (Kit)", None, Some("workspace-it-is-not-a-layout")),
+                ("Gone (Kit)", None, Some("workspace-the-file-can-t-be")),
+            ]
+        );
+        let preset = |name: &str| match layouts.arrangement(name) {
+            Some(Arrangement::Preset { preset, .. }) => Some(preset),
+            _ => None,
+        };
+        assert_eq!(preset("karaoke desk (kit)").as_deref(), Some("Karaoke"));
+        assert_eq!(preset("Taken (Kit)").as_deref(), Some("Timing"));
+        assert_eq!(preset("Newer"), None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1044,7 +1244,7 @@ pub(super) mod tests {
         assert!(layouts.name_problem("Timing", "", &i18n).is_some());
         assert!(layouts.name_problem("Custom", "", &i18n).is_none());
 
-        let env = WorkspaceEnvelope::new("Editing", Default::default());
+        let env = envelope();
         assert!(layouts.put(Tier::Mine, "Wide", &env));
         assert!(layouts.put(Tier::Mine, "wide", &env));
         assert_eq!(layouts.rows().len(), 1);
@@ -1057,16 +1257,18 @@ pub(super) mod tests {
             rows[0],
             SavedLayoutRow {
                 name: "WIDE".into(),
-                tier: Tier::Project,
-                hidden: false
+                source: LayoutSource::Tier(Tier::Project),
+                hidden: false,
+                problem: None,
             }
         );
         assert_eq!(
             rows[1],
             SavedLayoutRow {
                 name: "wide".into(),
-                tier: Tier::Mine,
-                hidden: true
+                source: LayoutSource::Tier(Tier::Mine),
+                hidden: true,
+                problem: None,
             }
         );
 
@@ -1081,7 +1283,7 @@ pub(super) mod tests {
             layouts
                 .rows()
                 .iter()
-                .any(|row| row.tier == Tier::Mine && row.name == "wide" && !row.hidden)
+                .any(|row| row.tier() == Some(Tier::Mine) && row.name == "wide" && !row.hidden)
         );
         assert!(layouts.remove(Tier::Mine, "WIDE"));
         assert_eq!(layouts.named_in(Tier::Mine, "wide"), None);
@@ -1111,7 +1313,7 @@ pub(super) mod tests {
         let names = |tier| -> Vec<String> {
             let rows = stored.rows();
             rows.into_iter()
-                .filter(|row| row.tier == tier)
+                .filter(|row| row.tier() == Some(tier))
                 .map(|row| row.name)
                 .collect()
         };

@@ -224,9 +224,10 @@ pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
     PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
     PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
-    PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
-    apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
-    register_panel, register_panel_menu, request_panel, request_panel_in, show_panel,
+    PanelRegistry, PanelStatus, PanelView, PluginLayoutFile, PluginLayoutFiles, api_close_panel,
+    api_focus_panel, api_open_panel, apply_layout, layout_statuses, panel_menu_rows,
+    panel_statuses, register_catalog_panels, register_panel, register_panel_menu, request_panel,
+    request_panel_in, set_plugin_layouts, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Entity, Pixels, Point, Task, Window, point, px};
-use hikari_dock::{DEFAULT_MAX_PANELS, DockWorkspace, RestoreOutcome, WorkspaceEnvelope};
+use hikari_dock::{DockWorkspace, WorkspaceEnvelope};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{WindowId, write_file_atomically};
@@ -16,9 +16,7 @@ use hikari_workspace::{layout_in_file_enabled_for_window, saved_file_layout_for_
 use serde_json::{Value, json};
 
 use super::layout::{PRESET_EDITING, PRESET_TRANSLATION};
-use super::saved::{
-    Arrangement, LayoutNotice, MAX_LAYOUT_BYTES, QT_LAYOUT_SCHEMA, parse_arrangement, with_arg,
-};
+use super::saved::{LayoutNotice, MAX_LAYOUT_BYTES, QT_LAYOUT_SCHEMA, usable, with_arg};
 use super::{
     LAYOUT_FILE, ShellPanels, add_panel_notice, arrangement_name, folder, i18n, in_node_effects,
     in_shell_window, install_arrangement, panels, panels_mut, schedule_save, shown_envelope,
@@ -255,8 +253,7 @@ fn install_waiting(shell: WindowId, cx: &mut App) {
         };
         tabs_installing(shell, Some(value.clone()), cx);
         if let Some(panels) = panels_mut(shell, cx) {
-            panels.saved_layout = arrangement_name(&value);
-            panels.keep_known_layout();
+            panels.name_layout(arrangement_name(&value));
         }
         let focused = dock.read(cx).focused_panel(window, cx);
         let restored = install_arrangement(arrangement, window, cx);
@@ -333,17 +330,6 @@ pub(crate) fn set_tab_layout(
         Ok(_) => give(document, value.clone(), cx),
         Err(problem) => refuse(window, document, value, problem, title, cx),
     }
-}
-
-fn usable(value: &Value) -> Result<Arrangement, &'static str> {
-    let arrangement = parse_arrangement(value).ok_or("workspace-its-format-is-not-known")?;
-    if let Arrangement::Envelope(raw) = &arrangement
-        && let RestoreOutcome::Rejected { .. } =
-            WorkspaceEnvelope::parse_and_validate(raw, DEFAULT_MAX_PANELS)
-    {
-        return Err("workspace-the-docking-engine-could-not");
-    }
-    Ok(arrangement)
 }
 
 fn refuse(
@@ -501,6 +487,7 @@ mod tests {
     use hikari_dock::{FloatingWindowState, SavedWindowBounds};
 
     use super::super::ids;
+    use super::super::saved::Arrangement;
     use super::super::saved::tests::QT_LAYOUTS;
     use super::*;
 

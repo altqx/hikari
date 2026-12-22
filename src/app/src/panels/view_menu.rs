@@ -7,6 +7,7 @@ use hikari_shell::menu_ids::{
 use hikari_shell::{LAYOUT_PRESETS, MenuItem, active_shell_window, register_submenu_provider};
 
 use super::commands::VIEW_LAYOUT_APPLY_SAVED;
+use super::saved::LayoutSource;
 use super::{
     current_preset, current_saved_layout, dock, i18n, ids, is_locked, registered, saved_layout_rows,
 };
@@ -101,12 +102,14 @@ pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
             let mut item = MenuItem::literal(VIEW_LAYOUT_APPLY_SAVED, row.name.clone())
                 .args(serde_json::json!({ "name": row.name }))
                 .radio(checked)
-                .enabled(!locked && !row.hidden);
-            if has_project {
-                item = item.icon(match row.tier {
-                    Tier::Project => "project",
-                    Tier::Mine => "mine",
-                });
+                .enabled(!locked && row.can_apply());
+            let icon = match row.source {
+                LayoutSource::Plugin(_) => Some("plugins"),
+                LayoutSource::Tier(Tier::Project) => has_project.then_some("project"),
+                LayoutSource::Tier(Tier::Mine) => has_project.then_some("mine"),
+            };
+            if let Some(icon) = icon {
+                item = item.icon(icon);
             }
             if row.hidden {
                 item = item.detail(hidden_reason.clone());

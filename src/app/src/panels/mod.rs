@@ -41,9 +41,9 @@ use hikari_panel_video::active_video_panel;
 use hikari_settings::{ClashChoice, Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsHandle, SettingsHandle,
-    active_shell_window, dispatch_floating_shortcut, install_pointer_focus, resize_edges,
-    shell_window_of, watch_pointer, window_project,
+    PanelAction, PanelHost, PanelRegistrationStore, PluginLayoutFiles, ProjectChanged,
+    ProjectsHandle, SettingsHandle, active_shell_window, dispatch_floating_shortcut,
+    install_pointer_focus, resize_edges, shell_window_of, watch_pointer, window_project,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -99,6 +99,8 @@ pub(crate) struct Panels {
     window: AnyWindowHandle,
     preset: String,
     saved_layout: Option<String>,
+    /// A layout name that nothing goes by yet: the plugin it comes with may still be loading.
+    awaited_layout: Option<String>,
     saved: SavedLayouts,
     panel_notices: Vec<LayoutNotice>,
     lock_refusal_shown: bool,
@@ -341,7 +343,7 @@ fn startup_restore_rejected(window: WindowId, cx: &mut App) {
         matches!(notice, LayoutNotice::PanelLayoutLocked { .. });
     if let Some(panels) = panels_mut(window, cx) {
         panels.preset = PRESET_EDITING.to_owned();
-        panels.saved_layout = None;
+        panels.name_layout(None);
     }
     add_panel_notice(window, notice, cx);
 }
@@ -478,8 +480,8 @@ pub(crate) fn build_dock(
             preset: preset.clone(),
             saved_layout: saved
                 .as_ref()
-                .and_then(|(_, value)| arrangement_name(value))
-                .filter(|name| saved_layouts.named(name).is_some()),
+                .and_then(|(_, value)| arrangement_name(value)),
+            awaited_layout: None,
             saved: saved_layouts,
             panel_notices,
             lock_refusal_shown: false,
@@ -504,6 +506,7 @@ pub(crate) fn build_dock(
     });
 
     read_project_layouts(shell, cx);
+    read_plugin_layouts(cx);
     watch_pointer(&dock, cx);
     status::follow(shell, cx);
     subscribe(shell, &dock, context_menu, cx);
@@ -546,6 +549,8 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
     notices::register_layout_bar(cx);
     notices::open_log_from_toasts(cx);
     side_bars::follow_setting(cx);
+    cx.observe_global::<PluginLayoutFiles>(read_plugin_layouts)
+        .detach();
     follow_projects(cx);
     install_pointer_focus(ids::shortcut_scope, cx);
     status::register_toggle_item(cx);
@@ -617,6 +622,21 @@ fn read_project_layouts(window: WindowId, cx: &mut App) {
     cx.refresh_windows();
 }
 
+fn read_plugin_layouts(cx: &mut App) {
+    cx.update_global::<ShellPanels, _>(|shell, cx| {
+        let Some(files) = cx.try_global::<PluginLayoutFiles>() else {
+            return;
+        };
+        let i18n = shell.i18n.read(cx).runtime();
+        for panels in shell.windows.values_mut() {
+            panels.saved.set_plugin_layouts(&files.0, i18n);
+            panels.saved_layout = panels.saved_layout.take().or(panels.awaited_layout.take());
+            panels.keep_known_layout();
+        }
+    });
+    cx.refresh_windows();
+}
+
 /// Reads the saved layouts again in every window but `writer`, which just wrote them.
 fn saved_layouts_written(writer: WindowId, cx: &mut App) {
     cx.update_global::<ShellPanels, _>(|shell, cx| {
@@ -630,11 +650,19 @@ fn saved_layouts_written(writer: WindowId, cx: &mut App) {
 }
 
 impl Panels {
+    /// Names the layout that was just put in place.
+    fn name_layout(&mut self, name: Option<String>) {
+        self.awaited_layout = None;
+        self.saved_layout = name;
+        self.keep_known_layout();
+    }
+
     fn keep_known_layout(&mut self) {
-        self.saved_layout = self
-            .saved_layout
-            .take()
-            .and_then(|name| self.saved.named(&name).map(str::to_owned));
+        let Some(name) = self.saved_layout.take() else {
+            return;
+        };
+        self.saved_layout = self.saved.named(&name).map(str::to_owned);
+        self.awaited_layout = self.saved_layout.is_none().then_some(name);
     }
 }
 
@@ -1330,7 +1358,7 @@ pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
     install_tree(&dock, preset, window, cx);
     if let Some(panels) = panels_mut(shell, cx) {
         panels.preset = preset.to_owned();
-        panels.saved_layout = None;
+        panels.name_layout(None);
     }
     arrangement_shown(shell, cx);
     schedule_save(shell, cx);
@@ -1472,8 +1500,7 @@ pub(crate) fn restore_backup(window: &mut Window, cx: &mut App) {
         return;
     };
     if let Some(panels) = panels_mut(shell, cx) {
-        panels.saved_layout = arrangement_name(&value);
-        panels.keep_known_layout();
+        panels.name_layout(arrangement_name(&value));
         panels.panel_notices.clear();
     }
     install_arrangement(arrangement, window, cx).detach();
