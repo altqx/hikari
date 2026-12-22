@@ -666,6 +666,8 @@ impl VisualSubBar {
                     translate(cx, "visual-tools-free-drawing").to_string()
                 } else if opt.list_ends && i == last && i > 0 {
                     translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+                } else if opt.list_ends {
+                    opt.choices[i].clone()
                 } else {
                     entry_text(&opt.choices[i], cx)
                 }
@@ -1053,6 +1055,8 @@ impl VisualSubBar {
                     translate(cx, "visual-tools-free-drawing").to_string()
                 } else if is_action {
                     translate(cx, "visual-tools-edit-shapes-ecfb0fcf").to_string()
+                } else if opt.list_ends {
+                    opt.choices[ix].clone()
                 } else {
                     entry_text(&opt.choices[ix], cx)
                 };
@@ -1138,12 +1142,7 @@ impl VisualSubBar {
                 let open = !folds
                     || picker.more_open
                     || members.contains(&usize::try_from(opt.index).unwrap_or(usize::MAX));
-                let title = match section.as_str() {
-                    "Common" => translate(cx, "visual-tools-common").to_string(),
-                    "More" => translate(cx, "visual-tools-more").to_string(),
-                    "Your tags" => translate(cx, "visual-tools-your-tags").to_string(),
-                    other => other.to_owned(),
-                };
+                let title = entry_text(section, cx);
                 rows.push(Row::Section {
                     title,
                     count: members.len(),

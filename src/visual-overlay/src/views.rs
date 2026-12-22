@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use gpui::{App, SharedString};
 use hikari_i18n::FluentArgs;
 use hikari_shell::{HotkeyWindow, I18nHandle, Keymap};
@@ -137,53 +140,30 @@ pub fn option_tooltip_text(tooltip_key: &str, cx: &App) -> String {
         "visual-shift-origins" => Some("visual-tools-move-org-points"),
         "visual-hydra-tag-list" => Some("visual-tools-list-of-tags-the-visual"),
         "visual-hydra-change" => Some("visual-tools-tag-change-options-set-inserts"),
-        "Invert clip" => Some("visual-tools-invert-clip"),
-        "Freehand" => Some("visual-tools-freehand"),
+        "visual-hydra-variant-set" => Some("visual-tools-where-the-tag-goes-in"),
+        "visual-hydra-variant-multiply" => Some("visual-tools-how-each-line-s-number"),
+        "visual-hydra-variant-gradient" => Some("visual-tools-what-the-gradient-runs-across"),
         _ => None,
     };
     match ftl_id {
         Some(id) => translate(cx, id).to_string(),
-        None => tooltip_key.to_owned(),
+        None => tool_text(tooltip_key, cx),
     }
+}
+
+fn tool_text(english: &str, cx: &App) -> String {
+    static IDS: LazyLock<HashMap<String, String>> =
+        LazyLock::new(|| hikari_i18n::ids_by_english("visual-tools.ftl"));
+    let translated = IDS.get(english).and_then(|id| {
+        let i18n = cx.try_global::<I18nHandle>()?;
+        Some(i18n.0.read(cx).try_get(id)?.into_owned())
+    });
+    translated.unwrap_or_else(|| english.to_owned())
 }
 
 /// Translates an inspector group name via `hikari-i18n`.
 pub fn group_label_text(group: &str, cx: &App) -> String {
-    let ftl_id = match group {
-        "Rectangle" => Some("visual-tools-rectangle"),
-        "Tags" => Some("visual-tools-tags"),
-        "Points" => Some("visual-tools-points"),
-        "Move" => Some("visual-tools-move"),
-        "Change" => Some("visual-tools-change"),
-        "Start" => Some("visual-tools-start"),
-        "End" => Some("visual-tools-end"),
-        "Origin" => Some("visual-tools-origin"),
-        "Freehand" => Some("visual-tools-freehand"),
-        "Plane" => Some("visual-tools-plane"),
-        "Rotation" => Some("visual-tools-rotation"),
-        "By" => Some("visual-tools-by"),
-        "Per line" => Some("visual-tools-per-line"),
-        "From" => Some("visual-tools-from"),
-        "To" => Some("visual-tools-to-7ef9adb3"),
-        "Stops" => Some("visual-tools-stops"),
-        "Blend" => Some("visual-tools-blend"),
-        "Steps" => Some("visual-tools-steps"),
-        "Layout" => Some("visual-tools-layout"),
-        "In" => Some("visual-tools-in"),
-        "Out" => Some("visual-tools-out"),
-        "Offset" => Some("visual-tools-offset"),
-        "Frames a step" => Some("visual-tools-frames-a-step"),
-        "Past the end" => Some("visual-tools-past-the-end"),
-        "Lines" => Some("visual-tools-lines-b135fbdf"),
-        "Shape" => Some("visual-tools-shape-78dddf14"),
-        "Tag" => Some("visual-tools-tag"),
-        "Value" => Some("visual-tools-value"),
-        _ => None,
-    };
-    match ftl_id {
-        Some(id) => translate(cx, id).to_string(),
-        None => group.to_owned(),
-    }
+    tool_text(group, cx)
 }
 
 /// Translates a visual tool choice entry, keeping entries without a catalog message as given.
@@ -195,23 +175,7 @@ pub fn entry_text(text: &str, cx: &App) -> String {
             None => ftl_id,
         };
     }
-    let ftl_id = match text {
-        "Set" => "visual-tools-set",
-        "Add" => "visual-tools-add",
-        "Multiply" => "visual-tools-multiply",
-        "Gradient" => "visual-tools-gradient",
-        "At the cursor" => "visual-tools-at-the-cursor",
-        "At the start of the text" => "visual-tools-at-the-start-of-the",
-        "Clip rectangle with \\t animation" => "visual-tools-clip-rectangle-with-t-animation",
-        "Set by line number" => "visual-tools-set-by-line-number",
-        "Add by line number" => "visual-tools-add-by-line-number",
-        "Across characters, increasing" => "visual-tools-across-characters-increasing",
-        "Across characters, decreasing" => "visual-tools-across-characters-decreasing",
-        "Across lines, increasing" => "visual-tools-across-lines-increasing",
-        "Across lines, decreasing" => "visual-tools-across-lines-decreasing",
-        _ => return text.to_owned(),
-    };
-    translate(cx, ftl_id).to_string()
+    tool_text(text, cx)
 }
 
 /// The active tool's one-line hint, as qt-final `VisualToolTexts.hint` words it for the current options.
