@@ -1,13 +1,13 @@
 use gpui::{
     AnyElement, App, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, prelude::*,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, canvas, prelude::*,
 };
 use hikari_audio_core::{
     AudioFieldTime, AudioKaraoke, AudioKaraokeMouse, AudioLineSpan, AudioMouse, AudioMouseButton,
     AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection, KaraokeMousePort,
     karaoke_label_measure,
 };
-use hikari_shell::{WorkspaceHandle, set_menu_help};
+use hikari_shell::{WorkspaceHandle, set_status_text};
 
 use super::{AudioPanelVideoHandle, AudioPanelView, SCROLLBAR_THICKNESS, TimingCommit};
 
@@ -177,7 +177,6 @@ impl AudioPanelView {
         button: AudioMouseButton,
         position: Point<Pixels>,
         modifiers: gpui::Modifiers,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AudioMouseResult> {
         let origin = self.canvas_bounds?.origin;
@@ -211,16 +210,18 @@ impl AudioPanelView {
             cx.notify();
         }
         if was_split != self.split_hover {
-            self.show_split_help(window, cx);
+            self.show_split_help(cx);
         }
         Some(result)
     }
 
-    fn show_split_help(&self, window: &Window, cx: &mut Context<Self>) {
-        let text = self
-            .split_hover
-            .then(|| self.tr("audio-click-to-split-here", cx));
-        set_menu_help(window.window_handle().window_id(), text, cx);
+    fn show_split_help(&self, cx: &mut Context<Self>) {
+        let text = if self.split_hover {
+            self.tr("audio-click-to-split-here", cx)
+        } else {
+            SharedString::default()
+        };
+        set_status_text(text, cx);
     }
 
     pub(super) fn on_mouse_down(
@@ -245,7 +246,6 @@ impl AudioPanelView {
             audio_button(event.button),
             event.position,
             event.modifiers,
-            window,
             cx,
         );
         cx.notify();
@@ -281,7 +281,6 @@ impl AudioPanelView {
             AudioMouseButton::None,
             event.position,
             event.modifiers,
-            window,
             cx,
         ) else {
             return;
@@ -299,7 +298,7 @@ impl AudioPanelView {
     pub(super) fn on_canvas_hover(
         &mut self,
         hovered: &bool,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if *hovered {
@@ -309,17 +308,12 @@ impl AudioPanelView {
         self.hover_x = None;
         if std::mem::take(&mut self.split_hover) {
             self.mouse_cursor = None;
-            self.show_split_help(window, cx);
+            self.show_split_help(cx);
         }
         cx.notify();
     }
 
-    fn on_drag_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_drag_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button.is_none() {
             self.lose_mouse_capture(cx);
             return;
@@ -329,12 +323,11 @@ impl AudioPanelView {
             AudioMouseButton::None,
             event.position,
             event.modifiers,
-            window,
             cx,
         );
     }
 
-    fn on_drag_end(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_drag_end(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(held) = self.held.slot(event.button) else {
             return;
         };
@@ -346,7 +339,6 @@ impl AudioPanelView {
             audio_button(event.button),
             event.position,
             event.modifiers,
-            window,
             cx,
         );
     }
@@ -384,18 +376,18 @@ impl AudioPanelView {
             |_, _, _| {},
             move |_, (), window, _| {
                 let on_move = entity.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = on_move.update(cx, |panel, cx| {
                             if panel.held.any() {
-                                panel.on_drag_move(event, window, cx);
+                                panel.on_drag_move(event, cx);
                             }
                         });
                     }
                 });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = entity.update(cx, |panel, cx| panel.on_drag_end(event, window, cx));
+                        let _ = entity.update(cx, |panel, cx| panel.on_drag_end(event, cx));
                     }
                 });
             },

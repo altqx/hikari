@@ -786,7 +786,7 @@ pub fn menu_help(cx: &mut App) -> Entity<MenuHelp> {
     entity
 }
 
-pub fn set_menu_help(window: WindowId, text: Option<SharedString>, cx: &mut App) {
+pub(crate) fn set_menu_help(window: WindowId, text: Option<SharedString>, cx: &mut App) {
     let unchanged = cx
         .try_global::<MenuHelpHandle>()
         .map(|h| h.0.read(cx).shown.get(&window) == text.as_ref())

@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gpui::{Context, Task};
 use hikari_audio_core::detect_vocal_onsets;
+use hikari_shell::{StatusBarHandle, set_status_text, show_status_message};
 
 use super::AudioPanelView;
 
@@ -28,11 +30,51 @@ impl VocalOnsets {
     pub(super) fn found(&self) -> &[i32] {
         self.found.as_deref().unwrap_or_default()
     }
+
+    fn searching(&self) -> bool {
+        self.search.is_some()
+    }
 }
 
 impl AudioPanelView {
-    /// Starts or stops the search to match the audio, the mode and the setting.
     pub(super) fn find_onsets(&mut self, cx: &mut Context<Self>) {
+        let was_searching = self.onsets.searching();
+        self.start_or_stop_onset_search(cx);
+        if was_searching != self.onsets.searching() {
+            self.show_onset_status(cx);
+        }
+    }
+
+    pub(super) fn find_onsets_in_new_audio(&mut self, cx: &mut Context<Self>) {
+        let was_searching = self.onsets.searching();
+        self.onsets = VocalOnsets::default();
+        self.start_or_stop_onset_search(cx);
+        if was_searching || self.onsets.searching() {
+            self.show_onset_status(cx);
+        }
+    }
+
+    fn show_onset_status(&self, cx: &mut Context<Self>) {
+        let finding = self.tr("audio-finding-vocal-onsets", cx);
+        if self.onsets.searching() {
+            set_status_text(finding, cx);
+            return;
+        }
+        let still_shown = cx
+            .try_global::<StatusBarHandle>()
+            .is_some_and(|bar| *bar.0.read(cx).status_text() == finding);
+        if !still_shown {
+            return;
+        }
+        if self.onsets.found.is_some() {
+            let found = self.tr("audio-vocal-onsets-found", cx);
+            show_status_message(found, Duration::from_secs(5), cx);
+        } else {
+            set_status_text("", cx);
+        }
+    }
+
+    fn start_or_stop_onset_search(&mut self, cx: &mut Context<Self>) {
         if !self.audio_settings.onset_snap || !self.karaoke_mode {
             self.onsets.search = None;
             return;
@@ -59,6 +101,7 @@ impl AudioPanelView {
             let _ = panel.update(cx, |panel, cx| {
                 panel.onsets.found = found;
                 panel.onsets.search = None;
+                panel.show_onset_status(cx);
                 cx.notify();
             });
         });

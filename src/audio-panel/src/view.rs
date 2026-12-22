@@ -710,8 +710,7 @@ impl AudioPanelView {
             *slot = audio.clone();
         }
         self.audio_generation = self.audio_generation.wrapping_add(1).max(1);
-        self.onsets = onsets::VocalOnsets::default();
-        self.find_onsets(cx);
+        self.find_onsets_in_new_audio(cx);
         match audio {
             Some(ref a) => {
                 self.view.set_source(a.sample_rate(), a.sample_count());
