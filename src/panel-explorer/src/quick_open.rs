@@ -1278,6 +1278,11 @@ impl Render for QuickOpenPopupView {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.press(QuickOpenKey::Escape, window, cx)
             }))
+            .on_key_down(|event, _, cx| {
+                if event.keystroke.key == "tab" {
+                    cx.stop_propagation();
+                }
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1305,7 +1310,7 @@ fn home_short(folder: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
-    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+    use hikari_shell::{I18nEntity, ensure_theme_initialized, route_shell_keys};
 
     use super::*;
 
@@ -1316,7 +1321,7 @@ mod tests {
 
     impl Render for Root {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
+            route_shell_keys(div())
                 .size_full()
                 .child(div().track_focus(&self.editor).size_full())
                 .child(self.palette.clone())
@@ -1339,7 +1344,7 @@ mod tests {
                 I18n::bundled(),
                 &Keymap::with_defaults(),
             );
-            let editor = cx.focus_handle();
+            let editor = cx.focus_handle().tab_stop(true);
             window.focus(&editor, cx);
             Root {
                 editor,
@@ -1372,7 +1377,9 @@ mod tests {
         };
 
         show(cx);
-        cx.simulate_input("undo");
+        cx.simulate_input("un");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("do");
         let text = |cx: &mut VisualTestContext| {
             palette.read_with(cx, |palette, _| palette.controller().text().to_owned())
         };
