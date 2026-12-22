@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_document::DocumentId;
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
+use hikari_shell::controls::{FooterRole, ScrollBar, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
@@ -795,6 +795,7 @@ impl Render for CloseReview {
                         .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0)),
                     "close-review-rows",
                     &self.scroll,
+                    ScrollBar::vertical("close-review-rows-scroll-bar", &self.scroll),
                     0.0,
                     rows,
                 ))
