@@ -12,8 +12,8 @@ mod save_as;
 mod styles;
 
 pub use binding::{
-    BindingSlot, HssBinding, HssOpened, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource,
-    UnsupportedEdit, hss_import_hook, open_hss,
+    HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit,
+    hss_import_hook, open_hss,
 };
 pub use convert::{
     ConvertCommit, ConvertError, ConvertFile, ConvertPlan, NotCarried, plan_convert,

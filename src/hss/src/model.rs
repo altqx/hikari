@@ -1342,6 +1342,7 @@ impl HssDocument {
             extradata: Vec::new(),
             next_line_id: next_id,
             frame_rate: None,
+            native: None,
         };
         (parts, line_ids)
     }

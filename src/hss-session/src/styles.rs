@@ -37,7 +37,13 @@ fn restyled(record: &StyleRecord, kept: Option<&StyleBlock>) -> StyleBlock {
     style
 }
 
-/// Pairs each new style name with the one it replaced: its Lines moved with it, or only its name differs.
+fn mostly_same(a: &StyleRecord, b: &StyleRecord) -> bool {
+    let same = a.fields.iter().zip(&b.fields).filter(|(a, b)| a == b);
+    same.count() * 2 >= a.fields.len()
+}
+
+/// Pairs each new style name with the one it replaced: its Lines moved with it, only its name differs, or it is
+/// much the same style in the same place.
 fn renames(
     document: &[&StyleRecord],
     baseline: &[StyleRecord],
@@ -48,15 +54,22 @@ fn renames(
         .filter(|b| !document.iter().any(|r| r.name == b.name))
         .collect();
     let mut out = HashMap::new();
-    for record in document {
+    for (i, record) in document.iter().enumerate() {
         if baseline.iter().any(|b| b.name == record.name) {
             continue;
         }
+        let in_place = baseline
+            .get(i)
+            .filter(|was| document.len() == baseline.len() && mostly_same(was, record));
         let from = moved_lines.get(&name(record));
         let found = gone
             .iter()
             .position(|g| Some(&name(g)) == from)
-            .or_else(|| gone.iter().position(|g| same_beyond_name(g, record)));
+            .or_else(|| gone.iter().position(|g| same_beyond_name(g, record)))
+            .or_else(|| {
+                gone.iter()
+                    .position(|g| Some(&g.name) == in_place.map(|was| &was.name))
+            });
         if let Some(found) = found {
             out.insert(name(record), name(gone.remove(found)));
         }

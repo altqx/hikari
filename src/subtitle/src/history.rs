@@ -438,6 +438,7 @@ mod tests {
             extradata: Vec::new(),
             next_line_id: 2,
             frame_rate: None,
+            native: None,
         });
         let mut history = History::new(doc, b"Open".to_vec());
         for text in [b"b".as_slice(), b"c".as_slice()] {

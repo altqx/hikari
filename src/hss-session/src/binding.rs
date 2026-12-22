@@ -17,10 +17,13 @@ use hikari_hss::{
     HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError, IncludeLimits,
     IncludeResolver, ReadOnlyReason, encode_block, encode_hss, parse_hss, resolve_includes,
 };
-use hikari_subtitle::{Line, LineId, Record, SectionKind, StyleRecord};
+use hikari_subtitle::{
+    DocumentParts, Line, LineId, NativeSource, Record, SectionKind, StyleRecord,
+};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Where a `.hss` file's `include:` paths resolve: the file's own path and a reader for its folder.
 #[derive(Clone, Copy)]
@@ -68,8 +71,10 @@ impl From<IdError> for HssSaveRefusal {
     }
 }
 
-/// The `.hss` data a Document can't hold, kept beside it and matched to its Lines by [`LineId`].
-#[derive(Debug, Clone)]
+/// A `.hss` file as it was opened, matched to the Document's Lines by [`LineId`].
+///
+/// It stays as opened for as long as the Document is open, so undo brings back what an edit removed even after a save.
+#[derive(Debug)]
 pub struct HssBinding {
     pub(crate) hss: HssDocument,
     pub(crate) included: Option<IncludedContent>,
@@ -79,25 +84,18 @@ pub struct HssBinding {
     baseline_media: Media,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
+    ids_of_new_lines: Mutex<HashMap<LineId, HssId>>,
 }
 
-/// A `.hss` opened as a Document: the parts to activate and the binding the app keeps beside them.
-#[derive(Debug, Clone)]
-pub struct HssOpened {
-    pub loaded: Loaded,
-    pub binding: HssBinding,
-}
-
-/// The bytes to write, and the binding that replaces the old one once the write succeeds.
+/// The bytes to write, and the paths they leave out.
 #[derive(Debug, Clone)]
 pub struct HssSave {
     pub bytes: Vec<u8>,
-    pub binding: HssBinding,
     pub local_paths: Vec<LocalPath>,
 }
 
-/// Opens `.hss` bytes. Errors in the file open it read-only, as the format says, so this never fails.
-pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> HssOpened {
+/// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
+pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
     let parsed = parse_hss(bytes);
     let (included, include_problem) = resolve(&parsed.document, includes);
     let projection = project(&parsed.document, included.as_ref());
@@ -110,12 +108,12 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> HssOpened 
         include_problem,
         parsed.diagnostics,
     );
-    HssOpened {
-        loaded: Loaded {
-            document: projection.parts,
-            diagnostics: Vec::new(),
+    Loaded {
+        document: DocumentParts {
+            native: Some(NativeSource::new(binding)),
+            ..projection.parts
         },
-        binding,
+        diagnostics: Vec::new(),
     }
 }
 
@@ -163,22 +161,8 @@ fn resolve(
     )
 }
 
-/// Holds the binding an import hook made on the load worker until the app activates the Document.
-#[derive(Debug, Clone, Default)]
-pub struct BindingSlot(Arc<Mutex<Option<HssBinding>>>);
-
-impl BindingSlot {
-    pub fn take(&self) -> Option<HssBinding> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    fn put(&self, binding: HssBinding) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(binding);
-    }
-}
-
-/// A loader hook that opens `path` as `.hss`, with includes from inside `project` only, and leaves its binding in `slot`.
-pub fn hss_import_hook(path: &Path, project: Option<&Path>, slot: BindingSlot) -> ImportHookFn {
+/// A loader hook that opens `path` as `.hss`, with includes from inside `project` only.
+pub fn hss_import_hook(path: &Path, project: Option<&Path>) -> ImportHookFn {
     let resolver = FsIncludeResolver::new(path, project);
     let root = path
         .file_name()
@@ -188,15 +172,13 @@ pub fn hss_import_hook(path: &Path, project: Option<&Path>, slot: BindingSlot) -
         if !ext.eq_ignore_ascii_case(HSS_EXTENSION) {
             return None;
         }
-        let opened = open_hss(
+        Some(Ok(open_hss(
             bytes,
             Some(IncludeSource {
                 root_path: &root,
                 resolver: &resolver,
             }),
-        );
-        slot.put(opened.binding);
-        Some(Ok(opened.loaded))
+        )))
     })
 }
 
@@ -249,7 +231,13 @@ impl HssBinding {
             origins,
             include_problem,
             diagnostics,
+            ids_of_new_lines: Mutex::default(),
         }
+    }
+
+    /// The `.hss` file behind `document`, or `None` for every other format.
+    pub fn of(document: &SubtitleDocument) -> Option<&Self> {
+        document.parts().native.as_ref()?.get()
     }
 
     pub fn hss(&self) -> &HssDocument {
@@ -269,8 +257,19 @@ impl HssBinding {
     }
 
     /// The persistent id of the block `line` shows; karaoke parts share their block's id.
-    pub fn hss_id(&self, line: LineId) -> Option<&HssId> {
-        self.origins.get(&line).map(Origin::id)
+    ///
+    /// A Line added since the file was opened gets its id at the first save.
+    pub fn hss_id(&self, line: LineId) -> Option<HssId> {
+        match self.origins.get(&line) {
+            Some(origin) => Some(origin.id().clone()),
+            None => self.new_line_ids().get(&line).cloned(),
+        }
+    }
+
+    fn new_line_ids(&self) -> MutexGuard<'_, HashMap<LineId, HssId>> {
+        self.ids_of_new_lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn line_of(&self, id: &HssId) -> Option<LineId> {
@@ -326,6 +325,8 @@ impl HssBinding {
         let index = hss.id_index();
         let mut used: HashSet<HssId> = index.keys().cloned().collect();
         used.extend(self.origins.values().map(|o| o.id().clone()));
+        let mut new_line_ids = self.new_line_ids();
+        used.extend(new_line_ids.values().cloned());
         let mut problems = Vec::new();
         let mut order = Vec::new();
         let mut origins = HashMap::with_capacity(self.origins.len());
@@ -374,7 +375,10 @@ impl HssBinding {
                     origins.insert(line.id, origin.clone());
                 }
                 None => {
-                    let id = unused_id(&mut used)?;
+                    let id = match new_line_ids.entry(line.id) {
+                        Entry::Occupied(known) => known.get().clone(),
+                        Entry::Vacant(new) => new.insert(unused_id(&mut used)?).clone(),
+                    };
                     order.push(Slot::New(Box::new(new_line_block(
                         id.clone(),
                         line,
@@ -453,19 +457,7 @@ impl HssBinding {
             return Err(HssSaveRefusal::Unsupported(problems));
         }
 
-        let binding = Self::new(
-            reparsed.document,
-            self.included.clone(),
-            origins,
-            read_media,
-            self.include_problem.clone(),
-            reparsed.diagnostics,
-        );
-        Ok(HssSave {
-            bytes,
-            binding,
-            local_paths,
-        })
+        Ok(HssSave { bytes, local_paths })
     }
 }
 

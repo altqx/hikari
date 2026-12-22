@@ -308,6 +308,7 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
             extradata: Vec::new(),
             next_line_id: next_id,
             frame_rate: None,
+            native: None,
         },
         origins,
     }

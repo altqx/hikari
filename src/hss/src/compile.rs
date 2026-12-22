@@ -666,6 +666,7 @@ pub fn compile_to_ass(
         extradata: extradata_table,
         next_line_id,
         frame_rate: None,
+        native: None,
     };
 
     let ass_bytes = encode_ass(&document, SaveOptions::default());
