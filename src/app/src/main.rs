@@ -1290,7 +1290,7 @@ fn main() -> ExitCode {
         }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
-            return match run_crash_monitor_server(&socket, &dump_dir, &stop) {
+            return match run_crash_monitor_server(&socket, &dump_dir, &stop, std::io::stdin()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("crash monitor failed: {err}");
