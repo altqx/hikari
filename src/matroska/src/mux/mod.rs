@@ -2,6 +2,9 @@ pub mod chapters;
 pub mod identify;
 pub mod recipes;
 pub mod runner;
+mod tool;
+
+pub use tool::{is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
 
@@ -253,6 +256,8 @@ pub struct SourceAttachment {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxSource {
     pub file_name: String,
+    /// Whether mkvmerge can take this file as an input.
+    pub supported: bool,
     pub container_type: String,
     pub title: Option<String>,
     pub duration_ns: Option<u64>,
@@ -317,6 +322,16 @@ pub struct MuxAttachmentPlan {
     pub description: Option<String>,
     pub keep: bool,
     pub is_font: bool,
+}
+
+impl MuxAttachmentPlan {
+    pub fn written_mime_type(&self, legacy_font_types: bool) -> &str {
+        if self.is_font {
+            font_mime_type(&self.name, legacy_font_types)
+        } else {
+            &self.mime_type
+        }
+    }
 }
 
 /// Complete mux plan shared by the Mux window, the Queue, and `hikarisub mux` CLI.
