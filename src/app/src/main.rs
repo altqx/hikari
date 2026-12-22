@@ -650,7 +650,8 @@ struct RunningInstance(SingleInstanceServer);
 
 impl Global for RunningInstance {}
 
-/// Lets the next start of HikariSub become the running instance while this one installs an update.
+/// Lets the version an AppImage update starts become the running instance. The other packages are installed before
+/// this, so a file opened meanwhile comes here instead of starting a version that is being replaced.
 pub(crate) fn give_up_running_instance(cx: &mut App) {
     if cx.has_global::<RunningInstance>() {
         cx.remove_global::<RunningInstance>();
