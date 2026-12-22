@@ -290,27 +290,27 @@ pub fn parse_ass_time_ms(text: &str) -> Option<i32> {
     Some((((h * 60 + m) * 60 + s) * 1000 + cs * 10) as i32)
 }
 
+fn first_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
+    let tl = media.timeline();
+    if !tl.has_exact_timebase() || tl.timecodes().frame_count() <= 0 {
+        return None;
+    }
+    let (start, end) = tl.frame_bounds_ms(0)?;
+    (end > start).then_some(end - start)
+}
+
+/// Whether [`build_shift_timebase`] gives one, without building its table of every frame.
+pub(crate) fn has_shift_timebase(media: &MediaSessionEntity) -> bool {
+    first_frame_ms(media).is_some()
+}
+
 pub(crate) fn build_shift_timebase(media: Option<&MediaSessionEntity>) -> Option<LegacyTimebase> {
     let media = media?;
+    let fps = 1000.0 / first_frame_ms(media)? as f64;
     let tl = media.timeline();
-    if !tl.has_exact_timebase() {
-        return None;
-    }
-    let count = tl.timecodes().frame_count();
-    if count <= 0 {
-        return None;
-    }
-    let (fps, pts): (f64, Vec<i32>) = match tl.frame_bounds_ms(0) {
-        Some((s, e)) if e > s => {
-            let fps = 1000.0 / (e - s) as f64;
-            let mut pts = Vec::with_capacity(count as usize);
-            for f in 0..count {
-                pts.push(tl.ms_at_frame(f).unwrap_or(0) as i32);
-            }
-            (fps, pts)
-        }
-        _ => return None,
-    };
+    let pts = (0..tl.timecodes().frame_count())
+        .map(|frame| tl.ms_at_frame(frame).unwrap_or(0) as i32)
+        .collect();
     Some(LegacyTimebase::new(pts, fps))
 }
 
@@ -710,7 +710,7 @@ impl ShiftTimesPanelView {
         let Some(media) = &self.media else {
             return false;
         };
-        build_shift_timebase(Some(media.read(cx))).is_some()
+        has_shift_timebase(media.read(cx))
     }
 
     pub fn video_target_label(&self, cx: &App) -> Option<String> {
