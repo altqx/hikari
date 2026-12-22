@@ -9,9 +9,7 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, anchored,
     deferred, div, prelude::*, px, size,
 };
-use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent,
-};
+use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
@@ -797,7 +795,6 @@ impl ExplorerPanelController {
                 self.i18n.get("explorer-show-all-files").into_owned(),
                 self.model.all_files(),
             ),
-            ExplorerMenuItem::separator(),
         ]
     }
 
@@ -1992,10 +1989,11 @@ impl Global for ExplorerPanelHandle {}
 
 /// Puts the Explorer's own actions at the top of its panel menu.
 pub fn register_explorer_menu(cx: &mut App) {
-    cx.global_mut::<CommandRegistry>().register(CommandDescriptor::custom(
-        PANEL_ACTION_COMMAND,
-        HotkeyWindow::Global,
-    ));
+    cx.global_mut::<CommandRegistry>()
+        .register(CommandDescriptor::custom(
+            PANEL_ACTION_COMMAND,
+            HotkeyWindow::Global,
+        ));
     cx.global_mut::<CommandRegistry>().register_handler(
         PANEL_ACTION_COMMAND,
         |action, window, cx| {
@@ -2012,15 +2010,20 @@ pub fn register_explorer_menu(cx: &mut App) {
         let Some(explorer) = cx.try_global::<ExplorerPanelHandle>() else {
             return Vec::new();
         };
-        let items = explorer.0.read(cx).controller.panel_menu_items();
-        items.into_iter().map(panel_menu_row).collect()
+        let explorer = explorer.0.read(cx);
+        let has_project = explorer.has_project();
+        let items = explorer.controller.panel_options_menu();
+        items
+            .into_iter()
+            .map(|item| panel_menu_row(item, has_project))
+            .collect()
     });
 }
 
-fn panel_menu_row(item: ExplorerMenuItem) -> MenuItem {
+fn panel_menu_row(item: ExplorerMenuItem, has_project: bool) -> MenuItem {
     let row = MenuItem::literal(PANEL_ACTION_COMMAND, item.label)
         .args(json!(item.id))
-        .enabled(item.enabled);
+        .enabled(has_project);
     match item.id.as_str() {
         _ if item.checkable => row.checked(item.checked),
         "panelOptions_explorerNewFile" => row.icon("new-subtitle-file"),

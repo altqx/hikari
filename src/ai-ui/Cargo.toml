@@ -12,7 +12,6 @@ layer = "L3"
 
 [dependencies]
 futures.workspace = true
-jiff = "=1.1.1"
 gpui.workspace = true
 gpui-component.workspace = true
 hikari-a11y.workspace = true

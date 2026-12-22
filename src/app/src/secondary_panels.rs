@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use gpui::{App, BorrowAppContext as _};
 use hikari_ai::agent_controller::AgentController;
 use hikari_ai_ui::{CMD_NEW_AI_THREAD, PANEL_AGENT};
-use hikari_panel_explorer::{ExplorerPanelRegistration, register_explorer_menu};
+use hikari_panel_explorer::{
+    EXPLORER_PANEL_NAME, ExplorerPanelRegistration, register_explorer_menu,
+};
 use hikari_panel_workspace::HistoryPanelRegistration;
 use hikari_settings::WindowId;
 use hikari_shell::{
@@ -12,7 +14,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-use crate::panels::{self, ids, layout::PRESET_EDITING};
+use crate::panels::{self, PRESET_EDITING};
 
 const MAIN: WindowId = WindowId(0);
 
@@ -68,13 +70,13 @@ fn project_root(cx: &App) -> Option<PathBuf> {
 }
 
 fn show_explorer_with_project(root: Option<&Path>, cx: &mut App) {
-    let shown = panels::dock(cx)
-        .is_some_and(|dock| dock.read(cx).is_panel_shown(ids::EXPLORER, cx));
-    let may_open = panels::current_preset(cx).as_deref() == Some(PRESET_EDITING)
-        && !panels::is_locked(cx);
+    let shown =
+        panels::dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(EXPLORER_PANEL_NAME, cx));
+    let may_open =
+        panels::current_preset(cx).as_deref() == Some(PRESET_EDITING) && !panels::is_locked(cx);
     match root {
-        None if shown => request_panel(ids::EXPLORER, PanelAction::Close, cx),
-        Some(_) if !shown && may_open => request_panel(ids::EXPLORER, PanelAction::Show, cx),
+        None if shown => request_panel(EXPLORER_PANEL_NAME, PanelAction::Close, cx),
+        Some(_) if !shown && may_open => request_panel(EXPLORER_PANEL_NAME, PanelAction::Show, cx),
         _ => false,
     };
 }
