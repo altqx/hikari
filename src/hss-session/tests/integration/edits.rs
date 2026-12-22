@@ -1,4 +1,8 @@
 use crate::{MemoryIncludes, encode, line_of, open};
+use hikari_automation::{
+    document_scripts_value, script_info_script_paths, script_info_with_script,
+    set_document_scripts_value,
+};
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
     HssBlock, IncludeError, IncludeResolver, TextDirection, format_hss_time, parse_hss,
@@ -413,6 +417,24 @@ fn an_edit_keeps_what_the_document_cant_show() {
         .unwrap();
     assert_eq!(line.speaker.as_deref(), Some("Mika"));
     assert_eq!(line.style, "Default");
+}
+
+#[test]
+fn scripts_load_from_the_files_folder_and_added_ones_are_kept() {
+    let mut doc = open(
+        &EPISODE.replace("tools/fx.lua", "tools/fx.lua\nautomation: $kara.lua"),
+        &MemoryIncludes(HashMap::from([("op.hss", OP)])),
+    );
+    let listed = document_scripts_value(&doc).unwrap();
+    let paths = script_info_script_paths(&listed, "/subs/ep");
+    assert!(paths.contains(&"/subs/ep/tools/fx.lua".to_owned()));
+    assert!(!paths.iter().any(|path| path.ends_with("ep/kara.lua")));
+
+    let listed = script_info_with_script(&listed, "~../b.lua");
+    assert!(set_document_scripts_value(&mut doc, &listed));
+    let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
+    let scripts = "automation: tools/fx.lua\nautomation: $kara.lua\nautomation: ../b.lua\n";
+    assert!(written.contains(scripts), "{written}");
 }
 
 #[test]
