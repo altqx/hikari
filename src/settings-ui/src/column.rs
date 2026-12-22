@@ -88,17 +88,16 @@ impl ColumnScroll {
             })
     }
 
-    fn settle(&mut self) {
+    /// Scrolls to the target and returns it.
+    fn settle(&mut self) -> Option<Anchor> {
         self.landed = true;
-        let Some(target) = self.target.take() else {
-            return;
-        };
-        let Some(top) = self.scroll_top_for(&target) else {
-            return;
-        };
-        let top = top.min(self.handle.max_offset().y).max(px(0.0));
-        self.handle.set_offset(point(self.handle.offset().x, -top));
-        self.followed = -top;
+        let target = self.target.take()?;
+        if let Some(top) = self.scroll_top_for(&target) {
+            let top = top.min(self.handle.max_offset().y).max(px(0.0));
+            self.handle.set_offset(point(self.handle.offset().x, -top));
+            self.followed = -top;
+        }
+        Some(target)
     }
 
     /// The page and section at the top of the view, when it was scrolled since the last call.
@@ -201,8 +200,10 @@ impl SettingsPanelView {
         if self.column.handle.bounds().size.height == px(0.0) {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else if self.column.target.is_some() {
-            cx.on_next_frame(window, |this, _, cx| {
-                this.column.settle();
+            cx.on_next_frame(window, |this, window, cx| {
+                if let Some(Anchor::Row(setting)) = this.column.settle() {
+                    this.land_on_row(&setting, window, cx);
+                }
                 cx.notify();
             });
         }
@@ -270,7 +271,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn no_results(&self, cx: &gpui::App) -> Option<String> {
+    pub(crate) fn no_results(&self, cx: &gpui::App) -> Option<String> {
         let found = self.search_result().filter(|found| found.count == 0)?;
         let i18n = self.i18n.read(cx);
         let query = self.search_query().trim();
@@ -343,10 +344,7 @@ impl SettingsPanelView {
     }
 
     fn show_shortcuts_for(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(search) = self.search_field.clone() {
-            search.update(cx, |search, cx| search.set_value("", window, cx));
-        }
-        self.set_search_query("", cx);
+        self.show_search("", cx);
         self.shortcuts_page(window, cx)
             .update(cx, |page, cx| page.show_search(words, window, cx));
         self.select_page(SHORTCUTS_PAGE, cx);

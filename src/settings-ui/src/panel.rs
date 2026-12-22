@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
     FocusHandle, Focusable, Global, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, Styled as _, Subscription, Window, div, px, size,
+    SharedString, Styled as _, Subscription, Task, Window, div, px, size,
 };
 use gpui_component::input::InputState;
 use hikari_dock::{
@@ -14,9 +14,8 @@ use hikari_dock::{
 };
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_page_of,
-    catalogue_projectable, catalogue_section_of, find_setting, ids, options_page_of_id,
-    parse_setting_link, search_catalogue,
+    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label,
+    catalogue_projectable, ids, options_page_of_id, parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
@@ -28,6 +27,7 @@ use serde_json::json;
 
 use crate::catalogue_text;
 use crate::column::{Anchor, ColumnScroll};
+use crate::landing::{Flash, RowFocus};
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -113,8 +113,11 @@ pub struct SettingsPanelView {
     pub(crate) output_devices: crate::output_devices::OutputDevices,
     pub(crate) messages: Entity<MessageHost>,
     pub(crate) column: ColumnScroll,
-    pub(crate) menu_focus: HashMap<String, FocusHandle>,
-    pub(crate) flashed_row: Option<String>,
+    pub(crate) row_focus: HashMap<String, RowFocus>,
+    pub(crate) open_row_menu: Option<String>,
+    pub(crate) flash: Option<Flash>,
+    pub(crate) search_text_due: Option<String>,
+    pub(crate) search_announcement: Option<Task<()>>,
     pub(crate) search_field: Option<Entity<InputState>>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
@@ -205,8 +208,11 @@ impl SettingsPanelView {
             output_devices: crate::output_devices::OutputDevices::default(),
             messages,
             column: ColumnScroll::default(),
-            menu_focus: HashMap::new(),
-            flashed_row: None,
+            row_focus: HashMap::new(),
+            open_row_menu: None,
+            flash: None,
+            search_text_due: None,
+            search_announcement: None,
             search_field: None,
             project_keys: None,
             search_query: String::new(),
@@ -339,6 +345,7 @@ impl SettingsPanelView {
         } else {
             self.recompute_search(&query, cx);
         }
+        self.announce_search_result(cx);
         cx.notify();
     }
 
@@ -410,50 +417,6 @@ impl SettingsPanelView {
             self.hovered_row = row_id;
             cx.notify();
         }
-    }
-
-    /// Navigates to the scope, page, section, and setting named by a parsed `hikarisub://settings` link.
-    pub fn open_link(&mut self, link: &SettingLink, cx: &mut Context<Self>) {
-        let target_tab = if link.project {
-            SettingsTab::Project
-        } else {
-            SettingsTab::Yours
-        };
-        self.set_tab(target_tab, cx);
-        if link.setting.is_empty() {
-            return;
-        }
-
-        let section = catalogue_section_of(&link.setting);
-        let page = catalogue_page_of(&link.setting);
-        if !page.is_empty() {
-            self.active_page = page.to_owned();
-            self.active_section = if section.is_empty() {
-                None
-            } else {
-                Some(section.to_owned())
-            };
-            self.expanded_pages.insert(page.to_owned());
-        } else if let Some((ext_page, ext_sec)) = self.find_external_setting(&link.setting, cx) {
-            self.active_page = ext_page.clone();
-            self.active_section = Some(ext_sec.clone());
-            self.expanded_pages.insert(ext_page);
-        }
-
-        let focus_section = self.active_section.clone();
-        let focus_setting = Some(link.setting.clone());
-        self.column.go_to(if section.is_empty() {
-            Anchor::Page(self.active_page.clone())
-        } else {
-            Anchor::Row(link.setting.clone())
-        });
-        self.flash_row(&link.setting, cx);
-        self.page_state.update(cx, |state, cx| {
-            state.focus_section = focus_section;
-            state.focus_setting = focus_setting;
-            cx.notify();
-        });
-        cx.notify();
     }
 
     pub fn set_setting(
@@ -630,7 +593,14 @@ impl SettingsPanelView {
     }
 
     /// Opens the file the current page's settings live in with the system's handler.
-    pub fn open_settings_file(&self, cx: &mut Context<Self>) {
+    /// Opens the file the shown tab writes, or the one `setting` comes from.
+    pub fn open_settings_file(&self, setting: Option<&str>, cx: &mut Context<Self>) {
+        if self.tab(cx) == SettingsTab::Project {
+            if let Some(file) = self.project_settings_file(setting, cx) {
+                cx.open_with_system(&file);
+            }
+            return;
+        }
         let which = if self.active_page == "hotkeys" {
             hikari_settings::SettingsFile::Hotkeys
         } else {
@@ -676,7 +646,11 @@ impl SettingsPanelView {
             .map(|page| page.id.as_str().to_owned())
     }
 
-    fn find_external_setting(&self, setting_id: &str, cx: &App) -> Option<(String, String)> {
+    pub(crate) fn find_external_setting(
+        &self,
+        setting_id: &str,
+        cx: &App,
+    ) -> Option<(String, String)> {
         for page in self.external_page_metas(cx) {
             for sec in page.sections {
                 if sec.setting_ids.iter().any(|id| id.as_ref() == setting_id) {
@@ -867,12 +841,6 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
                 let Some(link) = parse_setting_link(&parsed.raw) else {
                     return false;
                 };
-                if !link.setting.is_empty()
-                    && find_setting(&link.setting).is_none()
-                    && !link.setting.starts_with("plugin.")
-                {
-                    return false;
-                }
                 crate::dialog::open_settings_dialog(Some(link), cx);
                 true
             });

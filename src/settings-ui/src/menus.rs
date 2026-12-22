@@ -1,15 +1,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, IntoElement, ParentElement as _, Pixels,
     Point, SharedString, Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
-use hikari_settings::WindowId;
 use hikari_shell::controls::ToolButton;
-use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, show_context_menu};
+use hikari_shell::{ContextMenuSpec, LiteralMenuItem, MenuItem, SettingsTab, show_context_menu};
 
 use crate::panel::SettingsPanelView;
 use crate::questions::Question;
@@ -21,7 +19,6 @@ const OPEN_FILE: &str = "settings-open-file";
 const RESET_PAGE: &str = "settings-reset-page";
 const ADD_TOKEN: &str = "settings-add-token";
 const MODIFIED: &str = "@modified";
-const FLASH: Duration = Duration::from_millis(2050);
 
 /// Where a menu button was drawn, so its menu opens below it.
 #[derive(Clone, Default)]
@@ -83,32 +80,29 @@ impl SettingsPanelView {
             .enabled(true)
     }
 
-    /// The row's ⋯ button: drawn while the pointer is on the row or the button has the focus.
+    /// The row's ⋯ button, drawn while the row is in use.
     pub(crate) fn row_menu_button(
         &mut self,
         setting: &str,
         settings: &[String],
         label: SharedString,
-        shown: bool,
+        changed: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let focus = self
-            .menu_focus
-            .entry(setting.to_owned())
-            .or_insert_with(|| cx.focus_handle())
-            .clone();
+        let focus = self.row_focus(setting, cx).more;
         let mut args = FluentArgs::new();
         args.set("arg1", label.to_string());
         let name = self.i18n.read(cx).format("options-options", &args);
         let bounds = ButtonBounds::default();
-        let shown = shown || focus.is_focused(window);
+        let shown = self.row_in_use(setting, window, cx);
         let opened = bounds.clone();
         let (id, settings) = (setting.to_owned(), settings.to_vec());
         let button = ToolButton::new(format!("setting-more-{setting}"), "menu-more", name)
             .track_focus(&focus)
             .on_click(cx.listener(move |this, _, window, cx| {
-                let spec = this.row_menu(&id, &settings, cx);
+                this.open_row_menu = Some(id.clone());
+                let spec = this.row_menu(&id, &settings, changed, cx);
                 opened.open(spec, window, cx);
             }));
         bounds
@@ -124,10 +118,13 @@ impl SettingsPanelView {
         &self,
         setting: &str,
         settings: &[String],
+        changed: bool,
         cx: &mut Context<Self>,
     ) -> ContextMenuSpec {
-        let modified = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
-        let changed = settings.iter().any(|id| modified.contains(&id.as_str()));
+        let scope = match self.tab(cx) {
+            SettingsTab::Project => "?scope=project",
+            SettingsTab::Yours => "",
+        };
         let items: Vec<MenuItem> = vec![
             self.menu_row(RESET, "options-reset-5acca524", "restore-default", cx)
                 .enabled(changed)
@@ -144,11 +141,11 @@ impl SettingsPanelView {
         ContextMenuSpec::new(origin(), items).on_activate(move |chosen, _, _, cx| {
             let copied = match chosen {
                 COPY_ID => setting.clone(),
-                COPY_LINK => format!("hikarisub://settings/{setting}"),
+                COPY_LINK => format!("hikarisub://settings/{setting}{scope}"),
                 _ => {
                     let _ = panel.update(cx, |this, cx| match chosen {
                         RESET => this.reset_shown(&settings, cx),
-                        _ => this.open_settings_file(cx),
+                        _ => this.open_settings_file(Some(&setting), cx),
                     });
                     return true;
                 }
@@ -160,8 +157,12 @@ impl SettingsPanelView {
 
     pub(crate) fn reset_shown(&mut self, settings: &[String], cx: &mut Context<Self>) {
         for id in settings {
-            self.show_stored_value(id);
-            self.reset_setting(id, cx);
+            if self.tab(cx) == SettingsTab::Project {
+                self.use_yours(id, cx);
+            } else {
+                self.show_stored_value(id);
+                self.reset_setting(id, cx);
+            }
         }
     }
 
@@ -173,6 +174,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_row_menu = None;
         let reset = self.menu_row(
             RESET_PAGE,
             "options-reset-page-c4c0bc83",
@@ -216,6 +218,7 @@ impl SettingsPanelView {
         let opened = bounds.clone();
         let button = ToolButton::new("settings-filter", "filter", self.tr("options-filter", cx))
             .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_row_menu = None;
                 let spec = this.filter_menu(cx);
                 opened.open(spec, window, cx);
             }));
@@ -269,19 +272,6 @@ impl SettingsPanelView {
             search.focus(window, cx);
         });
         self.set_search_query(text, cx);
-    }
-
-    /// Lights the row of `setting` up for a moment.
-    pub(crate) fn flash_row(&mut self, setting: &str, cx: &mut Context<Self>) {
-        self.flashed_row = Some(setting.to_owned());
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FLASH).await;
-            let _ = this.update(cx, |this, cx| {
-                this.flashed_row = None;
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }
 

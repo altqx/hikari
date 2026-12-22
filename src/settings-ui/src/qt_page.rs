@@ -748,6 +748,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.fill_search_field(window, cx);
         let c = ControlColours::active(cx);
         let open_file = self.tr("options-open-settings-file", cx);
         div()
@@ -775,7 +776,7 @@ impl SettingsPanelView {
             .child(
                 Button::new("settings-open-file", open_file)
                     .icon("folder-open")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(None, cx))),
             )
             .into_any_element()
     }

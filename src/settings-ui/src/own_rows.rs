@@ -1,10 +1,9 @@
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_package_info::{
@@ -34,7 +33,6 @@ use crate::renderers::subtitle_renderers;
 const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
 const FPS_WIDTH: f32 = 120.0;
-const FADE: Duration = Duration::from_secs(2);
 const OPEN_USER_FOLDER: &str = "app.open_user_folder";
 
 static PACKAGE: LazyLock<PackageInfo> = LazyLock::new(detect_current_package_kind);
@@ -56,28 +54,6 @@ fn muted_note(text: SharedString, c: &ControlColours) -> gpui::Div {
         .line_height(px(NOTE_LINE))
         .text_color(rgba(c.muted))
         .child(text)
-}
-
-/// The row a link leads to lights up and fades in two seconds.
-fn row_flash(c: &ControlColours) -> AnyElement {
-    let select = rgba(c.select);
-    div()
-        .absolute()
-        .top(px(-4.0))
-        .bottom(px(-4.0))
-        .left(px(-8.0))
-        .right(px(-8.0))
-        .rounded(px(2.0))
-        .with_animation(
-            "settings-row-flash",
-            Animation::new(FADE),
-            move |el, done| {
-                let mut fill = select;
-                fill.a *= 1.0 - done;
-                el.bg(fill)
-            },
-        )
-        .into_any_element()
 }
 
 fn row_of(controls: Vec<AnyElement>) -> AnyElement {
@@ -216,7 +192,7 @@ impl SettingsPanelView {
                 "settings-open-glossary",
                 self.tr("options-open-settings-file", cx),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(None, cx))),
             _ => return None,
         };
         Some(button.icon("folder-open").into_any_element())
@@ -834,16 +810,17 @@ impl SettingsPanelView {
                 )
         });
         let more = (!frame.settings.is_empty()).then(|| {
-            let hovered = self.hovered_row.as_ref() == Some(&frame.key);
             let label = frame.label.clone();
-            self.row_menu_button(&frame.key, &frame.settings, label, hovered, window, cx)
+            self.row_menu_button(&frame.key, &frame.settings, label, changed, window, cx)
         });
-        let flashed = self.flashed_row.as_ref() == Some(&frame.key);
-        let landing = (self.column.wanted_row() == Some(frame.key.as_str()))
-            .then(|| self.column.row_bounds.clone());
-        let inline = frame.inline;
-        let (head, below) = match inline {
-            Some(control) => (control, None),
+        let focus = self.row_focus(&frame.key, cx);
+        let (head, below) = match frame.inline {
+            Some(control) => (
+                focus
+                    .around_controls(div().min_w_0().child(control))
+                    .into_any_element(),
+                None,
+            ),
             None => (
                 div()
                     .line_height(UiFont::label_height(cx))
@@ -851,7 +828,7 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(div().mt(px(4.0)).child(row_of(controls))),
+                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls)))),
             ),
         };
         let header = div()
@@ -861,44 +838,17 @@ impl SettingsPanelView {
             .gap(px(6.0))
             .child(head)
             .children(reset);
-        let key = frame.key;
-        let hovered = self.hovered_row.as_ref() == Some(&key);
-        div()
-            .when_some(landing, |el, bounds| {
-                el.on_children_prepainted(move |children, _, _| {
-                    bounds.set(children.last().copied());
-                })
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(header)
+            .when(!frame.note.is_empty(), |el| {
+                el.child(muted_note(frame.note, &c))
             })
-            .id(SharedString::from(format!("setting-row-{key}")))
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .when(hovered, |el| el.bg(rgba(c.raised))),
-            )
-            .children(flashed.then(|| row_flash(&c)))
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                this.set_hovered_row(hovering.then(|| key.clone()), cx);
-            }))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(header)
-                    .when(!frame.note.is_empty(), |el| {
-                        el.child(muted_note(frame.note, &c))
-                    })
-                    .children(frame.under)
-                    .children(below)
-                    .children(more),
-            )
-            .into_any_element()
+            .children(frame.under)
+            .children(below)
+            .children(more);
+        self.render_row_around(frame.key, body, cx)
     }
 }

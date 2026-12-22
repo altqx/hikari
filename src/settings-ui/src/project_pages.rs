@@ -1,4 +1,5 @@
 use std::iter::repeat;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -9,7 +10,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{
     CATALOGUE_PAGES, SettingValue, WindowId, catalogue_description, catalogue_label,
-    catalogue_section_title, ids,
+    catalogue_section_title, find_setting, ids,
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
@@ -21,6 +22,7 @@ use hikari_shell::{
     window_project,
 };
 use hikari_theme::UiFont;
+use hikari_workspace::project_file::{ProjectFile, ProjectFileKind};
 
 use crate::catalogue_text;
 use crate::column::Anchor;
@@ -203,10 +205,7 @@ impl SettingsPanelView {
                 .child(self.tr("project-set-in-this-project", cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_tab(SettingsTab::Project, cx);
-                    let section = hikari_settings::catalogue_section_of(&land);
-                    if !section.is_empty() {
-                        this.select_section(section, cx);
-                    }
+                    this.go_to_setting(&land, cx);
                 }))
                 .into_any_element(),
         )
@@ -562,11 +561,8 @@ impl SettingsPanelView {
                 )
                 .child(
                     ToolButton::new(format!("project-reset-{id}"), "restore-default", tip)
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            for setting in &ids {
-                                let _ = put_project_setting(WINDOW, setting, None, cx);
-                            }
-                            cx.notify();
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.reset_shown(&ids, cx);
                         })),
                 )
         });
@@ -598,14 +594,13 @@ impl SettingsPanelView {
                     if trust {
                         this.select_section("general.trustedFolders", cx);
                     } else {
-                        let page = hikari_settings::catalogue_section_of(&land);
-                        if !page.is_empty() {
-                            this.select_section(page, cx);
-                        }
+                        this.go_to_setting(&land, cx);
                     }
                 }))
             });
 
+        let name = label.clone();
+        let focus = self.row_focus(&id, cx);
         let header = |inline: AnyElement| {
             div()
                 .flex()
@@ -638,7 +633,11 @@ impl SettingsPanelView {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .child(header(check.into_any_element()))
+                    .child(header(
+                        focus
+                            .around_controls(div().min_w_0().child(check))
+                            .into_any_element(),
+                    ))
                     .children(note_el)
                     .child(place_el)
             }
@@ -665,37 +664,42 @@ impl SettingsPanelView {
                     .children(note_el)
                     .child(place_el)
                     .child(
-                        div()
-                            .mt(px(4.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(control_el),
+                        focus.around_controls(
+                            div()
+                                .mt(px(4.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(control_el),
+                        ),
                     )
             }
         };
-        let hover_id = id.clone();
-        div()
-            .id(SharedString::from(format!("project-row-{id}")))
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
-                        el.bg(rgba(c.raised))
-                    }),
-            )
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                this.set_hovered_row(hovering.then(|| hover_id.clone()), cx);
-            }))
-            .child(body)
-            .into_any_element()
+        let more = self.row_menu_button(&id, &reset_ids, name, changed && enabled, window, cx);
+        self.render_row_around(id, body.child(more), cx)
+    }
+
+    /// Takes `setting` out of the project, so the value of the Yours tab counts again.
+    pub(crate) fn use_yours(&mut self, setting: &str, cx: &mut Context<Self>) {
+        self.show_stored_value(&format!("project:{setting}"));
+        let _ = put_project_setting(WINDOW, setting, None, cx);
+        cx.notify();
+    }
+
+    /// The project file that sets `setting`, or their folder while there is none.
+    pub(crate) fn project_settings_file(&self, setting: Option<&str>, cx: &App) -> Option<PathBuf> {
+        let file = ProjectFile::open(&window_project(WINDOW, cx)?.root);
+        let kind = setting
+            .and_then(find_setting)
+            .and_then(|setting| file.source(setting))
+            .unwrap_or(ProjectFileKind::Shared);
+        let path = file.path(kind);
+        if path.exists() {
+            Some(path)
+        } else {
+            path.parent().map(Path::to_owned)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
