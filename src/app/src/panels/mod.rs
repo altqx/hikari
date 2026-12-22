@@ -1,0 +1,2000 @@
+mod api;
+mod commands;
+mod hosted;
+mod ids;
+mod layout;
+mod layout_dialogs;
+mod menu;
+mod saved;
+mod side_bars;
+mod status;
+mod view_menu;
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    Along as _, AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Bounds,
+    Context, Entity, Focusable as _, Global, Pixels, Point, SharedString, Size, Task, WeakEntity,
+    Window, px, size,
+};
+use gpui_component::dock::{PaneNode, PaneRef};
+use hikari_dock::{
+    DockArea, DockEvent, DockLabels, DockLayout, DockPanelEntry, DockPlacement, DockWorkspace,
+    DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig, InsertTarget,
+    MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId, Placement,
+    RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState, SideBarSlot,
+    WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
+};
+use hikari_i18n::I18n;
+use hikari_node_panel::NodeEffects;
+use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
+use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
+use hikari_panel_tabs::{ReferenceComparisonController, ReferencePanelView};
+use hikari_panel_workspace::HistoryPanelView;
+use hikari_settings::{MemoryStorage, Settings, Tier};
+use hikari_shell::{
+    ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
+    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
+};
+use hikari_theme::{BuiltinTheme, ThemeMetrics};
+
+use hosted::HostedRegistration;
+use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
+use saved::{
+    Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
+    parse_arrangement_text,
+};
+
+const LAYOUT_FILE: &str = "layout.json";
+const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
+const NODE_EFFECTS_FILE: &str = "layout-node-effects.json";
+const SETTLED_SAVE_DELAY: Duration = Duration::from_millis(2000);
+const EDITOR_NATURAL_HEIGHT: f32 = 231.0;
+const REFERENCE_HEIGHT: f32 = 160.0;
+const SPELLCHECKER_HEIGHT: f32 = 200.0;
+const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
+const TAB_GROUP_LEAST: f32 = 100.0;
+const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+
+const PANEL_ORDER: &[&str] = &[
+    ids::VIDEO,
+    ids::AUDIO,
+    ids::GRID,
+    ids::EDITOR,
+    ids::ORIGINAL,
+    ids::REFERENCE,
+    ids::TIMING,
+    ids::POSTPROCESSOR,
+    ids::HISTORY,
+    ids::SEARCH,
+    ids::AUTOMATION,
+    ids::SPELLCHECKER,
+    ids::LOG,
+    ids::STYLES,
+    ids::TEMPLATE,
+    ids::QC_NOTES,
+    ids::REVIEW,
+    ids::AGENT,
+    ids::NODE_GRAPH,
+    ids::NODE_INSPECTOR,
+    ids::NODE_SOURCES,
+    ids::EXPLORER,
+    ids::SOURCE_CONTROL,
+    ids::CHAPTERS,
+    ids::MUX_QUEUE,
+    ids::PLUGINS,
+];
+
+pub(crate) struct Panels {
+    dock: WeakEntity<DockWorkspace>,
+    window: AnyWindowHandle,
+    i18n: Entity<I18nEntity>,
+    folder: Option<PathBuf>,
+    preset: String,
+    saved_layout: Option<String>,
+    saved: SavedLayouts,
+    panel_notices: Vec<LayoutNotice>,
+    layout_locked: bool,
+    before_node_effects: Option<(String, SideBarFrameState)>,
+    menu_target: Option<String>,
+    pending_save: Option<Task<()>>,
+}
+
+impl Global for Panels {}
+
+fn register_hosted_panels(cx: &mut App) {
+    if !cx.has_global::<PanelRegistrationStore>() {
+        return;
+    }
+    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
+        store.register(
+            HostedRegistration::new(
+                ids::EXPLORER,
+                "explorer-explorer",
+                Some("explorer"),
+                |i18n, _, cx| {
+                    let locale = i18n.read(cx).runtime().language().to_owned();
+                    let mut runtime = I18n::bundled();
+                    runtime.set_language(&locale);
+                    let controller = ExplorerPanelController::new(
+                        Settings::new(MemoryStorage::default()),
+                        runtime,
+                    );
+                    let view = cx
+                        .new(|cx| ExplorerPanelView::new(controller, BuiltinTheme::default(), cx));
+                    (view.clone().into(), view.read(cx).focus_handle(cx))
+                },
+            )
+            .minimum(EXPLORER_MIN_WIDTH_PX, 160.0),
+        );
+        store.register(
+            HostedRegistration::new(
+                ids::HISTORY,
+                "main-window-history-ad218f7e",
+                Some("history"),
+                |i18n, _, cx| {
+                    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+                    let i18n = i18n.clone();
+                    let view = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
+                    (view.clone().into(), view.read(cx).focus_handle(cx))
+                },
+            )
+            .minimum(220.0, 160.0),
+        );
+        store.register(
+            HostedRegistration::new(
+                ids::REFERENCE,
+                "reference-reference-3926c12a",
+                Some("reference"),
+                |i18n, _, cx| {
+                    let locale = i18n.read(cx).runtime().language().to_owned();
+                    let mut runtime = I18n::bundled();
+                    runtime.set_language(&locale);
+                    let controller = ReferenceComparisonController::new(runtime);
+                    let view = cx.new(|cx| ReferencePanelView::new(controller, cx));
+                    (view.clone().into(), view.read(cx).focus_handle(cx))
+                },
+            )
+            .middle_only(DockPlacement::Bottom),
+        );
+    });
+}
+
+fn user_folder(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<SettingsHandle>().and_then(|handle| {
+        handle
+            .0
+            .read(cx)
+            .file_store()
+            .map(|s| s.files().folder().to_path_buf())
+    })
+}
+
+fn registered(name: &str, cx: &App) -> bool {
+    cx.try_global::<PanelRegistrationStore>()
+        .is_some_and(|store| store.get(name).is_some())
+}
+
+fn build_entry(
+    name: &str,
+    catalog: &PanelCatalog,
+    i18n: &Entity<I18nEntity>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<DockPanelEntry> {
+    if let Some(existing) = catalog.get(name) {
+        return Some(existing);
+    }
+    let factory = cx
+        .try_global::<PanelRegistrationStore>()?
+        .get(name)
+        .cloned()?;
+    let mut entry = factory.build_entry(i18n, window, cx);
+    if entry.icon().is_none() || ids::icon(name) != "panels" {
+        entry = entry.with_icon(ids::icon(name));
+    }
+    catalog.insert(entry.clone());
+    Some(entry)
+}
+
+fn floating_menu_host(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
+    let i18n = i18n.clone();
+    FloatingOverlay(Rc::new(move |window, cx| {
+        let keymap = cx
+            .try_global::<KeymapHandle>()
+            .map(|handle| handle.0.read(cx).keymap().clone())
+            .unwrap_or_else(Keymap::with_defaults);
+        let win_id = window.window_handle().window_id();
+        let i18n = i18n.clone();
+        cx.new(|_| {
+            let mut host = ContextMenuHost::new(i18n, keymap);
+            host.bind_window(win_id);
+            host
+        })
+        .into()
+    }))
+}
+
+fn default_side_bars(project: bool, window_width: f32, cx: &App) -> SideBarFrameState {
+    let ai: Vec<&str> = ids::AI_SIDE_BAR
+        .into_iter()
+        .filter(|name| registered(name, cx))
+        .collect();
+    let tools: Vec<&str> = ids::TOOLS_SIDE_BAR
+        .into_iter()
+        .filter(|name| registered(name, cx))
+        .collect();
+    let mut state = SideBarFrameState::with_defaults(&ai, &tools, window_width);
+    let shown = if project { ids::EXPLORER } else { ids::SEARCH };
+    if state.right.panels.iter().any(|p| p == shown) {
+        state.right.active = Some(shown.to_owned());
+    }
+    state
+}
+
+fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32) -> Area {
+    let size = window.bounds().size;
+    let (left, _, right) = sidebars.resolved_widths(f32::from(size.width), middle_min);
+    Area {
+        width: (f32::from(size.width) - left - right).max(320.0),
+        height: (f32::from(size.height)
+            - ThemeMetrics::TITLE_BAR_HEIGHT
+            - ThemeMetrics::STATUS_BAR_HEIGHT)
+            .max(240.0),
+        editor_natural: EDITOR_NATURAL_HEIGHT,
+    }
+}
+
+#[derive(Default)]
+struct LayoutRead {
+    arrangement: Option<(Arrangement, Option<String>)>,
+    notices: Vec<LayoutNotice>,
+    locked: bool,
+}
+
+fn read_layout(folder: Option<&Path>) -> LayoutRead {
+    let mut read = LayoutRead::default();
+    let Some(path) = folder.map(|f| f.join(LAYOUT_FILE)) else {
+        return read;
+    };
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return read,
+        Err(_) => {
+            read.locked = true;
+            read.notices.push(LayoutNotice::PanelLayoutLocked { path });
+            return read;
+        }
+    };
+    let value = (raw.len() <= saved::MAX_LAYOUT_BYTES)
+        .then(|| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .flatten();
+    read.arrangement = value
+        .as_ref()
+        .and_then(|value| Some((saved::parse_arrangement(value)?, arrangement_name(value))));
+    if read.arrangement.is_none() {
+        let notice = set_aside_layout(&path, "workspace-its-format-is-not-known");
+        read.locked = matches!(notice, LayoutNotice::PanelLayoutLocked { .. });
+        read.notices.push(notice);
+    }
+    read
+}
+
+pub(crate) fn layout_main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
+    let raw = fs::read(user_folder(cx)?.join(LAYOUT_FILE)).ok()?;
+    let value = serde_json::from_slice::<serde_json::Value>(&raw).ok()?;
+    saved::qt_main_window_bounds(&value)
+}
+
+fn arrangement_name(value: &serde_json::Value) -> Option<String> {
+    ["saved_layout", "layout"]
+        .iter()
+        .find_map(|key| value.get(*key).and_then(|v| v.as_str()))
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
+fn set_aside_layout(path: &Path, problem: &'static str) -> LayoutNotice {
+    match saved::keep_aside(path) {
+        Some(kept) => LayoutNotice::PanelLayoutKept { problem, kept },
+        None => LayoutNotice::PanelLayoutLocked {
+            path: path.to_path_buf(),
+        },
+    }
+}
+
+fn add_panel_notice(notice: LayoutNotice, cx: &mut App) {
+    let panels = cx.global_mut::<Panels>();
+    if !panels.panel_notices.contains(&notice) {
+        panels.panel_notices.push(notice);
+    }
+    cx.refresh_windows();
+}
+
+fn startup_restore_rejected(cx: &mut App) {
+    let Some(folder) = cx.global::<Panels>().folder.clone() else {
+        return;
+    };
+    let notice = set_aside_layout(
+        &folder.join(LAYOUT_FILE),
+        "workspace-the-docking-engine-could-not",
+    );
+    if matches!(notice, LayoutNotice::PanelLayoutLocked { .. }) {
+        cx.global_mut::<Panels>().layout_locked = true;
+    }
+    add_panel_notice(notice, cx);
+}
+
+pub(crate) fn dismiss_layout_notice(cx: &mut App) {
+    if cx.has_global::<Panels>() {
+        let panels = cx.global_mut::<Panels>();
+        panels.panel_notices.clear();
+        panels.saved.dismiss_notices();
+    }
+    cx.refresh_windows();
+}
+
+pub(crate) fn build_dock(
+    i18n: &Entity<I18nEntity>,
+    context_menu: &Entity<ContextMenuHost>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<DockWorkspace> {
+    register_hosted_panels(cx);
+    let catalog = PanelCatalog::new();
+    if cx.has_global::<PanelRegistrationStore>() {
+        cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
+            store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
+        });
+    }
+    let metas: Vec<_> = cx
+        .try_global::<PanelRegistrationStore>()
+        .map(|store| {
+            let runtime = i18n.read(cx).runtime();
+            store
+                .list()
+                .into_iter()
+                .map(|desc| {
+                    let mut meta = desc.to_dock_meta(runtime);
+                    if meta.icon.is_none() || ids::icon(&meta.name) != "panels" {
+                        meta.icon = Some(ids::icon(&meta.name).into());
+                    }
+                    meta
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let folder = user_folder(cx);
+    let window_width = f32::from(window.bounds().size.width);
+    let (labels, rtl) = {
+        let entity = i18n.read(cx);
+        (
+            DockLabels::from_i18n(entity.runtime()),
+            entity.right_to_left(),
+        )
+    };
+    let mut sidebars = side_bars::read(default_side_bars(false, window_width, cx), cx);
+    sidebars.rtl = rtl;
+    let area = middle_area(window, &sidebars, 0.0);
+    let LayoutRead {
+        arrangement: saved,
+        notices: panel_notices,
+        locked: layout_locked,
+    } = read_layout(folder.as_deref());
+    let preset = saved
+        .as_ref()
+        .and_then(|(arrangement, _)| arrangement.preset())
+        .unwrap_or_else(|| PRESET_EDITING.to_owned());
+    let saved_layouts = SavedLayouts::read(folder.as_deref(), None, i18n.read(cx).runtime());
+
+    for name in preset_panels(PRESET_EDITING) {
+        build_entry(name, &catalog, i18n, window, cx);
+    }
+    let catalog_for_init = catalog.clone();
+    let dock = cx.new(|cx| {
+        DockWorkspace::new(
+            "hikari-main-dock",
+            catalog.clone(),
+            1,
+            move |dock_area, window, cx| {
+                let panel = |name: &str| catalog_for_init.get(name).map(|e| e.panel_view());
+                if let Some(tree) = preset_layout(PRESET_EDITING, area, &panel, cx) {
+                    dock_area.update(cx, |area, cx| area.set_center(tree, window, cx));
+                }
+                WorkspaceEnvelope::new(PRESET_EDITING, dock_area.read(cx).dump(cx))
+            },
+            WorkspaceEnvelope::new(layout::PRESET_TRANSLATION, Default::default()),
+            sidebars,
+            FloatingWindowConfig {
+                labels,
+                decorations: None,
+                rtl,
+                overlay: Some(floating_menu_host(i18n)),
+            },
+            window,
+            cx,
+        )
+    });
+
+    let builder_catalog = catalog.clone();
+    let builder_i18n = i18n.clone();
+    dock.update(cx, |dock, cx| {
+        dock.set_panel_builder(
+            Rc::new(move |name, window, cx| {
+                build_entry(name, &builder_catalog, &builder_i18n, window, cx)
+            }),
+            metas,
+        );
+        for (name, width, height) in ids::MINIMUM_BODIES {
+            dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);
+        }
+        for name in ids::TAB_HEADER_PANELS {
+            dock.set_panel_header(
+                name,
+                PanelHeaderDescriptor {
+                    prefer_tab_header: true,
+                    toolbar: None,
+                },
+                cx,
+            );
+        }
+    });
+
+    cx.set_global(Panels {
+        dock: dock.downgrade(),
+        window: window.window_handle(),
+        i18n: i18n.clone(),
+        folder,
+        preset: preset.clone(),
+        saved_layout: saved
+            .as_ref()
+            .and_then(|(_, name)| name.clone())
+            .filter(|name| saved_layouts.named(name).is_some()),
+        saved: saved_layouts,
+        panel_notices,
+        layout_locked,
+        before_node_effects: None,
+        menu_target: None,
+        pending_save: None,
+    });
+
+    match saved {
+        Some((Arrangement::Envelope(raw), _)) => {
+            let restore = dock.update(cx, |dock, cx| {
+                dock.restore_layout_json(&raw, true, None, window, cx)
+            });
+            cx.spawn(async move |cx| {
+                if let Ok(RestoreOutcome::Rejected { .. }) = restore.await {
+                    cx.update(startup_restore_rejected);
+                }
+            })
+            .detach();
+        }
+        Some((Arrangement::Qt { tree, floats, .. }, _)) => {
+            install_qt_tree(&dock, &tree, window, cx);
+            install_qt_floats(&dock, &tree, &floats, window, cx);
+        }
+        None if preset != PRESET_EDITING => apply_preset(&preset, window, cx),
+        None => {}
+    }
+
+    PanelHost::install(window.window_handle(), run_panel_action, cx);
+    commands::register(cx);
+    view_menu::register(cx);
+    status::install(cx);
+    subscribe(&dock, context_menu, cx);
+    api::install(&dock, cx);
+    dock
+}
+
+fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost>, cx: &mut App) {
+    let dock_for_menu = dock.downgrade();
+    cx.subscribe(context_menu, move |_, event: &ContextMenuEvent, cx| {
+        if matches!(event, ContextMenuEvent::Closed) {
+            let _ = dock_for_menu.update(cx, |dock, cx| dock.close_panel_menu(cx));
+        }
+    })
+    .detach();
+    cx.subscribe(dock, |_, event: &DockWorkspaceEvent, cx| match event {
+        DockWorkspaceEvent::MenuRequested {
+            panel_name,
+            trigger,
+            anchor,
+            button,
+            window,
+            ..
+        } => menu::open_panel_menu(
+            panel_name,
+            *trigger == MenuTrigger::FloatingWindowMenu,
+            *anchor,
+            *button,
+            *window,
+            cx,
+        ),
+        DockWorkspaceEvent::SideBarsChanged => schedule_save(cx),
+        DockWorkspaceEvent::LayoutChangeRefused { .. } => {}
+    })
+    .detach();
+    let area = dock.read(cx).dock_area().clone();
+    cx.subscribe(&area, |_, event: &DockEvent, cx| {
+        if matches!(event, DockEvent::LayoutChanged) {
+            schedule_save(cx);
+        }
+    })
+    .detach();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    let dock_for_locale = dock.downgrade();
+    cx.subscribe(&i18n, move |_, event: &LocaleChanged, cx| {
+        let rtl = event.right_to_left;
+        let _ = dock_for_locale.update(cx, |dock, cx| dock.set_rtl(rtl, cx));
+    })
+    .detach();
+    cx.on_app_quit(|cx| {
+        if in_node_effects(cx)
+            && let Some(dock) = self::dock(cx)
+        {
+            write_node_effects_file(&dock, cx);
+        }
+        save_now(cx);
+        async {}
+    })
+    .detach();
+}
+
+pub(crate) fn dock(cx: &App) -> Option<Entity<DockWorkspace>> {
+    cx.try_global::<Panels>()?.dock.upgrade()
+}
+
+pub(crate) fn is_locked(cx: &App) -> bool {
+    dock(cx).is_some_and(|dock| dock.read(cx).is_locked(cx))
+}
+
+pub(crate) fn current_preset(cx: &App) -> Option<String> {
+    let panels = cx.try_global::<Panels>()?;
+    panels
+        .before_node_effects
+        .is_none()
+        .then(|| panels.preset.clone())
+}
+
+pub(crate) fn in_node_effects(cx: &App) -> bool {
+    cx.try_global::<Panels>()
+        .is_some_and(|p| p.before_node_effects.is_some())
+}
+
+pub(crate) fn in_main_window(
+    cx: &mut App,
+    f: impl FnOnce(&Entity<DockWorkspace>, &mut Window, &mut App) + 'static,
+) {
+    let Some(panels) = cx.try_global::<Panels>() else {
+        return;
+    };
+    let window = panels.window;
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            if let Some(dock) = dock(cx) {
+                f(&dock, window, cx);
+            }
+        });
+    });
+}
+
+fn run_panel_action(name: &str, action: PanelAction, window: &mut Window, cx: &mut App) {
+    let Some(dock) = dock(cx) else {
+        return;
+    };
+    match action {
+        PanelAction::Show => show_panel(&dock, name, window, cx),
+        PanelAction::Toggle => {
+            if dock.read(cx).is_panel_shown(name, cx) {
+                hide_panel(&dock, name, window, cx);
+            } else {
+                show_panel(&dock, name, window, cx);
+            }
+        }
+        PanelAction::Float => {
+            if !dock.read(cx).is_panel_shown(name, cx) {
+                show_panel(&dock, name, window, cx);
+            }
+            DockWorkspace::toggle_floating(&dock, name, window, cx).detach();
+        }
+        PanelAction::Close => close_panel(&dock, name, window, cx),
+    }
+}
+
+pub(crate) fn show_panel(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Ok(entry) = dock.update(cx, |dock, cx| dock.ensure_entry(name, window, cx)) else {
+        return;
+    };
+    let in_side_bar = dock.read(cx).sidebars().contains_panel(name).is_some();
+    let area = dock.read(cx).dock_area().clone();
+    let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
+        || dock.read(cx).floating_host().read(cx).is_floating(name);
+    if !in_side_bar && !placed {
+        open_at_first_place(dock, &entry, window, cx);
+    }
+    dock.update(cx, |dock, cx| {
+        let _ = dock.show_panel(name, window, cx);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+    });
+}
+
+fn open_at_first_place(
+    dock: &Entity<DockWorkspace>,
+    entry: &DockPanelEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let catalog = dock.read(cx).catalog().clone();
+    let area = dock.read(cx).dock_area().clone();
+    let least = panel_least_map(dock.read(cx), cx);
+    let anchor_of = |name: &str, cx: &App| catalog.get(name).map(|e| e.panel_id(cx));
+    let name = entry.name().to_owned();
+    let editor = anchor_of(ids::EDITOR, cx);
+    let grid = anchor_of(ids::GRID, cx);
+    let bottom_row: Vec<_> = ids::BOTTOM_DOCKS
+        .into_iter()
+        .filter(|other| *other != name)
+        .filter_map(|other| anchor_of(other, cx))
+        .collect();
+    area.update(cx, |area, cx| {
+        let container = placement_container_size(area, DockPlacement::Center);
+        let panel_id = entry.panel_id(cx);
+        let Some(place) = area.layout(DockPlacement::Center).map(|tree| {
+            let node_of = |id| tree.find_panel_node(id);
+            let grid_node = grid.and_then(node_of);
+            if matches!(name.as_str(), ids::STYLES | ids::TEMPLATE)
+                && let Some(node) = editor.and_then(node_of)
+            {
+                FirstPlace::TabOf(node)
+            } else if ids::BOTTOM_DOCKS.contains(&name.as_str()) {
+                let row = bottom_row.iter().find_map(|id| node_of(*id));
+                match (row, grid_node) {
+                    (Some(node), _) => FirstPlace::TabOf(node),
+                    (None, Some(node)) if name == ids::REFERENCE => FirstPlace::After(Slot {
+                        node,
+                        axis: Axis::Vertical,
+                        wanted: REFERENCE_HEIGHT,
+                    }),
+                    _ => FirstPlace::After(Slot {
+                        node: tree.root().id(),
+                        axis: Axis::Vertical,
+                        wanted: if name == ids::SPELLCHECKER {
+                            SPELLCHECKER_HEIGHT
+                        } else {
+                            BOTTOM_DOCK_HEIGHT
+                        },
+                    }),
+                }
+            } else if let Some(column) = grid_node.and_then(|node| column_right_of(tree, node)) {
+                FirstPlace::TabOf(column)
+            } else {
+                let node = grid_node.unwrap_or_else(|| tree.root().id());
+                let room = node_size_in_tree(tree.root(), node, container)
+                    .map_or(container.width, |size| size.width);
+                let own = least
+                    .get(&panel_id)
+                    .map_or(TAB_GROUP_LEAST, |size| f32::from(size.width));
+                FirstPlace::After(Slot {
+                    node,
+                    axis: Axis::Horizontal,
+                    wanted: own.min((f32::from(room) / 3.0).round()),
+                })
+            }
+        }) else {
+            return;
+        };
+        area.add_panel_view(entry.panel_view(), DockPlacement::Center, None, window, cx);
+        match place {
+            FirstPlace::TabOf(node) => area.move_panel(
+                panel_id,
+                InsertTarget::Tabs {
+                    node,
+                    ix: None,
+                    activate: true,
+                },
+                window,
+                cx,
+            ),
+            FirstPlace::After(slot) => {
+                let before = split_after(area, panel_id, slot, &least, window, cx);
+                if tab_when_too_tight(area, panel_id, &least, window, cx)
+                    && let Some((split, sizes)) = before
+                {
+                    area.set_split_sizes(split, sizes, window, cx);
+                }
+            }
+        }
+    });
+}
+
+struct Slot {
+    node: NodeId,
+    axis: Axis,
+    wanted: f32,
+}
+
+enum FirstPlace {
+    TabOf(NodeId),
+    After(Slot),
+}
+
+fn column_right_of(tree: &PaneTree, node: NodeId) -> Option<NodeId> {
+    let mut found = None;
+    find_deepest_split(
+        tree.root(),
+        node,
+        Axis::Horizontal,
+        Size::default(),
+        &mut found,
+    );
+    let (split, ix, _) = found?;
+    let PaneRef::Split { children, .. } = tree.find_node(split)?.kind() else {
+        return None;
+    };
+    let next = children.get(ix + 1)?;
+    (children[ix].id() == node && matches!(next.kind(), PaneRef::Tabs { .. })).then(|| next.id())
+}
+
+fn joined_slots(
+    tree: &PaneTree,
+    node: NodeId,
+    wanted_axis: Axis,
+    container: Size<Pixels>,
+) -> Option<(NodeId, usize, Vec<f32>)> {
+    let root = tree.root();
+    let (split, ix, total) = if root.id() == node {
+        let PaneRef::Split { children, .. } = root.kind() else {
+            return None;
+        };
+        let total = container.along(wanted_axis);
+        (root, children.len().checked_sub(1)?, f32::from(total))
+    } else {
+        let mut found = None;
+        find_deepest_split(root, node, wanted_axis, container, &mut found);
+        let (id, ix, total) = found?;
+        (tree.find_node(id)?, ix, total)
+    };
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = split.kind()
+    else {
+        return None;
+    };
+    let joins = axis == wanted_axis && (root.id() == node || children[ix].id() == node);
+    joins.then(|| (split.id(), ix, resolve_split_sizes(sizes, total)))
+}
+
+fn split_after(
+    area: &mut DockArea,
+    panel: PanelId,
+    slot: Slot,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) -> Option<(NodeId, Vec<Pixels>)> {
+    let Slot { node, axis, wanted } = slot;
+    let container = placement_container_size(area, DockPlacement::Center);
+    let before = area
+        .layout(DockPlacement::Center)
+        .and_then(|tree| joined_slots(tree, node, axis, container));
+    area.move_panel(
+        panel,
+        InsertTarget::Split {
+            node,
+            placement: match axis {
+                Axis::Horizontal => Placement::Right,
+                Axis::Vertical => Placement::Bottom,
+            },
+            size: Some(px(wanted)),
+        },
+        window,
+        cx,
+    );
+    let (joined, ix, mut slots) = before?;
+    let old_sizes = slots.iter().copied().map(px).collect();
+    let at = ix + 1;
+    slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
+    slots.insert(at, 0.0);
+    let edit = area.layout(DockPlacement::Center).and_then(|tree| {
+        let own = tree.find_panel_node(panel)?;
+        let mut found = None;
+        find_deepest_split(tree.root(), own, axis, container, &mut found);
+        let (split, own_ix, _) = found?;
+        let PaneRef::Split { children, .. } = tree.find_node(split)?.kind() else {
+            return None;
+        };
+        if own_ix != at || children.len() != slots.len() {
+            return None;
+        }
+        let mins: Vec<f32> = children
+            .iter()
+            .map(|child| node_least(child, axis, least))
+            .collect();
+        Some((split, resize_split_slots(&slots, &mins, at, wanted)?))
+    });
+    if let Some((split, sizes)) = edit {
+        area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
+    }
+    Some((joined, old_sizes))
+}
+
+fn tab_when_too_tight(
+    area: &mut DockArea,
+    panel: PanelId,
+    least: &HashMap<PanelId, Size<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) -> bool {
+    let container = placement_container_size(area, DockPlacement::Center);
+    let nearest = area.layout(DockPlacement::Center).and_then(|tree| {
+        let root = tree.root();
+        let fits = [Axis::Horizontal, Axis::Vertical]
+            .into_iter()
+            .all(|axis| node_least(root, axis, least) <= f32::from(container.along(axis)));
+        if fits {
+            return None;
+        }
+        let own = tree.find_panel_node(panel)?;
+        let mut places = Vec::new();
+        group_places(root, Bounds::new(Point::default(), container), &mut places);
+        let own_place = places.iter().find(|(id, _)| *id == own)?.1;
+        places.retain(|(id, _)| *id != own);
+        let rects: Vec<_> = places.iter().map(|(_, rect)| *rect).collect();
+        let first = *groups_by_nearness(own_place, &rects).first()?;
+        Some(places[first].0)
+    });
+    let Some(node) = nearest else {
+        return false;
+    };
+    area.move_panel(
+        panel,
+        InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate: true,
+        },
+        window,
+        cx,
+    );
+    true
+}
+
+fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, ScreenRect)>) {
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        out.push((node.id(), ScreenRect::from_gpui(bounds)));
+        return;
+    };
+    let mut origin = bounds.origin;
+    let resolved = resolve_split_sizes(sizes, f32::from(bounds.size.along(axis)));
+    for (child, extent) in children.iter().zip(resolved) {
+        let mut child_size = bounds.size;
+        match axis {
+            Axis::Horizontal => child_size.width = px(extent),
+            Axis::Vertical => child_size.height = px(extent),
+        }
+        group_places(child, Bounds::new(origin, child_size), out);
+        let step = px(extent + SPLIT_HANDLE_WIDTH);
+        match axis {
+            Axis::Horizontal => origin.x += step,
+            Axis::Vertical => origin.y += step,
+        }
+    }
+}
+
+pub(crate) fn hide_panel(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    dock.update(cx, |dock, cx| {
+        let _ = dock.hide_panel(name, window, cx);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+    });
+}
+
+pub(crate) fn close_panel(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if dock.read(cx).floating_host().read(cx).is_floating(name) {
+        hide_panel(dock, name, window, cx);
+        return;
+    }
+    dock.update(cx, |dock, cx| {
+        let _ = dock.close_panel(name, window, cx);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+    });
+}
+
+fn clear_edge_docks(area: &mut DockArea, window: &mut Window, cx: &mut gpui::Context<DockArea>) {
+    for placement in [
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ] {
+        if area.has_dock(placement) {
+            area.remove_dock(placement, window, cx);
+        }
+    }
+}
+
+fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Window, cx: &mut App) {
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    for name in preset_panels(tree_for) {
+        build_entry(name, &catalog, &i18n, window, cx);
+    }
+    let sidebars = dock.read(cx).sidebars().clone();
+    let middle_min = dock.read(cx).middle_least_width(cx);
+    let area_size = middle_area(window, &sidebars, middle_min);
+    let panel = |name: &str| catalog.get(name).map(|e| e.panel_view());
+    let Some(tree) = preset_layout(tree_for, area_size, &panel, cx) else {
+        return;
+    };
+    set_center(dock, tree, window, cx);
+}
+
+fn set_center(dock: &Entity<DockWorkspace>, tree: DockLayout, window: &mut Window, cx: &mut App) {
+    let area = dock.read(cx).dock_area().clone();
+    area.update(cx, |area, cx| {
+        area.set_locked(false, window, cx);
+        clear_edge_docks(area, window, cx);
+        area.set_center(tree, window, cx);
+    });
+}
+
+fn install_qt_floats(
+    dock: &Entity<DockWorkspace>,
+    main: &QtNode,
+    floats: &[QtFloat],
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let host = dock.read(cx).floating_host().clone();
+    host.update(cx, |host, cx| host.close_all_without_docking(cx));
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    let sidebars = dock.read(cx).sidebars().clone();
+    let mut taken: Vec<String> = main.panels().into_iter().map(str::to_owned).collect();
+    for (index, float) in floats.iter().enumerate() {
+        let names: Vec<String> = float
+            .tree
+            .panels()
+            .into_iter()
+            .filter(|name| sidebars.contains_panel(name).is_none())
+            .filter(|name| !taken.iter().any(|t| t == name))
+            .map(str::to_owned)
+            .collect();
+        for name in &names {
+            build_entry(name, &catalog, &i18n, window, cx);
+        }
+        let panels: Vec<_> = names
+            .iter()
+            .filter_map(|name| catalog.get(name))
+            .map(|entry| {
+                let placement = entry.meta().preferred_placement;
+                (entry, placement)
+            })
+            .collect();
+        let panel = |name: &str| {
+            names
+                .iter()
+                .any(|n| n == name)
+                .then(|| catalog.get(name).map(|e| e.panel_view()))
+                .flatten()
+        };
+        let Some(layout) = float.tree.to_layout(&panel, cx) else {
+            continue;
+        };
+        taken.extend(names.iter().cloned());
+        let bounds = float
+            .bounds
+            .map(SavedWindowBounds::from_gpui)
+            .unwrap_or_else(|| SavedWindowBounds::default_floating(index));
+        FloatingHost::open_floating_layout(host.clone(), layout, panels, bounds, cx).detach();
+    }
+}
+
+fn install_qt_tree(dock: &Entity<DockWorkspace>, tree: &QtNode, window: &mut Window, cx: &mut App) {
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    let sidebars = dock.read(cx).sidebars().clone();
+    let docked: Vec<&str> = tree
+        .panels()
+        .into_iter()
+        .filter(|name| sidebars.contains_panel(name).is_none())
+        .collect();
+    for name in &docked {
+        build_entry(name, &catalog, &i18n, window, cx);
+    }
+    let panel = |name: &str| {
+        docked
+            .contains(&name)
+            .then(|| catalog.get(name).map(|e| e.panel_view()))
+            .flatten()
+    };
+    if let Some(layout) = tree.to_layout(&panel, cx) {
+        set_center(dock, layout, window, cx);
+    }
+}
+
+fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut App) {
+    let Some(dock) = dock(cx) else {
+        return;
+    };
+    if let Some(preset) = arrangement.preset() {
+        cx.global_mut::<Panels>().preset = preset;
+    }
+    if let Some((_, before)) = drop_node_effects(&dock, cx) {
+        let mut restored = dock.read(cx).sidebars().clone();
+        restored.left.open = before.left.open;
+        restored.right.open = before.right.open;
+        dock.update(cx, |dock, cx| dock.set_sidebars(restored, cx));
+    }
+    match arrangement {
+        Arrangement::Envelope(raw) => dock.update(cx, |dock, cx| {
+            dock.restore_layout_json(&raw, false, None, window, cx)
+                .detach();
+        }),
+        Arrangement::Qt { tree, floats, .. } => {
+            install_qt_tree(&dock, &tree, window, cx);
+            install_qt_floats(&dock, &tree, &floats, window, cx);
+        }
+    }
+}
+
+pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
+    let Some(dock) = dock(cx) else {
+        return;
+    };
+    drop_node_effects(&dock, cx);
+    install_tree(&dock, preset, window, cx);
+    let panels = cx.global_mut::<Panels>();
+    panels.preset = preset.to_owned();
+    panels.saved_layout = None;
+    schedule_save(cx);
+}
+
+pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
+    let Some(dock) = dock(cx) else {
+        return;
+    };
+    if on == in_node_effects(cx) {
+        return;
+    }
+    if on {
+        let effects = NodeEffects::global(cx);
+        if !effects.read(cx).can_enter() {
+            return;
+        }
+        let Ok(before) = DockWorkspace::save_layout_json(&dock, cx) else {
+            return;
+        };
+        effects.update(cx, |effects, cx| effects.set_mode(true, cx));
+        let sidebars = dock.read(cx).sidebars().clone();
+        cx.global_mut::<Panels>().before_node_effects = Some((before, sidebars.clone()));
+        let mut hidden = sidebars;
+        hidden.left.open = false;
+        hidden.right.open = false;
+        dock.update(cx, |dock, cx| dock.set_sidebars(hidden, cx));
+        enter_node_effects_tree(&dock, window, cx);
+        if let Some(entry) = dock.read(cx).catalog().get(ids::NODE_GRAPH) {
+            let handle = entry.focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    } else if let Some((before, sidebars)) = drop_node_effects(&dock, cx) {
+        let mut restored = dock.read(cx).sidebars().clone();
+        restored.left.open = sidebars.left.open;
+        restored.right.open = sidebars.right.open;
+        dock.update(cx, |dock, cx| {
+            dock.set_sidebars(restored, cx);
+            dock.restore_layout_json(&before, true, None, window, cx)
+                .detach();
+        });
+    }
+    schedule_save(cx);
+}
+
+fn enter_node_effects_tree(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    for name in preset_panels(NODE_EFFECTS) {
+        build_entry(name, &catalog, &i18n, window, cx);
+    }
+    let saved = cx
+        .global::<Panels>()
+        .folder
+        .as_ref()
+        .and_then(|folder| fs::read_to_string(folder.join(NODE_EFFECTS_FILE)).ok());
+    let Some(raw) = saved else {
+        install_tree(dock, NODE_EFFECTS, window, cx);
+        return;
+    };
+    let restore = dock.update(cx, |dock, cx| {
+        dock.restore_layout_json(&raw, false, None, window, cx)
+    });
+    cx.spawn(async move |cx| {
+        if !matches!(restore.await, Ok(RestoreOutcome::Restored(_))) {
+            cx.update(|cx| {
+                in_main_window(cx, |dock, window, cx| {
+                    install_tree(dock, NODE_EFFECTS, window, cx);
+                });
+            });
+        }
+    })
+    .detach();
+}
+
+fn drop_node_effects(
+    dock: &Entity<DockWorkspace>,
+    cx: &mut App,
+) -> Option<(String, SideBarFrameState)> {
+    if !in_node_effects(cx) {
+        return None;
+    }
+    write_node_effects_file(dock, cx);
+    let before = cx.global_mut::<Panels>().before_node_effects.take();
+    if let Some(effects) = NodeEffects::try_global(cx) {
+        effects.update(cx, |effects, cx| effects.set_mode(false, cx));
+    }
+    before
+}
+
+fn write_node_effects_file(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let Some(folder) = cx.global::<Panels>().folder.clone() else {
+        return;
+    };
+    if let Ok(json) = DockWorkspace::save_layout_json(dock, cx) {
+        let _ = fs::write(folder.join(NODE_EFFECTS_FILE), json);
+    }
+}
+
+pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
+    if in_node_effects(cx) {
+        if let Some(dock) = dock(cx) {
+            install_tree(&dock, NODE_EFFECTS, window, cx);
+        }
+        return;
+    }
+    let preset = cx.global::<Panels>().preset.clone();
+    apply_preset(&preset, window, cx);
+}
+
+pub(crate) fn has_backup(cx: &App) -> bool {
+    cx.try_global::<Panels>()
+        .and_then(|p| p.folder.as_ref())
+        .is_some_and(|f| f.join(LAYOUT_BACKUP_FILE).is_file())
+}
+
+pub(crate) fn restore_backup(window: &mut Window, cx: &mut App) {
+    let Some(folder) = cx.global::<Panels>().folder.clone() else {
+        return;
+    };
+    let Some(value) = fs::read(folder.join(LAYOUT_BACKUP_FILE))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+    else {
+        return;
+    };
+    let Some(arrangement) = saved::parse_arrangement(&value) else {
+        return;
+    };
+    let panels = cx.global_mut::<Panels>();
+    panels.saved_layout =
+        arrangement_name(&value).and_then(|name| panels.saved.named(&name).map(str::to_owned));
+    panels.panel_notices.clear();
+    install_arrangement(arrangement, window, cx);
+    schedule_save(cx);
+}
+
+pub(crate) fn saved_layout_rows(cx: &App) -> (Vec<SavedLayoutRow>, bool) {
+    cx.try_global::<Panels>()
+        .map(|p| (p.saved.rows(), p.saved.has_project()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn current_saved_layout(cx: &App) -> Option<String> {
+    cx.try_global::<Panels>()
+        .and_then(|p| p.saved_layout.clone())
+}
+
+pub(crate) fn saved_layout_problem(name: &str, renaming: &str, cx: &App) -> Option<String> {
+    let panels = cx.try_global::<Panels>()?;
+    panels
+        .saved
+        .name_problem(name, renaming, panels.i18n.read(cx).runtime())
+}
+
+pub(crate) fn saved_layout_in(tier: Tier, name: &str, cx: &App) -> Option<String> {
+    let saved = &cx.try_global::<Panels>()?.saved;
+    saved
+        .named_in(saved.save_tier(tier), name)
+        .map(str::to_owned)
+}
+
+pub(crate) fn save_layout_as(name: &str, tier: Tier, cx: &mut App) -> bool {
+    if saved_layout_problem(name, "", cx).is_some() {
+        return false;
+    }
+    let Some(dock) = dock(cx) else {
+        return false;
+    };
+    let name = name.trim().to_owned();
+    let mut envelope = DockWorkspace::capture_envelope(&dock, cx);
+    let panels = cx.global_mut::<Panels>();
+    envelope.preset = panels.preset.clone();
+    envelope.saved_layout = Some(name.clone());
+    if !panels.saved.put(tier, &name, &envelope) {
+        return false;
+    }
+    panels.saved_layout = Some(name);
+    schedule_save(cx);
+    true
+}
+
+pub(crate) fn apply_saved_layout(name: &str, window: &mut Window, cx: &mut App) -> bool {
+    let Some(panels) = cx.try_global::<Panels>() else {
+        return false;
+    };
+    let (Some(arrangement), Some(name)) =
+        (panels.saved.arrangement(name), panels.saved.named(name))
+    else {
+        return false;
+    };
+    let name = name.to_owned();
+    install_arrangement(arrangement, window, cx);
+    cx.global_mut::<Panels>().saved_layout = Some(name);
+    schedule_save(cx);
+    true
+}
+
+pub(crate) fn rename_saved_layout(tier: Tier, from: &str, to: &str, cx: &mut App) -> bool {
+    if saved_layout_problem(to, from, cx).is_some() {
+        return false;
+    }
+    let panels = cx.global_mut::<Panels>();
+    if !panels.saved.rename(tier, from, to) {
+        return false;
+    }
+    if panels
+        .saved_layout
+        .as_deref()
+        .is_some_and(|current| saved::same_name(current, from))
+    {
+        panels.saved_layout = Some(to.trim().to_owned());
+    }
+    schedule_save(cx);
+    true
+}
+
+pub(crate) fn delete_saved_layout(tier: Tier, name: &str, cx: &mut App) -> bool {
+    let panels = cx.global_mut::<Panels>();
+    if !panels.saved.remove(tier, name) {
+        return false;
+    }
+    if panels
+        .saved_layout
+        .as_deref()
+        .is_some_and(|current| saved::same_name(current, name))
+    {
+        panels.saved_layout = panels.saved.named(name).map(str::to_owned);
+    }
+    schedule_save(cx);
+    true
+}
+
+pub(crate) fn set_locked(locked: bool, window: &mut Window, cx: &mut App) {
+    if let Some(dock) = dock(cx) {
+        dock.update(cx, |dock, cx| {
+            let _ = dock.set_locked(locked, window, cx);
+        });
+        schedule_save(cx);
+    }
+}
+
+pub(crate) fn update_side_bars(
+    cx: &mut App,
+    change: impl FnOnce(&mut SideBarFrameState, bool) + 'static,
+) {
+    in_main_window(cx, move |dock, window, cx| {
+        let both_fit = dock.read(cx).both_side_bars_fit(window, cx);
+        let mut state = dock.read(cx).sidebars().clone();
+        change(&mut state, both_fit);
+        dock.update(cx, |dock, cx| dock.set_sidebars(state, cx));
+    });
+}
+
+pub(crate) fn reset_side_bars(cx: &mut App) {
+    in_main_window(cx, |dock, window, cx| {
+        let width = f32::from(window.bounds().size.width);
+        let rtl = dock.read(cx).sidebars().rtl;
+        let mut state = default_side_bars(false, width, cx);
+        state.rtl = rtl;
+        for name in state.left.panels.iter().chain(state.right.panels.iter()) {
+            if dock.read(cx).floating_host().read(cx).is_floating(name) {
+                let _ = DockWorkspace::dock_back_panel(dock, name, window, cx);
+            }
+        }
+        dock.update(cx, |dock, cx| dock.set_sidebars(state, cx));
+    });
+}
+
+pub(crate) fn edge_slot(state: &SideBarFrameState, left: bool) -> &SideBarSlot {
+    state.slot(if left {
+        state.visual_left_edge()
+    } else {
+        state.visual_right_edge()
+    })
+}
+
+pub(crate) fn visual_edge(state: &SideBarFrameState, left: bool) -> SideBarEdge {
+    if left {
+        state.visual_left_edge()
+    } else {
+        state.visual_right_edge()
+    }
+}
+
+pub(crate) fn panel_entries(cx: &App) -> Vec<(String, SharedString)> {
+    let Some(dock) = dock(cx) else {
+        return Vec::new();
+    };
+    let dock = dock.read(cx);
+    let mut names = dock.known_panel_names();
+    names.sort_by(|a, b| {
+        let rank = |name: &str| {
+            PANEL_ORDER
+                .iter()
+                .position(|known| *known == name)
+                .unwrap_or(usize::MAX)
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
+    names
+        .into_iter()
+        .map(|name| {
+            let title = dock
+                .panel_meta(&name)
+                .map(|m| m.title)
+                .unwrap_or_else(|| SharedString::from(name.clone()));
+            (name, title)
+        })
+        .collect()
+}
+
+pub(crate) fn panel_size(dock: &Entity<DockWorkspace>, name: &str, cx: &App) -> (i64, i64) {
+    let ws = dock.read(cx);
+    if ws.floating_host().read(cx).is_floating(name) {
+        return (0, 0);
+    }
+    if let Some(edge) = ws.sidebars().contains_panel(name) {
+        let slot = ws.sidebars().slot(edge);
+        if !slot.open || slot.active.as_deref() != Some(name) {
+            return (0, 0);
+        }
+        let area_h = f32::from(ws.dock_area().read(cx).bounds().size.height);
+        return (slot.width.round() as i64, area_h.round() as i64);
+    }
+    let Some(entry) = ws.catalog().get(name) else {
+        return (0, 0);
+    };
+    let panel_id = entry.panel_id(cx);
+    let area = ws.dock_area().read(cx);
+    let Some(placement) = find_panel_placement(area, panel_id) else {
+        return (0, 0);
+    };
+    let Some(tree) = area.layout(placement) else {
+        return (0, 0);
+    };
+    let Some(node) = tree.find_panel_node(panel_id) else {
+        return (0, 0);
+    };
+    let container = placement_container_size(area, placement);
+    node_size_in_tree(tree.root(), node, container)
+        .map(|s| {
+            (
+                f32::from(s.width).round() as i64,
+                f32::from(s.height).round() as i64,
+            )
+        })
+        .unwrap_or((0, 0))
+}
+
+pub(crate) fn move_panel_to_placement(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    kind: usize,
+    target: Option<&str>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if dock.read(cx).is_locked(cx) {
+        return false;
+    }
+    match kind {
+        6 | 7 => {
+            let holdable = ids::side_bar_may_hold(name)
+                && dock
+                    .read(cx)
+                    .panel_meta(name)
+                    .is_none_or(|m| m.allowed_in_sidebar);
+            if !holdable {
+                return false;
+            }
+            if dock
+                .update(cx, |d, cx| d.ensure_entry(name, window, cx))
+                .is_err()
+            {
+                return false;
+            }
+            if dock.read(cx).floating_host().read(cx).is_floating(name) {
+                let _ = DockWorkspace::dock_back_panel(dock, name, window, cx);
+            }
+            let moved = dock.update(cx, |d, cx| {
+                let edge = visual_edge(d.sidebars(), kind == 6);
+                let ok = d.move_panel_to_sidebar(name, edge, window, cx).is_ok();
+                if ok {
+                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                }
+                ok
+            });
+            if moved {
+                schedule_save(cx);
+            }
+            moved
+        }
+        5 => {
+            if dock
+                .update(cx, |d, cx| d.ensure_entry(name, window, cx))
+                .is_err()
+            {
+                return false;
+            }
+            if dock.read(cx).floating_host().read(cx).is_floating(name) {
+                return true;
+            }
+            if dock.read(cx).sidebars().contains_panel(name).is_some() {
+                dock.update(cx, |d, cx| {
+                    d.sidebars_mut().remove_panel(name);
+                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                    cx.notify();
+                });
+            }
+            DockWorkspace::tear_out_panel(dock, name, window, cx).detach();
+            schedule_save(cx);
+            true
+        }
+        0..=4 => {
+            let Some(target) = target else {
+                return false;
+            };
+            if target == name {
+                return false;
+            }
+            let Some(target_entry) = dock.read(cx).catalog().get(target) else {
+                return false;
+            };
+            let target_id = target_entry.panel_id(cx);
+            let area = dock.read(cx).dock_area().clone();
+            let Some(target_placement) = find_panel_placement(area.read(cx), target_id) else {
+                return false;
+            };
+            let Ok(entry) = dock.update(cx, |d, cx| d.ensure_entry(name, window, cx)) else {
+                return false;
+            };
+            let panel_id = entry.panel_id(cx);
+            if dock.read(cx).floating_host().read(cx).is_floating(name) {
+                let host = dock.read(cx).floating_host().clone();
+                host.update(cx, |host, cx| {
+                    host.close_panel_without_docking(name, cx);
+                });
+            }
+            if dock.read(cx).sidebars().contains_panel(name).is_some() {
+                dock.update(cx, |d, cx| {
+                    let _ = d.move_panel_to_dock(name, target_placement, window, cx);
+                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                });
+            } else if find_panel_placement(area.read(cx), panel_id).is_none() {
+                area.update(cx, |area, cx| {
+                    area.add_panel_view(entry.panel_view(), target_placement, None, window, cx);
+                });
+            }
+            let Some(target_placement) = find_panel_placement(area.read(cx), target_id) else {
+                return false;
+            };
+            let Some(target_node) = area
+                .read(cx)
+                .layout(target_placement)
+                .and_then(|tree| tree.find_panel_node(target_id))
+            else {
+                return false;
+            };
+            let insert = match kind {
+                0 => InsertTarget::Tabs {
+                    node: target_node,
+                    ix: None,
+                    activate: true,
+                },
+                1 => InsertTarget::Split {
+                    node: target_node,
+                    placement: Placement::Left,
+                    size: None,
+                },
+                2 => InsertTarget::Split {
+                    node: target_node,
+                    placement: Placement::Top,
+                    size: None,
+                },
+                3 => InsertTarget::Split {
+                    node: target_node,
+                    placement: Placement::Right,
+                    size: None,
+                },
+                _ => InsertTarget::Split {
+                    node: target_node,
+                    placement: Placement::Bottom,
+                    size: None,
+                },
+            };
+            area.update(cx, |area, cx| {
+                area.move_panel(panel_id, insert, window, cx);
+                area.select_panel(panel_id, window, cx);
+            });
+            schedule_save(cx);
+            true
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn resize_panel_to(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    width: i64,
+    height: i64,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    if dock.read(cx).floating_host().read(cx).is_floating(name) {
+        return false;
+    }
+    if let Some(edge) = dock.read(cx).sidebars().contains_panel(name) {
+        let slot = dock.read(cx).sidebars().slot(edge);
+        if !slot.open || slot.active.as_deref() != Some(name) {
+            return false;
+        }
+        let delta = width as f32 - slot.width;
+        dock.update(cx, |d, cx| {
+            d.resize_sidebar_by(edge, delta, window, cx);
+            cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        });
+        schedule_save(cx);
+        return true;
+    }
+    let Some(entry) = dock.read(cx).catalog().get(name) else {
+        return false;
+    };
+    let panel_id = entry.panel_id(cx);
+    let area = dock.read(cx).dock_area().clone();
+    let Some(placement) = find_panel_placement(area.read(cx), panel_id) else {
+        return false;
+    };
+    let mut changed = false;
+    match placement {
+        DockPlacement::Left | DockPlacement::Right => {
+            dock.update(cx, |d, cx| {
+                d.resize_dock_clamped(placement, px(width as f32), window, cx);
+            });
+            changed = true;
+        }
+        DockPlacement::Bottom => {
+            dock.update(cx, |d, cx| {
+                d.resize_dock_clamped(placement, px(height as f32), window, cx);
+            });
+            changed = true;
+        }
+        DockPlacement::Center => {}
+    }
+    let least = panel_least_map(dock.read(cx), cx);
+    let container = placement_container_size(area.read(cx), placement);
+    let edits: Vec<(NodeId, Vec<Pixels>)> = area
+        .read(cx)
+        .layout(placement)
+        .and_then(|tree| {
+            let node = tree.find_panel_node(panel_id)?;
+            let mut out = Vec::new();
+            if placement != DockPlacement::Left
+                && placement != DockPlacement::Right
+                && let Some(edit) = resize_in_tree(
+                    tree,
+                    node,
+                    Axis::Horizontal,
+                    width as f32,
+                    container,
+                    &least,
+                )
+            {
+                out.push(edit);
+            }
+            if placement != DockPlacement::Bottom
+                && let Some(edit) =
+                    resize_in_tree(tree, node, Axis::Vertical, height as f32, container, &least)
+            {
+                out.push(edit);
+            }
+            Some(out)
+        })
+        .unwrap_or_default();
+    if !edits.is_empty() {
+        area.update(cx, |area, cx| {
+            for (split_node, sizes) in edits {
+                area.set_split_sizes(split_node, sizes, window, cx);
+            }
+        });
+        changed = true;
+    }
+    if changed {
+        schedule_save(cx);
+    }
+    changed
+}
+
+fn placement_container_size(area: &DockArea, placement: DockPlacement) -> Size<Pixels> {
+    let total = area.bounds().size;
+    match placement {
+        DockPlacement::Left | DockPlacement::Right => {
+            size(area.dock_size(placement).unwrap_or(px(0.0)), total.height)
+        }
+        DockPlacement::Bottom => size(total.width, area.dock_size(placement).unwrap_or(px(0.0))),
+        DockPlacement::Center => {
+            let left = area
+                .is_dock_open(DockPlacement::Left)
+                .then(|| area.dock_size(DockPlacement::Left))
+                .flatten()
+                .unwrap_or(px(0.0));
+            let right = area
+                .is_dock_open(DockPlacement::Right)
+                .then(|| area.dock_size(DockPlacement::Right))
+                .flatten()
+                .unwrap_or(px(0.0));
+            let bottom = area
+                .is_dock_open(DockPlacement::Bottom)
+                .then(|| area.dock_size(DockPlacement::Bottom))
+                .flatten()
+                .unwrap_or(px(0.0));
+            size(
+                (total.width - left - right).max(px(0.0)),
+                (total.height - bottom).max(px(0.0)),
+            )
+        }
+    }
+}
+
+fn panel_least_map(ws: &DockWorkspace, cx: &App) -> HashMap<PanelId, Size<Pixels>> {
+    ws.catalog()
+        .names()
+        .into_iter()
+        .filter_map(|name| {
+            let entry = ws.catalog().get(&name)?;
+            Some((entry.panel_id(cx), ws.panel_least_size(&name)?))
+        })
+        .collect()
+}
+
+fn resolve_split_sizes(sizes: &[Option<Pixels>], total: f32) -> Vec<f32> {
+    if sizes.is_empty() {
+        return Vec::new();
+    }
+    let usable = (total - SPLIT_HANDLE_WIDTH * sizes.len().saturating_sub(1) as f32).max(0.0);
+    let known: f32 = sizes.iter().filter_map(|s| s.map(f32::from)).sum();
+    let unknown = sizes.iter().filter(|s| s.is_none()).count();
+    if unknown > 0 {
+        let each = ((usable - known).max(0.0)) / unknown as f32;
+        return sizes
+            .iter()
+            .map(|s| s.map(f32::from).unwrap_or(each))
+            .collect();
+    }
+    if usable > 0.0 && known > 0.0 {
+        let scale = usable / known;
+        sizes
+            .iter()
+            .map(|s| s.map(f32::from).unwrap_or(0.0) * scale)
+            .collect()
+    } else {
+        sizes
+            .iter()
+            .map(|s| s.map(f32::from).unwrap_or(0.0))
+            .collect()
+    }
+}
+
+fn node_size_in_tree(
+    node: &PaneNode,
+    target: NodeId,
+    available: Size<Pixels>,
+) -> Option<Size<Pixels>> {
+    if node.id() == target {
+        return Some(available);
+    }
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        return None;
+    };
+    let total = match axis {
+        Axis::Horizontal => f32::from(available.width),
+        Axis::Vertical => f32::from(available.height),
+    };
+    let resolved = resolve_split_sizes(sizes, total);
+    for (child, extent) in children.iter().zip(resolved) {
+        let child_available = match axis {
+            Axis::Horizontal => size(px(extent), available.height),
+            Axis::Vertical => size(available.width, px(extent)),
+        };
+        if let Some(found) = node_size_in_tree(child, target, child_available) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn node_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
+    match node.kind() {
+        PaneRef::Tabs { panels, .. } => panels
+            .iter()
+            .filter_map(|id| least.get(id))
+            .map(|s| {
+                f32::from(match axis {
+                    Axis::Horizontal => s.width,
+                    Axis::Vertical => s.height,
+                })
+            })
+            .fold(TAB_GROUP_LEAST, f32::max),
+        PaneRef::Split {
+            axis: split_axis,
+            children,
+            ..
+        } if split_axis == axis => {
+            children
+                .iter()
+                .map(|c| node_least(c, axis, least))
+                .sum::<f32>()
+                + SPLIT_HANDLE_WIDTH * children.len().saturating_sub(1) as f32
+        }
+        PaneRef::Split { children, .. } => children
+            .iter()
+            .map(|c| node_least(c, axis, least))
+            .fold(0.0, f32::max),
+    }
+}
+
+fn resize_in_tree(
+    tree: &PaneTree,
+    target: NodeId,
+    axis: Axis,
+    wanted: f32,
+    container: Size<Pixels>,
+    least: &HashMap<PanelId, Size<Pixels>>,
+) -> Option<(NodeId, Vec<Pixels>)> {
+    let mut found = None;
+    find_deepest_split(tree.root(), target, axis, container, &mut found);
+    let (split_id, child_ix, split_total) = found?;
+    let split = tree.find_node(split_id)?;
+    let PaneRef::Split {
+        children, sizes, ..
+    } = split.kind()
+    else {
+        return None;
+    };
+    let current = resolve_split_sizes(sizes, split_total);
+    let mins: Vec<f32> = children
+        .iter()
+        .map(|c| node_least(c, axis, least))
+        .collect();
+    let resized = resize_split_slots(&current, &mins, child_ix, wanted)?;
+    Some((split_id, resized.into_iter().map(px).collect()))
+}
+
+fn find_deepest_split(
+    node: &PaneNode,
+    target: NodeId,
+    wanted_axis: Axis,
+    available: Size<Pixels>,
+    best: &mut Option<(NodeId, usize, f32)>,
+) -> bool {
+    if node.id() == target {
+        return true;
+    }
+    let PaneRef::Split {
+        axis,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        return false;
+    };
+    let total = match axis {
+        Axis::Horizontal => f32::from(available.width),
+        Axis::Vertical => f32::from(available.height),
+    };
+    let resolved = resolve_split_sizes(sizes, total);
+    for (ix, (child, extent)) in children.iter().zip(resolved).enumerate() {
+        let child_available = match axis {
+            Axis::Horizontal => size(px(extent), available.height),
+            Axis::Vertical => size(available.width, px(extent)),
+        };
+        if find_deepest_split(child, target, wanted_axis, child_available, best) {
+            if axis == wanted_axis && best.is_none() {
+                *best = Some((node.id(), ix, total));
+            }
+            return true;
+        }
+    }
+    false
+}
+
+fn resize_split_slots(sizes: &[f32], mins: &[f32], index: usize, wanted: f32) -> Option<Vec<f32>> {
+    if sizes.len() < 2 || index >= sizes.len() {
+        return None;
+    }
+    let mut next = sizes.to_vec();
+    let clamped = wanted.max(mins[index]);
+    let delta = clamped - next[index];
+    if delta.abs() < 0.5 {
+        return None;
+    }
+    if delta > 0.0 {
+        let mut need = delta;
+        for distance in 1..sizes.len() {
+            for donor in [index.checked_add(distance), index.checked_sub(distance)]
+                .into_iter()
+                .flatten()
+                .filter(|&donor| donor < sizes.len())
+            {
+                if need < 0.5 {
+                    break;
+                }
+                let take = (next[donor] - mins[donor]).max(0.0).min(need);
+                if take > 0.0 {
+                    next[donor] -= take;
+                    next[index] += take;
+                    need -= take;
+                }
+            }
+        }
+        ((next[index] - sizes[index]).abs() >= 0.5).then_some(next)
+    } else {
+        let receiver = if index + 1 < sizes.len() {
+            index + 1
+        } else {
+            index - 1
+        };
+        let give = -delta;
+        next[index] -= give;
+        next[receiver] += give;
+        Some(next)
+    }
+}
+
+fn schedule_save(cx: &mut App) {
+    let Some(panels) = cx.try_global::<Panels>() else {
+        return;
+    };
+    if panels.folder.is_none() {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(SETTLED_SAVE_DELAY).await;
+        cx.update(save_now);
+    });
+    cx.global_mut::<Panels>().pending_save = Some(task);
+}
+
+fn save_now(cx: &mut App) {
+    let Some(panels) = cx.try_global::<Panels>() else {
+        return;
+    };
+    let Some(folder) = panels.folder.clone() else {
+        return;
+    };
+    let Some(dock) = panels.dock.upgrade() else {
+        return;
+    };
+    let preset = panels.preset.clone();
+    let saved_layout = panels.saved_layout.clone();
+    let layout_locked = panels.layout_locked;
+    let before = panels.before_node_effects.clone();
+    let sidebars = before
+        .as_ref()
+        .map(|(_, s)| s.clone())
+        .unwrap_or_else(|| dock.read(cx).sidebars().clone());
+    let layout_json = match before {
+        Some((json, _)) => Some(json),
+        None => {
+            let mut envelope = DockWorkspace::capture_envelope(&dock, cx);
+            envelope.preset = preset;
+            envelope.saved_layout = saved_layout;
+            envelope.to_json().ok()
+        }
+    };
+    let layout_json = layout_json.filter(|_| !layout_locked);
+    if let Some(json) = layout_json {
+        let path = folder.join(LAYOUT_FILE);
+        let old = fs::read_to_string(&path).ok();
+        if old.as_deref() != Some(json.as_str()) {
+            if let Some(old) = old.filter(|o| parse_arrangement_text(o).is_some()) {
+                let _ = fs::write(folder.join(LAYOUT_BACKUP_FILE), old);
+            }
+            let not_written = LayoutNotice::PanelLayoutNotWritten { path: path.clone() };
+            if fs::write(&path, json).is_ok() {
+                cx.global_mut::<Panels>()
+                    .panel_notices
+                    .retain(|n| *n != not_written);
+            } else {
+                add_panel_notice(not_written, cx);
+            }
+        }
+    }
+    side_bars::write(&sidebars, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_resize_clamps_to_minimums_and_shifts_adjacent_siblings() {
+        assert_eq!(
+            resize_split_slots(&[300.0, 400.0], &[150.0, 200.0], 0, 450.0),
+            Some(vec![450.0, 250.0])
+        );
+        assert_eq!(
+            resize_split_slots(&[300.0, 400.0], &[150.0, 200.0], 0, 600.0),
+            Some(vec![500.0, 200.0])
+        );
+        assert_eq!(
+            resize_split_slots(&[300.0, 400.0], &[150.0, 200.0], 0, 100.0),
+            Some(vec![150.0, 550.0])
+        );
+        assert_eq!(
+            resize_split_slots(&[300.0, 200.0], &[150.0, 200.0], 0, 500.0),
+            None
+        );
+        assert_eq!(
+            resize_split_slots(&[468.0, 307.0, 0.0], &[397.0, 104.0, 104.0], 2, 160.0),
+            Some(vec![468.0, 147.0, 160.0])
+        );
+        assert_eq!(
+            resolve_split_sizes(&[Some(px(200.0)), None], 501.0),
+            vec![200.0, 300.0]
+        );
+    }
+}
