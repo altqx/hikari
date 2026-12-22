@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use hikari_api::{
-    AiReviewHost, Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller, CommandHost,
-    CommandState, DocumentHost, LuaRun, MacroInfo, MacroRequest, MacroStart, PanelHost, PanelState,
-    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState,
-    ScaffoldedPlugin, SettingInfo, SettingsHost, StatusItemChange, StatusItemSet,
-    WorkspaceDocument, errors, validate,
+    APP_SETTINGS, AiReviewHost, Api, ApiEvent, ApiHost, ApiResult, AutomationHost, Caller,
+    CommandHost, CommandState, DocumentHost, LuaRun, MacroInfo, MacroRequest, MacroStart,
+    PanelHost, PanelState, PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun,
+    PluginState, ScaffoldedPlugin, SettingInfo, SettingRefusal, SettingsHost, SkillTiers,
+    StagedFile, StatusItemChange, StatusItemSet, WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_document::{
@@ -191,7 +192,6 @@ impl DocumentHost for DirectDocs {
 
 struct FakeCommands {
     can_undo: bool,
-    undo_requested: bool,
     ran: Vec<String>,
 }
 
@@ -199,29 +199,20 @@ impl FakeCommands {
     fn new() -> Self {
         Self {
             can_undo: false,
-            undo_requested: false,
             ran: Vec::new(),
         }
     }
 }
 
 impl CommandHost for FakeCommands {
-    fn list_commands(&self) -> Vec<String> {
-        vec!["GLOBAL_SAVE_SUBS".to_owned(), "GLOBAL_UNDO".to_owned()]
-    }
-
     fn state(&self, command: &str) -> Option<CommandState> {
         match command {
             "GLOBAL_SAVE_SUBS" => Some(CommandState {
-                name: "Save Subtitles".to_owned(),
-                window: "global".to_owned(),
                 enabled: true,
                 disabled_reason: String::new(),
                 keys: vec!["Ctrl-S".to_owned()],
             }),
             "GLOBAL_UNDO" => Some(CommandState {
-                name: "Undo".to_owned(),
-                window: "global".to_owned(),
                 enabled: self.can_undo,
                 disabled_reason: if self.can_undo {
                     String::new()
@@ -237,7 +228,6 @@ impl CommandHost for FakeCommands {
     fn run(&mut self, command: &str) -> bool {
         self.ran.push(command.to_owned());
         if command == "GLOBAL_UNDO" {
-            self.undo_requested = true;
             return self.can_undo;
         }
         true
@@ -356,9 +346,8 @@ impl PluginHost for FakePlugins {
             id: "org.example.word-count".to_owned(),
             name: "Word count".to_owned(),
             version: "0.1.0".to_owned(),
-            tier: "restricted".to_owned(),
+            source: "file".to_owned(),
             enabled: true,
-            running: true,
             commands: vec![PluginCommandInfo {
                 id: "count".to_owned(),
                 title: "Count words".to_owned(),
@@ -366,6 +355,7 @@ impl PluginHost for FakePlugins {
                 disabled_reason: String::new(),
                 keys: Vec::new(),
             }],
+            ..Default::default()
         }]
     }
 
@@ -374,11 +364,7 @@ impl PluginHost for FakePlugins {
     }
 
     fn run(&mut self, _plugin: &str, _command: &str, _via: &str) -> PluginRun {
-        PluginRun {
-            ok: true,
-            reason: None,
-            message: String::new(),
-        }
+        PluginRun::Ran
     }
 
     fn set_status_item(&mut self, _plugin: &str, _change: &StatusItemChange) -> StatusItemSet {
@@ -446,12 +432,6 @@ fn type_name(ty: SettingType) -> &'static str {
     }
 }
 
-fn is_offered_app_setting(id: &str) -> bool {
-    SETTING_DEFINITIONS.iter().any(|d| {
-        d.id == id && d.disposition == SettingDisposition::Mapped && !UNREAD_SETTINGS.contains(&id)
-    })
-}
-
 struct FakeSettings {
     settings: Settings<MemoryStorage>,
     plugin_settings: Vec<SettingInfo>,
@@ -473,6 +453,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: true,
                     secret: false,
+                    user_only: false,
                 },
                 SettingInfo {
                     key: "plugin.org.example.word-count.goal".to_owned(),
@@ -484,6 +465,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: false,
                     secret: false,
+                    user_only: false,
                 },
                 SettingInfo {
                     key: "plugin.org.example.word-count.token".to_owned(),
@@ -495,6 +477,7 @@ impl Default for FakeSettings {
                     source: "org.example.word-count".to_owned(),
                     projectable: false,
                     secret: true,
+                    user_only: false,
                 },
             ],
             opened: Vec::new(),
@@ -503,13 +486,13 @@ impl Default for FakeSettings {
 }
 
 impl SettingsHost for FakeSettings {
-    fn list(&self, _include_private: bool) -> Vec<SettingInfo> {
-        let mut out = Vec::new();
-        for def in SETTING_DEFINITIONS {
-            if def.disposition != SettingDisposition::Mapped || UNREAD_SETTINGS.contains(&def.id) {
-                continue;
-            }
-            out.push(SettingInfo {
+    fn list(&self) -> Vec<SettingInfo> {
+        SETTING_DEFINITIONS
+            .iter()
+            .filter(|def| {
+                def.disposition == SettingDisposition::Mapped && !UNREAD_SETTINGS.contains(&def.id)
+            })
+            .map(|def| SettingInfo {
                 key: def.id.to_owned(),
                 title: if def.id == "grid.copyColumns" {
                     "Columns to copy".to_owned()
@@ -520,68 +503,33 @@ impl SettingsHost for FakeSettings {
                 default_value: setting_value_to_json(&def.default.to_value()),
                 setting_type: type_name(def.setting_type).to_owned(),
                 scope: scope_name(def.scope).to_owned(),
-                source: "app".to_owned(),
+                source: APP_SETTINGS.to_owned(),
                 projectable: def.projectable(),
                 secret: false,
-            });
-        }
-        for ps in &self.plugin_settings {
-            if !ps.secret {
-                out.push(ps.clone());
+                user_only: def.guard().is_some(),
+            })
+            .chain(self.plugin_settings.iter().cloned())
+            .collect()
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), SettingRefusal> {
+        if let Some(setting) = self.plugin_settings.iter_mut().find(|s| s.key == key) {
+            if setting.setting_type == "boolean" && !value.is_boolean() {
+                return Err(SettingRefusal::Invalid("expected boolean".to_owned()));
             }
-        }
-        out
-    }
-
-    fn get(&self, key: &str, _include_private: bool) -> Option<Value> {
-        if let Some(ps) = self.plugin_settings.iter().find(|s| s.key == key) {
-            return (!ps.secret).then(|| ps.value.clone());
-        }
-        if !is_offered_app_setting(key) {
-            return None;
-        }
-        Some(setting_value_to_json(&self.settings.value(key)))
-    }
-
-    fn set(&mut self, key: &str, value: &Value) -> Result<(), String> {
-        if let Some(ps) = self.plugin_settings.iter_mut().find(|s| s.key == key) {
-            ps.value = value.clone();
+            setting.value = value.clone();
             return Ok(());
         }
-        let Some(def) = SETTING_DEFINITIONS
+        SETTING_DEFINITIONS
             .iter()
-            .find(|d| d.id == key && d.disposition == SettingDisposition::Mapped)
-        else {
-            return Err("No such setting.".to_owned());
-        };
-        let Some(sv) = json_to_setting_value(def.setting_type, value) else {
-            return Err("Wrong type.".to_owned());
-        };
-        self.settings.set(key, sv).map_err(|e| format!("{e:?}"))
+            .find(|def| def.id == key)
+            .and_then(|def| json_to_setting_value(def.setting_type, value))
+            .and_then(|value| self.settings.set(key, value).ok())
+            .ok_or(SettingRefusal::Refused)
     }
 
     fn open(&mut self, setting: &str, project: bool) {
         self.opened.push((setting.to_owned(), project));
-    }
-
-    fn is_secret(&self, key: &str) -> bool {
-        self.plugin_settings
-            .iter()
-            .any(|s| s.key == key && s.secret)
-    }
-
-    fn has_setting(&self, key: &str) -> bool {
-        self.plugin_settings.iter().any(|s| s.key == key) || is_offered_app_setting(key)
-    }
-
-    fn setting_type(&self, key: &str) -> Option<String> {
-        if let Some(ps) = self.plugin_settings.iter().find(|s| s.key == key) {
-            return Some(ps.setting_type.clone());
-        }
-        SETTING_DEFINITIONS
-            .iter()
-            .find(|d| d.id == key)
-            .map(|d| type_name(d.setting_type).to_owned())
     }
 }
 
@@ -595,6 +543,7 @@ struct RecordedChange {
 
 #[derive(Default)]
 struct FakeReview {
+    files: BTreeMap<String, Vec<u8>>,
     changes: Vec<RecordedChange>,
 }
 
@@ -613,17 +562,12 @@ impl FakeReview {
 }
 
 impl AiReviewHost for FakeReview {
-    fn stage_file_write(&mut self, _path: &str, _bytes: &[u8]) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn stage_file(&mut self, file: StagedFile<'_>) {
+        self.files.insert(file.path.to_owned(), file.after.to_vec());
     }
 
-    fn stage_document_edit(
-        &mut self,
-        _document: DocumentId,
-        _edits: &Value,
-        _summary: &str,
-    ) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn staged(&self, path: &str) -> Option<Vec<u8>> {
+        self.files.get(path).cloned()
     }
 
     fn record_document_edit(
@@ -672,6 +616,7 @@ struct Harness {
     automation: FakeAutomation,
     plugins: FakePlugins,
     review: FakeReview,
+    skills: SkillTiers,
     heard_ai: Arc<Mutex<Vec<Value>>>,
     heard_plugin: Arc<Mutex<Vec<Value>>>,
     saved: BTreeMap<String, Value>,
@@ -717,6 +662,7 @@ impl Harness {
             automation: FakeAutomation,
             plugins: FakePlugins,
             review: FakeReview::default(),
+            skills: SkillTiers::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/skills")),
             heard_ai,
             heard_plugin,
             saved: BTreeMap::new(),
@@ -730,40 +676,43 @@ impl Harness {
             .target
             .and_then(|id| self.docs.docs.sessions.get(&id))
             .is_some_and(DocumentSession::can_undo);
-        self.commands.undo_requested = false;
+        let ran_before = self.commands.ran.len();
+        let panels_before = self.panels.states.clone();
 
-        let res = {
-            let mut host = ApiHost {
-                documents: Some(&mut self.docs),
-                commands: Some(&mut self.commands),
-                panels: Some(&mut self.panels),
-                settings: Some(&mut self.settings),
-                automation: Some(&mut self.automation),
-                plugins: Some(&mut self.plugins),
-                review: Some(&mut self.review),
-                ..Default::default()
-            };
-            self.api.call(&mut host, caller, op, params)
+        let mut host = ApiHost {
+            documents: Some(&mut self.docs),
+            commands: Some(&mut self.commands),
+            panels: Some(&mut self.panels),
+            settings: Some(&mut self.settings),
+            automation: Some(&mut self.automation),
+            plugins: Some(&mut self.plugins),
+            review: Some(&mut self.review),
+            skills: Some(&self.skills),
+            ..Default::default()
         };
+        let res = self.api.call(&mut host, caller, op, params);
 
-        if self.commands.undo_requested
-            && res.is_ok()
-            && let Some(tid) = self.docs.docs.target
-            && self.docs.docs.sessions.get_mut(&tid).unwrap().undo()
-        {
-            let mut host = ApiHost {
-                documents: Some(&mut self.docs),
-                ..Default::default()
-            };
-            let ai_len = self.heard_ai.lock().unwrap().len();
-            let pl_len = self.heard_plugin.lock().unwrap().len();
-            self.api.document_changed(&mut host, tid);
-            for sink_and_prev in [(&self.heard_ai, ai_len), (&self.heard_plugin, pl_len)] {
-                let mut v = sink_and_prev.0.lock().unwrap();
-                if v.len() > sink_and_prev.1 && sink_and_prev.1 > 0 {
-                    let doc_ev = v.pop().unwrap();
-                    v.insert(sink_and_prev.1 - 1, doc_ev);
-                }
+        if let Some(command) = self.commands.ran.get(ran_before).cloned() {
+            if command == "GLOBAL_UNDO"
+                && let Some(target) = self.docs.docs.target
+                && let Some(session) = self.docs.docs.sessions.get_mut(&target)
+                && session.undo()
+            {
+                let mut host = ApiHost {
+                    documents: Some(&mut self.docs),
+                    ..Default::default()
+                };
+                self.api.document_changed(&mut host, target);
+            }
+            self.api.command_ran(&command, res.is_ok());
+        }
+        for before in panels_before {
+            if !self.panels.states.contains(&before) {
+                let host = ApiHost {
+                    panels: Some(&mut self.panels),
+                    ..Default::default()
+                };
+                self.api.panel_changed(&host, &before.id);
             }
         }
 
@@ -1001,6 +950,12 @@ fn reads_change_nothing() {
     assert_eq!(h.docs.session(DocumentId(1)).revision(), rev);
     assert_eq!(h.docs.session(DocumentId(1)).history_size(), hist);
     assert_eq!(h.docs.session(DocumentId(1)).selection(), &sel);
+}
+
+#[test]
+fn skills_script() {
+    let mut h = Harness::new();
+    assert!(h.run_script("skills.jsonl", include_str!("scripts/skills.jsonl")) > 0);
 }
 
 #[test]

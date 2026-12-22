@@ -173,6 +173,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hss_merge"
+path = "fuzz_targets/hss_merge.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "hss_reader"
 path = "fuzz_targets/hss_reader.rs"
 test = false

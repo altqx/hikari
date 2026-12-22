@@ -1,11 +1,11 @@
-use crate::{MemoryIncludes, open};
+use crate::{MemoryIncludes, line_of, open};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
-use hikari_hss::{GeneratedAssLine, HssId, TemplateClass};
+use hikari_hss::{GeneratedAssLine, HssId, LineStatus, TemplateClass};
 use hikari_hss_session::{
-    GeneratedLines, Generator, GridRowKind, HssBinding, HssRowKind, KaraokePart, LockReason,
-    RowFacts, RowRef, infer_ass_rows,
+    GeneratedLines, Generator, GridRowKind, HssBinding, HssRowKind, KaraokePart, LineDetails,
+    LockReason, RowFacts, RowRef, infer_ass_rows,
 };
 use hikari_subtitle::DocumentTime;
 use std::collections::HashMap;
@@ -112,13 +112,7 @@ fn row_kinds_cover_every_hss_and_inferred_ass_row() {
             (K::GeneratedLine, Some(L::Generated), None, 1),
         ]
     );
-    assert_eq!(
-        rows[1].row,
-        RowRef::Group {
-            id: HssId::parse("g4h2k7ma").unwrap(),
-            name: "Cold open".to_owned()
-        }
-    );
+    assert_eq!(rows[1].row, RowRef::Line(line_of(&doc, "g4h2k7ma", 0).id));
     let run = rows[7].run.as_ref().unwrap();
     assert_eq!(
         run.generator,
@@ -176,4 +170,30 @@ Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,,{\\k20}la{\\k30}la\n";
     ] {
         assert_eq!(kind.to_grid_row_kind(), expected, "{kind:?}");
     }
+}
+
+#[test]
+fn line_details_cover_own_and_included_lines() {
+    let op = OP.replace("> La la", "speaker: Choir\nsound\n> La la");
+    let episode = EPISODE.replace("> Hello", "status: edited\nforced\n> Hello");
+    let includes = MemoryIncludes(HashMap::from([("songs/op.hss", &*op.leak())]));
+    let doc = open(&episode, &includes);
+    let binding = HssBinding::of(&doc).unwrap();
+    let included = LineDetails {
+        speaker: Some("Choir".to_owned()),
+        sound: true,
+        ..LineDetails::default()
+    };
+    let own = LineDetails {
+        status: Some(LineStatus::Edited),
+        forced: true,
+        ..LineDetails::default()
+    };
+    assert_eq!(
+        binding.line_details(&doc),
+        HashMap::from([
+            (line_of(&doc, "b2b3c4d5", 0).id, included),
+            (line_of(&doc, "k3m5x2qa", 0).id, own),
+        ])
+    );
 }

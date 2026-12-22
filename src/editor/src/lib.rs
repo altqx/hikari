@@ -18,10 +18,10 @@ pub use commands::register_editor_commands;
 pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
     InspectorLayout, InspectorSlot, InspectorStep, MaskedTimeFieldState, NumberFieldState,
-    PanelOptionEntry, SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
-    alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
-    editor_tab_order, field_base_tooltip, field_label_text, inspector_label_font_pt,
-    margin_hint_text, pending_field_text,
+    SlotPlacement, TagStripFoldState, alignment_cell_grid, alignment_from_grid,
+    alignment_icon_role, alignment_tooltip, editor_problem_text, editor_tab_order,
+    field_base_tooltip, field_label_text, inspector_label_font_pt, margin_hint_text,
+    pending_field_text,
 };
 pub use hikari_shell::colour_popover::{
     self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent,

@@ -152,6 +152,7 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
             accept: tr(cx, "documents-convert-to-ass"),
             reject: Some(tr(cx, "documents-cancel")),
             default: DefaultButton::Accept,
+            destructive: false,
         },
         None => {
             let message = Message {
@@ -163,6 +164,7 @@ pub(super) fn confirm(id: DocumentId, path: &Path, then: Then, cancelled: Then, 
                 accept: tr(cx, "documents-ok"),
                 reject: None,
                 default: DefaultButton::Accept,
+                destructive: false,
             };
             ask(message, Box::new(move |_, cx| cancelled(cx)), cx);
             return;

@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use gpui::App;
 use hikari_lua_protocol::{
     DialogControl, DialogRequest, DialogResult, DialogValue, DialogValueType, dialog_value_type,
     initial_dialog_result,
 };
 use hikari_settings::{
     ClashChoice, MemoryStorage, NamedPreset, PresetsFile, Settings, SettingsStorage, Tier,
-    TieredName, TieredPresets, ids, json_of, other_tier, presets_of, remember_save_tier,
+    TieredName, TieredPresets, WindowId, ids, json_of, other_tier, presets_of, remember_save_tier,
     remembered_save_tier,
 };
+use hikari_shell::SettingsHandle;
 use serde_json::{Map as JsonMap, Value as JsonValue};
-use sha2::{Digest, Sha256};
 
 pub const MAX_KEPT_ANSWERS: usize = 200;
 const DIALOG_PRESETS_SAVE_TIER_KEY: &str = "dialogPresets";
@@ -23,12 +24,6 @@ pub struct LastDialogAnswer {
     pub sent: NamedDialogValues,
     pub answered: NamedDialogValues,
     pub pressed: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SavedDialogSize {
-    pub width: u32,
-    pub height: u32,
 }
 
 pub fn dialog_value_of(control: &DialogControl, value: &DialogValue) -> Option<DialogValue> {
@@ -52,7 +47,7 @@ pub fn dialog_value_of(control: &DialogControl, value: &DialogValue) -> Option<D
                 _ => return None,
             };
             Some(DialogValue::Integer(
-                raw.clamp(control.int_min, control.int_max),
+                raw.max(control.int_min).min(control.int_max),
             ))
         }
         DialogValueType::Number => {
@@ -62,7 +57,7 @@ pub fn dialog_value_of(control: &DialogControl, value: &DialogValue) -> Option<D
                 _ => return None,
             };
             Some(DialogValue::Number(
-                raw.clamp(control.number_min, control.number_max),
+                raw.max(control.number_min).min(control.number_max),
             ))
         }
         DialogValueType::Boolean => match value {
@@ -148,6 +143,24 @@ pub fn safe_prefill(request: &DialogRequest, last: &LastDialogAnswer) -> DialogR
     out
 }
 
+/// `recorded` as the answer to the same dialog shown again, matched by position so unnamed controls
+/// keep their values.
+pub fn replayed_answer(request: &DialogRequest, recorded: &DialogResult) -> DialogResult {
+    let mut out = initial_dialog_result(request);
+    out.pressed = recorded.pressed;
+    for ((control, value), slot) in request
+        .controls
+        .iter()
+        .zip(&recorded.values)
+        .zip(&mut out.values)
+    {
+        if let Some(accepted) = accepted_dialog_value(control, value) {
+            *slot = accepted;
+        }
+    }
+    out
+}
+
 pub fn is_question(request: &DialogRequest) -> bool {
     request
         .controls
@@ -170,15 +183,14 @@ pub fn cancel_answer(request: &DialogRequest, pressed: i32) -> bool {
 
 /// Computes the stable 16-hex-character key for `(script, request)` based on control kinds and names.
 pub fn dialog_memory_key(script: &str, request: &DialogRequest) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(script.as_bytes());
+    let mut hasher = sha1_smol::Sha1::from(script);
     for c in &request.controls {
         hasher.update(b"\n");
         hasher.update(c.kind.as_bytes());
         hasher.update(b"\t");
         hasher.update(c.name.as_bytes());
     }
-    let digest = hasher.finalize();
+    let digest = hasher.digest().bytes();
     let mut hex = String::with_capacity(16);
     for byte in &digest[..8] {
         use std::fmt::Write as _;
@@ -257,15 +269,68 @@ fn encode_row(key: &str, json: &JsonValue) -> String {
     format!("{key}\t{compact}")
 }
 
-/// Persistent per-(script, dialog) last-answer cache, tiered presets, and remembered window sizes.
+/// Persistent per-(script, dialog) last answers and tiered presets.
 pub struct ScriptDialogMemory<S: SettingsStorage = MemoryStorage> {
     settings: Settings<S>,
     project: PresetsFile,
 }
 
+const LIVE_LISTS: [&str; 3] = [
+    ids::AUTOMATION_DIALOG_ANSWERS,
+    ids::AUTOMATION_DIALOG_PRESETS,
+    ids::WORKSPACE_SAVE_TIERS,
+];
+
 impl ScriptDialogMemory<MemoryStorage> {
     pub fn in_memory() -> Self {
         Self::new(Settings::new(MemoryStorage::default()))
+    }
+
+    /// A copy of the user's settings with the presets of the project at `project_root`; `None`
+    /// without live settings.
+    pub fn from_live(project_root: Option<&Path>, cx: &App) -> Option<Self> {
+        let mut memory = Self::in_memory();
+        if let Some(root) = project_root {
+            memory.set_project_root(root);
+        }
+        memory.load_live(cx).then_some(memory)
+    }
+
+    /// Runs `change` on the live settings' current values and stores what it changed.
+    pub fn update_live<R>(&mut self, cx: &mut App, change: impl FnOnce(&mut Self) -> R) -> R {
+        self.load_live(cx);
+        let out = change(self);
+        self.store_live(cx);
+        out
+    }
+
+    fn load_live(&mut self, cx: &App) -> bool {
+        let Some(live) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
+            return false;
+        };
+        for id in LIVE_LISTS {
+            let _ = self.settings.set(id, live.list(id, WindowId::YOURS));
+        }
+        let _ = self.settings.set(
+            ids::AUTOMATION_FILL_LAST_ANSWERS,
+            live.boolean(ids::AUTOMATION_FILL_LAST_ANSWERS, WindowId::YOURS),
+        );
+        true
+    }
+
+    fn store_live(&self, cx: &mut App) {
+        let Some(live) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        live.update(cx, |live, cx| {
+            for id in LIVE_LISTS {
+                let rows = self.settings.list(id);
+                if rows != live.list(id, WindowId::YOURS) {
+                    let _ = live.set(id, rows, cx);
+                }
+            }
+            live.flush();
+        });
     }
 }
 
@@ -477,33 +542,45 @@ impl<S: SettingsStorage> ScriptDialogMemory<S> {
         let rows = remember_save_tier(rows, DIALOG_PRESETS_SAVE_TIER_KEY, tier);
         let _ = self.settings.set(ids::WORKSPACE_SAVE_TIERS, rows);
     }
+}
 
-    pub fn dialog_size(&self, dialog_id: &str) -> Option<SavedDialogSize> {
-        if dialog_id.is_empty() {
-            return None;
-        }
-        let prefix = format!("{dialog_id}\t");
-        for row in self.settings.list(ids::WORKSPACE_DIALOG_GEOMETRY) {
-            if let Some(rest) = row.strip_prefix(&prefix)
-                && let Some((w, h)) = rest.split_once('x')
-                && let (Ok(width), Ok(height)) = (w.parse::<u32>(), h.parse::<u32>())
-                && width > 0
-                && height > 0
-            {
-                return Some(SavedDialogSize { width, height });
-            }
-        }
-        None
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::SettingsEntity;
+
+    #[test]
+    fn dialog_keys_find_what_the_qt_app_saved() {
+        let control = |kind: &str, name: &str| DialogControl {
+            kind: kind.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let request = DialogRequest {
+            controls: vec![control("dropdown", "pick"), control("edit", "name")],
+            ..Default::default()
+        };
+        assert_eq!(
+            dialog_memory_key("/scripts/a.lua", &request),
+            "1ae80748d1cf681a"
+        );
     }
 
-    pub fn remember_dialog_size(&mut self, dialog_id: &str, size: SavedDialogSize) {
-        if dialog_id.is_empty() || size.width == 0 || size.height == 0 {
-            return;
-        }
-        let prefix = format!("{dialog_id}\t");
-        let mut rows = self.settings.list(ids::WORKSPACE_DIALOG_GEOMETRY);
-        rows.retain(|row| !row.starts_with(&prefix));
-        rows.push(format!("{prefix}{}x{}", size.width, size.height));
-        let _ = self.settings.set(ids::WORKSPACE_DIALOG_GEOMETRY, rows);
+    #[gpui::test]
+    fn open_dialogs_keep_each_others_answers(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let live = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(live));
+            let answer = LastDialogAnswer::default();
+            let mut first = ScriptDialogMemory::from_live(None, cx).unwrap();
+            let mut second = ScriptDialogMemory::from_live(None, cx).unwrap();
+            first.update_live(cx, |m| m.remember("one", &answer));
+            second.update_live(cx, |m| m.remember("two", &answer));
+            let now = ScriptDialogMemory::from_live(None, cx).unwrap();
+            assert_eq!(now.last_answer("one"), Some(answer.clone()));
+            assert_eq!(now.last_answer("two"), Some(answer));
+        });
     }
 }

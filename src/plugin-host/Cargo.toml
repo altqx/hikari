@@ -11,10 +11,13 @@ publish.workspace = true
 layer = "L4-helper"
 
 [dependencies]
+hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-helper-framing.workspace = true
+hikari-os-hooks.workspace = true
 hikari-plugin-host-sys.workspace = true
 hikari-plugin-protocol.workspace = true
+hikari-plugin-runtime = { path = "../plugin-runtime" }
 serde.workspace = true
 serde_json.workspace = true
 wasmtime.workspace = true

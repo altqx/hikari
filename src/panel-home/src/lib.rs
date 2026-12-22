@@ -28,5 +28,5 @@ pub use home_page::{
     HomePluginsCardState, HomeRecentEntry, HomeRecentTab, HomeRect, HomeTabKey,
     ScrollingCardLayout, StartupOfferSnapshot, WhatsNewContent, WhatsNewItem, jpeg_dimensions,
 };
-pub use home_view::{HomeEvent, HomePageView, HomePluginsSummary, keys_for, recent_menu_items};
+pub use home_view::{HomeEvent, HomePageView, HomePluginsSummary, keys_for};
 pub use star_prompt_ui::{StarPromptToastState, StarPromptUiController};

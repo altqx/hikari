@@ -38,6 +38,8 @@ use hikari_tools::qc_notes::{
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
+use crate::external_problems::{ExternalProblemsChanged, ExternalProblemsHandle, external_sources};
+
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
 pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_SHOW_QC_NOTES";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
@@ -495,18 +497,19 @@ fn utf16_range_to_byte_range(
     (end > start).then_some(start..end)
 }
 
-/// Projects non-reading problems for `document_id` into `ProblemsEntity` (grid row marks).
-pub fn project_problems_to_entity(
+/// The Grid's markers for `document_id`'s problems that still match `doc`.
+pub fn problem_markers(
     problems: &Problems,
     document_id: DocumentId,
     doc: &SubtitleDocument,
-    rev: u64,
-    entity: &Entity<ProblemsEntity>,
-    cx: &mut App,
-) {
+    painted_elsewhere: &BTreeSet<String>,
+) -> Vec<ProblemMarker> {
     let mut markers: Vec<ProblemMarker> = Vec::new();
     problems.for_each(document_id.0, |held, _| {
-        if held.source == READING_SOURCE || held.source == QC_SOURCE {
+        if held.source == READING_SOURCE
+            || held.source == QC_SOURCE
+            || painted_elsewhere.contains(&held.source)
+        {
             return;
         }
         let p = &held.problem;
@@ -532,7 +535,20 @@ pub fn project_problems_to_entity(
             fixes: Vec::new(),
         });
     });
+    markers
+}
 
+/// Projects non-reading problems for `document_id` into `ProblemsEntity` (grid row marks).
+pub fn project_problems_to_entity(
+    problems: &Problems,
+    document_id: DocumentId,
+    doc: &SubtitleDocument,
+    rev: u64,
+    entity: &Entity<ProblemsEntity>,
+    painted_elsewhere: &BTreeSet<String>,
+    cx: &mut App,
+) {
+    let markers = problem_markers(problems, document_id, doc, painted_elsewhere);
     entity.update(cx, |store, cx| {
         store.replace_source("problems", markers, rev, cx);
     });
@@ -890,6 +906,7 @@ pub struct ProblemsPanelView {
     delete_all_prompt: Option<QcDeleteAllPrompt>,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _external_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -923,6 +940,22 @@ impl ProblemsPanelView {
                 this.sync_sources(cx);
             }
         });
+        let external = cx
+            .try_global::<ExternalProblemsHandle>()
+            .map(|h| h.0.clone());
+        if let Some(external) = &external {
+            let ext = external.read(cx);
+            ext.copy_into(&ext.keys(), &mut store);
+        }
+        let _external_sub = external.map(|external| {
+            cx.subscribe(
+                &external,
+                |this, external, changed: &ExternalProblemsChanged, cx| {
+                    external.read(cx).copy_into(&changed.0, &mut this.store);
+                    cx.notify();
+                },
+            )
+        });
         Self {
             focus_handle: cx.focus_handle(),
             workspace,
@@ -941,6 +974,7 @@ impl ProblemsPanelView {
             delete_all_prompt: None,
             _i18n_sub,
             _settings_sub,
+            _external_sub,
         }
     }
 
@@ -1015,7 +1049,16 @@ impl ProblemsPanelView {
             let sess = session_entity.read(cx).session();
             (sess.document().clone(), sess.revision())
         };
-        project_problems_to_entity(&self.store, doc_id, &doc, rev, &self.problems_entity, cx);
+        let painted_elsewhere = external_sources(cx);
+        project_problems_to_entity(
+            &self.store,
+            doc_id,
+            &doc,
+            rev,
+            &self.problems_entity,
+            &painted_elsewhere,
+            cx,
+        );
     }
 
     pub fn active_document(&self, cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
