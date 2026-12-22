@@ -132,7 +132,6 @@ options-load-audio-into-ram = Load audio into RAM
 
 options-device = Device
 
-options-api = API
 
 options-lead-in = Lead-in
 
@@ -559,7 +558,6 @@ options-warn-when-the-video-has-9c878c26 = Warn when the video has HDR or wide-g
 
 options-output = Output
 
-options-applies-when-the-output-opens = Applies when the output opens again.
 
 options-audio-delay = Audio delay
 

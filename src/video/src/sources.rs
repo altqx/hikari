@@ -816,24 +816,6 @@ pub fn audio_stream_label(track: &AudioStreamInfo) -> String {
     format!("A: {desc} ({})", track.codec)
 }
 
-pub fn keyframes_without_video(frames: &[i32]) -> Vec<i32> {
-    let fps = 24_000.0_f32 / 1_001.0_f32;
-    let mut ms: Vec<i32> = frames
-        .iter()
-        .map(|&f| {
-            let v = (f64::from(f) * 1000.0 / f64::from(fps)).floor();
-            v as i32
-        })
-        .collect();
-    ms.sort_unstable();
-    ms.dedup();
-    ms
-}
-
-pub const fn keyframe_snap_without_video(key_ms: i32) -> i32 {
-    ((key_ms - 21) / 10) * 10
-}
-
 pub const TIMECODES_FILE_KEY: &[u8] = b"Timecodes File";
 pub const KEYFRAMES_FILE_KEY: &[u8] = b"Keyframes File";
 
