@@ -6,15 +6,15 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter, Global,
     Subscription, Task,
 };
-use hikari_document::{DocumentSession, SubtitleDocument};
+use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
 use hikari_i18n::I18n;
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
-    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
-    lua_trust_given, show_on_video,
+    MediaSessionChanged, MediaSessionHandle, PreviewSource, ProjectsHandle, ServiceRegistryGlobal,
+    ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle,
+    document_project, hide_from_video, lua_trust, lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -46,6 +46,7 @@ pub enum NodeEffectsEvent {
 pub struct NodeEffects {
     controller: NodeEffectsController,
     session: Option<Entity<DocumentSessionEntity>>,
+    document: Option<DocumentId>,
     mode_on: bool,
     graph_panels: usize,
     commit_task: Option<Task<()>>,
@@ -63,6 +64,7 @@ struct Attached {
     workspace: bool,
     i18n: bool,
     media: bool,
+    projects: bool,
 }
 
 impl EventEmitter<NodeEffectsEvent> for NodeEffects {}
@@ -100,6 +102,7 @@ impl NodeEffects {
             cx.observe_global::<WorkspaceHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<I18nHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<MediaSessionHandle>(|this, cx| this.attach_globals(cx)),
+            cx.observe_global::<ProjectsHandle>(|this, cx| this.attach_globals(cx)),
             cx.observe_global::<ServiceRegistryGlobal>(|this, cx| this.attach_services(cx)),
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
@@ -108,6 +111,7 @@ impl NodeEffects {
         let mut this = Self {
             controller,
             session: None,
+            document: None,
             mode_on: false,
             graph_panels: 0,
             commit_task: None,
@@ -135,6 +139,40 @@ impl NodeEffects {
         let lua = Arc::clone(services.0.lua_node_executor());
         self.controller
             .set_lua_factory(Some(Box::new(move || Arc::clone(&lua))));
+        self.media_changed(cx);
+    }
+
+    fn media_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let timeline = media.read(cx).timeline();
+        let fps = timeline.timecodes().frames_per_second().unwrap_or(0.0);
+        let identity = timeline
+            .audio()
+            .map(|audio| format!("{:?} {audio:?}", timeline.audio_path()));
+        let audio = identity.and_then(|identity| {
+            let services = cx.try_global::<ServiceRegistryGlobal>()?;
+            Some((Arc::clone(services.0.audio_peaks()), identity))
+        });
+        self.controller.set_video_fps(fps);
+        if self.controller.set_audio_port(audio)
+            && self.controller.shown()
+            && let Some(session) = &self.session
+        {
+            self.controller.run_preview_sync(session.read(cx).session());
+        }
+        self.after_change(cx);
+    }
+
+    fn project_changed(&mut self, cx: &mut Context<Self>) {
+        let project = self
+            .document
+            .and_then(|document| document_project(document, cx));
+        self.controller
+            .set_project_folder(project.as_ref().map(|project| project.root.as_path()));
+        cx.emit(NodeEffectsEvent::Changed);
+        cx.notify();
     }
 
     fn attach_globals(&mut self, cx: &mut Context<Self>) {
@@ -160,9 +198,20 @@ impl NodeEffects {
                         let ms = media.read(cx).position_ms(Instant::now());
                         this.video_time_changed(ms, cx);
                     }
+                    if event.timeline_changed {
+                        this.media_changed(cx);
+                    }
                 },
             ));
             self.attached.media = true;
+            self.media_changed(cx);
+        }
+        if !self.attached.projects
+            && let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone())
+        {
+            self._subscriptions
+                .push(cx.observe(&projects, |this, _, cx| this.project_changed(cx)));
+            self.attached.projects = true;
         }
         if !self.attached.workspace
             && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
@@ -170,10 +219,14 @@ impl NodeEffects {
             self._subscriptions.push(cx.subscribe(
                 &workspace,
                 |this, _, event: &ActiveDocumentChanged, cx| {
+                    this.document = event.current;
+                    this.project_changed(cx);
                     this.bind_session(event.session.clone(), cx);
                 },
             ));
             self.attached.workspace = true;
+            self.document = workspace.read(cx).active_document();
+            self.project_changed(cx);
             let session = workspace.read(cx).active_session_entity();
             self.bind_session(session, cx);
         }

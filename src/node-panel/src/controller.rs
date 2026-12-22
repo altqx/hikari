@@ -808,8 +808,14 @@ impl NodeEffectsController {
         self.lua_port_cached = None;
     }
 
-    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) {
+    /// Returns whether the graph's preview is made from other audio now.
+    pub fn set_audio_port(&mut self, audio: Option<(Arc<dyn AudioPeaksPort>, String)>) -> bool {
+        let heard = |audio: &Option<(Arc<dyn AudioPeaksPort>, String)>| {
+            audio.as_ref().map(|(_, identity)| identity.clone())
+        };
+        let changed = heard(&self.audio_port) != heard(&audio);
         self.audio_port = audio;
+        changed && self.uses_audio()
     }
 
     pub fn set_video_fps(&mut self, fps: f64) {
@@ -1470,6 +1476,13 @@ impl NodeEffectsController {
             .as_ref()
             .and_then(|g| flatten_graph(g).ok())
             .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "drawings.text"))
+    }
+
+    fn uses_audio(&self) -> bool {
+        self.graph
+            .as_ref()
+            .and_then(|g| flatten_graph(g).ok())
+            .is_some_and(|flat| flat.nodes.iter().any(|n| n.node_type == "audio.peaks"))
     }
 
     pub fn trusted(&self) -> bool {
