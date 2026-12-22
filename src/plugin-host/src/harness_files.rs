@@ -179,4 +179,37 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&root);
     }
+    #[test]
+    fn a_granted_folder_never_lets_a_plugin_write_where_code_runs_from() {
+        let root = std::env::temp_dir().join(format!("hk-harness-guard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let package = root.join("package");
+        fs::create_dir_all(&package).unwrap();
+        let manifest = Manifest {
+            id: "com.example.guard".to_owned(),
+            ..Manifest::default()
+        };
+        let mut files = HarnessFiles::new(&manifest, &package, root.join("data")).unwrap();
+        files.grant("everything", &root, true);
+        let mut write = |place: &str, path: &str| {
+            let opened = files
+                .open(&json!({ "place": place, "path": path }))
+                .unwrap();
+            let params = json!({ "file": opened["file"], "data": "x", "encoding": "utf8" });
+            files.api_call("files.write", &params)
+        };
+
+        let refused = write("everything", "package/plugin.wasm").unwrap_err();
+        assert_eq!(refused.data["reason"], "user_only");
+        assert!(!package.join("plugin.wasm").exists());
+
+        write("everything", "notes.txt").unwrap();
+        write("data", "state.json").unwrap();
+        assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "x");
+        assert_eq!(
+            fs::read_to_string(root.join("data/state.json")).unwrap(),
+            "x"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }
