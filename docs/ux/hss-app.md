@@ -1,6 +1,6 @@
 # `.hss` in the app
 
-**Proposal, not yet approved.** Where the app shows what a [HikariSub Source File](../formats/hss.md) holds: files, bars, Line details, file data, notes, generated Lines, export and errors ([#2036](https://github.com/altqx/hikari/issues/2036)). The Grid's row kinds and karaoke editing are in [hss-grid.md](hss-grid.md). The numbers in brackets name the pictures, which are drawn over screenshots of today's app.
+Where the app shows what a [HikariSub Source File](../formats/hss.md) holds: files, bars, Line details, file data, notes, generated Lines, export and errors ([#2036](https://github.com/altqx/hikari/issues/2036)). The Grid's row kinds and karaoke editing are in [hss-grid.md](hss-grid.md). The owner approved the design on 2026-12-22 ([Decisions](#decisions)). The numbers in brackets name the pictures on the `evidence/2036-hss-app` branch, which are drawn over screenshots of today's app.
 
 Three rules hold for every screen:
 
@@ -11,7 +11,7 @@ Three rules hold for every screen:
 ## New, Open, Save and Save as (1)
 
 - **File types.** "HikariSub Source (*.hss)" is in Open subtitles, and `*.hss` is in its "All subtitles" type.
-- **A new document** offers ASS and `.hss` in Save as. The first one comes from **New documents save as** ([question 1](#questions-for-the-owner)).
+- **A new document** saves as `.hss`. Save as offers `.hss` and ASS, and **New documents save as** decides which comes first.
 - **An opened `.ass`** keeps saving as `.ass`. Choosing `.hss` in Save as opens [Convert to .hss](#convert-to-hss-2).
 - **A `.hss`** saves as `.hss` only. Another format comes from **Export as…**.
 - **The tab** has no icon, as today. The name shows `.hss`.
@@ -19,16 +19,17 @@ Three rules hold for every screen:
 
 | Row | Hint | Values |
 | --- | --- | --- |
-| New documents save as | An opened file always keeps its own format. | ASS Subtitles (*.ass), HikariSub Source (*.hss) |
+| New documents save as | An opened file always keeps its own format. | **HikariSub Source (*.hss)**, ASS Subtitles (*.ass) |
 | When you save a HikariSub Source file | For players and other programs. The .ass is written beside the .hss. | ☐ Also write an .ass file |
 | Generated lines | What to do when a finished .ass with the same lines is already there. | **Use the finished lines again**, Always make them again |
 
+- **The first time** a new document is saved as `.hss`, a toast says "Saved ep04.hss" and "Players can't open .hss files.", with **Export as…** and **Always write an .ass too**, which turns on the second row (1b). It shows once for each user.
 - If the `.hss` was saved and its `.ass` couldn't be made, a toast says "Saved ep04.hss, but not ep04.ass", with the reason and **Show problems**. The older `.ass` stays.
 
 ## Convert to .hss (2)
 
 - **File › Convert to .hss…**, after Export as…. In a `.hss` it is greyed, with "This file is a .hss already" under it, as other greyed items give their reason.
-- **The offer** is the last [bar](#the-bars-3), on an `.ass`: "A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git." **Convert to .hss…** · **Not now** · ×. How often it shows is [question 2](#questions-for-the-owner).
+- **The offer** is the last [bar](#the-bars-3), on an `.ass`: "A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git." **Convert to .hss…** · **Not now** · ×. It shows once for each user: after any of the three it never comes back, and the command stays in the File menu.
 - **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." Then:
   - **What changes:** one row for each kind the file has, with its count (karaoke, templates, QC notes, groups).
   - **What isn't carried over:** remarks at the top of the file, a style whose name is already used, fonts that can't be read, and any other row the reader couldn't place, each with its text. With nothing to list, one row: "Everything is carried over."
@@ -64,7 +65,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 ## Line details (4)
 
-- **The Line editor** has one more row under Comment and Layer, only for a `.hss` ([question 4](#questions-for-the-owner)): **Speaker** (a combo box with the file's speakers, which takes a new name; while empty it shows the Actor in `muted`, so it is filled in only when it differs), **Status** (None, Draft, Translated, Edited, Checked, Final), ☐ **Forced**, ☐ **Sound description**. The text field gives up the row's height, so the panel doesn't grow.
+- **The Line editor** has one more row under Comment and Layer, always there in a `.hss`: **Speaker** (a combo box with the file's speakers, which takes a new name; while empty it shows the Actor in `muted`, so it is filled in only when it differs), **Status** (None, Draft, Translated, Edited, Checked, Final), ☐ **Forced**, ☐ **Sound description**. The text field gives up the row's height, so the panel doesn't grow.
 - **Where the text came from** is in `muted` beside the panel's title: "AI translated", "AI transcribed" or "Imported". Editing the text removes it.
 - **The source text** is Translation mode's Original text field. There is no second place for it.
 - **The Grid** has two more columns, **Speaker** (after Actor) and **Status** (before CPS). A Line without a speaker shows its Actor there in `muted`; that isn't written to the file and doesn't make the column count as used. Like today's columns they are ticked in the column menu and hidden while empty, so a file that doesn't use them looks as it does today.
@@ -82,7 +83,7 @@ All are today's shared bar under the tabs. The `.hss` takes one place in the str
 
 ## Notes (6)
 
-- **One panel for all three kinds:** today's QC notes panel (dock id `QcNotes`), named **Notes and problems** for a `.hss`, with a switch between **Notes** and **Problems** ([question 3](#questions-for-the-owner)).
+- **One panel for all three kinds:** today's QC notes panel (dock id `QcNotes`), named **Notes and problems** for a `.hss`, with a switch between its two pages, **Notes** and **Problems**.
 - **Notes** has chips for All, Notes, QC and Review, and a row for each note under its Line: a check box, the text, then kind, section, time and author in `muted`. "Whole file" holds the notes without a Line.
 - **Add note** (also in the Grid's context menu, for the selected Line) opens today's editor at the top, with **Kind** (Note or QC) and **For** (the Line, a time, or the whole file). QC keeps its Section and time buttons. Review notes come from pinning an AI review's remark.
 - **Turn into a note** in a comment Line's context menu makes a note on the Line after it and removes the comment Line, in one undo step.
@@ -138,17 +139,13 @@ Every state has a word or an icon as well as a colour. High contrast draws every
 - **The Bake bar** floated over the Grid. It is now a shared bar.
 - **A karaoke row's readings** above the syllables need a taller row, and every row has one height, which comes from the font. The syllable strip, the marks and the folds are sized from that height, never from a fixed number. The reading shows in the Line editor and the syllable bar, and the Grid's strip leaves it out.
 
-## Questions for the owner
+## Decisions
 
-1. **New documents save as.**
-   - **`.ass` in beta.8 (recommended).** Nobody gets a new format without choosing it, and `.hss` has a release to settle in. `.hss` becomes the default later.
-   - `.hss` from beta.8 on, as decided on 2026-12-01 (Q859).
-2. **The offer to convert on an `.ass`.**
-   - **Once (recommended).** After × or Not now it never comes back; the command stays in the File menu.
-   - Once for each file.
-3. **Notes and problems.**
-   - **One panel with two pages (recommended).** Notes are work for people, problems are found by the app, and each has its own count.
-   - One mixed list with filters, as the Problems panel is planned for plugins.
-4. **The Line details row in the Line editor.**
-   - **Always there in a `.hss` (recommended).** It costs 30 units of the text field's height.
-   - Hidden behind an arrow until someone opens it.
+The owner's answers, 2026-12-22:
+
+1. **New documents save as `.hss`** from 0.1.0-beta.8 on, which confirms Q859. The setting can choose `.ass`, and an opened `.ass` keeps its format.
+2. **The offer to convert** shows once.
+3. **Notes and problems** share one panel with two pages.
+4. **The Line details row** always shows in a `.hss`.
+
+**The default changes last.** The setting ships first and stands on ASS. It moves to `.hss` in a change of its own, once everything a new document can do today works the same in a `.hss`: saving, autosave, recovery and reload, export, the Grid, macros, the typesetting tools, styles, templates, QC notes, projects, Git changes and opening from the file manager. Until a tool can write its own `.hss` data, it writes ordinary Lines there, as in an `.ass`.
