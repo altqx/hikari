@@ -880,3 +880,84 @@ impl DialogContent for ScriptInfoQuestion {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        FileDialogBackend, FileDialogCallback, OpenFileRequest, OpenFolderRequest, SettingsEntity,
+        WorkspaceEntity, install_shell_globals,
+    };
+
+    use super::*;
+
+    struct TypedName(PathBuf);
+
+    impl FileDialogBackend for TypedName {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            on_done: FileDialogCallback,
+        ) {
+            on_done(FileDialogOutcome::Selected(vec![self.0.clone()]), cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_typed_name_without_extension_never_replaces_a_file_unasked(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("hikari-typed-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let existing = dir.join("name.ass");
+        fs::write(&existing, "KEEP").expect("existing file");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(FileDialogService::new(Arc::new(TypedName(
+                dir.join("name"),
+            ))));
+            let document = SubtitleDocument::new(load_ass(b"[Script Info]\n\n[Events]\n").document);
+            let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+
+            save_as(id, Box::new(|_| {}), cx);
+            assert_eq!(fs::read(&existing).expect("kept"), b"KEEP");
+            assert_eq!(workspace.read(cx).destination(id), None);
+
+            fs::remove_file(&existing).expect("remove");
+            save_as(id, Box::new(|_| {}), cx);
+            assert_eq!(workspace.read(cx).destination(id), Some(&*existing));
+            assert!(existing.is_file() && !dir.join("name").exists());
+        });
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
