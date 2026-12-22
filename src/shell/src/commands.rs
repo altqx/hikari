@@ -20,6 +20,7 @@ pub type CommandHandler =
 pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
 pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
 pub type MenuRowProbe = Arc<dyn Fn(&App) -> MenuRowExtras + Send + Sync>;
+type ApiGuard = Arc<dyn Fn(&App) -> Result<(), String> + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
 
 /// Who asked for the command that is running now.
@@ -154,6 +155,7 @@ struct RegisteredCommand {
     availability: Option<AvailabilityProbe>,
     checked: Option<CheckedProbe>,
     row: Option<MenuRowProbe>,
+    api_guard: Option<ApiGuard>,
 }
 
 /// What a command's menu row shows besides its label and shortcut, read while its menu is open.
@@ -227,6 +229,7 @@ impl CommandRegistry {
                     availability: None,
                     checked: None,
                     row: None,
+                    api_guard: None,
                 },
             );
         }
@@ -254,6 +257,7 @@ impl CommandRegistry {
                     availability: None,
                     checked: None,
                     row: None,
+                    api_guard: None,
                 },
             );
         }
@@ -283,6 +287,30 @@ impl CommandRegistry {
     ) {
         if let Some(entry) = self.commands.get_mut(id) {
             entry.row = Some(Arc::new(probe));
+        }
+    }
+
+    /// Refuses API callers of `id`, with a reason, whenever `guard` returns an error.
+    pub fn set_api_guard(
+        &mut self,
+        id: &str,
+        guard: impl Fn(&App) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.api_guard = Some(Arc::new(guard));
+        }
+    }
+
+    /// Whether an API caller may run `id` now. Dispatching checks this again.
+    pub fn check_api(&self, id: &str, cx: &App) -> Result<(), CommandError> {
+        let guard = self.commands.get(id).and_then(|c| c.api_guard.as_ref());
+        guard.map_or(Ok(()), |guard| guard(cx).map_err(CommandError::Execution))
+    }
+
+    fn check_caller(&self, id: &str, cx: &App) -> Result<(), CommandError> {
+        match CommandCaller::current(cx) {
+            CommandCaller::User => Ok(()),
+            CommandCaller::Api => self.check_api(id, cx),
         }
     }
 
@@ -375,6 +403,11 @@ impl CommandRegistry {
                 return err;
             }
         }
+        if let Err(refused) = self.check_caller(id, cx) {
+            let err = Err(refused);
+            self.notify_observers(id, args, &err);
+            return err;
+        }
         let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
             let err = Err(CommandError::NoHandler(id.to_owned()));
             self.notify_observers(id, args, &err);
@@ -429,6 +462,11 @@ impl CommandRegistry {
                     reg.notify_observers(id, args, &err);
                     return err;
                 }
+            }
+            if let Err(refused) = reg.check_caller(id, cx) {
+                let err = Err(refused);
+                reg.notify_observers(id, args, &err);
+                return err;
             }
             let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
                 let err = Err(CommandError::NoHandler(id.to_owned()));

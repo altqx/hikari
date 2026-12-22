@@ -116,22 +116,20 @@ fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
         .ok_or_else(|| CommandError::Execution("automation runtime is not installed".to_owned()))
 }
 
-/// Runs a macro of the script `script` names; an API caller can't run one the user hasn't let in.
-fn run_script(
-    cx: &mut App,
-    script: impl FnOnce(&AutomationRuntime) -> Option<String>,
-    run: impl FnOnce(&mut AutomationRuntime, &mut Context<AutomationRuntime>) -> bool,
-) -> Result<Value, CommandError> {
-    let entity = runtime(cx)?;
-    let rt = entity.read(cx);
-    if CommandCaller::current(cx) == CommandCaller::Api
-        && script(rt).is_some_and(|path| !rt.may_run_for_api(&path))
-    {
-        return Err(CommandError::Execution(
-            "the script isn't loaded, or its file changed after it was loaded".to_owned(),
-        ));
+/// Lets an API caller run a command only while the script it runs is one the user let in.
+fn script_guard(
+    script: fn(&AutomationRuntime) -> Option<String>,
+) -> impl Fn(&App) -> Result<(), String> + Send + Sync {
+    move |cx| {
+        let entity = runtime(cx).map_err(|error| error.to_string())?;
+        let rt = entity.read(cx);
+        match script(rt) {
+            Some(path) if !rt.may_run_for_api(&path) => {
+                Err("the script isn't loaded, or its file changed after it was loaded".to_owned())
+            }
+            _ => Ok(()),
+        }
     }
-    Ok(json!({ "ran": entity.update(cx, run) }))
 }
 
 fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
@@ -158,20 +156,29 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_LOAD_LAST_SCRIPT, |_, _, cx| {
-            run_script(cx, AutomationRuntime::last_loaded_script, |rt, cx| {
-                rt.run_last_loaded(cx)
-            })
+            let ran = runtime(cx)?.update(cx, |rt, cx| rt.run_last_loaded(cx));
+            Ok(json!({ "ran": ran }))
         });
+        registry.set_api_guard(
+            COMMAND_LOAD_LAST_SCRIPT,
+            script_guard(AutomationRuntime::last_loaded_script),
+        );
         registry.register_handler(COMMAND_RERUN_LAST, |_, _, cx| {
-            run_script(cx, AutomationRuntime::last_macro_script, |rt, cx| {
-                rt.rerun_last(cx)
-            })
+            let ran = runtime(cx)?.update(cx, |rt, cx| rt.rerun_last(cx));
+            Ok(json!({ "ran": ran }))
         });
+        registry.set_api_guard(
+            COMMAND_RERUN_LAST,
+            script_guard(AutomationRuntime::last_macro_script),
+        );
         registry.register_handler(COMMAND_REPEAT_LAST, |_, _, cx| {
-            run_script(cx, AutomationRuntime::last_run_script, |rt, cx| {
-                rt.repeat_last(cx)
-            })
+            let ran = runtime(cx)?.update(cx, |rt, cx| rt.repeat_last(cx));
+            Ok(json!({ "ran": ran }))
         });
+        registry.set_api_guard(
+            COMMAND_REPEAT_LAST,
+            script_guard(AutomationRuntime::last_run_script),
+        );
         registry.register_handler(COMMAND_CANCEL_MACRO, |_, _, cx| {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
             Ok(Value::Null)
@@ -546,6 +553,8 @@ mod tests {
 
             std::fs::write(&edited, "-- 2").unwrap();
             std::fs::write(&added, "-- 1").unwrap();
+            let registry = cx.global::<CommandRegistry>();
+            assert!(registry.check_api(COMMAND_LOAD_LAST_SCRIPT, cx).is_err());
             assert!(CommandRegistry::dispatch_for_api(COMMAND_LOAD_LAST_SCRIPT, None, cx).is_err());
             CommandRegistry::dispatch_for_api(COMMAND_RELOAD_AUTOLOAD, None, cx).unwrap();
             assert!(!loaded(cx).contains(&added));
