@@ -21,7 +21,7 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::ProgressBar;
+use hikari_shell::controls::{ControlColours, ProgressBar, focus_outline, tab_focused};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
@@ -318,6 +318,7 @@ impl AspectChoice {
 /// `#1672` wheel resize/snap, and transport chrome.
 pub struct VideoPanelView {
     focus_handle: FocusHandle,
+    seek_focus: FocusHandle,
     fullscreen_focus_handle: FocusHandle,
     main_window: Option<AnyWindowHandle>,
     fullscreen_window: Option<AnyWindowHandle>,
@@ -532,6 +533,7 @@ impl VideoPanelView {
 
         Self {
             focus_handle: cx.focus_handle(),
+            seek_focus: cx.focus_handle().tab_stop(true),
             fullscreen_focus_handle: cx.focus_handle(),
             main_window: None,
             fullscreen_window: None,
@@ -1107,48 +1109,32 @@ impl VideoPanelView {
             .ok_or_else(|| "no paused video frame to take".to_owned())
     }
 
-    /// Handles keyboard navigation while the seek bar slider has focus (`Right`, `Left`, `Home`,
-    /// `End`, `PageDown` -> next keyframe, `PageUp` -> previous keyframe).
-    pub fn seek_bar_handle_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let max_frame = self
+    fn seek_bar_key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.modifiers.modified() {
+            return;
+        }
+        let last_frame = self
             .active_meta(cx)
             .map_or(0, |m| m.frame_count.saturating_sub(1).max(0));
-        match ev.keystroke.key.as_str() {
-            "right" => {
-                self.step_frame(1, cx);
-                true
-            }
+        let target = match ev.keystroke.key.as_str() {
             "left" => {
                 self.step_frame(-1, cx);
-                true
+                None
             }
-            "home" => {
-                self.seek_to_frame(0, cx);
-                true
+            "right" => {
+                self.step_frame(1, cx);
+                None
             }
-            "end" => {
-                self.seek_to_frame(max_frame, cx);
-                true
-            }
-            "pagedown" => {
-                if let Some(&next) = self.keyframes.iter().find(|&&k| k > self.current_frame) {
-                    self.seek_to_frame(next, cx);
-                }
-                true
-            }
-            "pageup" => {
-                if let Some(&prev) = self
-                    .keyframes
-                    .iter()
-                    .rev()
-                    .find(|&&k| k < self.current_frame)
-                {
-                    self.seek_to_frame(prev, cx);
-                }
-                true
-            }
-            _ => false,
+            "pageup" => self.adjacent_keyframe(false),
+            "pagedown" => self.adjacent_keyframe(true),
+            "home" => Some(0),
+            "end" => Some(last_frame),
+            _ => return,
+        };
+        if let Some(frame) = target {
+            self.seek_to_frame(frame, cx);
         }
+        cx.stop_propagation();
     }
 
     fn active_source(&self, cx: &App) -> Option<Arc<dyn VideoFrameSource>> {
@@ -2836,14 +2822,25 @@ impl VideoPanelView {
         .h(px(SEEK_SLIDER_HEIGHT))
         .flex_shrink_0()
         .role(gpui::accesskit::Role::Slider)
-        .aria_label(seek_label);
+        .aria_label(seek_label)
+        .aria_numeric_value(frame as f64)
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value((frame_count - 1).max(0) as f64);
         if has_video && self.show_progress_bar {
-            seek = seek.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _window, cx| {
-                    this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
-                }),
-            );
+            let ring = tab_focused(&self.seek_focus, window, cx)
+                .then(|| focus_outline(0.0, 0.0, &ControlColours::active(cx)));
+            seek = seek
+                .track_focus(&self.seek_focus)
+                .on_key_down(cx.listener(Self::seek_bar_key_down))
+                .children(ring)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        window.focus(&this.focus_handle, cx);
+                        window.prevent_default();
+                        this.begin_slider_drag(SliderDrag::Seek, ev.position.x, cx);
+                    }),
+                );
         }
 
         let play_role = if self.playing {
