@@ -2972,7 +2972,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_side_column_goes_away_with_its_last_panel(cx: &mut TestAppContext) {
+    fn a_side_column_goes_away_with_its_last_panel_and_comes_back_as_wide(cx: &mut TestAppContext) {
         let (ws, vcx) = video_and_editor(
             |area, panels, window, cx| {
                 let mut add = |name, placement| {
@@ -2992,10 +2992,22 @@ mod tests {
             })
         };
         assert_eq!(columns(vcx), [Some(1), Some(1)]);
+        let area = ws.read_with(vcx, |ws, _| ws.dock_area.clone());
         vcx.update(|window, cx| {
+            area.update(cx, |area, cx| {
+                area.set_dock_size(DockPlacement::Left, px(420.0), window, cx);
+            });
             ws.update(cx, |ws, cx| ws.close_panel("video", window, cx).unwrap());
         });
         assert_eq!(columns(vcx), [Some(1), None]);
+
+        vcx.update(|window, cx| {
+            let video = ws.read(cx).catalog.get("video").unwrap();
+            DockWorkspace::dock_in_place(&ws, &video, window, cx);
+        });
+        assert_eq!(columns(vcx), [Some(1), Some(1)]);
+        let width = area.read_with(vcx, |area, _| area.dock_size(DockPlacement::Left));
+        assert_eq!(width, Some(px(420.0)));
     }
 
     #[gpui::test]
