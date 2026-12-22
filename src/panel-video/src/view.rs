@@ -2795,7 +2795,7 @@ impl VideoPanelView {
     }
 
     pub fn handle_key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.compare_key_up(ev, cx) {
+        if self.compare_key_up(ev, window, cx) {
             cx.stop_propagation();
             return;
         }

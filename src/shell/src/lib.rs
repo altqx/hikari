@@ -299,7 +299,7 @@ pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
-pub use video_cover::{CompareKey, VideoCover, VideoCoverHandle};
+pub use video_cover::{CompareKey, HeldKey, VideoCover, VideoCoverHandle};
 pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,

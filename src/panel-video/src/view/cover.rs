@@ -1,5 +1,5 @@
 use gpui::{AnyView, WindowId};
-use hikari_shell::{CompareKey, VideoCover, VideoCoverHandle};
+use hikari_shell::{CompareKey, HeldKey, VideoCover, VideoCoverHandle};
 
 use super::*;
 
@@ -9,12 +9,7 @@ const TEXT_TOP: f32 = 8.0;
 #[derive(Default)]
 pub(super) struct CoverState {
     view: Option<AnyView>,
-    held: Option<HeldKey>,
-}
-
-struct HeldKey {
-    key: String,
-    _blur: Option<Subscription>,
+    held: Option<(HeldKey, Option<Subscription>)>,
 }
 
 impl VideoPanelView {
@@ -61,18 +56,20 @@ impl VideoPanelView {
                 }
             })
         });
-        self.cover.held = Some(HeldKey {
-            key: ev.keystroke.key.clone(),
-            _blur: blur,
-        });
+        self.cover.held = Some((HeldKey::new(&ev.keystroke, window), blur));
         true
     }
 
-    pub(super) fn compare_key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) -> bool {
+    pub(super) fn compare_key_up(
+        &mut self,
+        ev: &KeyUpEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self
             .cover
             .held
-            .take_if(|held| held.key == ev.keystroke.key)
+            .take_if(|(held, _)| held.ends_with(&ev.keystroke, window))
             .is_none()
         {
             return false;
@@ -84,7 +81,7 @@ impl VideoPanelView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Empty, Keystroke, TestAppContext};
+    use gpui::{Empty, Keystroke, Modifiers, TestAppContext};
     use hikari_settings::Defaults;
     use hikari_shell::{I18nHandle, SettingsEntity, install_shell_globals};
 
@@ -120,10 +117,10 @@ mod tests {
             i18n
         });
         let (view, vcx) = cx.add_window_view(|_, cx| VideoPanelView::new(i18n, cx));
-        let keystroke = Keystroke::parse("\\").expect("a key");
-        let press = |is_held: bool, vcx: &mut gpui::VisualTestContext| {
+        let key = |name: &str| Keystroke::parse(name).expect("a key");
+        let press = |name: &str, is_held: bool, vcx: &mut gpui::VisualTestContext| {
             let ev = KeyDownEvent {
-                keystroke: keystroke.clone(),
+                keystroke: key(name),
                 is_held,
                 prefer_character_input: false,
                 numpad: false,
@@ -138,18 +135,31 @@ mod tests {
         });
         vcx.run_until_parked();
 
-        press(false, vcx);
-        press(true, vcx);
-        let ev = KeyUpEvent {
-            keystroke: keystroke.clone(),
+        let release = |name: &str, vcx: &mut gpui::VisualTestContext| {
+            let ev = KeyUpEvent {
+                keystroke: key(name),
+            };
+            view.update_in(vcx, |v, window, cx| v.compare_key_up(&ev, window, cx))
         };
-        let released = view.update(vcx, |v, cx| [(); 2].map(|()| v.compare_key_up(&ev, cx)));
-        assert_eq!(released, [true, false]);
 
-        press(false, vcx);
+        press("\\", false, vcx);
+        press("\\", true, vcx);
+        assert!(!release("right", vcx));
+        assert!(release("\\", vcx));
+        assert!(!release("\\", vcx));
+
+        vcx.simulate_modifiers_change(Modifiers::shift());
+        press("|", false, vcx);
+        vcx.simulate_modifiers_change(Modifiers::none());
+        assert!(release("\\", vcx));
+
+        press("\\", false, vcx);
         vcx.update(|window, cx| window.blur(cx));
         vcx.run_until_parked();
         use CompareKey::{Cancelled, Pressed, Released};
-        assert_eq!(*sent.borrow(), [Pressed, Released, Pressed, Cancelled]);
+        assert_eq!(
+            *sent.borrow(),
+            [Pressed, Released, Pressed, Released, Pressed, Cancelled]
+        );
     }
 }

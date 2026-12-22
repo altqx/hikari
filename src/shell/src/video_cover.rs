@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Global, WindowId};
+use gpui::{AnyView, App, Global, Keystroke, Modifiers, Window, WindowId};
 
 /// What the Video panel's compare key did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,6 +9,27 @@ pub enum CompareKey {
     Released,
     /// The keyboard left the panel while the key was down.
     Cancelled,
+}
+
+/// A key that does something until it is let go.
+pub struct HeldKey {
+    key: String,
+    modifiers: Modifiers,
+}
+
+impl HeldKey {
+    pub fn new(keystroke: &Keystroke, window: &Window) -> Self {
+        Self {
+            key: keystroke.key.clone(),
+            modifiers: window.modifiers(),
+        }
+    }
+
+    /// Whether letting go of `keystroke` ends this one. The same key has another name once Shift
+    /// changes, so any key ends it when the modifiers aren't the same any more.
+    pub fn ends_with(&self, keystroke: &Keystroke, window: &Window) -> bool {
+        self.key == keystroke.key || self.modifiers != window.modifiers()
+    }
 }
 
 /// What another part of the app shows over the Video panel's picture, docked and in full screen.

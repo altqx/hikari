@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{HotkeyWindow, KeymapHandle};
+use hikari_shell::{HeldKey, HotkeyWindow, KeymapHandle};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
 
@@ -146,7 +146,7 @@ pub struct NodeGraphView {
     reroute_drag: Option<RerouteDrag>,
     selection_box: Option<(Pt, Pt)>,
     space_held: bool,
-    compare_held: Option<String>,
+    compare_held: Option<HeldKey>,
     pub minimap_shown: bool,
     renaming: Option<(String, TextInput)>,
     renaming_frame: Option<(usize, TextInput)>,
@@ -2018,7 +2018,7 @@ impl NodeGraphView {
         } else if symbol.as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE") {
             if self.effects.read(cx).controller().video_preview() {
                 if !ev.is_held {
-                    self.compare_held = Some(ks.key.clone());
+                    self.compare_held = Some(HeldKey::new(ks, window));
                 }
                 let repeat = ev.is_held;
                 self.effects.update(cx, |e, cx| {
@@ -2056,15 +2056,15 @@ impl NodeGraphView {
         cx.notify();
     }
 
-    fn key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) {
+    fn key_up(&mut self, ev: &KeyUpEvent, window: &Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "space" {
             self.space_held = false;
             cx.notify();
             return;
         }
-        if let Some(key) = &self.compare_held
-            && (*key == ks.key
+        if let Some(held) = &self.compare_held
+            && (held.ends_with(ks, window)
                 || self.action(ks, cx).as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE"))
         {
             self.compare_held = None;
@@ -2880,7 +2880,7 @@ impl NodeGraphView {
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_down))
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
             .on_key_down(cx.listener(Self::key_down))
-            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, cx| this.key_up(ev, cx)))
+            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, window, cx| this.key_up(ev, window, cx)))
             .into_any_element()
     }
 
