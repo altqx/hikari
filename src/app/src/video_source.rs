@@ -1825,7 +1825,9 @@ mod tests {
             0
         }
         fn stop(&self) {}
+        fn set_end(&self, _end_sample: i64) {}
         fn set_volume(&self, _volume: f64) {}
+        fn set_speed(&self, _speed: f64) {}
         fn current_play(&self) -> Option<u64> {
             Some(self.plays.lock().unwrap().len() as u64)
         }

@@ -359,3 +359,7 @@ documents-opening-file-reading-size = Opening { $arg1 } ({ $arg2 }) · Reading�
 documents-opening-file-parsing = Opening { $arg1 } · Parsing…
 
 documents-opening-file-parsing-size = Opening { $arg1 } ({ $arg2 }) · Parsing…
+
+documents-file-dialog = File dialog
+
+documents-the-file-dialog-did-not-open = The system’s file dialog did not open. The Log has the reason.

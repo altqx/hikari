@@ -17,7 +17,7 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
     label_height, paint_chevron, rgba, spin_box_height, tab_focused,
 };
-use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
+use hikari_shell::{SettingsPageId, SettingsTab, active_theme, with_text_menu};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -690,7 +690,6 @@ impl SettingsPanelView {
                     n => n.to_string(),
                 };
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
-                let look = input_look(&input, false, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
                 let stepper = spin_arrows(&format!("spin-{id}"), &c, move |delta, _window, cx| {
@@ -703,11 +702,11 @@ impl SettingsPanelView {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        field_frame(look, &c)
+                        input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
                             .pr(px(12.0))
-                            .child(sized_input(&input, font_px).text_center())
+                            .child(sized_input(&input, font_px, cx).text_center())
                             .child(stepper),
                     )
                     .when_some(unit, |el, unit| {
@@ -724,9 +723,9 @@ impl SettingsPanelView {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        field_frame(input_look(&input, false, window, cx), &c)
+                        input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
-                            .child(sized_input(&input, font_px)),
+                            .child(sized_input(&input, font_px, cx)),
                     )
                     .child(div().text_color(rgba(c.muted)).child("%"))
                     .into_any_element()
@@ -738,13 +737,13 @@ impl SettingsPanelView {
                     _ => String::new(),
                 };
                 let input = self.input_for(id, InputKind::Text, &current, window, cx);
-                field_frame(input_look(&input, false, window, cx), &c)
+                input_frame(&input, false, window, cx)
                     .w(px(if id == ids::GRID_TAGS_SWAP_CHARACTER {
                         NUMBER_WIDTH
                     } else {
                         TEXT_FIELD_WIDTH
                     }))
-                    .child(sized_input(&input, font_px))
+                    .child(sized_input(&input, font_px, cx))
                     .into_any_element()
             }
             RowControl::Choice { items, values } => {
@@ -821,7 +820,7 @@ impl SettingsPanelView {
             .px(px(12.0))
             .bg(rgba(c.panel))
             .child(
-                field_frame(input_look(search, false, window, cx), &c)
+                input_frame(search, false, window, cx)
                     .flex_1()
                     .pl(px(22.0))
                     .child(
@@ -831,7 +830,7 @@ impl SettingsPanelView {
                             .top(px(3.0))
                             .children(icon_element("search", 16.0, c.muted, false, window, cx)),
                     )
-                    .child(sized_input(search, body_text_px(cx))),
+                    .child(sized_input(search, body_text_px(cx), cx)),
             )
             .child(ToolButton::new("settings-filter", "filter", filter_tip))
             .child(
@@ -959,19 +958,28 @@ impl SettingsPanelView {
     }
 }
 
-pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels) -> Input {
+pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App) -> Input {
+    let c = ControlColours::active(cx);
     Input::new(state)
         .appearance(false)
+        .selection_colors(rgba(c.accent), rgba(c.on_accent))
         .with_size(Size::Size(font_px / 0.875))
         .h(px(22.0))
 }
 
-pub(crate) fn input_look(
-    state: &Entity<InputState>,
+/// The frame of a text field, with its look and its text menu.
+pub(crate) fn input_frame(
+    input: &Entity<InputState>,
     disabled: bool,
-    window: &Window,
-    cx: &App,
-) -> FieldLook {
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let look = input_look(input, disabled, window, cx);
+    let frame = field_frame(look, &ControlColours::active(cx));
+    with_text_menu(frame, input, window, cx)
+}
+
+fn input_look(state: &Entity<InputState>, disabled: bool, window: &Window, cx: &App) -> FieldLook {
     let focus = state.read(cx).focus_handle(cx);
     let editing = !disabled && focus.is_focused(window);
     FieldLook {

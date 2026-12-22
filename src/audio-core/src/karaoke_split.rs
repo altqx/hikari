@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::audio_karaoke::karaoke_letter_end;
@@ -99,7 +100,7 @@ pub struct KaraokeCharClass {
 
 impl Default for KaraokeCharClass {
     fn default() -> Self {
-        Self::ascii()
+        Self::unicode()
     }
 }
 
@@ -130,7 +131,47 @@ pub fn ascii_symbol(c: u32) -> bool {
     )
 }
 
+fn unicode_group(c: u32) -> Option<GeneralCategoryGroup> {
+    char::from_u32(c).map(|c| c.general_category_group())
+}
+
+fn unicode_space(c: u16) -> bool {
+    char::from_u32(u32::from(c)).is_some_and(char::is_whitespace)
+}
+
+fn unicode_symbol(c: u32) -> bool {
+    if c < 128 {
+        ascii_symbol(c)
+    } else {
+        unicode_group(c) == Some(GeneralCategoryGroup::Symbol)
+    }
+}
+
+fn unicode_punct(c: u32) -> bool {
+    if c < 128 {
+        ascii_punct(c)
+    } else {
+        unicode_symbol(c) || unicode_group(c) == Some(GeneralCategoryGroup::Punctuation)
+    }
+}
+
+fn unicode_lower(c: u16) -> u16 {
+    char::from_u32(u32::from(c))
+        .and_then(|c| c.to_lowercase().next())
+        .and_then(|c| u16::try_from(u32::from(c)).ok())
+        .unwrap_or(c)
+}
+
 impl KaraokeCharClass {
+    pub fn unicode() -> Self {
+        Self {
+            space: Some(Arc::new(unicode_space)),
+            punct: Some(Arc::new(unicode_punct)),
+            symbol: Some(Arc::new(unicode_symbol)),
+            lower: Some(Arc::new(unicode_lower)),
+        }
+    }
+
     pub fn ascii() -> Self {
         Self {
             space: Some(Arc::new(ascii_space)),
@@ -182,6 +223,14 @@ fn trimmed_line(mut line: &str) -> &str {
 }
 
 impl Hyphenation {
+    /// LibreOffice's American English patterns.
+    pub fn english() -> &'static Self {
+        static PATTERNS: OnceLock<Hyphenation> = OnceLock::new();
+        PATTERNS.get_or_init(|| {
+            Self::from_patterns(include_str!("../../../assets/hyphenation/hyph_en_US.dic"))
+        })
+    }
+
     pub fn from_patterns(utf8: &str) -> Self {
         let mut out = Self::default();
         let mut first = true;
@@ -865,24 +914,8 @@ pub fn karaoke_auto_split(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-    use std::sync::{Arc, OnceLock};
 
     use super::*;
-
-    fn english() -> &'static Hyphenation {
-        static PATTERNS: OnceLock<Hyphenation> = OnceLock::new();
-        PATTERNS.get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap();
-            let text = std::fs::read_to_string(root.join("assets/hyphenation/hyph_en_US.dic"))
-                .expect("hyph_en_US.dic");
-            Hyphenation::from_patterns(&text)
-        })
-    }
 
     #[derive(Clone, Copy)]
     struct Rules {
@@ -909,7 +942,7 @@ mod tests {
             every_n: rules.every_n,
             double_consonant_apart: rules.double_apart,
             hyphenation: if rules.hyphenate {
-                Some(english())
+                Some(Hyphenation::english())
             } else {
                 None
             },
@@ -925,6 +958,22 @@ mod tests {
             out.push_str(&from_u16(&t[starts[i]..end]));
         }
         out
+    }
+
+    #[test]
+    fn spaces_and_punctuation_outside_ascii_end_words() {
+        let split = |text: &str| {
+            let t = to_u16(text);
+            karaoke_auto_split(
+                &t,
+                &KaraokeSplitRules::default(),
+                &KaraokeCharClass::unicode(),
+            )
+        };
+        assert_eq!(split("あい、うえ"), [0, 1, 3, 4]);
+        assert_eq!(split("ka\u{3000}ra"), [0, 3]);
+        assert_eq!(split("la…la"), [0, 3]);
+        assert_eq!(split("ka\u{10100} ra"), [0, 5]);
     }
 
     #[test]
@@ -1001,10 +1050,13 @@ mod tests {
     #[test]
     fn english_by_hyphenation() {
         let d = Rules::default();
-        assert!(!english().is_empty());
-        assert_eq!(english().breaks(&to_u16("hyphenation")), vec![2, 6]);
-        assert!(english().breaks(&to_u16("cat")).is_empty());
-        assert!(english().breaks(&to_u16("dreams")).is_empty());
+        assert!(!Hyphenation::english().is_empty());
+        assert_eq!(
+            Hyphenation::english().breaks(&to_u16("hyphenation")),
+            vec![2, 6]
+        );
+        assert!(Hyphenation::english().breaks(&to_u16("cat")).is_empty());
+        assert!(Hyphenation::english().breaks(&to_u16("dreams")).is_empty());
         assert_eq!(syllables("beautiful", d), "beau|ti|ful");
         assert_eq!(
             syllables("I want to hold your hand", d),

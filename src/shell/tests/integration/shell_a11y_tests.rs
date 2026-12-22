@@ -502,3 +502,19 @@ fn screen_readers_can_change_spin_boxes_combo_boxes_and_sliders(cx: &mut TestApp
         }
     }
 }
+
+#[gpui::test]
+fn the_answer_to_a_dialog_can_open_the_next_one(cx: &mut TestAppContext) {
+    cx.update(ensure_theme_initialized);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let dialogs = cx.new(|_| DialogHost::new(i18n));
+    let host = dialogs.clone();
+    let first = DialogSpec::new("first", "First").on_close(move |answer, cx| {
+        assert_eq!(answer, Some("next"));
+        let second = DialogSpec::new("second", "Second");
+        host.update(cx, |host, cx| host.open(second, cx));
+    });
+    dialogs.update(cx, |host, cx| host.open(first, cx));
+    dialogs.update(cx, |host, cx| assert!(host.choose(Some("next"), cx)));
+    dialogs.read_with(cx, |host, _| assert_eq!(host.depth(), 1));
+}

@@ -268,7 +268,7 @@ pub fn delete_lines(session: &mut DocumentSession) -> Result<(), CommandRefusal>
         return Err(CommandRefusal::Invalid);
     };
     let touches: BTreeSet<LineId> = doomed.iter().copied().collect();
-    session.run(Command::new(
+    session.run_keeping_marks(Command::new(
         b"Deleting lines",
         session.revision(),
         touches,
