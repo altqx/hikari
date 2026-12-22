@@ -762,12 +762,8 @@ mod tests {
             ..CREDENTIALW::default()
         };
         // SAFETY: Every pointer in `entry` is valid for the synchronous call.
-        assert_ne!(
-            unsafe { CredWriteW(&entry, 0) },
-            0,
-            "{}",
-            io::Error::last_os_error()
-        );
+        let written = unsafe { CredWriteW(&entry, 0) };
+        assert_ne!(written, 0, "{}", io::Error::last_os_error());
     }
 
     #[test]
