@@ -495,7 +495,7 @@ impl HotkeyList {
     }
 
     pub fn search(&mut self, text: impl Into<String>, also: Option<RowSearchAlsoFn>) {
-        self.search_text = text.into().to_ascii_lowercase();
+        self.search_text = text.into().to_lowercase();
         self.search_also = also;
         self.filter(self.filter_mode);
     }
@@ -536,7 +536,7 @@ impl HotkeyList {
             return true;
         }
         let needle = &self.search_text;
-        let holds = |s: &str| s.to_ascii_lowercase().contains(needle);
+        let holds = |s: &str| s.to_lowercase().contains(needle);
         holds(&row.text)
             || holds(&row.accel)
             || self.search_also.as_ref().is_some_and(|f| holds(&f(row)))

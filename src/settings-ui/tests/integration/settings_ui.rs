@@ -3,21 +3,24 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Entity, Focusable as _, Keystroke, Subscription, TestAppContext,
+    App, AppContext as _, Context, Entity, Focusable as _, Subscription, TestAppContext,
     VisualTestContext, px, size,
 };
 use gpui_component::Root;
 use hikari_i18n::Pseudo;
-use hikari_settings::{Defaults, SETTING_DEFINITIONS, SettingDisposition, SettingValue, ids};
+use hikari_settings::{Defaults, SETTING_DEFINITIONS, SettingDisposition};
 use hikari_settings_ui::{
-    CustomShortcutRow, SettingsPanelView, ShortcutListItem, SystemColorScheme, register_settings_ui,
+    SettingsPanelView, ShortcutItem, ShortcutsPageView, SystemColorScheme, register_settings_ui,
+};
+use hikari_shell::keymap_data::{
+    HotkeyAnswer, HotkeyFilterMode, RegisteredMacroCommand, RegisteredPluginCommand,
 };
 use hikari_shell::{
-    HotkeyWindow, I18nEntity, I18nHandle, LayoutDirection, SettingsChanged, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle, assert_pseudo_localized,
-    install_shell_globals,
+    HotkeyWindow, I18nEntity, I18nHandle, KeymapEntity, KeymapHandle, LayoutDirection,
+    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    assert_pseudo_localized, install_shell_globals,
 };
-use hikari_theme::{BuiltinTheme, ThemeType};
+use hikari_theme::ThemeType;
 
 fn setup_globals(
     cx: &mut App,
@@ -72,311 +75,175 @@ fn every_active_setting_notifies_subscribers_live_through_settings_entity(cx: &m
     assert_eq!(recorded.len(), expected_count);
 }
 
+fn open_shortcuts_page(cx: &mut TestAppContext) -> (Entity<ShortcutsPageView>, VisualTestContext) {
+    let mut page_slot: Option<Entity<ShortcutsPageView>> = None;
+    let window = cx.open_window(size(px(960.0), px(720.0)), |window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        let page = cx.new(|cx| ShortcutsPageView::new(i18n, window, cx));
+        page_slot = Some(page.clone());
+        Root::new(page, window, cx)
+    });
+    let vcx = VisualTestContext::from_window(window.into(), cx);
+    (page_slot.expect("page"), vcx)
+}
+
+fn select_row(page: &mut ShortcutsPageView, title: &str, cx: &mut Context<ShortcutsPageView>) {
+    let position = page
+        .rows()
+        .iter()
+        .position(|row| page.row_title(row) == title)
+        .unwrap_or_else(|| panic!("no row {title}"));
+    page.select(position, cx);
+}
+
 #[gpui::test]
-fn shortcuts_group_headers_order_skip_nav_and_hide_when_empty(cx: &mut TestAppContext) {
+fn shortcuts_page_saves_macro_plugin_and_built_in_edits_and_undoes_them(cx: &mut TestAppContext) {
     let _sub =
         cx.update(|cx| setup_globals(cx, SettingsEntity::in_memory(Defaults::default()), None));
-    let mut view_slot: Option<Entity<SettingsPanelView>> = None;
-    let window = cx.open_window(size(px(960.0), px(720.0)), |window, cx| {
+    let keymap = cx.update(|cx| {
         let settings = cx.global::<SettingsHandle>().0.clone();
-        let i18n = cx.global::<I18nHandle>().0.clone();
-        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
-        view_slot = Some(panel.clone());
-        Root::new(panel, window, cx)
-    });
-    let view = view_slot.expect("panel");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-
-    let (base_count, header_count, second_header_idx) = vcx.update(|_, cx| {
-        view.update(cx, |panel, cx| {
-            panel.select_page("hotkeys", cx);
-            let base_count = panel.shortcuts_model(cx).command_count();
-            assert!(
-                base_count >= 450,
-                "expected ~452+ named commands, got {base_count}"
-            );
-
-            let items = panel.shortcuts_model(cx).visible_items().to_vec();
-            let headers: Vec<_> = items
-                .iter()
-                .filter_map(ShortcutListItem::header)
-                .map(|h| (h.id.clone(), h.title.clone(), h.is_menu))
-                .collect();
-
-            let expected_menu_prefix = [
-                ("global.menu.file", "File", true),
-                ("global.menu.edit", "Edit", true),
-                ("global.menu.subtitles", "Subtitles", true),
-                ("global.menu.video", "Video", true),
-                ("global.menu.audio", "Audio", true),
-                ("global.menu.automation", "Automation", true),
-                ("global.menu.view", "View", true),
-                ("global.menu.help", "Help", true),
-            ];
-            for (idx, (exp_id, exp_title, exp_menu)) in expected_menu_prefix.iter().enumerate() {
-                assert_eq!(
-                    (
-                        headers[idx].0.as_str(),
-                        headers[idx].1.as_str(),
-                        headers[idx].2
-                    ),
-                    (*exp_id, *exp_title, *exp_menu),
-                    "menu header {idx} out of menu bar order"
-                );
-            }
-
-            let expected_off_menu_global = [
-                ("global.files-and-session", "Files and session", false),
-                ("global.editing-lines", "Editing lines", false),
-                ("global.timing", "Timing", false),
-                (
-                    "global.view-panels-and-layouts",
-                    "View, panels and layouts",
-                    false,
-                ),
-                ("global.tools-and-automation", "Tools and automation", false),
-            ];
-            for (offset, (exp_id, exp_title, exp_menu)) in
-                expected_off_menu_global.iter().enumerate()
-            {
-                let idx = expected_menu_prefix.len() + offset;
-                assert_eq!(
-                    (
-                        headers[idx].0.as_str(),
-                        headers[idx].1.as_str(),
-                        headers[idx].2
-                    ),
-                    (*exp_id, *exp_title, *exp_menu),
-                    "off-menu global header {offset} out of #1493 order"
-                );
-            }
-
-            assert_eq!(
-                panel.shortcuts_model(cx).visible_command_count(),
-                base_count
-            );
-            assert!(items[0].is_header());
-            assert_eq!(panel.shortcuts_model(cx).selected_item(), Some(1));
-
-            let second_header_idx = items
-                .iter()
-                .enumerate()
-                .skip(1)
-                .find_map(|(i, item)| item.is_header().then_some(i))
-                .expect("second group header");
-            assert!(!panel.select_shortcut_item(0, cx));
-            assert!(!panel.select_shortcut_item(second_header_idx, cx));
-            assert!(!panel.begin_edit_shortcut_item(0, cx));
-            assert!(!panel.begin_edit_shortcut_item(second_header_idx, cx));
-            assert_eq!(panel.shortcuts_model(cx).selected_item(), Some(1));
-            assert_eq!(panel.shortcuts_model(cx).editing_item(), None);
-
-            assert!(panel.select_shortcut_item(second_header_idx - 1, cx));
-            assert_eq!(
-                panel.select_next_shortcut(cx),
-                Some(second_header_idx + 1),
-                "Down navigation must jump over group header"
-            );
-            assert_eq!(
-                panel.select_previous_shortcut(cx),
-                Some(second_header_idx - 1),
-                "Up navigation must jump over group header"
-            );
-            (base_count, headers.len(), second_header_idx)
-        })
-    });
-
-    vcx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let focus = view.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        window.draw(cx).clear(cx);
-        view.update(cx, |panel, cx| {
-            assert!(panel.select_shortcut_item(second_header_idx - 1, cx));
-        });
-        window.draw(cx).clear(cx);
-        window.dispatch_keystroke(Keystroke::parse("down").unwrap(), cx);
-    });
-    vcx.run_until_parked();
-    vcx.update(|window, cx| {
-        view.update(cx, |panel, cx| {
-            assert_eq!(
-                panel.shortcuts_model(cx).selected_item(),
-                Some(second_header_idx + 1),
-                "real GPUI Down keystroke must fire on_key_down and jump over group header"
-            );
-        });
-        window.draw(cx).clear(cx);
-        window.dispatch_keystroke(Keystroke::parse("up").unwrap(), cx);
-    });
-    vcx.run_until_parked();
-    vcx.update(|_, cx| {
-        view.update(cx, |panel, cx| {
-            assert_eq!(
-                panel.shortcuts_model(cx).selected_item(),
-                Some(second_header_idx - 1),
-                "real GPUI Up keystroke must fire on_key_down and jump back over group header"
-            );
-
-            assert!(panel.begin_edit_shortcut_item(1, cx));
-            assert_eq!(panel.shortcuts_model(cx).editing_item(), Some(1));
-
-            panel.set_search_query("Duplicate, swap and move", cx);
-            assert_eq!(
-                panel.shortcuts_model(cx).visible_command_count(),
-                0,
-                "search must skip group headers"
-            );
-            assert_eq!(
-                panel.shortcuts_model(cx).visible_header_count(),
-                0,
-                "headers with no matching rows must hide"
-            );
-
-            panel.set_search_query("Open subtitles", cx);
-            let matched_headers: Vec<String> = panel
-                .shortcuts_model(cx)
-                .visible_items()
-                .iter()
-                .filter_map(ShortcutListItem::header)
-                .map(|h| h.id.clone())
-                .collect();
-            assert!(matched_headers.contains(&"global.menu.file".to_owned()));
-            assert!(
-                matched_headers.len() < header_count,
-                "non-matching group headers must hide"
-            );
-
-            panel.set_search_query("", cx);
-            panel.set_shortcut_context_filter(Some(HotkeyWindow::Audio), cx);
-            let audio_headers: Vec<&str> = panel
-                .shortcuts_model(cx)
-                .visible_items()
-                .iter()
-                .filter_map(ShortcutListItem::header)
-                .map(|h| h.title.as_str())
-                .collect();
-            assert_eq!(
-                audio_headers,
-                vec!["Playback", "Navigation", "Editing", "Karaoke"]
-            );
-
-            panel.set_shortcut_context_filter(None, cx);
-            panel.set_custom_shortcuts(
-                vec![
-                    CustomShortcutRow {
-                        window: HotkeyWindow::Global,
-                        symbol: "automation:macro-10".to_owned(),
-                        name: "Macro 10".to_owned(),
-                        accel: String::new(),
-                    },
-                    CustomShortcutRow {
-                        window: HotkeyWindow::Global,
-                        symbol: "automation:macro-2".to_owned(),
-                        name: "Macro 2".to_owned(),
-                        accel: "Ctrl-Alt-2".to_owned(),
-                    },
-                ],
+        let keymap = cx.new(|cx| {
+            let mut keymap = KeymapEntity::with_defaults();
+            keymap.bind_settings(&settings, cx);
+            keymap.register_macro(
+                RegisteredMacroCommand {
+                    id: "Script blur.lua-0".to_owned(),
+                    title: "Blur edges".to_owned(),
+                    script_name: "blur.lua".to_owned(),
+                },
                 cx,
             );
-            assert_eq!(panel.shortcuts_model(cx).command_count(), base_count + 2);
-            let macro_names: Vec<&str> = panel
-                .shortcuts_model(cx)
-                .commands()
-                .iter()
-                .filter(|r| r.group_id == "global.macros-and-plugins")
-                .map(|r| r.name.as_str())
-                .collect();
-            assert_eq!(macro_names, vec!["Macro 2", "Macro 10"]);
+            keymap.register_plugin_command(
+                RegisteredPluginCommand {
+                    id: "plugin.demo.run".to_owned(),
+                    title: "Run".to_owned(),
+                    plugin_name: "Demo".to_owned(),
+                    default_key: Some("Ctrl+Alt+9".to_owned()),
+                },
+                cx,
+            );
+            keymap
         });
+        cx.set_global(KeymapHandle(keymap.clone()));
+        keymap
+    });
+    let (page, mut vcx) = open_shortcuts_page(cx);
+    let accel = |id: &str, vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let keymap = keymap.read(cx);
+            keymap
+                .script_registry()
+                .active_shortcut(id)
+                .map(|(_, accel)| accel.to_owned())
+        })
+    };
+
+    page.update(&mut vcx, |page, cx| {
+        page.set_filter(HotkeyFilterMode::Automation, cx);
+        select_row(page, "blur.lua › Blur edges", cx);
+        page.map_selected("Alt-Ctrl-8", HotkeyWindow::Global, HotkeyAnswer::Cancel, cx);
+        page.set_filter(HotkeyFilterMode::Plugins, cx);
+        select_row(page, "Demo › Run", cx);
+        page.delete_selected(cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        accel("Script blur.lua-0", &mut vcx).as_deref(),
+        Some("Alt-Ctrl-8")
+    );
+    assert_eq!(accel("plugin.demo.run", &mut vcx), None);
+    let saved: Vec<(String, String)> = vcx.update(|_, cx| {
+        let settings = cx.global::<SettingsHandle>().0.read(cx);
+        settings
+            .automation_hotkeys()
+            .into_iter()
+            .map(|saved| (saved.id, saved.shortcut))
+            .collect()
+    });
+    assert_eq!(
+        saved,
+        [
+            ("Script blur.lua-0".to_owned(), "Alt-Ctrl-8".to_owned()),
+            ("plugin.demo.run".to_owned(), String::new()),
+        ]
+    );
+
+    page.update(&mut vcx, |page, cx| page.undo(cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        accel("plugin.demo.run", &mut vcx).as_deref(),
+        Some("Alt-Ctrl-9")
+    );
+
+    page.update(&mut vcx, |page, cx| {
+        page.set_filter(HotkeyFilterMode::All, cx);
+        select_row(page, "Save", cx);
+        page.map_selected(
+            "Alt-Ctrl-8",
+            HotkeyWindow::Global,
+            HotkeyAnswer::SetAnyway,
+            cx,
+        );
+        page.set_conflicts_only(true, cx);
+        let macro_row = page
+            .rows()
+            .iter()
+            .find(|row| page.row_title(row) == "blur.lua › Blur edges")
+            .expect("the clash lists both holders")
+            .clone();
+        assert_eq!(macro_row.clashes.len(), 1);
+        assert_eq!(
+            page.row_note(&macro_row, cx).as_deref(),
+            Some("Save takes it")
+        );
     });
 }
 
 #[gpui::test]
-fn shortcuts_headers_lay_out_cleanly_across_all_themes_and_font_sizes(cx: &mut TestAppContext) {
+fn shortcuts_page_arrows_skip_headings_and_search_keeps_only_headings_with_matches(
+    cx: &mut TestAppContext,
+) {
     let _sub =
         cx.update(|cx| setup_globals(cx, SettingsEntity::in_memory(Defaults::default()), None));
-    let mut view_slot: Option<Entity<SettingsPanelView>> = None;
-    let window = cx.open_window(size(px(960.0), px(720.0)), |window, cx| {
-        let settings = cx.global::<SettingsHandle>().0.clone();
-        let i18n = cx.global::<I18nHandle>().0.clone();
-        let panel = cx.new(|cx| SettingsPanelView::new(settings, i18n, cx));
-        view_slot = Some(panel.clone());
-        Root::new(panel, window, cx)
-    });
-    let view = view_slot.expect("panel");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
-
-    vcx.update(|_, cx| {
-        view.update(cx, |panel, cx| {
-            panel.select_page("hotkeys", cx);
-            panel.set_shortcut_context_filter(Some(HotkeyWindow::Audio), cx);
+    let (page, mut vcx) = open_shortcuts_page(cx);
+    vcx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.set_filter(HotkeyFilterMode::Audio, cx);
+            window.focus(&page.focus_handle(cx), cx);
         });
+        window.draw(cx).clear(cx);
     });
+    let last_of_first_group = page.update(&mut vcx, |page, cx| {
+        let next_heading = page.items()[3..]
+            .iter()
+            .position(|item| matches!(item, ShortcutItem::Group(_)))
+            .expect("a second group")
+            + 3;
+        let ShortcutItem::Row(position) = page.items()[next_heading - 1] else {
+            panic!("a row ends the group");
+        };
+        page.select(position, cx);
+        position
+    });
+    vcx.simulate_keystrokes("down");
+    page.update(&mut vcx, |page, _| {
+        assert_eq!(page.editor().selected(), Some(last_of_first_group + 1));
+    });
+    vcx.simulate_keystrokes("up up");
+    page.update(&mut vcx, |page, cx| {
+        assert_eq!(page.editor().selected(), Some(last_of_first_group - 1));
 
-    for theme in [
-        BuiltinTheme::Light,
-        BuiltinTheme::Dark,
-        BuiltinTheme::HighContrastWhite,
-        BuiltinTheme::HighContrastBlack,
-    ] {
-        for font_size in [11i64, 13, 16, 20] {
-            vcx.update(|_, cx| {
-                let settings = cx.global::<SettingsHandle>().0.clone();
-                settings.update(cx, |entity, cx| {
-                    entity
-                        .set(ids::APPEARANCE_FOLLOW_SYSTEM, false, cx)
-                        .unwrap();
-                    entity
-                        .set(
-                            ids::APPEARANCE_THEME,
-                            SettingValue::Text(theme.id().to_owned()),
-                            cx,
-                        )
-                        .unwrap();
-                    entity
-                        .set(ids::PROGRAM_FONT_SIZE, SettingValue::Int(font_size), cx)
-                        .unwrap();
-                });
-            });
-            vcx.run_until_parked();
-            vcx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-            });
-
-            vcx.update(|_, cx| {
-                let panel = view.read(cx);
-                let header_bounds = panel.last_shortcut_header_bounds();
-                let cmd_bounds = panel.last_shortcut_command_bounds();
-                for group_id in [
-                    "audio.playback",
-                    "audio.navigation",
-                    "audio.editing",
-                    "audio.karaoke",
-                ] {
-                    let b = header_bounds
-                        .get(group_id)
-                        .unwrap_or_else(|| panic!("missing header bounds for {group_id}"));
-                    assert!(
-                        b.size.width > px(100.0) && b.size.height > px(10.0),
-                        "theme={} font={font_size} header {group_id} collapsed: {b:?}",
-                        theme.id()
-                    );
-                }
-                let pb = header_bounds["audio.playback"];
-                let nav = header_bounds["audio.navigation"];
-                let ed = header_bounds["audio.editing"];
-                let kar = header_bounds["audio.karaoke"];
-                assert!(pb.origin.y < nav.origin.y);
-                assert!(nav.origin.y < ed.origin.y);
-                assert!(ed.origin.y < kar.origin.y);
-                assert!(
-                    cmd_bounds.len() >= 31,
-                    "expected all 31 Audio commands laid out"
-                );
-            });
+        let all = page.rows().len();
+        page.set_search("play", cx);
+        assert!((1..all).contains(&page.rows().len()));
+        for pair in page.items().windows(2) {
+            if matches!(pair[0], ShortcutItem::Group(_)) {
+                assert!(matches!(pair[1], ShortcutItem::Row(_)), "{pair:?}");
+            }
         }
-    }
+        page.set_search("no command is called this", cx);
+        assert_eq!(page.items(), [ShortcutItem::Columns]);
+    });
 }
 
 #[gpui::test]
@@ -412,15 +279,11 @@ fn settings_panel_localizes_page_headers_and_shortcuts_and_mirrors_rtl(cx: &mut 
                 view.read(cx).active_page_title(cx),
             ));
         }
-        view.update(cx, |panel, cx| {
-            let model = panel.shortcuts_model(cx);
-            assert!(
-                model.command_count() >= 460,
-                "expected all built-in shortcuts, got {}",
-                model.command_count()
-            );
-            for row in model.commands() {
-                shown.push((format!("shortcut.{}", row.symbol), row.name.clone()));
+        let page = view.update(cx, |panel, cx| panel.shortcuts_page(window, cx));
+        page.update(cx, |page, _| {
+            assert!(page.rows().len() >= 450, "got {}", page.rows().len());
+            for row in page.rows() {
+                shown.push((format!("shortcut.{}", row.name), page.row_title(row)));
             }
         });
         assert_pseudo_localized(

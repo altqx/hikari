@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    Keystroke, Pixels, Point, Render, SharedString, Size, Subscription, Window, accesskit, div,
-    prelude::*, px,
+    Keystroke, Pixels, Render, SharedString, Subscription, Window, accesskit, div, prelude::*, px,
 };
 use hikari_hotkeys::{HotkeyAnswer, HotkeyConflict};
 use hikari_i18n::FluentArgs;
@@ -41,7 +40,7 @@ pub fn split_key_parts(text: &str) -> Vec<&str> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyCaptureMode {
-    Anchored(Point<Pixels>),
+    Anchored(Bounds<Pixels>),
     Window,
 }
 
@@ -517,8 +516,7 @@ impl Render for HotkeyCapturePopup {
         }
         match self.mode {
             HotkeyCaptureMode::Window => self.form(WINDOW_FORM_WIDTH, window, cx),
-            HotkeyCaptureMode::Anchored(origin) => {
-                let anchor = Bounds::new(origin, Size::default());
+            HotkeyCaptureMode::Anchored(anchor) => {
                 let popover = Popover::new("hotkey-capture-popover", Some(anchor), self.title(cx))
                     .show_title(true)
                     .initial_focus(&self.keys_focus)
