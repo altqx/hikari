@@ -17,6 +17,7 @@ use hikari_shell::{
     project_overrides, project_values, put_project_setting, spelling_project_choices,
     window_project,
 };
+use hikari_theme::UiFont;
 
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{RowInput, body_text_px, input_look, sized_input};
@@ -34,7 +35,7 @@ pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
 const WINDOW: WindowId = WindowId(0);
 const CHOICE_WIDTH: f32 = 260.0;
 const PICK_WIDTH: f32 = 320.0;
-const NOTE_LINE: f32 = 17.0;
+const NOTE_TEXT: f32 = 12.0;
 
 const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("title", "script-properties-title"),
@@ -44,6 +45,11 @@ const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("timing", "script-properties-timer"),
     ("update", "script-properties-editing"),
 ];
+
+fn note_height(cx: &App) -> f32 {
+    let font = UiFont::current(cx);
+    (f32::from(font.line_height) * NOTE_TEXT / f32::from(font.size)).ceil()
+}
 
 pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
@@ -184,8 +190,8 @@ impl SettingsPanelView {
         Some(
             div()
                 .id(SharedString::from(format!("yours-elsewhere-{setting}")))
-                .text_size(px(12.0))
-                .line_height(px(NOTE_LINE))
+                .text_size(px(NOTE_TEXT))
+                .line_height(px(note_height(cx)))
                 .text_color(rgba(c.muted))
                 .underline()
                 .cursor_pointer()
@@ -446,17 +452,17 @@ impl SettingsPanelView {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .when(!column.is_empty(), |el| el.mt(px(24.0)))
+                    .when(!column.is_empty(), |el| el.mt(px(12.0)))
                     .child(
                         div()
                             .mt(px(12.0))
                             .text_size(px(20.0))
-                            .line_height(px(26.0))
+                            .line_height(px(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgba(c.text))
                             .child(title),
                     )
-                    .child(div().h(px(1.0)).bg(rgba(c.line)))
+                    .child(div().h(px(1.0)).mt(px(6.0)).mb(px(4.0)).bg(rgba(c.line)))
                     .into_any_element(),
             );
             column.extend(sections);
@@ -480,7 +486,7 @@ impl SettingsPanelView {
                 let i18n = self.i18n.read(cx);
                 catalogue_section_title(section.key, &|id| i18n.runtime().get(id))
             };
-            let mut rows = div().flex().flex_col().gap(px(10.0));
+            let mut rows = div().flex().flex_col().gap(px(8.0));
             for item in section.items {
                 rows = rows.child(match item {
                     Item::Note(text) => div()
@@ -576,8 +582,8 @@ impl SettingsPanelView {
         });
         let note_el = (!note.is_empty()).then(|| {
             div()
-                .text_size(px(12.0))
-                .line_height(px(NOTE_LINE))
+                .text_size(px(NOTE_TEXT))
+                .line_height(px(note_height(cx)))
                 .text_color(rgba(c.muted))
                 .child(note)
         });
@@ -588,8 +594,8 @@ impl SettingsPanelView {
             .flatten();
         let place_el = div()
             .id(SharedString::from(format!("project-elsewhere-{id}")))
-            .text_size(px(12.0))
-            .line_height(px(NOTE_LINE))
+            .text_size(px(NOTE_TEXT))
+            .line_height(px(note_height(cx)))
             .text_color(rgba(c.muted))
             .when(place.link.is_some(), |el| el.underline().cursor_pointer())
             .children(warn_icon)

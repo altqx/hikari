@@ -229,7 +229,7 @@ fn inline_bar(
     let c = ControlColours::active(cx);
     div()
         .w_full()
-        .py(px(6.0))
+        .py(px(5.0))
         .pl(px(10.0))
         .pr(px(6.0))
         .flex()
