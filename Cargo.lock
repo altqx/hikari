@@ -3816,7 +3816,6 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
- "hikari-launch",
  "hikari-libass",
  "hikari-mecab",
  "hikari-minisign",
@@ -4540,6 +4539,7 @@ dependencies = [
  "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
+ "hikari-video",
  "hikari-workspace",
  "serde_json",
 ]

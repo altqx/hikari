@@ -19,8 +19,6 @@ mod video_wiring;
 mod windows;
 #[cfg(windows)]
 mod windows_file_dialog;
-#[cfg(windows)]
-mod windows_splash;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -1335,8 +1333,6 @@ fn main() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    #[cfg(windows)]
-    windows_splash::show(&app_version());
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
@@ -1455,8 +1451,6 @@ fn main() -> ExitCode {
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::first_frame(cx);
-                    #[cfg(windows)]
-                    windows_splash::dismiss_after_first_draw(window, cx);
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());

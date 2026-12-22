@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+use std::time::{Duration, Instant};
+
 use gpui::{AppContext as _, Focusable as _, TestAppContext};
 use hikari_ass::load_ass;
-use hikari_document::{Document, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{Document, DocumentSession, DraftChange, Selection, SubtitleDocument};
 use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
 };
@@ -11,9 +13,13 @@ use hikari_panel_grid::{
     format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
+use hikari_seams::{Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
-use hikari_shell::{I18nEntity, SettingsEntity, WorkspaceEntity, WorkspaceHandle};
-use hikari_subtitle::LineId;
+use hikari_shell::{
+    I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
+    WorkspaceHandle,
+};
+use hikari_subtitle::{DocumentTime, LineId};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -543,4 +549,81 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
     cx.read(|cx| {
         assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
     });
+}
+
+#[gpui::test]
+fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext) {
+    let (session, media, panel, ids) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:00.13,0:00:00.60,Default,,0,0,0,,starts at the frame\n\
+                     Dialogue: 0,0:00:00.00,0:00:00.13,Default,,0,0,0,,ends at the frame\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,later\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        let ids: Vec<LineId> = session.read(cx).document().lines().map(|l| l.id).collect();
+        cx.set_global(WorkspaceHandle(ws));
+        let media = cx.new(|_| MediaSessionEntity::new());
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    let timecodes = Timecodes::Cfr {
+                        fps_num: 24,
+                        fps_den: 1,
+                        frame_count: 240,
+                    };
+                    timeline.set_video(None, VideoMetadata::default(), timecodes, Vec::new());
+                    timeline.set_current_frame(Some(3));
+                },
+                cx,
+            );
+        });
+        cx.set_global(MediaSessionHandle(media.clone()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        (session, media, panel, ids)
+    });
+    cx.run_until_parked();
+    let marked = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let lines = panel.read(cx).grid().read(cx).model.lines_on_frame();
+            ids.iter().map(|id| lines.contains(id)).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(marked(cx), [true, false, false]);
+
+    session.update(cx, |session, cx| {
+        let change = DraftChange {
+            start: Some(DocumentTime::from_microseconds(0)),
+            ..DraftChange::default()
+        };
+        assert!(session.edit_draft(ids[2], &change, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(marked(cx), [true, false, true]);
+
+    let show = |frame: i64, cx: &mut TestAppContext| {
+        media.update(cx, |media, cx| media.set_current_frame(Some(frame), cx));
+        cx.run_until_parked();
+    };
+    media.update(cx, |media, cx| media.play_ms(125, Instant::now(), cx));
+    cx.run_until_parked();
+    show(48, cx);
+    show(132, cx);
+    assert_eq!(marked(cx), [true, false, true]);
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(marked(cx), [false, false, true]);
+
+    show(3, cx);
+    media.update(cx, |media, cx| media.pause(Instant::now(), cx));
+    cx.run_until_parked();
+    assert_eq!(marked(cx), [true, false, true]);
 }

@@ -15,7 +15,6 @@ pub enum TitleBarWindowKind {
     Tool,
     Popup,
     ToolTip,
-    SplashScreen,
     Foreign,
 }
 
@@ -51,10 +50,7 @@ pub const fn is_themed_title_bar(spec: &TitleBarWindowSpec) -> bool {
     }
     !matches!(
         spec.kind,
-        TitleBarWindowKind::Popup
-            | TitleBarWindowKind::ToolTip
-            | TitleBarWindowKind::SplashScreen
-            | TitleBarWindowKind::Foreign
+        TitleBarWindowKind::Popup | TitleBarWindowKind::ToolTip | TitleBarWindowKind::Foreign
     )
 }
 

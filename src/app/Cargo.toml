@@ -103,7 +103,6 @@ hikari-webview-addon-sys.workspace = true
 gpui_platform.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-hikari-launch = { path = "../launch" }
 raw-window-handle.workspace = true
 
 [dev-dependencies]

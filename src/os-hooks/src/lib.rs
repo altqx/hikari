@@ -16,7 +16,6 @@ pub mod sandbox;
 pub mod screen_sampler;
 pub mod single_instance;
 pub mod single_instance_host;
-pub mod splash;
 pub mod user_alone;
 pub mod win_update;
 pub mod x11_place;
