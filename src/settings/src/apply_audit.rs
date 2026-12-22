@@ -116,7 +116,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("audio.onsetSnap", ApplyMode::Live { owner: "hikari-audio-panel::AudioPanelView::sync_from_settings" }),
     entry("audio.outputDevice", ApplyMode::OnAction { owner: "hikari-audio-core::output_routing" }),
     entry("audio.outputDeviceName", ApplyMode::OnAction { owner: "hikari-audio-core::output_routing" }),
-    entry("audio.outputHostApi", ApplyMode::NextOpen { owner: "hikari-audio-core::output_routing", notice_ftl: "options-applies-when-the-output-opens" }),
+    entry("audio.outputHostApi", ApplyMode::OnAction { owner: "hikari-crash-report" }),
     entry("audio.panelControls", ApplyMode::Live { owner: "hikari-audio-panel::AudioPanelView::sync_from_settings" }),
     entry("audio.playAround", ApplyMode::Live { owner: "hikari-audio-panel::AudioPanelView::sync_from_settings" }),
     entry("audio.playMono", ApplyMode::OnAction { owner: "hikari-panel-workspace::project_windows" }),

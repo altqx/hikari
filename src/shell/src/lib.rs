@@ -20,6 +20,7 @@ pub mod dynamic_menu;
 pub mod editbox_selection;
 pub mod edited_caret;
 pub mod file_dialog;
+pub mod file_drop;
 pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_family_box;
@@ -34,6 +35,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -111,9 +113,11 @@ pub use file_dialog::{
     OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
     audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
     is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
-    session_load_filters, session_save_filters, subtitles_filters, text_filters, timecodes_filters,
-    video_file_patterns, video_filters, with_picker_folder,
+    picker_start_folder, remember_picker_folder, session_load_filters, session_save_filters,
+    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
+pub use file_drop::{accept_file_drops, file_drop_area};
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
@@ -174,6 +178,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
@@ -199,8 +204,9 @@ pub use overlays::{
     LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
     SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
     ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
-    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
+    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
+    same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
@@ -252,8 +258,8 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
-    shared_session, shell_window_of,
+    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
+    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
