@@ -47,7 +47,9 @@ pub use groups::{
 };
 pub use hikari_line_measures::{LineMeasures, MeasureOptions, legacy_cps, measure_line};
 pub use jump::{JumpTarget, JumpTargetKind, jump_frame, parse_jump_target};
-pub use minimap::{MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark};
+pub use minimap::{
+    MinimapBucket, MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,
+};
 pub use model::{
     ChangeStateFn, ComparisonKind, CurrentMisspell, DraftChange, FilterPredicate, FoldState,
     GeneratedRun, GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel,

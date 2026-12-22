@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+
 use gpui::{Bounds, Pixels, point, px, size};
 use hikari_grid_core::{
     LineFilterModel, LineTableModel, MinimapBucket, MinimapExternalMarks, MinimapProjection,
-    SourceControlMark,
+    SourceControlMark, overlapping_rows,
 };
+use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 
 use crate::colors::GridPalette;
@@ -19,9 +22,15 @@ pub enum ScrollbarMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MinimapCacheKey {
+struct ShownLinesKey {
     structure_gen: u64,
     content_gen: u64,
+    filter_gen: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MinimapCacheKey {
+    lines: ShownLinesKey,
     selection_gen: u64,
     frame_gen: u64,
     external_gen: u64,
@@ -35,6 +44,7 @@ struct MinimapCacheKey {
 pub struct MinimapState {
     pub mode: ScrollbarMode,
     key: Option<MinimapCacheKey>,
+    overlaps: HashSet<usize>,
     projection: MinimapProjection,
     external_gen: u64,
     external: MinimapExternalMarks,
@@ -68,9 +78,21 @@ impl MinimapState {
         }
     }
 
+    /// Replaces the marks other panels publish, but keeps the search's.
     pub fn set_external_marks(&mut self, external: MinimapExternalMarks) {
-        self.external = external;
+        let search_hits = std::mem::take(&mut self.external.search_hits);
+        self.external = MinimapExternalMarks {
+            search_hits,
+            ..external
+        };
         self.external_gen = self.external_gen.wrapping_add(1);
+    }
+
+    pub fn set_search_hits(&mut self, lines: HashSet<LineId>) {
+        if self.external.search_hits != lines {
+            self.external.search_hits = lines;
+            self.external_gen = self.external_gen.wrapping_add(1);
+        }
     }
 
     pub fn projection(&self) -> &MinimapProjection {
@@ -106,9 +128,13 @@ impl MinimapState {
         track_height_px: f32,
     ) -> bool {
         let bucket_count = (track_height_px.floor() as usize).clamp(1, 512);
-        let key = MinimapCacheKey {
+        let lines = ShownLinesKey {
             structure_gen: model.structure_generation(),
             content_gen: model.minimap_generation(),
+            filter_gen: filter.refilter_count(),
+        };
+        let key = MinimapCacheKey {
+            lines,
             selection_gen: model.selection_generation(),
             frame_gen,
             external_gen: self.external_gen,
@@ -117,7 +143,11 @@ impl MinimapState {
         if self.key == Some(key) {
             return false;
         }
-        self.projection = MinimapProjection::build(model, filter, bucket_count, &self.external);
+        if self.key.map(|key| key.lines) != Some(lines) {
+            self.overlaps = overlapping_rows(model, filter);
+        }
+        self.projection =
+            MinimapProjection::build(model, filter, bucket_count, &self.external, &self.overlaps);
         self.key = Some(key);
         self.rebuild_count += 1;
         true

@@ -32,12 +32,13 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
+    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, CurrentMisspellGlobal,
+    DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow,
+    I18nEntity, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
+    SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowDocumentChanged,
+    WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
     shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
 };
@@ -65,8 +66,8 @@ use crate::folds::{
     paint_group_box, shown_text,
 };
 use crate::geometry::{
-    ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width, filter_field_width,
-    grid_row_height, text_indent,
+    ColumnLayout, GridGeometry, MINIMAP_EDGE_MARK, SCROLLBAR_ROOM, default_column_width,
+    filter_field_width, grid_row_height, text_indent,
 };
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -3006,13 +3007,34 @@ impl Element for SubtitleGridElement {
                 let buckets = self.view.read(cx).minimap.projection().buckets.clone();
                 if !buckets.is_empty() {
                     let bh = (track_h / (buckets.len() as f32)).max(1.0);
+                    let mut edge_mark = |x: f32, y: f32, colour: Colour| {
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(px(x), px(y)),
+                                size(px(MINIMAP_EDGE_MARK), px(bh.ceil().max(2.0))),
+                            ),
+                            colour_to_hsla(colour),
+                        ));
+                    };
+                    for (idx, bucket) in buckets.iter().enumerate() {
+                        let y = track_y + (idx as f32) * bh;
+                        if bucket.has_search_hit {
+                            edge_mark(track_x, y, palette.accent);
+                        }
+                        if bucket.has_overlap {
+                            edge_mark(track_x + track_w - MINIMAP_EDGE_MARK, y, palette.warning);
+                        }
+                    }
                     for (idx, bucket) in buckets.iter().enumerate() {
                         if let Some(col) = MinimapState::bucket_colour(bucket, &palette) {
                             let y = track_y + (idx as f32) * bh;
                             window.paint_quad(fill(
                                 Bounds::new(
-                                    point(px(track_x + 3.0), px(y)),
-                                    size(px((track_w - 6.0).max(2.0)), px(bh.ceil())),
+                                    point(px(track_x + MINIMAP_EDGE_MARK), px(y)),
+                                    size(
+                                        px((track_w - 2.0 * MINIMAP_EDGE_MARK).max(2.0)),
+                                        px(bh.ceil()),
+                                    ),
                                 ),
                                 colour_to_hsla(col),
                             ));
@@ -3523,9 +3545,13 @@ impl GridPanelView {
                     {
                         this.sync_run_marks(cx);
                     }
+                    if ev.full_reload || ev.changed_ids.contains(&ids::GRID_SCROLL_BAR) {
+                        this.sync_scroll_bar(cx);
+                    }
                 }),
             );
             panel.sync_run_marks(cx);
+            panel.sync_scroll_bar(cx);
         }
 
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
@@ -3536,6 +3562,9 @@ impl GridPanelView {
             );
             panel.sync_problems(&problems, cx);
         }
+
+        subs.push(cx.observe_global::<SearchHitsGlobal>(Self::sync_search_hits));
+        subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
 
         panel._subs = subs;
         panel.register_perf_commands(cx);
@@ -3613,6 +3642,8 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             self.sync_playing_frame(&media, cx);
         }
+        self.sync_search_hits(cx);
+        self.sync_current_misspell(cx);
         self.publish_selection_counts(cx);
         cx.notify();
     }
@@ -3725,6 +3756,43 @@ impl GridPanelView {
             .read(cx)
             .boolean(ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL, self.window);
         self.grid.update(cx, |g, cx| g.set_run_marks(on, cx));
+    }
+
+    fn sync_scroll_bar(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let mode = match settings.read(cx).integer(ids::GRID_SCROLL_BAR, self.window) {
+            1 => ScrollbarMode::Standard,
+            _ => ScrollbarMode::Minimap,
+        };
+        self.grid.update(cx, |g, cx| g.set_scrollbar_mode(mode, cx));
+    }
+
+    fn sync_search_hits(&mut self, cx: &mut Context<Self>) {
+        let hits = cx
+            .try_global::<SearchHitsGlobal>()
+            .and_then(|hits| hits.0.clone())
+            .filter(|hits| Some(hits.document) == self.shown_document);
+        let lines = hits.map(|hits| hits.lines.clone()).unwrap_or_default();
+        self.grid.update(cx, |g, cx| {
+            g.minimap.set_search_hits(lines);
+            cx.notify();
+        });
+    }
+
+    fn sync_current_misspell(&mut self, cx: &mut Context<Self>) {
+        let misspell = cx
+            .try_global::<CurrentMisspellGlobal>()
+            .and_then(|current| current.0)
+            .filter(|_| self.in_active_window(cx))
+            .map(|current| CurrentMisspell {
+                line: current.line,
+                start: current.start,
+                end: current.end,
+            });
+        self.grid
+            .update(cx, |g, cx| g.set_current_misspell(misspell, cx));
     }
 
     fn in_active_window(&self, cx: &App) -> bool {

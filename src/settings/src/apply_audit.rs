@@ -269,6 +269,7 @@ pub static SETTING_APPLY_AUDIT: &[SettingApplyAuditEntry] = &[
     entry("grid.maxLines", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),
     entry("grid.pasteColumnTags", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),
     entry("grid.pasteColumns", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),
+    entry("grid.scrollBar", ApplyMode::Live { owner: "hikari-panel-grid::GridPanelView::sync_scroll_bar" }),
     entry("grid.setVisibleLineAfterFullScreen", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),
     entry("grid.splitEvery", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),
     entry("grid.splitFramesBakeAnimations", ApplyMode::Live { owner: "hikari-panel-grid::GridView::sync_from_settings" }),

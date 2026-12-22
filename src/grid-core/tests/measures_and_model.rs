@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
     GridColumn, LineFilterModel, LineTableModel, MeasureOptions, legacy_cps, measure_line,
@@ -219,7 +221,9 @@ fn legacy_columns_and_measures() {
 
 #[test]
 fn minimap_aggregates_row_kinds_and_external_marks() {
-    use hikari_grid_core::{MinimapExternalMarks, MinimapProjection, SourceControlMark};
+    use hikari_grid_core::{
+        MinimapExternalMarks, MinimapProjection, SourceControlMark, overlapping_rows,
+    };
 
     let mut model = LineTableModel::new();
     model.set_document(
@@ -228,7 +232,7 @@ fn minimap_aggregates_row_kinds_and_external_marks() {
              Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Group\n\
              Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened][bookmark],0,0,0,,a\n\
              Comment: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,note\n\
-             Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,fx,gen1\n\
+             Dialogue: 0,0:00:01.50,0:00:06.00,Default,,0,0,0,fx,gen1\n\
              Dialogue: 0,0:00:06.00,0:00:07.00,Default,,0,0,0,fx,gen2\n",
         ),
         None,
@@ -243,10 +247,11 @@ fn minimap_aggregates_row_kinds_and_external_marks() {
 
     let mut ext = MinimapExternalMarks::default();
     ext.problems.insert(id1, 2);
-    ext.overlaps.insert(id2, true);
+    ext.search_hits.insert(id2);
     ext.source_control.insert(id1, SourceControlMark::Changed);
 
-    let proj = MinimapProjection::build(&model, &filter, 4, &ext);
+    let proj =
+        MinimapProjection::build(&model, &filter, 4, &ext, &overlapping_rows(&model, &filter));
     assert_eq!(proj.visible_row_count, 4);
     assert_eq!(proj.buckets.len(), 4);
     assert!(proj.buckets[0].has_group_header);
@@ -258,8 +263,10 @@ fn minimap_aggregates_row_kinds_and_external_marks() {
     assert_eq!(proj.buckets[1].worst_problem, 2);
     assert_eq!(proj.buckets[1].source_control, SourceControlMark::Changed);
     assert!(proj.buckets[2].has_comment);
-    assert!(proj.buckets[2].has_overlap);
+    assert!(proj.buckets[2].has_search_hit);
+    assert!(!proj.buckets[2].has_overlap);
     assert!(proj.buckets[3].has_folded_run);
+    assert!(proj.buckets[3].has_overlap);
 }
 
 #[test]
@@ -268,7 +275,13 @@ fn minimap_handles_empty_model_and_zero_buckets() {
 
     let model = LineTableModel::new();
     let filter = LineFilterModel::new();
-    let empty = MinimapProjection::build(&model, &filter, 16, &MinimapExternalMarks::default());
+    let empty = MinimapProjection::build(
+        &model,
+        &filter,
+        16,
+        &MinimapExternalMarks::default(),
+        &HashSet::new(),
+    );
     assert_eq!(empty.visible_row_count, 0);
     assert!(empty.buckets.is_empty());
 
@@ -276,7 +289,13 @@ fn minimap_handles_empty_model_and_zero_buckets() {
     populated.set_document(&load(LINES), None);
     let mut pf = LineFilterModel::new();
     pf.sync(&populated);
-    let zero = MinimapProjection::build(&populated, &pf, 0, &MinimapExternalMarks::default());
+    let zero = MinimapProjection::build(
+        &populated,
+        &pf,
+        0,
+        &MinimapExternalMarks::default(),
+        &HashSet::new(),
+    );
     assert_eq!(zero.visible_row_count, 3);
     assert!(zero.buckets.is_empty());
 }

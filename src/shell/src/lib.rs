@@ -61,6 +61,7 @@ mod questions;
 pub mod quick_input;
 pub mod save_request;
 pub mod seams_adapters;
+pub mod search_hits;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
@@ -272,6 +273,7 @@ pub use seams_adapters::{
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
     StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
 };
+pub use search_hits::{SearchHits, SearchHitsGlobal, set_search_hits};
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,

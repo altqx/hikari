@@ -6,6 +6,7 @@ use hikari_theme::UiFont;
 
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
+pub(crate) const MINIMAP_EDGE_MARK: f32 = 3.0;
 pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
 pub const MINIMAP_MIN_PANEL_HEIGHT: f32 = 120.0;
 pub const MIN_COLUMN_WIDTH: f32 = 28.0;

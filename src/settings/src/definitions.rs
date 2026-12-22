@@ -368,6 +368,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("grid.columnWidths", "", SettingType::StringList, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::List(&[]), Anyone),
     setting("grid.foldGenerated", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false), Anyone),
     setting("grid.markCurrentFrame", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true), Anyone),
+    setting("grid.scrollBar", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0), Anyone),
     setting("grid.cpsWarning", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(15), Anyone),
     setting("grid.cpsError", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(30), Anyone),
     setting("grid.lineLength", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(43), Anyone),
