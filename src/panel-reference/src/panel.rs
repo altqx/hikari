@@ -4,8 +4,12 @@ use gpui::{
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
-use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
+use hikari_shell::{
+    CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle, ShellPreferences, active_theme,
+    colour_to_rgba,
+};
 use hikari_theme::ThemeMetrics;
+use serde_json::Value;
 
 pub const PANEL_REFERENCE: &str = "Reference";
 
@@ -24,6 +28,7 @@ pub enum ReferenceAction {
     RefuseChange,
     Cut,
     OpenContextMenu(Point<Pixels>),
+    OpenMenuFromKeyboard,
     ChooseOccurrence(usize),
 }
 
@@ -56,6 +61,33 @@ pub fn clipboard_action(event: &KeyDownEvent) -> Option<ReferenceAction> {
     }
 }
 
+fn opens_menu(event: &KeyDownEvent) -> bool {
+    let ks = &event.keystroke;
+    ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control)
+}
+
+/// Runs the Grid shortcut for `event` on the editing target, as qt-final's runGridHotkey does.
+fn run_grid_hotkey(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let allow_numpad = cx
+        .try_global::<ShellPreferences>()
+        .is_some_and(|p| p.allow_numpad_hotkeys);
+    let Some(action) = cx.try_global::<KeymapHandle>().and_then(|h| {
+        h.0.read(cx)
+            .keymap()
+            .resolve_keystroke(HotkeyWindow::Grid, &event.keystroke, false, allow_numpad)
+            .map(str::to_owned)
+    }) else {
+        return false;
+    };
+    let handled = cx
+        .try_global::<CommandRegistry>()
+        .is_some_and(|registry| registry.has_handler(&action));
+    if handled {
+        let _ = CommandRegistry::dispatch_global(&action, &Value::Null, Some(window), cx);
+    }
+    handled
+}
+
 impl ReferencePanel {
     pub fn new(i18n: Entity<I18nEntity>, grid: AnyView, cx: &mut Context<Self>) -> Self {
         Self {
@@ -83,9 +115,13 @@ impl ReferencePanel {
             .format("reference-reference-protected-read-only", &args)
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(action) = clipboard_action(event) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let action = clipboard_action(event)
+            .or_else(|| opens_menu(event).then_some(ReferenceAction::OpenMenuFromKeyboard));
+        if let Some(action) = action {
             cx.emit(action);
+            cx.stop_propagation();
+        } else if run_grid_hotkey(event, window, cx) {
             cx.stop_propagation();
         }
     }

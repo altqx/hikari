@@ -274,6 +274,15 @@ fn handle_action(
                 show_reference_row(row, cx);
             }
         }
+        ReferenceAction::OpenMenuFromKeyboard => {
+            let anchor = cx
+                .try_global::<ReferenceState>()
+                .and_then(|state| state.grid.as_ref()?.upgrade())
+                .map(|grid| grid.read(cx).keyboard_menu_anchor());
+            if let Some(anchor) = anchor {
+                handle_action(ReferenceAction::OpenContextMenu(anchor), i18n, window, cx);
+            }
+        }
         ReferenceAction::OpenContextMenu(pos) => {
             let i18n = i18n.clone();
             cx.defer(move |cx| {

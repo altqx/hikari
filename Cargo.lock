@@ -4557,6 +4557,7 @@ dependencies = [
  "hikari-shell",
  "hikari-theme",
  "hikari-tools",
+ "serde_json",
 ]
 
 [[package]]

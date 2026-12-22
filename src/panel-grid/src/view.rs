@@ -1574,17 +1574,22 @@ impl GridView {
         show_context_menu(window, cx, spec);
     }
 
-    fn show_row_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Where a menu opened from the keyboard goes: under the current cell, in window coordinates.
+    pub fn keyboard_menu_anchor(&self) -> Point<Pixels> {
         let row = self.current_row().unwrap_or(0);
         let col = self
             .current_column()
             .min(self.column_count().saturating_sub(1));
         let cell = self.cell_rect(row, col);
-        let anchor = point(
+        point(
             self.origin.x + cell.origin.x,
             self.origin.y + cell.origin.y + cell.size.height,
-        );
-        match self.group_header_at(row) {
+        )
+    }
+
+    fn show_row_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self.keyboard_menu_anchor();
+        match self.group_header_at(self.current_row().unwrap_or(0)) {
             Some(description) => self.show_group_menu(description, anchor, window, cx),
             None => self.show_row_menu(anchor, window, cx),
         }
