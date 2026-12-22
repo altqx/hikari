@@ -3,9 +3,9 @@ mod details;
 mod dummy;
 mod kit;
 mod new_fps;
-mod tap;
 
 use gpui::{App, BorrowAppContext as _};
+use hikari_panel_video::active_video_panel;
 use hikari_shell::CommandRegistry;
 use serde_json::json;
 
@@ -27,7 +27,15 @@ pub(crate) fn install(cx: &mut App) {
             Ok(json!({ "opened": opened }))
         });
         reg.register_handler("video.aspect_ratio_dialog", |_args, window, cx| {
-            let opened = window.is_some_and(|w| aspect::open_aspect_ratio(w, cx));
+            let full_screen = active_video_panel(cx)
+                .and_then(|panel| panel.read(cx).fullscreen_window())
+                .filter(|full| window.as_ref().is_none_or(|w| w.window_handle() != *full));
+            let opened = match (full_screen, window) {
+                (Some(full), _) => full
+                    .update(cx, |_, w, cx| aspect::open_aspect_ratio(w, cx))
+                    .unwrap_or(false),
+                (None, window) => window.is_some_and(|w| aspect::open_aspect_ratio(w, cx)),
+            };
             Ok(json!({ "opened": opened }))
         });
         reg.register_handler("video.aspect_ratio_popover", |args, window, cx| {
@@ -40,10 +48,6 @@ pub(crate) fn install(cx: &mut App) {
                 return Ok(json!({ "opened": false }));
             };
             Ok(json!({ "opened": aspect::open_aspect_ratio_popover(at, window, cx) }))
-        });
-        reg.register_handler("audio.tap_calibration", |_args, window, cx| {
-            let opened = window.is_some_and(|w| tap::open_tap_calibration(w, cx));
-            Ok(json!({ "opened": opened }))
         });
     });
 }
