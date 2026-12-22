@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,8 +15,11 @@ use gpui_component::Sizable as _;
 use gpui_component::input::{
     Enter, IndentInline, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
 };
+use hikari_editor_core::TagColour;
 use hikari_lua_protocol::{DialogResult, DialogValueType, dialog_value_type};
-use hikari_settings::{ClashAction as TierClash, ClashChoice, Tier, other_tier};
+use hikari_settings::{
+    ClashAction as TierClash, ClashChoice, Tier, WindowId as SettingsWindow, other_tier,
+};
 use hikari_shell::controls::{
     BODY_TEXT, Button, CheckBox, ControlColours, FieldLook, Popover, ScrollBar, ScrollBarStyle,
     TextField, TierSaveButton, button_height, field_frame, focus_as_tab, icon_element,
@@ -23,14 +27,17 @@ use hikari_shell::controls::{
 };
 use hikari_shell::menu_popup::MENU_ROW_HEIGHT;
 use hikari_shell::{
-    ClashAction, ClashReviewSpec, ClashRow, ContextMenuHost, ContextMenuSpec, DialogContent,
-    DialogHost, DialogWindowHandle, DialogWindowSpec, I18nEntity, LayoutDirection, LiteralMenuItem,
-    LocaleChanged, LocaleDirectionExt as _, MenuItem, MessageBoxEvent, MessageBoxSpec,
-    MessageBoxView, MessageChoice, MessageChoiceRole, Modality, NoticeSeverity, keymap::Keymap,
+    ClashAction, ClashReviewSpec, ClashRow, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
+    ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowHandle,
+    DialogWindowSpec, I18nEntity, LayoutDirection, LiteralMenuItem, LocaleChanged,
+    LocaleDirectionExt as _, MenuItem, MessageBoxEvent, MessageBoxSpec, MessageBoxView,
+    MessageChoice, MessageChoiceRole, Modality, NoticeSeverity, SettingsHandle, keymap::Keymap,
     open_clash_review, open_dialog_window,
 };
 use hikari_theme::UiFont;
 use serde_json::json;
+
+use crate::colour::ScriptColour;
 
 use super::dropdown::{Picked, ScriptDropdown};
 use super::grid::{CellRects, FormGrid, placements};
@@ -85,6 +92,13 @@ struct SavePopover {
     _changes: Subscription,
 }
 
+/// The control the colour popover edits, and its colour from before.
+#[derive(Clone, Copy)]
+struct Colouring {
+    index: usize,
+    before: ScriptColour,
+}
+
 struct Drag {
     index: usize,
     at: Point<Pixels>,
@@ -95,6 +109,7 @@ struct OwnWindow {
     menu: Entity<ContextMenuHost>,
     question: Entity<MessageBoxView>,
     dialogs: Entity<DialogHost>,
+    colours: Option<Entity<ColourPopover>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -106,6 +121,8 @@ pub struct ScriptDialogView {
     widgets: Vec<Widget>,
     buttons: Vec<FocusHandle>,
     more: Rc<Cell<Option<Bounds<Pixels>>>>,
+    swatches: Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>,
+    colouring: Option<Colouring>,
     opener: Option<WindowId>,
     handle: Option<DialogWindowHandle>,
     own: Option<OwnWindow>,
@@ -214,6 +231,10 @@ fn text_width(text: impl Into<SharedString>) -> gpui::Div {
         .child(text.into())
 }
 
+fn picked_colour(colour: TagColour) -> ScriptColour {
+    ScriptColour::from_rgb_ass_transparency(colour.r, colour.g, colour.b, colour.a)
+}
+
 fn wheel_units(event: &ScrollEvent) -> f32 {
     match event.delta {
         ScrollDelta::Lines(lines) => lines.y * WHEEL_UNITS_PER_LINE,
@@ -294,6 +315,8 @@ impl ScriptDialogView {
             widgets,
             buttons,
             more: Rc::default(),
+            swatches: Rc::default(),
+            colouring: None,
             opener: None,
             handle: None,
             own: None,
@@ -413,7 +436,14 @@ impl ScriptDialogView {
         let i18n = self.i18n.clone();
         let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
         let question = cx.new(|cx| MessageBoxView::new(i18n.clone(), cx));
-        let dialogs = cx.new(|_| DialogHost::new(i18n));
+        let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
+        let settings = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
+        let colours = settings.map(|settings| {
+            cx.new(|cx| ColourPopover::installed(i18n, settings, SettingsWindow::YOURS, cx))
+        });
+        if let Some(colours) = &colours {
+            cx.subscribe_in(colours, window, Self::on_colour).detach();
+        }
         let this = cx.entity().downgrade();
         let id = window.window_handle().window_id();
         let subscriptions = vec![
@@ -457,6 +487,7 @@ impl ScriptDialogView {
             menu,
             question,
             dialogs,
+            colours,
             _subscriptions: subscriptions,
         });
     }
@@ -829,6 +860,13 @@ impl ScriptDialogView {
                     .border_1()
                     .border_color(rgba(c.control)),
             );
+        let swatches = self.swatches.clone();
+        let anchor = canvas(
+            move |bounds, _, _| {
+                swatches.borrow_mut().insert(index, bounds);
+            },
+            |_, _, _, _| {},
+        );
         div()
             .w_full()
             .flex()
@@ -836,12 +874,20 @@ impl ScriptDialogView {
             .items_center()
             .gap(px(6.0))
             .child(
-                div().flex_none().w(px(SWATCH_BUTTON_WIDTH)).child(
-                    Button::new(("colorPick", index), name.clone())
-                        .min_width(SWATCH_BUTTON_WIDTH)
-                        .content(chip)
-                        .track_focus(swatch),
-                ),
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(px(SWATCH_BUTTON_WIDTH))
+                    .child(anchor.absolute().inset_0())
+                    .child(
+                        Button::new(("colorPick", index), name.clone())
+                            .min_width(SWATCH_BUTTON_WIDTH)
+                            .content(chip)
+                            .track_focus(swatch)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.pick_colour(index, cx);
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -851,6 +897,65 @@ impl ScriptDialogView {
                     .child(self.text_field(index, name, 8.0, cx)),
             )
             .into_any_element()
+    }
+
+    fn set_colour(&mut self, index: usize, colour: ScriptColour, cx: &mut Context<Self>) {
+        self.change(index, |control| control.set_colour(colour), cx);
+    }
+
+    fn pick_colour(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(colours) = self.own.as_ref().and_then(|own| own.colours.clone()) else {
+            return;
+        };
+        let unreported = colours.update(cx, |colours, cx| colours.accept_for_reopen(cx));
+        if let (Some(colour), Some(last)) = (unreported, self.colouring.take()) {
+            self.set_colour(last.index, picked_colour(colour), cx);
+        }
+        let control = &self.controller.controls()[index];
+        let before = control.colour;
+        let options = ColourPickerOptions {
+            title: self.controller.name_for(index).into(),
+            has_alpha: control.spec.kind == "coloralpha",
+            anchor: self.swatches.borrow().get(&index).copied(),
+            ..ColourPickerOptions::default()
+        };
+        self.colouring = Some(Colouring { index, before });
+        let initial = TagColour {
+            r: before.r,
+            g: before.g,
+            b: before.b,
+            a: before.ass_transparency(),
+        };
+        colours.update(cx, |colours, cx| colours.open_with(initial, options, cx));
+        cx.notify();
+    }
+
+    fn on_colour(
+        &mut self,
+        colours: &Entity<ColourPopover>,
+        event: &ColourPopoverEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Colouring { index, before }) = self.colouring else {
+            return;
+        };
+        match event {
+            ColourPopoverEvent::Preview(colour) => {
+                self.set_colour(index, picked_colour(*colour), cx);
+                return;
+            }
+            ColourPopoverEvent::Cancel => self.set_colour(index, before, cx),
+            ColourPopoverEvent::Accept(_) => {}
+            ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => return,
+        }
+        if colours.read(cx).is_open() {
+            return;
+        }
+        self.colouring = None;
+        if let Widget::Colour { swatch, .. } = &self.widgets[index] {
+            window.focus(swatch, cx);
+        }
     }
 
     fn control(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1605,6 +1710,7 @@ impl Render for ScriptDialogView {
                 .child(own.menu.clone())
                 .child(own.question.clone())
                 .child(own.dialogs.clone())
+                .children(own.colours.clone())
         });
         let drag = self.drag.is_some().then(|| {
             let (moved, released) = (cx.entity().downgrade(), cx.entity().downgrade());
