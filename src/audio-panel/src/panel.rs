@@ -791,7 +791,7 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Shown too
         use hikari_settings::{Defaults, SettingValue, ids};
         use hikari_shell::{SettingsEntity, SettingsHandle};
 
-        let passes = |key: &str, typing, policy, timing_layout| {
+        let passes = |key: &'static str, typing, policy, timing_layout| {
             let key = Keystroke::parse(key).expect("valid keystroke");
             crate::view::other_panels_pass(&key, typing, policy, timing_layout)
         };
