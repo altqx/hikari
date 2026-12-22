@@ -5,6 +5,7 @@ mod ids;
 mod layout;
 mod layout_dialogs;
 mod menu;
+mod notices;
 mod saved;
 mod side_bars;
 mod status;
@@ -36,8 +37,8 @@ use hikari_node_panel::NodeEffects;
 use hikari_settings::Tier;
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, dispatch_floating_shortcut,
-    resize_edges,
+    PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
+    SettingsHandle, dispatch_floating_shortcut, resize_edges,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -48,6 +49,7 @@ use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
 };
+pub(crate) use view_menu::layout_rows;
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
@@ -99,6 +101,7 @@ pub(crate) struct Panels {
     saved: SavedLayouts,
     panel_notices: Vec<LayoutNotice>,
     layout_locked: bool,
+    lock_refusal_shown: bool,
     before_node_effects: Option<(String, SideBarFrameState)>,
     menu_target: Option<String>,
     pending_save: Option<Task<()>>,
@@ -301,6 +304,7 @@ pub(crate) fn build_dock(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockWorkspace> {
+    hikari_dock::set_space_sharing(ids::shares_space_with, cx);
     let catalog = PanelCatalog::new();
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
@@ -422,6 +426,7 @@ pub(crate) fn build_dock(
         saved: saved_layouts,
         panel_notices,
         layout_locked,
+        lock_refusal_shown: false,
         before_node_effects: None,
         menu_target: None,
         pending_save: None,
@@ -451,6 +456,9 @@ pub(crate) fn build_dock(
     PanelHost::install(window.window_handle(), run_panel_action, cx);
     commands::register(cx);
     view_menu::register(cx);
+    notices::register_layout_bar(cx);
+    side_bars::follow_setting(cx);
+    follow_projects(window.window_handle().window_id(), cx);
     status::install(cx);
     subscribe(&dock, context_menu, cx);
     api::install(&dock, cx);
@@ -464,6 +472,37 @@ fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: 
         cx.update(crate::reference_wiring::follow_layout);
     })
     .detach();
+}
+
+fn follow_projects(shell: gpui::WindowId, cx: &mut App) {
+    let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    read_project_layouts(&projects, shell, cx);
+    cx.subscribe(&projects, move |projects, event: &ProjectChanged, cx| {
+        if event.window == projects.read(cx).settings_window(shell) {
+            read_project_layouts(&projects, shell, cx);
+        }
+    })
+    .detach();
+}
+
+fn read_project_layouts(projects: &Entity<ProjectsEntity>, shell: gpui::WindowId, cx: &mut App) {
+    let root = {
+        let projects = projects.read(cx);
+        projects
+            .root(projects.settings_window(shell))
+            .map(Path::to_path_buf)
+    };
+    cx.update_global::<Panels, _>(|panels, cx| {
+        let i18n = panels.i18n.read(cx).runtime();
+        panels.saved.set_project_root(root.as_deref(), i18n);
+        panels.saved_layout = panels
+            .saved_layout
+            .take()
+            .and_then(|name| panels.saved.named(&name).map(str::to_owned));
+    });
+    cx.refresh_windows();
 }
 
 fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost>, cx: &mut App) {
@@ -491,7 +530,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
             cx,
         ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(cx),
-        DockWorkspaceEvent::LayoutChangeRefused { .. } => {}
+        DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(cx),
     })
     .detach();
     let area = dock.read(cx).dock_area().clone();
@@ -530,11 +569,7 @@ pub(crate) fn is_locked(cx: &App) -> bool {
 }
 
 pub(crate) fn current_preset(cx: &App) -> Option<String> {
-    let panels = cx.try_global::<Panels>()?;
-    panels
-        .before_node_effects
-        .is_none()
-        .then(|| panels.preset.clone())
+    cx.try_global::<Panels>().map(|p| p.preset.clone())
 }
 
 pub(crate) fn base_preset(cx: &App) -> String {
@@ -1179,6 +1214,9 @@ pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
         if let Some(dock) = dock(cx) {
             install_tree(&dock, NODE_EFFECTS, window, cx);
         }
+        return;
+    }
+    if current_saved_layout(cx).is_some_and(|name| apply_saved_layout(&name, window, cx)) {
         return;
     }
     let preset = cx.global::<Panels>().preset.clone();
