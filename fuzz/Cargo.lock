@@ -393,6 +393,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-tool-process",
 ]
 
 [[package]]

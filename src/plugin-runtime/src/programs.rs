@@ -302,7 +302,7 @@ impl PluginPrograms {
         let _ = fs::create_dir_all(&tmp_dir);
 
         let mut cmd = Command::new(&exe);
-        cmd.args(&expanded_args);
+        hikari_tool_process::without_console(&mut cmd).args(&expanded_args);
         cmd.env_clear();
         cmd.env("TEMP", &tmp_dir);
         cmd.env("TMP", &tmp_dir);

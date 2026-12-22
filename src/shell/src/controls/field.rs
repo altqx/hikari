@@ -14,6 +14,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
+use crate::text_menu::TextMenu;
+
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
@@ -131,6 +133,7 @@ pub struct TextField {
     id: ElementId,
     state: Entity<InputState>,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     disabled: bool,
     error: bool,
     align: FieldAlign,
@@ -142,6 +145,7 @@ pub struct TextField {
     right_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
+    text_menu: Option<TextMenu<InputState>>,
 }
 
 impl TextField {
@@ -150,6 +154,7 @@ impl TextField {
             id: id.into(),
             state: state.clone(),
             label: None,
+            description: None,
             disabled: false,
             error: false,
             align: FieldAlign::Left,
@@ -161,6 +166,7 @@ impl TextField {
             right_padding: 8.0,
             leading: None,
             trailing: None,
+            text_menu: None,
         }
     }
 
@@ -181,6 +187,12 @@ impl TextField {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Qt's `Accessible.description`, such as the expected format.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -225,6 +237,13 @@ impl TextField {
         self
     }
 
+    /// Uses `menu`, which the caller opens, and leaves the right click to the caller, as qt-final's
+    /// `TimeField` does to tell a click from a drag. The Menu key still opens it.
+    pub fn text_menu(mut self, menu: &TextMenu<InputState>) -> Self {
+        self.text_menu = Some(menu.clone());
+        self
+    }
+
     /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -235,8 +254,12 @@ impl TextField {
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let opened_by_caller = self.text_menu.is_some();
+        let menu = self
+            .text_menu
+            .unwrap_or_else(|| TextMenu::new(&self.state, window, cx));
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -276,7 +299,17 @@ impl RenderOnce for TextField {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
+        if let Some(description) = self.description {
+            input = input.aria_description(description);
+        }
         let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = if opened_by_caller {
+                menu.attach_keys(frame, cx)
+            } else {
+                menu.attach(frame, cx)
+            };
+        }
         if let Some(height) = self.height {
             frame = frame.h(px(height));
         }
@@ -384,8 +417,9 @@ impl TextArea {
 impl RenderOnce for TextArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -401,6 +435,7 @@ impl RenderOnce for TextArea {
             .appearance(false)
             .bordered(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
@@ -412,7 +447,11 @@ impl RenderOnce for TextArea {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
-        let frame = field_frame(look, &c).id(self.id).items_start();
+        let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = menu.attach(frame, cx);
+        }
+        let frame = frame.id(self.id).items_start();
         match self.height {
             Some(height) => frame.h(px(height)).child(input.h_full()),
             None => frame.h_auto().child(input),
@@ -867,12 +906,13 @@ impl RenderOnce for EditableComboBox {
             .items
             .iter()
             .position(|item| item.trim() == text.trim());
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = enabled && (open || focus.is_focused(window));
+        let editing = enabled && (open || focus.is_focused(window)) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: !enabled,
             editing,
-            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            keyboard_focus: editing && focus.is_focused(window) && tab_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
         };
@@ -943,7 +983,11 @@ impl RenderOnce for EditableComboBox {
                 window.refresh();
             });
         }
-        let face = field_frame(look, &c)
+        let mut face = field_frame(look, &c);
+        if enabled {
+            face = menu.attach(face, cx);
+        }
+        let face = face
             .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
             .pl(px(COMBO_TEXT_LEFT))
@@ -1278,7 +1322,7 @@ impl SpinBox {
     ) -> Self {
         let value = value.clamp(min, max);
         let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
+            let mut input = InputState::new(window, cx).context_menu(false);
             input.set_value(value_text(value, 0), window, cx);
             input
         });
