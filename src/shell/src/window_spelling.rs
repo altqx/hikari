@@ -2,13 +2,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
-use hikari_i18n::FluentArgs;
 use hikari_seams::{SpellChecker, SpellWordTier};
-use hikari_settings::WindowId;
+use hikari_settings::{Tier, WindowId, ids, remember_save_tier, remembered_save_tier};
 
-use crate::app_log::{LogNoticeRequest, LogSeverity, post_notice};
-use crate::file_dialog::translated;
+use crate::SettingsHandle;
+use crate::projects::window_project;
 use crate::seams_adapters::ServiceRegistryGlobal;
+
+const DICTIONARY_TIER_LIST: &str = "dictionary";
 
 pub type WindowSpellCheckerFn = Rc<dyn Fn(WindowId, &mut App) -> Arc<dyn SpellChecker>>;
 pub type AddSpellingWordFn = Rc<dyn Fn(WindowId, &str, SpellWordTier, &mut App) -> bool>;
@@ -37,24 +38,32 @@ pub fn window_spell_checker(window: WindowId, cx: &mut App) -> Arc<dyn SpellChec
 }
 
 /// Adds `word` to the user's dictionary or to that of `window`'s project, for every window using it.
-/// Tells the user when it can't be added.
 pub fn add_spelling_word(window: WindowId, word: &str, tier: SpellWordTier, cx: &mut App) -> bool {
-    let add_word = cx
+    match cx
         .try_global::<WindowSpelling>()
-        .map(|s| s.add_word.clone());
-    let added = match add_word {
+        .map(|s| s.add_word.clone())
+    {
         Some(add_word) => add_word(window, word, tier, cx),
         None => window_spell_checker(window, cx).add_word(word, tier),
-    };
-    if !added {
-        let mut args = FluentArgs::new();
-        args.set("arg1", word);
-        let title = translated("editor-add-word-to-dictionary", &FluentArgs::new(), cx);
-        let text = translated("editor-was-not-added-to-the", &args, cx);
-        let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
-        post_notice(cx, notice.window(window));
     }
-    added
+}
+
+/// Where "Add to dictionary" saves in `window`; `None` without a project, which leaves only the
+/// user's dictionary.
+pub fn dictionary_tier(window: WindowId, cx: &App) -> Option<Tier> {
+    window_project(window, cx)?;
+    let settings = cx.global::<SettingsHandle>().0.read(cx);
+    let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+    Some(remembered_save_tier(&rows, DICTIONARY_TIER_LIST).unwrap_or(Tier::Project))
+}
+
+pub fn remember_dictionary_tier(tier: Tier, cx: &mut App) {
+    let settings = cx.global::<SettingsHandle>().0.clone();
+    settings.update(cx, |settings, cx| {
+        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
+        let rows = remember_save_tier(rows, DICTIONARY_TIER_LIST, tier);
+        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
+    });
 }
 
 /// Tells the observers of [`WindowSpelling`] to check again.
