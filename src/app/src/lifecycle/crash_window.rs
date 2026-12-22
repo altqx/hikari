@@ -233,18 +233,8 @@ fn notice(
     });
 }
 
-// MUST KILL: Settings opens through GLOBAL_SETTINGS with a setting link because there is no open-at-page call.
 fn open_crash_report_settings(cx: &mut App) {
-    if let Some(main) = super::dialog_window::main_window(cx) {
-        let _ = main.update(cx, |_, window, cx| {
-            let _ = CommandRegistry::dispatch_global(
-                "GLOBAL_SETTINGS",
-                &serde_json::json!({ "link": "hikarisub://settings/privacy.alwaysSendCrashReports" }),
-                Some(window),
-                cx,
-            );
-        });
-    }
+    hikari_settings_ui::open_settings_page("updates", false, cx);
 }
 
 fn report_finished(ok: bool, cx: &mut App) {
