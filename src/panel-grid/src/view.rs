@@ -3237,6 +3237,16 @@ impl GridPanelView {
                 }),
             );
             panel.sync_playing_frame(&media, cx);
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                subs.push(
+                    cx.subscribe(&settings, move |this, _, ev: &SettingsChanged, cx| {
+                        if ev.full_reload || ev.changed_ids.contains(&ids::GRID_MARK_CURRENT_FRAME)
+                        {
+                            this.sync_playing_frame(&media, cx);
+                        }
+                    }),
+                );
+            }
         }
 
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
