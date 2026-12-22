@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const OPENCODE_AGENT_ID: &str = "opencode";
@@ -636,7 +636,21 @@ pub struct AiFeatures {
     state: Arc<FeaturesState>,
 }
 
+/// Reference to [`AiFeatures`] for callbacks that the features themselves keep.
+#[derive(Clone)]
+pub struct WeakAiFeatures(Weak<FeaturesState>);
+
+impl WeakAiFeatures {
+    pub fn upgrade(&self) -> Option<AiFeatures> {
+        self.0.upgrade().map(|state| AiFeatures { state })
+    }
+}
+
 impl AiFeatures {
+    pub fn downgrade(&self) -> WeakAiFeatures {
+        WeakAiFeatures(Arc::downgrade(&self.state))
+    }
+
     /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
     #[must_use]
     pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {

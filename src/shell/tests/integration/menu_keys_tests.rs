@@ -651,6 +651,50 @@ fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
     assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
 }
 
+struct ClosingForm(Option<FocusHandle>);
+
+impl Render for ClosingForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().children(self.0.as_ref().map(|button| div().track_focus(button)))
+    }
+}
+
+impl DialogContent for ClosingForm {}
+
+#[gpui::test]
+fn escape_closes_a_dialog_window_whose_focused_control_went_away(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(i18n))));
+    let form = vcx.new(|cx| ClosingForm(Some(cx.focus_handle())));
+    let dialog = vcx
+        .update(|window, cx| {
+            let spec = DialogWindowSpec::new("settings", "Settings");
+            open_dialog_window(window, cx, form.clone(), spec)
+        })
+        .expect("the window has a dialog host");
+    vcx.run_until_parked();
+    let window = vcx
+        .update(|_, cx| dialog.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+
+    let button = form.read_with(&in_dialog, |form, _| form.0.clone().unwrap());
+    in_dialog.update(|window, cx| window.focus(&button, cx));
+    in_dialog.run_until_parked();
+    form.update(&mut in_dialog, |form, cx| {
+        form.0 = None;
+        cx.notify();
+    });
+    in_dialog.run_until_parked();
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
+}
+
 struct ClosingPanel {
     panel: Option<FocusHandle>,
     fallback: FocusHandle,
