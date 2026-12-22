@@ -181,7 +181,7 @@ fn tell_not_saved(id: DocumentId, cx: &mut App) {
     post_notice(cx, notice);
 }
 
-fn window_of(id: DocumentId, cx: &App) -> Option<gpui::WindowId> {
+fn window_of(id: DocumentId, cx: &App) -> Option<hikari_settings::WindowId> {
     workspace_entity(cx).ok()?.read(cx).window_of(id)
 }
 
