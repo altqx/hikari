@@ -16,6 +16,7 @@ use hikari_shell::{
     command_window, commit_pending_edits, discard_unapplied_work, has_unapplied_work,
     next_shell_window, shell_window_of,
 };
+use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
@@ -1038,6 +1039,21 @@ pub(crate) fn register(cx: &mut App) {
             );
             Ok(json!({ "picker": true }))
         });
+        reg.register_handler("GLOBAL_SAVE_TRANSLATION", |_, window, cx| {
+            let id = document_to_save(window.as_deref(), cx)?;
+            let picker = turn_off_translation_mode_of(id, cx);
+            if picker {
+                save_as(id, Box::new(|_| {}), cx);
+            }
+            Ok(json!({ "picker": picker }))
+        });
+        reg.set_availability("GLOBAL_SAVE_TRANSLATION", |cx| {
+            if translation_mode_on(cx) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
         reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
             Ok(request_close(CloseKind::Quit, cx))
@@ -1096,17 +1112,121 @@ pub(crate) fn register(cx: &mut App) {
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gpui::{Entity, TestAppContext};
-    use hikari_document::DocumentSession;
+    use hikari_ass::load_ass;
+    use hikari_document::{DocumentSession, SubtitleDocument};
     use hikari_shell::{
-        DocumentSessionEntity, I18nEntity, I18nHandle, UnappliedWork, WorkspaceEntity,
-        install_shell_globals, register_unapplied_work,
+        DocumentSessionEntity, FileDialogBackend, FileDialogCallback, FileDialogOutcome,
+        FileDialogService, I18nEntity, I18nHandle, OpenFileRequest, OpenFolderRequest,
+        SaveFileRequest, UnappliedWork, WorkspaceEntity, install_shell_globals,
+        register_unapplied_work,
     };
 
     use super::*;
+
+    struct Picks(Option<PathBuf>);
+
+    impl FileDialogBackend for Picks {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no file");
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no folder");
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            let outcome = match &self.0 {
+                Some(path) => FileDialogOutcome::Selected(vec![path.clone()]),
+                None => FileDialogOutcome::Cancelled,
+            };
+            done(outcome, cx);
+        }
+    }
+
+    const TRANSLATED: &str = "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: O\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,Gate\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Brama\n";
+
+    fn save_translation(cx: &mut App) -> Result<Value, CommandError> {
+        CommandRegistry::dispatch_global("GLOBAL_SAVE_TRANSLATION", &Value::Null, None, cx)
+    }
+
+    #[gpui::test]
+    fn save_translation_writes_a_new_file_and_leaves_the_original(cx: &mut TestAppContext) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-save-translation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("create the test folder");
+        let (original, new) = (folder.join("both.ass"), folder.join("pl.ass"));
+        fs::write(&original, TRANSLATED).expect("write the original");
+        let read = |path: &Path| fs::read_to_string(path).expect("read a saved file");
+
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register(cx);
+            let document = SubtitleDocument::new(load_ass(TRANSLATED.as_bytes()).document);
+            ws.update(cx, |ws, cx| {
+                let id = ws.create_unsaved(document, cx);
+                ws.set_destination(id, Some(original.clone()), cx);
+            });
+            let session = ws.read(cx).active_session_entity().expect("a session");
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(None))));
+            save_translation(cx).expect("asks where to save");
+            assert!(!translation_mode_on(cx));
+            assert_eq!(read(&original), TRANSLATED);
+            assert!(!new.exists());
+            assert!(
+                save_translation(cx).is_err(),
+                "greyed outside Translation mode"
+            );
+
+            session.update(cx, |doc, cx| {
+                doc.update_session(cx, |session| assert!(session.undo()));
+            });
+            assert!(translation_mode_on(cx));
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(Some(new.clone())))));
+            save_translation(cx).expect("saves the translation");
+        });
+
+        assert_eq!(read(&original), TRANSLATED);
+        let saved = read(&new);
+        assert!(saved.contains("Default,,0,0,0,,Brama"));
+        assert!(!saved.contains("Gate") && !saved.contains("TLMode"));
+        let _ = fs::remove_dir_all(&folder);
+    }
 
     fn type_into_first_line(session: &mut DocumentSession, text: &[u8]) {
         let line = session.document().lines().next().expect("a line").id;

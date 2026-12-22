@@ -678,7 +678,8 @@ impl HarperClient {
         let generation = st.generation;
 
         let mut cmd = Command::new(&st.program);
-        cmd.arg("--stdio")
+        hikari_tool_process::without_console(&mut cmd)
+            .arg("--stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

@@ -13,6 +13,7 @@ layer = "L0"
 [dependencies]
 hikari-document.workspace = true
 hikari-subtitle.workspace = true
+hikari-tool-process.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
