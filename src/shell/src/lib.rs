@@ -5,6 +5,7 @@ pub use hikari_seams;
 pub mod adapters;
 pub mod app_log;
 pub mod choose_styles;
+pub mod clash_review;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -56,6 +57,10 @@ pub use app_log::{
     set_app_log_sink,
 };
 pub use choose_styles::{ChooseStylesEvent, ChooseStylesPopover};
+pub use clash_review::{
+    ClashAcceptText, ClashAction, ClashNameTaken, ClashReviewCallback, ClashReviewSpec, ClashRow,
+    ClashRowResult, open_clash_review,
+};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
@@ -167,8 +172,7 @@ pub use popup_dropdown::{
     PopupDropdownState, PopupDropdownWindow, PopupPlacementSide, open_popup_dropdown,
 };
 pub use popup_kit::{
-    CalendarDate, ClashAction, ClashReviewCallback, ClashReviewDialog, ClashReviewSpec, ClashRow,
-    ClashRowResult, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,
+    CalendarDate, ContextMenuFieldKind, InlineBarEvent, InlineBarHost, ListChooser,
     ListChooserCallback, ListChooserRow, ListChooserSpec, MAX_VISIBLE_TOAST_STACK,
     MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX, MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent,
     MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole,
