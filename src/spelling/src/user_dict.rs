@@ -1,7 +1,8 @@
 use crate::scan::legacy_is_number;
 use hashbrown::HashSet;
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 fn is_safe_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
@@ -134,15 +135,26 @@ pub fn read_user_dictionary(file: &Path) -> Option<String> {
 
 /// Writes `text` to `file` with a UTF-8 BOM, creating parent directories if needed.
 pub fn write_user_dictionary(file: &Path, text: &str) -> bool {
+    replace_file(file, &[b"\xEF\xBB\xBF", text.as_bytes()].concat()).is_ok()
+}
+
+pub(crate) fn replace_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = file.parent()
         && !parent.as_os_str().is_empty()
     {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    let mut bytes = Vec::with_capacity(3 + text.len());
-    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
-    bytes.extend_from_slice(text.as_bytes());
-    fs::write(file, bytes).is_ok()
+    let target = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut part = target.as_os_str().to_owned();
+    part.push(format!(".{}.part", std::process::id()));
+    let part = PathBuf::from(part);
+    let written = File::create(&part)
+        .and_then(|mut out| out.write_all(bytes).and_then(|()| out.sync_all()))
+        .and_then(|()| fs::rename(&part, &target));
+    if written.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    written
 }
 
 /// Reads a newline-delimited project word list (`.hikari/dictionary.txt`), trimmed and deduplicated.
