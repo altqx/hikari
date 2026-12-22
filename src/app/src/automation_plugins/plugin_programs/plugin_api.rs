@@ -14,14 +14,14 @@ use hikari_automation::{
 };
 use hikari_document::DocumentId;
 use hikari_plugin_protocol::rpc::PluginRpcError;
-use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
+use hikari_plugin_protocol::wire::{PLUGIN_EVENTS, ServiceCall, ServiceReply};
 use hikari_plugin_runtime::api_hosts::{file_in_place, plugin_caller};
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::{PluginApi, PluginCall, PluginMarks, answer_plugin};
 use hikari_shell::WorkspaceHandle;
 use serde_json::{Value, json};
 
-use super::{PluginEntry, PluginNews, SETTINGS_CHANGED, Shared, lock};
+use super::{PluginEntry, PluginNews, Shared, lock};
 use crate::api_host::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
     marks_of_caller, subscribe_caller, with_api_host,
@@ -95,7 +95,7 @@ impl PluginApi for AppPluginApi {
     }
 
     fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError> {
-        if event == SETTINGS_CHANGED || event.starts_with("program.") {
+        if PLUGIN_EVENTS.contains(&event) {
             return Ok(());
         }
         let caller = lock(&self.shared.plugins)

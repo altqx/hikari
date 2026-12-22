@@ -7,6 +7,17 @@ use std::path::PathBuf;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Events that go straight to the plugin they are about, not through the Hikari API.
+pub const PLUGIN_EVENTS: [&str; 7] = [
+    "panel.event",
+    "dialog.event",
+    "quick_pick.event",
+    "input_box.event",
+    "program.output",
+    "program.exited",
+    "plugin_settings.changed",
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum HostRequest {
