@@ -1,12 +1,11 @@
 use crate::file_write_queue::FileWriteQueue;
 use crate::toml_file::{format_toml_file, parse_toml_file};
 use hikari_settings::{
-    Conversion, FileProblem, FileState, ParseFailure, convert_once, load_owned_file,
+    Conversion, FileProblem, FileState, FolderLock, ParseFailure, convert_once, load_owned_file,
     read_owned_file, write_file_atomically,
 };
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
@@ -26,48 +25,6 @@ const CHANGE_NAMES: &[&str] = &[
     "gradientLinesDown",
 ];
 const MAX_BYTE: i64 = 255;
-
-/// Exclusive lock file guard (`<folder>/.settings.lock`) removed automatically on drop.
-pub struct FolderLock {
-    path: PathBuf,
-}
-
-impl FolderLock {
-    pub fn try_lock(path: impl Into<PathBuf>, timeout: Duration) -> Option<Self> {
-        let path = path.into();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let _ = fs::create_dir_all(parent);
-        }
-        let deadline = Instant::now() + timeout;
-        loop {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    let _ = writeln!(file, "{}", std::process::id());
-                    return Some(Self { path });
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if Instant::now() >= deadline {
-                        return None;
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(_) => return None,
-            }
-        }
-    }
-
-    pub fn unlock(self) {
-        drop(self);
-    }
-}
-
-impl Drop for FolderLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
 
 /// Schema description for a versioned TOML list file (`shapes.toml`, `tags.toml`, `fonts.toml`).
 #[derive(Clone, Copy)]
@@ -739,12 +696,15 @@ pub type ConvertFn = Arc<dyn Fn(&Path) -> Option<Vec<toml::Value>> + Send + Sync
 pub type ConvertedFn = Arc<dyn Fn(&Path, &Path) + Send + Sync>;
 pub type ProblemFn = Arc<dyn Fn(&FileProblem) + Send + Sync>;
 pub type WrittenFn = Arc<dyn Fn(ListWrite) + Send + Sync>;
+pub type UnsavedFn = Arc<dyn Fn(&Path) + Send + Sync>;
 
 #[derive(Default, Clone)]
 pub struct ListReport {
     pub converted: Option<ConvertedFn>,
     pub problem: Option<ProblemFn>,
     pub replaced: Option<ProblemFn>,
+    /// Called once when an edit fails to save or stays blocked by the folder lock, and again only after a save worked.
+    pub unsaved: Option<UnsavedFn>,
 }
 
 #[derive(Clone)]
@@ -821,10 +781,16 @@ impl Disk {
         on_disk
     }
 
-    fn lock_folder(&self) -> Option<FolderLock> {
+    fn lock_folder(&self) -> io::Result<Option<FolderLock>> {
         let folder = self.path.parent().unwrap_or_else(|| Path::new("."));
-        let _ = fs::create_dir_all(folder);
-        FolderLock::try_lock(folder.join(".settings.lock"), self.lock_timeout)
+        let deadline = Instant::now() + self.lock_timeout;
+        loop {
+            let lock = FolderLock::try_lock(folder)?;
+            if lock.is_some() || Instant::now() >= deadline {
+                return Ok(lock);
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -869,6 +835,9 @@ struct ListState {
     write_here_depth: usize,
     retry_queued: bool,
     retry_delay: Duration,
+    blocked_since: Option<Instant>,
+    unsaved_reported: bool,
+    unsaved_report_delay: Duration,
     queue: Option<Arc<FileWriteQueue>>,
     written: Option<WrittenFn>,
 }
@@ -880,6 +849,24 @@ pub struct ListFile {
     sync_done: Condvar,
     report: ListReport,
     retry_stop: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl ListState {
+    fn should_report_unsaved(&mut self, result: ListWrite) -> bool {
+        let unsaved = match result {
+            ListWrite::Written => {
+                self.blocked_since = None;
+                self.unsaved_reported = false;
+                false
+            }
+            ListWrite::Waiting => {
+                let since = *self.blocked_since.get_or_insert_with(Instant::now);
+                since.elapsed() >= self.unsaved_report_delay
+            }
+            ListWrite::Failed => self.meta.writable,
+        };
+        unsaved && !std::mem::replace(&mut self.unsaved_reported, true)
+    }
 }
 
 struct WriteHereGuard<'a>(&'a ListFile);
@@ -948,6 +935,9 @@ impl ListFile {
                 write_here_depth: 0,
                 retry_queued: false,
                 retry_delay: Duration::from_millis(50),
+                blocked_since: None,
+                unsaved_reported: false,
+                unsaved_report_delay: Duration::from_secs(5),
                 queue: None,
                 written: None,
             }),
@@ -990,6 +980,13 @@ impl ListFile {
             .retry_delay = delay;
     }
 
+    pub fn set_unsaved_report_delay(&self, delay: Duration) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unsaved_report_delay = delay;
+    }
+
     pub fn write_in_background(
         self: &Arc<Self>,
         queue: Arc<FileWriteQueue>,
@@ -1013,7 +1010,7 @@ impl ListFile {
             }
             (st.disk.clone(), st.meta.clone())
         };
-        let Some(_lock) = disk.lock_folder() else {
+        let Ok(Some(_lock)) = disk.lock_folder() else {
             self.state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1264,22 +1261,24 @@ impl ListFile {
     fn finish(self: &Arc<Self>, disk: Disk, attempt: Attempt, clear_bg: bool) -> ListWrite {
         let events = attempt.events;
         let result = attempt.result;
-        let schedule_retry = {
+        let (schedule_retry, report_unsaved) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if clear_bg {
                 st.bg_in_flight = false;
             }
             st.meta = attempt.state;
-            if result == ListWrite::Waiting {
-                if st.pending.is_none() {
-                    st.pending = Some(attempt.items);
-                }
-                true
-            } else {
-                false
+            if result == ListWrite::Waiting && st.pending.is_none() {
+                st.pending = Some(attempt.items);
             }
+            (
+                result == ListWrite::Waiting,
+                st.should_report_unsaved(result),
+            )
         };
         self.fire_events(&disk, &events);
+        if report_unsaved && let Some(cb) = &self.report.unsaved {
+            cb(&disk.path);
+        }
         if schedule_retry {
             self.retry_later();
         }
@@ -1410,9 +1409,16 @@ fn convert_locked(disk: &Disk, state: &mut FileMetaState, events: &mut Vec<Event
 
 fn run_attempt(disk: &Disk, attempt: &mut Attempt) {
     let _lock = if attempt.state.writable {
-        let Some(lock) = disk.lock_folder() else {
-            attempt.result = ListWrite::Waiting;
-            return;
+        let lock = match disk.lock_folder() {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                attempt.result = ListWrite::Waiting;
+                return;
+            }
+            Err(_) => {
+                attempt.result = ListWrite::Failed;
+                return;
+            }
         };
         convert_locked(disk, &mut attempt.state, &mut attempt.events);
         Some(lock)
