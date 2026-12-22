@@ -15,15 +15,13 @@ pub struct StarPromptToastState {
 /// Thin L3 UI controller bridging `hikari_telemetry::StarPrompt` into a GPUI toast surface.
 pub struct StarPromptUiController<S: SettingsStorage> {
     prompt: StarPrompt<S>,
-    i18n: I18n,
     toast_visible: bool,
 }
 
 impl<S: SettingsStorage> StarPromptUiController<S> {
-    pub fn new(prompt: StarPrompt<S>, i18n: I18n) -> Self {
+    pub fn new(prompt: StarPrompt<S>) -> Self {
         Self {
             prompt,
-            i18n,
             toast_visible: false,
         }
     }
@@ -55,16 +53,13 @@ impl<S: SettingsStorage> StarPromptUiController<S> {
         false
     }
 
-    pub fn toast(&self) -> StarPromptToastState {
+    pub fn toast(&self, i18n: &I18n) -> StarPromptToastState {
         StarPromptToastState {
             visible: self.toast_visible,
-            title: self.i18n.get("main-window-enjoying-hikarisub").into_owned(),
-            text: self
-                .i18n
-                .get("main-window-a-star-on-github-helps")
-                .into_owned(),
-            star_label: self.i18n.get("main-window-star-on-github").into_owned(),
-            not_now_label: self.i18n.get("main-window-not-now").into_owned(),
+            title: i18n.get("main-window-enjoying-hikarisub").into_owned(),
+            text: i18n.get("main-window-a-star-on-github-helps").into_owned(),
+            star_label: i18n.get("main-window-star-on-github").into_owned(),
+            not_now_label: i18n.get("main-window-not-now").into_owned(),
         }
     }
 

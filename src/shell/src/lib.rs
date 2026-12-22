@@ -18,6 +18,7 @@ pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
+pub mod inline_bars;
 pub mod inline_overlay;
 pub mod key_router;
 pub mod keymap;
@@ -47,6 +48,7 @@ pub mod theme_bridge;
 pub mod title_bar;
 pub mod video_overlay;
 pub mod wheel_scroll;
+pub mod widgets;
 pub mod window_frame;
 
 pub use adapters::{
@@ -103,6 +105,10 @@ pub use hotkey_capture::{
 pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
 };
+pub use inline_bars::{
+    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
+    register_inline_bar_source,
+};
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
@@ -133,7 +139,7 @@ pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::default_menu_bar;
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -225,6 +231,11 @@ pub use video_overlay::{
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
+};
+pub use widgets::{
+    BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
+    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
+    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
