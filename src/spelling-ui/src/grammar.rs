@@ -586,7 +586,7 @@ impl GrammarServiceEntity {
     fn current_config(&self, cx: &gpui::App) -> GrammarConfig {
         let hunspell_on = self.spelling.as_ref().is_some_and(|s| {
             let st = s.read(cx);
-            st.spelling_on() && st.has_backend() && st.ready()
+            st.spelling_on() && st.has_backend() && (st.ready() || st.is_opening())
         });
         GrammarConfig {
             dialect: self.dialect,
