@@ -5,7 +5,7 @@ use hikari_settings::{WindowId, ids};
 use crate::controls::{popover_is_open, tab_focused};
 use crate::key_router::{key_dispatch_context, menu_is_open, records_keys};
 use crate::menu_hosts::{dialog_host_for, menu_bar_for};
-use crate::seams_adapters::SettingsHandle;
+use crate::seams_adapters::{SettingsHandle, TapTimingOn};
 
 /// The focused text field the user typed in or clicked, until it loses the focus.
 #[derive(Default)]
@@ -57,14 +57,15 @@ fn in_use(focus: &FocusHandle, cx: &App) -> bool {
         .is_some_and(|used| used.focus.as_ref() == Some(focus))
 }
 
-/// Whether the keys go to the panel under the pointer, as the user set it for Audio.
+/// Whether the keys go to the panel under the pointer, as the user set it for Audio. Tap timing
+/// keeps them.
 pub fn follows_pointer(cx: &App) -> bool {
     cx.try_global::<SettingsHandle>().is_some_and(|settings| {
         settings
             .0
             .read(cx)
             .boolean(ids::AUDIO_AUTO_FOCUS, WindowId(0))
-    })
+    }) && !cx.try_global::<TapTimingOn>().is_some_and(|tap| tap.0)
 }
 
 /// Moves the keys to the panel the pointer enters, in every window of `dock`.
