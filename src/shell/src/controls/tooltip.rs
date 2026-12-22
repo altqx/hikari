@@ -87,7 +87,6 @@ fn with_tooltip_after(
     let anchor: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
     let recorder = Rc::clone(&anchor);
     element
-        .relative()
         .child(
             canvas(
                 move |bounds, _, _| recorder.set(Some(bounds)),
@@ -115,5 +114,37 @@ impl HkTooltip for Stateful<Div> {
 
     fn hk_tooltip_after(self, text: impl Into<SharedString>, delay: Duration) -> Self {
         with_tooltip_after(self, Some(text.into()), delay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    struct ChipOverContent;
+
+    impl Render for ChipOverContent {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let chip = div()
+                .id("chip")
+                .debug_selector(|| "chip".into())
+                .absolute()
+                .top(px(26.0))
+                .left(px(8.0))
+                .size(px(10.0))
+                .hk_tooltip("Tip");
+            div()
+                .size_full()
+                .child(div().h(px(100.0)).w_full())
+                .child(chip)
+        }
+    }
+
+    #[gpui::test]
+    fn a_tooltip_leaves_an_absolute_element_in_its_place(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| ChipOverContent);
+        let chip = cx.debug_bounds("chip").expect("the chip is drawn");
+        assert_eq!(chip.origin, point(px(8.0), px(26.0)));
     }
 }

@@ -1996,6 +1996,7 @@ impl Render for AudioPanelView {
             .relative()
             .flex_1()
             .min_h_0()
+            .overflow_hidden()
             .w_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
