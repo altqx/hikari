@@ -16,7 +16,7 @@ use hikari_panel_video::active_video_panel;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{QuickPick, QuickPickEvent, QuickPickOptions, QuickPlace};
 use hikari_shell::{
-    CommandRegistry, DocumentSessionEntity, I18nHandle, LayoutKind, SettingsHandle,
+    CommandRegistry, DocumentSessionEntity, I18nHandle, LayoutKind, LocaleChanged, SettingsHandle,
     WorkspaceHandle, api_open_panel, apply_layout, show_panel,
 };
 use hikari_subtitle::LineId;
@@ -130,13 +130,22 @@ pub(crate) struct QuickOpen {
     checking_macros: bool,
     macro_changes: Option<Subscription>,
     _picked: Subscription,
+    _language: Option<Subscription>,
 }
 
 impl QuickOpen {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pick = cx.new(|cx| QuickPick::new(window, cx));
+        let i18n = cx.try_global::<I18nHandle>().map(|i18n| i18n.0.clone());
+        let language = i18n.map(|i18n| {
+            cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
+                this.built = None;
+                this.refresh(window, cx);
+            })
+        });
         Self {
             _picked: cx.subscribe_in(&pick, window, Self::on_pick),
+            _language: language,
             pick,
             built: None,
             targets: HashMap::new(),
@@ -184,6 +193,12 @@ impl QuickOpen {
             self.follow_macros(window, cx);
         }
         self.refresh(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shown_text(&self, cx: &App) -> Option<String> {
+        let pick = self.pick.read(cx);
+        pick.is_open().then(|| pick.text().to_owned())
     }
 
     fn find_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -591,10 +606,23 @@ mod tests {
     }
 
     fn text(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        root.read_with(cx, |root, cx| root.quick_open.read(cx).shown_text(cx))
+            .expect("Quick Open is open")
+    }
+
+    fn first_label(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.read_with(cx, |root, cx| {
-            let pick = root.quick_open.read(cx).pick.clone();
-            pick.read(cx).text().to_owned()
+            let pick = root.quick_open.read(cx).pick.read(cx);
+            pick.model().items().first().map(|item| item.label.clone())
         })
+    }
+
+    fn set_language(tag: &str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            let i18n = cx.global::<I18nHandle>().0.clone();
+            i18n.update(cx, |i18n, cx| i18n.set_language(tag, cx));
+        });
+        cx.run_until_parked();
     }
 
     fn styles_and_selection(cx: &mut VisualTestContext) -> (Vec<String>, Vec<usize>) {
@@ -644,6 +672,11 @@ mod tests {
 
         show(">", &root, cx);
         cx.simulate_input("about");
+        let english = first_label(&root, cx);
+        set_language("pl", cx);
+        assert_ne!(first_label(&root, cx), english);
+        set_language("en", cx);
+        assert_eq!(first_label(&root, cx), english);
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         cx.update(|_, cx| {

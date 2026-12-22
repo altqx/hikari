@@ -66,7 +66,7 @@ fn open_setting(setting: &str, window: &mut Window, cx: &mut App) {
 }
 
 struct ChromeHandle {
-    quick_open: WeakEntity<QuickOpenPopupView>,
+    quick_open: WeakEntity<QuickOpen>,
     dialogs: WeakEntity<DialogHost>,
 }
 
@@ -1138,12 +1138,7 @@ mod tests {
                 let shell = root.downcast::<ShellWindow>().ok().unwrap();
                 shell.read(cx).chrome.read(cx).quick_open()
             })?;
-            let shown = || {
-                session.update(|cx| {
-                    let controller = popup.read(cx).controller();
-                    controller.visible().then(|| controller.text().to_owned())
-                })
-            };
+            let shown = || session.update(|cx| popup.read(cx).shown_text(cx));
             let press = |key: &'static str| {
                 session.draw_window(window)?;
                 let key = Keystroke::parse(key).unwrap();
@@ -1183,13 +1178,12 @@ mod tests {
             assert_eq!(shown().as_deref(), Some("a"), "a letter typed on it");
             press("escape")?;
 
-            session.update(|cx| {
-                popup.update(cx, |_, cx| {
-                    cx.emit(QuickOpenOutcome::ExecutedCommand(
-                        "GLOBAL_COMMAND_PALETTE".into(),
-                    ));
+            session.update_window(window, |_, window, cx| {
+                popup.update(cx, |quick_open, cx| {
+                    quick_open.show(">", "Command palette", 0.0, window, cx);
                 });
-            });
+            })?;
+            press("enter")?;
             assert_eq!(shown().as_deref(), Some(">"), "a command picked in it");
             Ok(())
         })
