@@ -3839,6 +3839,7 @@ dependencies = [
  "hikari-i18n",
  "hikari-keyframes",
  "hikari-libass",
+ "hikari-matroska",
  "hikari-mecab",
  "hikari-minisign",
  "hikari-mkv-panel",
