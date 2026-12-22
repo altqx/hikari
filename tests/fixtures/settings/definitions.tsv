@@ -179,7 +179,7 @@ video.volume	VIDEO_VOLUME	Int	profile	Mapped	0	int:0	0	0
 workspace.videoWindowSize	VIDEO_WINDOW_SIZE	String	workspace	Mapped	0	str:500\,350	0	0
 video.visualWarningsOff	VIDEO_VISUAL_WARNINGS_OFF	Bool	profile	Mapped	0	bool:false	0	0
 video.zoomPercent	VIDEO_ZOOM_PERCENT	Int	profile	Mapped	0	int:0	0	0
-video.subtitleProvider	VSFILTER_INSTANCE	String	profile	Unresolved	0	str:	0	0
+video.subtitleProvider	VSFILTER_INSTANCE	String	profile	Mapped	0	str:	0	0
 workspace.windowMaximized	WINDOW_MAXIMIZED	Bool	workspace	Mapped	0	bool:false	0	0
 workspace.windowPosition	WINDOW_POSITION	String	workspace	Mapped	0	str:	0	0
 workspace.windowSize	WINDOW_SIZE	String	workspace	Mapped	0	str:1000\,700	0	0

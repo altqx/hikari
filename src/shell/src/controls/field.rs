@@ -6,7 +6,8 @@ use gpui::{
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
     anchored, canvas, deferred, div, point, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
@@ -15,6 +16,9 @@ use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
+
+const COMBO_TEXT_LEFT: f32 = 11.0;
+const COMBO_TEXT_RIGHT: f32 = 29.0;
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -246,6 +250,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -300,6 +305,112 @@ impl RenderOnce for TextField {
             );
         }
         frame
+    }
+}
+
+/// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
+/// 8 px and 2 px of its own.
+pub fn padded_text_area(input: Textarea) -> Textarea {
+    input.small().px(px(0.0)).py(px(4.0))
+}
+
+/// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
+/// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
+#[derive(IntoElement)]
+pub struct TextArea {
+    id: ElementId,
+    state: Entity<TextareaState>,
+    label: Option<SharedString>,
+    disabled: bool,
+    error: bool,
+    font: Option<(SharedString, f32)>,
+    line_height: Option<Pixels>,
+    height: Option<f32>,
+}
+
+impl TextArea {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<TextareaState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: None,
+            disabled: false,
+            error: false,
+            font: None,
+            line_height: None,
+            height: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Replaces the body font, as Qt's `font:` does.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    pub fn line_height(mut self, height: Pixels) -> Self {
+        self.line_height = Some(height);
+        self
+    }
+
+    /// The frame's height; text that doesn't fit scrolls.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl RenderOnce for TextArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: self.error,
+            hover_fill: None,
+        };
+        let (family, size) = match self.font {
+            Some((family, size)) => (Some(family), size),
+            None => (None, BODY_TEXT),
+        };
+        let mut input = padded_text_area(Textarea::new(&self.state))
+            .appearance(false)
+            .bordered(false)
+            .disabled(self.disabled)
+            .text_size(px(size))
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if let Some(family) = family {
+            input = input.font_family(family);
+        }
+        if let Some(height) = self.line_height {
+            input = input.line_height(height);
+        }
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let frame = field_frame(look, &c).id(self.id).items_start();
+        match self.height {
+            Some(height) => frame.h(px(height)).child(input.h_full()),
+            None => frame.h_auto().child(input),
+        }
     }
 }
 
@@ -430,8 +541,8 @@ impl RenderOnce for ComboBox {
             .a11y_combobox(self.label.clone(), current_text.clone(), open)
             .min_w(px(self.min_width))
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .text_color(rgba(ink))
             .child(
                 div()
@@ -562,6 +673,8 @@ pub struct EditableComboBox {
     items: Vec<SharedString>,
     label: Option<SharedString>,
     disabled: bool,
+    font: Option<(SharedString, f32)>,
+    height: Option<f32>,
     on_select: Option<SelectHandler>,
 }
 
@@ -582,6 +695,8 @@ impl EditableComboBox {
             items,
             label: None,
             disabled: false,
+            font: None,
+            height: None,
             on_select: None,
         }
     }
@@ -593,6 +708,18 @@ impl EditableComboBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Replaces the body font of the text.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -632,11 +759,15 @@ impl RenderOnce for EditableComboBox {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(!enabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some((family, _)) = self.font {
+            input = input.font_family(family);
+        }
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
@@ -693,9 +824,10 @@ impl RenderOnce for EditableComboBox {
             });
         }
         let face = field_frame(look, &c)
+            .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
@@ -1135,6 +1267,7 @@ impl Render for SpinBox {
         let input = Input::new(&self.input)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()

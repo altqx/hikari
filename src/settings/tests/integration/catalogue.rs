@@ -73,7 +73,10 @@ fn every_row_on_the_settings_pages_is_catalogued() {
         "Cost cap per day"
     );
     assert!(catalogue_label("video.playbackPlayer", &tr).is_empty());
-    assert!(catalogue_label("video.subtitleProvider", &tr).is_empty());
+    assert_eq!(
+        catalogue_label("video.subtitleProvider", &tr),
+        "Subtitle display filter"
+    );
     assert_eq!(
         catalogue_description("notices.toasts", &tr),
         "Off: notices go to the Log only."

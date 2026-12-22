@@ -11,6 +11,8 @@ publish.workspace = true
 layer = "L3"
 
 [dependencies]
+futures.workspace = true
+jiff = "=1.1.1"
 gpui.workspace = true
 hikari-a11y.workspace = true
 hikari-ai = { path = "../ai" }

@@ -1,0 +1,336 @@
+#![forbid(unsafe_code)]
+
+use std::io::{self, Read, Write};
+use std::ops::ControlFlow;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const POLL: Duration = Duration::from_millis(10);
+const CLOSED_PIPES_POLL: Duration = Duration::from_millis(2);
+const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
+#[cfg(unix)]
+const CLEAN_UP_GRACE: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolEnd {
+    Exited(ExitStatus),
+    Cancelled,
+    TimedOut,
+    /// The output callback returned [`ControlFlow::Break`].
+    Stopped,
+}
+
+/// When [`run_tool`] ends a tool early.
+#[derive(Default, Clone, Copy)]
+pub struct ToolLimits<'a> {
+    pub total: Option<Duration>,
+    /// The longest time without output. It doesn't run while `prompts_open` is above zero.
+    pub quiet: Option<Duration>,
+    pub prompts_open: Option<&'a AtomicUsize>,
+    pub cancel: Option<&'a AtomicBool>,
+}
+
+/// Runs `command` to its end and hands its output to `on_output` as it arrives.
+///
+/// Ending early ends every process the tool started. On Unix the tool is asked first, so it can
+/// remove its lock and partial files. A background process that outlives the tool and keeps its
+/// pipes open doesn't hold this call up.
+pub fn run_tool(
+    mut command: Command,
+    stdin: Vec<u8>,
+    limits: ToolLimits<'_>,
+    mut on_output: impl FnMut(ToolStream, &[u8]) -> ControlFlow<()>,
+) -> io::Result<ToolEnd> {
+    lead_own_process_tree(&mut command);
+    command
+        .stdin(if stdin.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+
+    if let Some(mut pipe) = child.stdin.take() {
+        thread::spawn(move || {
+            let _ = pipe.write_all(&stdin);
+        });
+    }
+    let (sender, output) = sync_channel(16);
+    forward(child.stdout.take(), ToolStream::Stdout, sender.clone());
+    forward(child.stderr.take(), ToolStream::Stderr, sender);
+
+    let started = Instant::now();
+    let mut last_output = started;
+    let mut exited: Option<(ExitStatus, Instant)> = None;
+    loop {
+        let pipes_open = match output.recv_timeout(POLL) {
+            Ok((stream, bytes)) => {
+                last_output = Instant::now();
+                if on_output(stream, &bytes).is_break() {
+                    end_process_tree(&mut child);
+                    return Ok(ToolEnd::Stopped);
+                }
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => true,
+            Err(RecvTimeoutError::Disconnected) => false,
+        };
+
+        if let Some((status, at)) = exited {
+            if !pipes_open || last_output.max(at).elapsed() >= DRAIN_AFTER_EXIT {
+                return Ok(ToolEnd::Exited(status));
+            }
+            continue;
+        }
+        if limits.cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            end_process_tree(&mut child);
+            return Ok(ToolEnd::Cancelled);
+        }
+        if limits
+            .prompts_open
+            .is_some_and(|open| open.load(Ordering::SeqCst) > 0)
+        {
+            last_output = Instant::now();
+        }
+        if limits.total.is_some_and(|most| started.elapsed() >= most)
+            || limits
+                .quiet
+                .is_some_and(|most| last_output.elapsed() >= most)
+        {
+            end_process_tree(&mut child);
+            return Ok(ToolEnd::TimedOut);
+        }
+        match child.try_wait()? {
+            Some(status) => exited = Some((status, Instant::now())),
+            None if !pipes_open => thread::sleep(CLOSED_PIPES_POLL),
+            None => {}
+        }
+    }
+}
+
+fn forward(
+    pipe: Option<impl Read + Send + 'static>,
+    stream: ToolStream,
+    sender: SyncSender<(ToolStream, Vec<u8>)>,
+) {
+    let Some(mut pipe) = pipe else { return };
+    thread::spawn(move || {
+        let mut chunk = [0u8; 16 * 1024];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if sender.send((stream, chunk[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+fn lead_own_process_tree(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+#[cfg(windows)]
+fn lead_own_process_tree(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(unix)]
+fn end_process_tree(child: &mut Child) {
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+
+    let leader = Pid::from_child(child);
+    let _ = kill_process_group(leader, Signal::TERM);
+    let asked = Instant::now();
+    // Not reaping the leader keeps its process group id from being reused before the last signal.
+    let peek = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    while asked.elapsed() < CLEAN_UP_GRACE && matches!(waitid(WaitId::Pid(leader), peek), Ok(None))
+    {
+        thread::sleep(POLL);
+    }
+    let _ = kill_process_group(leader, Signal::KILL);
+    let _ = child.wait();
+}
+
+/// `taskkill` follows parent process ids, so it misses a process whose parent has already exited.
+#[cfg(windows)]
+fn end_process_tree(child: &mut Child) {
+    use std::os::windows::process::CommandExt;
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let _ = Command::new(std::path::Path::new(&windows).join(r"System32\taskkill.exe"))
+        .args(["/F", "/T", "/PID", &child.id().to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use rustix::process::{Pid, test_kill_process};
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    fn is_running(pid: i32) -> bool {
+        Pid::from_raw(pid).is_some_and(|pid| test_kill_process(pid).is_ok())
+    }
+
+    #[test]
+    fn cancelling_lets_the_tool_clean_up_and_ends_its_children() {
+        let lock = std::env::temp_dir().join(format!("hikari-tool-lock-{}", std::process::id()));
+        std::fs::write(&lock, "").unwrap();
+        let mut command = shell("trap 'rm \"$LOCK\"; exit 0' TERM; sleep 60 & echo $!; wait");
+        command.env("LOCK", &lock);
+        let cancel = AtomicBool::new(false);
+        let mut seen = String::new();
+        let end = run_tool(
+            command,
+            Vec::new(),
+            ToolLimits {
+                cancel: Some(&cancel),
+                ..ToolLimits::default()
+            },
+            |_, bytes| {
+                seen.push_str(&String::from_utf8_lossy(bytes));
+                cancel.store(true, Ordering::SeqCst);
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(end, ToolEnd::Cancelled);
+        assert!(!lock.exists());
+        let child: i32 = seen.trim().parse().unwrap();
+        let ended = Instant::now();
+        while is_running(child) && ended.elapsed() < Duration::from_secs(5) {
+            thread::sleep(POLL);
+        }
+        assert!(!is_running(child));
+    }
+
+    #[test]
+    fn a_background_process_holding_the_pipes_does_not_block_the_result() {
+        let mut background = String::new();
+        let end = run_tool(
+            shell("sleep 60 & echo $!; exit 3"),
+            Vec::new(),
+            ToolLimits::default(),
+            |_, bytes| {
+                background.push_str(&String::from_utf8_lossy(bytes));
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+        let _ = rustix::process::kill_process(
+            Pid::from_raw(background.trim().parse().unwrap()).unwrap(),
+            rustix::process::Signal::KILL,
+        );
+        assert!(matches!(end, ToolEnd::Exited(status) if status.code() == Some(3)));
+    }
+
+    #[test]
+    fn an_open_prompt_pauses_the_quiet_limit() {
+        let prompts = AtomicUsize::new(1);
+        let limits = ToolLimits {
+            quiet: Some(Duration::from_millis(100)),
+            prompts_open: Some(&prompts),
+            ..ToolLimits::default()
+        };
+        let answered = run_tool(shell("sleep 0.4"), Vec::new(), limits, |_, _| {
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert!(matches!(answered, ToolEnd::Exited(status) if status.success()));
+
+        prompts.store(0, Ordering::SeqCst);
+        let stalled = run_tool(shell("sleep 60"), Vec::new(), limits, |_, _| {
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(stalled, ToolEnd::TimedOut);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn is_running(pid: &str) -> bool {
+        let listed = Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    #[test]
+    fn cancelling_ends_a_grandchild() {
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$p = Start-Process ping -ArgumentList '-n 600 127.0.0.1' -NoNewWindow -PassThru; \
+             'pid ' + $p.Id + '.'; $p.WaitForExit()",
+        ]);
+        let cancel = AtomicBool::new(false);
+        let limits = ToolLimits {
+            cancel: Some(&cancel),
+            ..ToolLimits::default()
+        };
+        let mut seen = String::new();
+        let mut grandchild = String::new();
+        let end = run_tool(command, Vec::new(), limits, |_, bytes| {
+            seen.push_str(&String::from_utf8_lossy(bytes));
+            let printed = seen
+                .split_once("pid ")
+                .and_then(|(_, rest)| rest.split_once('.'));
+            if let Some((pid, _)) = printed
+                && grandchild.is_empty()
+            {
+                assert!(is_running(pid));
+                grandchild = pid.to_owned();
+                cancel.store(true, Ordering::SeqCst);
+            }
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+
+        assert_eq!(end, ToolEnd::Cancelled, "{seen}");
+        let ended = Instant::now();
+        while is_running(&grandchild) && ended.elapsed() < Duration::from_secs(5) {
+            thread::sleep(POLL);
+        }
+        assert!(!is_running(&grandchild));
+    }
+}

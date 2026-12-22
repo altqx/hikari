@@ -8,17 +8,24 @@ pub mod clash_review;
 pub mod colour_picker_content;
 mod colour_picker_parts;
 pub mod colour_popover;
+pub mod command_needs;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
+pub mod current_misspell;
 pub mod dialog_frame;
+pub mod dialog_open;
 pub mod dynamic_menu;
+pub mod editbox_selection;
 pub mod file_dialog;
 pub mod focus;
+pub mod font_catalog_bar;
+pub mod font_family_box;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
+pub mod inline_bars;
 pub mod inline_overlay;
 pub mod key_router;
 pub mod keymap;
@@ -29,6 +36,7 @@ pub mod menu_data;
 pub mod menu_help;
 pub mod menu_hosts;
 pub mod menu_icons;
+pub mod menu_ids;
 pub mod menu_placement;
 pub mod menu_popup;
 pub mod occlusion;
@@ -41,6 +49,7 @@ pub mod popup_window;
 pub mod preferences;
 pub mod projects;
 pub mod seams_adapters;
+pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
@@ -48,6 +57,7 @@ pub mod theme_bridge;
 pub mod title_bar;
 pub mod video_overlay;
 pub mod wheel_scroll;
+pub mod widgets;
 pub mod window_frame;
 
 pub use adapters::{
@@ -65,19 +75,25 @@ pub use clash_review::{
 };
 pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
+pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
     floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
+pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
 pub use dialog_frame::{
     DIALOG_DROP_PX, DIALOG_GRIP_PX, DIALOG_MARGIN_PX, DIALOG_UNBOUNDED_PX, DialogFocusedControl,
     DialogFrameEvent, DialogFrameHost, DialogModality, IntMargins, IntPoint, IntRect, IntSize,
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
+pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
+pub use editbox_selection::{
+    EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -86,6 +102,11 @@ pub use file_dialog::{
     lyrics_filters, path_to_file_url, session_load_filters, session_save_filters,
     subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
 };
+pub use font_catalog_bar::{
+    FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
+    FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
+};
+pub use font_family_box::{FontFamilyBoxEvent, FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,
@@ -109,13 +130,18 @@ pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
     program_direction,
 };
+pub use inline_bars::{
+    BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
+    register_inline_bar_source,
+};
 pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context,
+    route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -126,7 +152,7 @@ pub use keymap::{
     hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
     is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
     open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
-    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
+    portable_keys, pressed_keystroke, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -139,7 +165,7 @@ pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::default_menu_bar;
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -164,9 +190,11 @@ pub use overlays::{
     named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,
-    PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelView, register_catalog_panels,
-    register_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
+    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
+    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
+    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
+    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -203,19 +231,23 @@ pub use seams_adapters::{
     ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
     StatusBarHandle, TaskPoolGlobal, ToastHandle, WorkspaceHandle,
 };
+pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
-    SettingsPageState, SettingsSectionMeta, SettingsTab,
+    SettingsPageState, SettingsSectionMeta, SettingsTab, SpellingProjectChoices,
+    SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
     shared_session, shell_window_of,
 };
 pub use status_bar::{
-    AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
-    SourceGeometry, StatusAlignment, StatusBarController, StatusBarEvent, StatusBarField,
-    StatusBarFields, StatusBarHost, StatusBarInputs, StatusBarProgress, StatusSegment,
-    format_plugins_busy, format_selection_status, source_aspect, toggle_status_bar_item_visibility,
+    AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
+    STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
+    StatusBarController, StatusBarEvent, StatusBarField, StatusBarFields, StatusBarHost,
+    StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
+    format_selection_status, set_status_text, show_status_message, source_aspect,
+    toggle_status_bar_item_visibility,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{
@@ -229,6 +261,11 @@ pub use video_overlay::{
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
     WheelSource, wheel_scroll_pixels,
+};
+pub use widgets::{
+    BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
+    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
+    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
@@ -288,6 +325,10 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
     }
+    if !cx.has_global::<ProjectsHandle>() {
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
+    }
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
         cx.set_global(controls::ControlKeysBound);
@@ -295,10 +336,6 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
             cx.defer(controls::open_control_gallery);
         }
-    }
-    if !cx.has_global::<ProjectsHandle>() {
-        let projects = cx.new(|_| ProjectsEntity::new());
-        cx.set_global(ProjectsHandle(projects));
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

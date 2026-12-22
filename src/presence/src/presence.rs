@@ -115,7 +115,11 @@ pub struct DiscordPresence<S: SettingsStorage, T: IpcTransport> {
 impl<S: SettingsStorage, T: IpcTransport> DiscordPresence<S, T> {
     pub fn new(settings: Rc<RefCell<Settings<S>>>, config: PresenceConfig, transport: T) -> Self {
         let candidates = if config.candidates.is_empty() {
-            let env_map: BTreeMap<String, String> = std::env::vars().collect();
+            let env_map: BTreeMap<String, String> = std::env::vars_os()
+                .filter_map(|(name, value)| {
+                    Some((name.into_string().ok()?, value.into_string().ok()?))
+                })
+                .collect();
             default_candidates(&env_map)
         } else {
             config.candidates.clone()
