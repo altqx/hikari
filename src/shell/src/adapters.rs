@@ -1574,6 +1574,12 @@ impl WorkspaceEntity {
             .and_then(|entry| entry.known_bytes.as_deref())
     }
 
+    pub fn set_known_bytes(&mut self, id: DocumentId, bytes: Vec<u8>) {
+        if let Some(entry) = self.meta.get_mut(&id) {
+            entry.known_bytes = Some(bytes);
+        }
+    }
+
     pub fn generation(&self, id: DocumentId) -> u64 {
         self.meta.get(&id).map_or(0, |entry| entry.generation)
     }
