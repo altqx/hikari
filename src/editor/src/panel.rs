@@ -99,6 +99,13 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
     }
     if is_undo { prefix } else { b.len() - suffix }
 }
+const TYPING_COMMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Whether typing in the line text is written shortly after the last key, as the Karaoke layout does.
+pub struct WritesWhileTyping(pub Box<dyn Fn(&App) -> bool>);
+
+impl Global for WritesWhileTyping {}
+
 /// L3 GPUI subtitle line editor panel wired to `hikari-editor-core` and `hikari-shell` seams.
 pub struct EditorPanel {
     focus_handle: FocusHandle,
@@ -153,6 +160,7 @@ pub struct EditorPanel {
     alignment_button_hovered: bool,
     alignment_grid_hovered: bool,
     alignment_hover_task: Option<gpui::Task<()>>,
+    typing_commit: Option<gpui::Task<()>>,
     wheel_rest: f32,
     layout_dir: hikari_shell::LayoutDirection,
     reported_minimum: Option<Size<Pixels>>,
@@ -312,6 +320,7 @@ impl EditorPanel {
             alignment_button_hovered: false,
             alignment_grid_hovered: false,
             alignment_hover_task: None,
+            typing_commit: None,
             wheel_rest: 0.0,
             layout_dir: hikari_shell::LayoutDirection::Ltr,
             reported_minimum: None,
@@ -512,6 +521,14 @@ impl EditorPanel {
                 this.focus_field(EditorFocusField::TranslationText, None, cx);
             }
         }));
+
+        for handle in [&original_handle, &translation_handle] {
+            field_subs.push(cx.on_blur(handle, window, |this, _, cx| {
+                if this.typing_commit.is_some() {
+                    this.commit_typing(cx);
+                }
+            }));
+        }
 
         panel._subscriptions = vec![
             cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
@@ -1682,6 +1699,42 @@ impl EditorPanel {
         self.sync_inputs(cx);
         cx.notify();
         ok
+    }
+
+    fn commit_typing_later(&mut self, cx: &mut Context<Self>) {
+        let writes = cx
+            .try_global::<WritesWhileTyping>()
+            .is_some_and(|writes| (writes.0)(cx));
+        if !writes {
+            return;
+        }
+        self.typing_commit = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_COMMIT_DELAY).await;
+            this.update(cx, |this, cx| {
+                let inputs = [&this.original_input, &this.translation_input];
+                if inputs.iter().any(|input| input.read(cx).is_composing()) {
+                    this.commit_typing_later(cx);
+                } else {
+                    this.commit_typing(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn commit_typing(&mut self, cx: &mut Context<Self>) {
+        self.typing_commit = None;
+        let Some(session) = self.active_session.clone() else {
+            return;
+        };
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        let state = &mut self.state;
+        session.update(cx, |doc, cx| {
+            doc.update_session(cx, |session| state.commit_typing(session))
+        });
+        self.sync_inputs(cx);
+        cx.notify();
     }
 
     pub fn revert_line(&mut self, cx: &mut Context<Self>) -> bool {
@@ -3625,6 +3678,8 @@ impl EditorPanel {
                     })
                 });
                 if edited {
+                    self.state.note_typed(std::time::Instant::now());
+                    self.commit_typing_later(cx);
                     let prev_len = prev_text.len();
                     if prev_text != effective_text {
                         self.draft_undo.push((role, prev_text, effective_caret));

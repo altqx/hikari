@@ -572,6 +572,10 @@ pub(crate) fn current_preset(cx: &App) -> Option<String> {
     cx.try_global::<Panels>().map(|p| p.preset.clone())
 }
 
+pub(crate) fn in_karaoke_layout(cx: &App) -> bool {
+    current_preset(cx).as_deref() == Some(layout::PRESET_KARAOKE)
+}
+
 pub(crate) fn in_node_effects(cx: &App) -> bool {
     cx.try_global::<Panels>()
         .is_some_and(|p| p.before_node_effects.is_some())

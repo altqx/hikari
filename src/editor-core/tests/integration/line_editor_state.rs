@@ -72,21 +72,14 @@ fn typing_burst_folds_commits_within_one_second() {
     editor.reload_from_session(&session);
     let steps_before = session.history_size();
 
-    let t0 = Instant::now();
-    assert!(editor.text_edited(&mut session, "a", 1));
-    assert!(editor.commit_typing(&mut session, t0));
-    assert_eq!(session.history_size(), steps_before + 1);
-
-    assert!(editor.text_edited(&mut session, "ab", 2));
-    assert!(editor.commit_typing(&mut session, t0 + Duration::from_millis(200)));
-    assert_eq!(session.history_size(), steps_before + 1);
-
-    assert!(editor.text_edited(&mut session, "abc", 3));
-    assert!(editor.commit_typing(
-        &mut session,
-        t0 + Duration::from_millis(TYPING_BURST_GAP_MS + 500)
-    ));
-    assert_eq!(session.history_size(), steps_before + 2);
+    let start = Instant::now();
+    let gap = TYPING_BURST_GAP_MS;
+    for (text, typed_ms, steps) in [("a", 0, 1), ("ab", gap, 1), ("abc", 2 * gap + 1, 2)] {
+        editor.note_typed(start + Duration::from_millis(typed_ms));
+        assert!(editor.text_edited(&mut session, text, text.len()));
+        assert!(editor.commit_typing(&mut session));
+        assert_eq!(session.history_size(), steps_before + steps, "{text}");
+    }
 }
 
 #[test]

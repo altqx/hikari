@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use std::time::Duration;
+
 use gpui::{
     App, AppContext as _, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ParentElement as _, Render,
@@ -8,7 +10,7 @@ use gpui::{
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_editor::{
-    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines,
+    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines, WritesWhileTyping,
     bind_ass_input_keys, register_editor_commands, register_editor_panel,
 };
 use hikari_editor_core::{
@@ -663,6 +665,50 @@ fn time_difference_goes_to_the_translation_caret(cx: &mut TestAppContext) {
         });
         assert_eq!(panel.read(cx).state().translation_text(), "a\u{1F600}400");
     });
+}
+
+#[gpui::test]
+fn typing_in_the_karaoke_layout_is_written_as_one_step(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    vcx.update(|window, cx| {
+        window.activate_window();
+        cx.set_global(WritesWhileTyping(Box::new(|_| true)));
+    });
+    open_sample_line(vcx, 1);
+    let session = vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_utf16(0, 0, Some(window), cx);
+        });
+        let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+        workspace.active_session_entity().expect("active session")
+    });
+    let steps = session.read_with(vcx, |session, _| session.session().history_size());
+    let written = |text: &str, vcx: &mut VisualTestContext| {
+        session.read_with(vcx, |session, _| {
+            let session = session.session();
+            assert!(session.draft_line().is_none());
+            assert_eq!(session.history_size(), steps + 1);
+            let line = session.document().lines().nth(1).expect("typed line");
+            assert_eq!(line.text, text.as_bytes());
+        });
+    };
+
+    vcx.simulate_input("ab");
+    assert!(session.read_with(vcx, |session, _| session.session().draft_line().is_some()));
+    vcx.executor().advance_clock(Duration::from_millis(300));
+    vcx.run_until_parked();
+    written("absign", vcx);
+
+    vcx.simulate_input("c");
+    vcx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.focus_field(EditorFocusField::Start, Some(window), cx);
+        });
+    });
+    vcx.run_until_parked();
+    written("abcsign", vcx);
 }
 
 #[gpui::test]

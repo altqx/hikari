@@ -1782,20 +1782,25 @@ impl LineEditorState {
         self.clear_time_warnings();
         self.apply_stepped(session);
         let pending = session.draft_line().is_some();
-        let sent = self.send_draft(session, false);
+        let sent = self.send_draft(session, false, None);
         self.reload_from_session(session);
         pending && sent
     }
 
     /// Writes the pending edit to every selected line; false when it is invalid and stays pending.
-    fn send_draft(&mut self, session: &mut DocumentSession, leaving: bool) -> bool {
+    fn send_draft(
+        &mut self,
+        session: &mut DocumentSession,
+        leaving: bool,
+        amending: Option<ContentId>,
+    ) -> bool {
         let mut companion = |before: &Line, after: &mut Line| {
             if let Some(carried) = self.carried_translation(before, after) {
                 after.translation = carried.translation;
                 after.extra = carried.extra;
             }
         };
-        session.commit_draft_to_selected(b"Edit Line", leaving, Some(&mut companion), None);
+        session.commit_draft_to_selected(b"Edit Line", leaving, Some(&mut companion), amending);
         if session.draft_line().is_some() {
             if let Some(problem) = session.draft_problem() {
                 self.problem = EditorProblem::InvalidDraft(problem);
@@ -1835,7 +1840,7 @@ impl LineEditorState {
         self.clear_time_warnings();
         self.apply_stepped(session);
         let last = session.document().lines().last().map(|line| line.id);
-        if session.draft_line().is_some() && !self.send_draft(session, last != Some(active)) {
+        if session.draft_line().is_some() && !self.send_draft(session, last != Some(active), None) {
             self.reload_from_session(session);
             return false;
         }
@@ -1912,33 +1917,30 @@ impl LineEditorState {
         }
     }
 
-    /// Commits a typing draft, folding into the current typing burst when within [`TYPING_BURST_GAP_MS`].
-    pub fn commit_typing(&mut self, session: &mut DocumentSession, now: Instant) -> bool {
+    /// Starts a new typing burst when the last key is over [`TYPING_BURST_GAP_MS`] ago.
+    pub fn note_typed(&mut self, now: Instant) {
+        let gap = Duration::from_millis(TYPING_BURST_GAP_MS);
+        if self
+            .last_typed
+            .is_none_or(|last| now.saturating_duration_since(last) > gap)
+        {
+            self.typing_step = None;
+        }
+        self.last_typed = Some(now);
+    }
+
+    /// Writes what was typed; every write of one typing burst amends the same undo step.
+    pub fn commit_typing(&mut self, session: &mut DocumentSession) -> bool {
         if session.draft_line().is_none() {
             return false;
         }
-        let within_burst = self.last_typed.is_some_and(|prev| {
-            now.saturating_duration_since(prev) <= Duration::from_millis(TYPING_BURST_GAP_MS)
-        });
-        let before_commit = session.content_id();
-        let base = if within_burst { self.typing_step } else { None };
-        let ok = session.commit_draft_as(b"Editing line");
-        if ok {
-            let latest = session.content_id();
-            if let Some(base_id) = base {
-                if !session.fold_steps(base_id, latest, b"Editing line") {
-                    self.typing_step = Some(before_commit);
-                }
-            } else {
-                self.typing_step = Some(before_commit);
-            }
-            self.last_typed = Some(now);
-            self.problem = EditorProblem::None;
-        } else if let Some(problem) = session.draft_problem() {
-            self.problem = EditorProblem::InvalidDraft(problem);
+        let before = session.content_id();
+        let sent = self.send_draft(session, false, self.typing_step);
+        if session.content_id() != before {
+            self.typing_step = Some(session.content_id());
         }
         self.reload_from_session(session);
-        ok
+        sent
     }
 
     /// Discards the active draft and restores committed line fields.
