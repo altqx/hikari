@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -6,8 +8,9 @@ use hikari_hotkeys::{HotkeyAnswer, RegisteredPluginCommand, VIDEO_PLAY_PAUSE_ID,
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, Defaults};
 use hikari_shell::{
-    HotkeyCaptureHandle, HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
-    SettingsEntity, install_shell_globals, parse_accel, text_field_owns_key,
+    HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapEntity,
+    KeymapHandle, LogPost, LogSeverity, SettingsEntity, check_stored_shortcuts,
+    install_shell_globals, parse_accel, set_app_log_sink, text_field_owns_key,
 };
 
 #[gpui::test]
@@ -158,4 +161,41 @@ fn keymap_entity_syncs_overrides_plugins_gestures_and_text_field_guard(cx: &mut 
     });
     cx.run_until_parked();
     assert!(changed_events.load(Ordering::Relaxed) >= 4);
+}
+
+#[gpui::test]
+fn stored_shortcuts_of_retired_commands_are_removed_and_reported(cx: &mut TestAppContext) {
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let seen = notices.clone();
+    let left = cx.update(|cx| {
+        install_shell_globals(cx);
+        cx.set_global(I18nHandle(cx.new(|_| I18nEntity::bundled())));
+        set_app_log_sink(cx, move |post, _| {
+            if let LogPost::Notice(notice) = post {
+                seen.borrow_mut().push((notice.severity, notice.text));
+            }
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |s, cx| {
+            for (window, action, shortcut) in [
+                ("global", "GLOBAL_VIEW_ALL", "Ctrl-1"),
+                ("video", "VIDEO_PLAY_PAUSE", "Ctrl-Shift-P"),
+                ("global", "GLOBAL_SETTINGS", "Ctrl-Nokey"),
+            ] {
+                s.set_hotkey_override(window, action, shortcut, cx);
+            }
+        });
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        keymap.update(cx, |keymap, cx| keymap.bind_settings(&settings, cx));
+        check_stored_shortcuts(cx);
+        settings.read(cx).hotkey_overrides()
+    });
+    let left: Vec<_> = left.into_iter().map(|ov| ov.action).collect();
+    assert_eq!(left, ["VIDEO_PLAY_PAUSE", "GLOBAL_SETTINGS"]);
+    let notices = notices.borrow();
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[0].0, LogSeverity::Info);
+    assert!(notices[0].1.contains("Ctrl-1"));
+    assert_eq!(notices[1].0, LogSeverity::Warning);
+    assert!(notices[1].1.contains("Nokey"));
 }
