@@ -4,15 +4,15 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hikari_os_hooks::{
     HANDOFF_ACK, HANDOFF_MAGIC, RawServerListener, SingleInstance, SingleInstanceLocation,
     SingleInstanceRequest, SingleInstanceRole, WindowRequest, connect_raw_client, encode_commit,
-    encode_options_request, launch_files,
+    encode_options_request, encode_request, launch_files,
 };
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
@@ -106,16 +106,16 @@ fn spawn_child(
     cmd.spawn().expect("spawn single-instance helper")
 }
 
-fn run_sender(
+fn send_and_accept(
+    holder: &SingleInstance,
     loc: &SingleInstanceLocation,
     files: &[String],
     token: &str,
-    window: WindowRequest,
-    pick_folder: bool,
-) -> i32 {
-    let mut child = spawn_child(loc, "send", files, token, window, pick_folder);
+) -> (i32, Vec<SingleInstanceRequest>) {
+    let mut child = spawn_child(loc, "send", files, token, WindowRequest::Default, false);
+    let received = wait_requests(holder, 1);
     let status = child.wait().expect("wait sender");
-    status.code().unwrap_or(-1)
+    (status.code().unwrap_or(-1), received)
 }
 
 fn wait_requests(holder: &SingleInstance, expected: usize) -> Vec<SingleInstanceRequest> {
@@ -226,15 +226,74 @@ fn a_later_start_hands_its_files_over() {
         dir.join("a.ass").to_string_lossy().into_owned(),
         dir.join("字幕 b.ass").to_string_lossy().into_owned(),
     ];
-    assert_eq!(
-        run_sender(&loc, &files, "token-1", WindowRequest::Default, false),
-        role_code(SingleInstanceRole::Forwarded)
-    );
-    let received = wait_requests(&holder, 1);
+    let (role, received) = send_and_accept(&holder, &loc, &files, "token-1");
+    assert_eq!(role, role_code(SingleInstanceRole::Forwarded));
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].files, files);
     assert_eq!(received[0].activation_token, "token-1");
     assert_eq!(received[0].window, WindowRequest::Default);
+}
+
+#[test]
+fn a_start_during_closing_opens_its_files_itself() {
+    let dir = TempDir::new("closing");
+    let loc = make_location(&dir, "closing");
+    let holder = SingleInstance::new(loc.clone());
+    let nothing = SingleInstanceRequest::default();
+    assert_eq!(
+        holder.claim(&nothing, true, Duration::ZERO),
+        SingleInstanceRole::Primary
+    );
+    let (asked, waiting) = mpsc::channel();
+    holder.set_on_request(Arc::new(move || {
+        let _ = asked.send(());
+    }));
+    let late = SingleInstance::new(loc);
+    let request = SingleInstanceRequest {
+        files: vec![dir.join("late.ass").to_string_lossy().into_owned()],
+        ..SingleInstanceRequest::default()
+    };
+    thread::scope(|scope| {
+        let role = scope.spawn(|| late.claim(&request, true, Duration::from_secs(60)));
+        waiting
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the late start asked");
+        holder.release();
+        assert_eq!(role.join().unwrap(), SingleInstanceRole::Primary);
+    });
+    assert!(holder.drain_requests().is_empty());
+}
+
+#[test]
+fn an_app_that_does_not_answer_in_time_cannot_open_the_files_later() {
+    let dir = TempDir::new("no-answer");
+    let loc = make_location(&dir, "noanswer");
+    let holder = SingleInstance::new(loc.clone());
+    let nothing = SingleInstanceRequest::default();
+    assert_eq!(
+        holder.claim(&nothing, true, Duration::ZERO),
+        SingleInstanceRole::Primary
+    );
+    let late = SingleInstance::new(loc.clone());
+    assert_eq!(
+        late.claim(&nothing, true, Duration::from_millis(300)),
+        SingleInstanceRole::Alone
+    );
+
+    let mut client = connect_raw_client(&loc.server, Duration::from_secs(2)).expect("connect");
+    client
+        .write_all_timeout(&encode_request(&nothing), Duration::from_secs(2))
+        .expect("write request");
+    let mut ack = [0u8; 1];
+    client
+        .read_chunk_timeout(&mut ack, Duration::from_secs(5))
+        .expect("read ack");
+    assert_eq!(ack[0], HANDOFF_ACK);
+    client
+        .write_all_timeout(&encode_commit(200), Duration::from_secs(2))
+        .expect("write commit");
+    assert!(wait_disconnected(&mut client, Duration::from_secs(30)));
+    assert!(holder.drain_requests().is_empty());
 }
 
 #[test]
@@ -409,14 +468,21 @@ fn malformed_requests_are_dropped() {
         assert!(wait_disconnected(&mut client, Duration::from_secs(2)));
     }
     assert!(holder.drain_requests().is_empty());
-    assert_eq!(
-        run_sender(&loc, &[], "", WindowRequest::Default, false),
-        role_code(SingleInstanceRole::Forwarded)
-    );
+    let (role, received) = send_and_accept(&holder, &loc, &[], "");
+    assert_eq!(role, role_code(SingleInstanceRole::Forwarded));
+    assert_eq!(received, [SingleInstanceRequest::default()]);
 }
 
 #[test]
 fn each_session_has_its_own() {
+    let shared = SingleInstance::for_session().expect("session location");
+    let [one, other] = ["one", "other"]
+        .map(|name| SingleInstance::for_session_and_folder(Path::new(name)).expect("own folder"));
+    for (a, b) in [(&shared, &one), (&shared, &other), (&one, &other)] {
+        assert_ne!(a.server, b.server);
+        assert_ne!(a.lock, b.lock);
+        assert_ne!(a.tag(), b.tag());
+    }
     #[cfg(windows)]
     {
         use hikari_os_hooks::single_instance_host::{
