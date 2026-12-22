@@ -7,6 +7,7 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod banners;
@@ -15,7 +16,10 @@ mod document_commands;
 mod earlier_folders;
 mod file_bars;
 mod lifecycle;
+mod media_association;
+mod media_commands;
 mod panels;
+mod project_garbage;
 mod projects;
 mod sample_frame;
 mod tab_menu;
@@ -84,10 +88,12 @@ use hikari_shell::{
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
-use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling::{
+    SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
+};
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
@@ -456,7 +462,7 @@ fn install_ai_runtime(
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
-        folders.push(root.join("Dictionary"));
+        folders.push(root.join("dictionaries"));
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
@@ -467,6 +473,19 @@ fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+fn merge_old_dictionary_folder(user_folder: &Path) {
+    let old = user_folder.join("Dictionary");
+    let is_bundled = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("Dictionary") == old)
+    });
+    if !is_bundled
+        && let Err(err) = merge_dictionary_folder(&old, &user_folder.join("dictionaries"))
+    {
+        eprintln!("cannot merge {}: {err}", old.display());
+    }
 }
 
 fn harper_program_path() -> PathBuf {
@@ -672,6 +691,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
@@ -694,8 +714,12 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    video_wiring::install_subtitle_providers(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    audio_wiring::follow_media_timeline(cx);
+    media_commands::register_media_commands(cx);
+    audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
@@ -711,6 +735,9 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
+        if let Some(folder) = settings_folder {
+            merge_old_dictionary_folder(folder);
+        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -822,7 +849,7 @@ fn install_standard_globals(
             }
             if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
                 let entity = cats.0.clone();
-                let _ = entity.update(cx, |c, _| c.save_if_dirty());
+                entity.update(cx, |c, _| c.finish_saving());
             }
             async {}
         })
@@ -1104,6 +1131,7 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        video_wiring::bind_fullscreen_leave(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1862,16 +1890,7 @@ mod tests {
             assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
             assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
-            assert!(responses[1].ok);
-            assert_eq!(responses[1].result, json!({ "frame": 1 }));
-            assert!(responses[2].ok);
-            assert_eq!(responses[2].result, json!({ "zoom": 2.0 }));
-            assert!(responses[3].ok);
-            assert_eq!(responses[3].result, json!({ "zoom": 1.0 }));
-            assert!(responses[4].ok);
-            assert_eq!(responses[4].result, json!({ "fullscreen": true }));
-            assert!(responses[5].ok);
-            assert_eq!(responses[5].result, json!({ "fullscreen": false }));
+            assert!(responses[1..6].iter().all(|r| !r.ok && r.error.is_some()));
             assert!(!responses[6].ok);
             assert!(responses[6].error.is_some());
             Ok(())

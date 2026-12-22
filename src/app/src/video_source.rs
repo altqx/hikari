@@ -4,11 +4,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, VideoPlane};
+use hikari_audio_core::DisplayAudio;
+use hikari_audio_panel::AudioOutputControl;
 use hikari_panel_video::{VideoFrameSource, VideoMatrixChoice, VideoSourceMeta};
 use hikari_seams::{
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRenderer,
     SubtitleRendererFactory, SubtitleSurface, Timecodes, VideoMetadata, VideoViewport,
 };
+use hikari_tools::AegisubFrameTimes;
 use hikari_video::frame::{
     ColorRange, ColorSpace, CpuPlanes, FramePool, FrameStorage, PixelFormat, VideoDecodeError,
     VideoDecoder, VideoDecoderFactory, VideoFrame,
@@ -17,8 +20,11 @@ use hikari_video::overlay::{
     FontLease, OverlayFrame, OverlayPixels, PixelRect, RenderError, RenderSnapshot, ScreenView,
 };
 use hikari_video::playback::VideoSession;
+use hikari_video::properties::MatrixInput;
 use hikari_video::seek::SeekThrottle;
+use hikari_video::selection::LIBASS_PROVIDER;
 use hikari_video::subtitle_render::SubtitleRendererPort;
+use hikari_video::timing::LegacyTimebase;
 
 const MAX_SUBTITLE_SURFACES: usize = 8;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
@@ -34,6 +40,7 @@ struct SubtitlePoolState {
     in_flight: VecDeque<SubtitleSurfaceSlot>,
     last_overlay: Option<OverlayFrame>,
     last_drawn_bounds: Option<SubtitleDirtyRect>,
+    last_config: Option<SubtitleRenderConfig>,
 }
 
 impl SubtitlePoolState {
@@ -151,7 +158,15 @@ struct SeamSubtitlePort {
 }
 
 impl SeamSubtitlePort {
-    fn new(renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
+    fn new(mut renderer: Box<dyn SubtitleRenderer>, pool: Arc<Mutex<SubtitlePoolState>>) -> Self {
+        let last_config = pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_config
+            .clone();
+        if let Some(cfg) = &last_config {
+            let _ = renderer.configure(cfg);
+        }
         Self {
             renderer,
             pool,
@@ -159,8 +174,8 @@ impl SeamSubtitlePort {
             height: 0,
             storage_width: 0,
             storage_height: 0,
-            system_fonts: true,
-            default_family: None,
+            system_fonts: last_config.as_ref().is_none_or(|c| c.system_fonts),
+            default_family: last_config.and_then(|c| c.default_family),
             generation: 0,
         }
     }
@@ -208,6 +223,10 @@ impl SeamSubtitlePort {
             self.renderer
                 .configure(&cfg)
                 .map_err(|_| RenderError::BackendFailure)?;
+            self.pool
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_config = Some(cfg);
         }
 
         let (mut buf, buf_prev_dirty) = self
@@ -495,26 +514,6 @@ fn overlay_to_gpui(
     }
     let w = overlay.width as u32;
     let h = overlay.height as u32;
-    let union = overlay
-        .changed
-        .iter()
-        .copied()
-        .fold(PixelRect::default(), PixelRect::unite);
-    let dirty_source = if !union.is_empty() {
-        Some(union)
-    } else {
-        overlay.bounds
-    };
-    let dirty_rect = dirty_source.and_then(|r| {
-        if r.is_empty() {
-            return None;
-        }
-        let x0 = r.x.max(0) as u32;
-        let y0 = r.y.max(0) as u32;
-        let x1 = r.x.saturating_add(r.width).clamp(0, overlay.width) as u32;
-        let y1 = r.y.saturating_add(r.height).clamp(0, overlay.height) as u32;
-        (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
-    });
     Some(Arc::new(VideoFrameData {
         generation,
         width: w,
@@ -530,7 +529,8 @@ fn overlay_to_gpui(
             None,
             None,
         ],
-        dirty_rect,
+        // MUST KILL: gpui can drop a drawn frame, and the area a partial rect would have cleared with it.
+        dirty_rect: None,
     }))
 }
 
@@ -678,20 +678,56 @@ impl LiveState {
         if self.renderer_attached {
             return;
         }
-        if let Ok(renderer) = factory.create() {
-            self.session.set_renderer(Box::new(SeamSubtitlePort::new(
-                renderer,
-                Arc::clone(&self.subtitle_pool),
-            )));
-            self.renderer_attached = true;
+        self.attach_renderer(factory);
+    }
+
+    fn attach_renderer(&mut self, factory: &Arc<dyn SubtitleRendererFactory>) -> bool {
+        let Ok(renderer) = factory.create() else {
+            return false;
+        };
+        self.subtitle_pool
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.session.set_renderer(Box::new(SeamSubtitlePort::new(
+            renderer,
+            Arc::clone(&self.subtitle_pool),
+        )));
+        self.renderer_attached = true;
+        true
+    }
+
+    fn finish_seek(&mut self, now: Instant) {
+        let waiting = self.seek_throttle.waiting();
+        let last = self.seek_throttle.release(now);
+        if let Some(frame) = last.filter(|_| waiting) {
+            let _ = self.session.seek_frame(frame, now);
+            self.sync_cached_frames(false);
         }
+    }
+
+    fn shown_color(
+        &self,
+        space: ColorSpace,
+        range: ColorRange,
+    ) -> (VideoColorMatrix, VideoColorRange) {
+        let (space, range) = self
+            .session
+            .player_colour()
+            .map_or((space, range), |input| {
+                (
+                    ColorSpace::from_ffms(input.color_space),
+                    ColorRange::from_ffms(input.color_range),
+                )
+            });
+        effective_color(space, range, self.matrix_override)
     }
 
     fn refresh_meta(&mut self) {
         self.cached_meta = self.session.metadata().map(|meta| {
             let cs = ColorSpace::from_ffms(meta.color_space);
             let cr = ColorRange::from_ffms(meta.color_range);
-            let (matrix, range) = effective_color(cs, cr, self.matrix_override);
+            let (matrix, range) = self.shown_color(cs, cr);
             let fps = if meta.duration_ms > 0 && meta.frame_count > 0 {
                 (meta.frame_count as f64) * 1000.0 / (meta.duration_ms as f64)
             } else {
@@ -729,8 +765,7 @@ impl LiveState {
         let overlay_clone = presented.overlay.clone();
 
         if let Some(frame) = frame_clone {
-            let (matrix, range) =
-                effective_color(frame.color_space, frame.color_range, self.matrix_override);
+            let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
             let cpu_planes = match &frame.storage {
                 FrameStorage::Cpu(cpu) => Some(cpu.clone()),
                 FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
@@ -777,8 +812,41 @@ impl LiveState {
 /// `hikari-panel-video`'s [`VideoFrameSource`] seam (single boundary for beta.8 `#1763` GPU textures).
 pub struct LiveVideoFrameSource {
     decoder_factory: Arc<dyn VideoDecoderFactory>,
-    subtitle_factory: Arc<dyn SubtitleRendererFactory>,
+    subtitle_factory: Mutex<Arc<dyn SubtitleRendererFactory>>,
+    subtitle_providers: Mutex<SubtitleProviders>,
+    audio_output: Mutex<Option<VideoAudioOutput>>,
     inner: Mutex<LiveState>,
+}
+
+struct VideoAudioOutput {
+    control: Arc<dyn AudioOutputControl>,
+    audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
+    play: Option<u64>,
+}
+
+const AUDIO_DRIFT_US: i64 = 15_000;
+
+impl VideoAudioOutput {
+    fn play_from_ms(&mut self, ms: i64, volume: f64) {
+        let Some(audio) = self.audio.lock().ok().and_then(|slot| slot.clone()) else {
+            return;
+        };
+        let rate = i64::from(audio.sample_rate());
+        if rate <= 0 {
+            return;
+        }
+        let start = ms.max(0).saturating_mul(rate) / 1000;
+        let count = audio.sample_count() - start;
+        if count > 0 {
+            self.play = Some(self.control.play(start, count, volume, 1.0));
+        }
+    }
+}
+
+struct SubtitleProviders {
+    libass: Arc<dyn SubtitleRendererFactory>,
+    external: Vec<(String, Arc<dyn SubtitleRendererFactory>)>,
+    active: String,
 }
 
 impl LiveVideoFrameSource {
@@ -788,9 +856,107 @@ impl LiveVideoFrameSource {
     ) -> Self {
         Self {
             decoder_factory,
-            subtitle_factory,
+            subtitle_factory: Mutex::new(Arc::clone(&subtitle_factory)),
+            subtitle_providers: Mutex::new(SubtitleProviders {
+                libass: subtitle_factory,
+                external: Vec::new(),
+                active: LIBASS_PROVIDER.to_owned(),
+            }),
+            audio_output: Mutex::new(None),
             inner: Mutex::new(LiveState::new(Instant::now())),
         }
+    }
+
+    /// Plays the loaded audio through `player` while the video plays.
+    pub fn attach_audio_output(
+        &self,
+        control: Arc<dyn AudioOutputControl>,
+        audio: Arc<Mutex<Option<Arc<DisplayAudio>>>>,
+    ) {
+        *self.audio_output.lock().unwrap_or_else(|e| e.into_inner()) = Some(VideoAudioOutput {
+            control,
+            audio,
+            play: None,
+        });
+    }
+
+    fn follow_with_audio(&self, playing_from: Option<(i64, f64)>) {
+        let mut output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        match playing_from {
+            Some((ms, volume)) => output.play_from_ms(ms, volume),
+            None => {
+                if let Some(play) = output.play.take()
+                    && output.control.current_play() == Some(play)
+                {
+                    output.control.stop();
+                }
+            }
+        }
+    }
+
+    fn audio_master_ms(&self) -> Option<i64> {
+        let output = self.audio_output.lock().unwrap_or_else(|e| e.into_inner());
+        let output = output.as_ref()?;
+        if output.play.is_none() || output.control.current_play() != output.play {
+            return None;
+        }
+        output.control.position_ms()
+    }
+
+    /// The subtitle renderer the user picked.
+    pub fn active_subtitle_factory(&self) -> Arc<dyn SubtitleRendererFactory> {
+        Arc::clone(
+            &self
+                .subtitle_factory
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    /// Makes `factory` selectable as the subtitle renderer `name`.
+    pub fn add_subtitle_provider(&self, name: &str, factory: Arc<dyn SubtitleRendererFactory>) {
+        let mut providers = self
+            .subtitle_providers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        providers.external.retain(|(n, _)| n != name);
+        providers.external.push((name.to_owned(), factory));
+    }
+
+    /// Switches to the renderer `name`, replaying the open script and fonts into it; unknown
+    /// names fall back to `libass`.
+    pub fn select_subtitle_provider(&self, name: &str) -> bool {
+        let factory = {
+            let mut providers = self
+                .subtitle_providers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let (chosen, factory) = providers
+                .external
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(n, f)| (n.clone(), Arc::clone(f)))
+                .unwrap_or_else(|| (LIBASS_PROVIDER.to_owned(), Arc::clone(&providers.libass)));
+            if providers.active == chosen {
+                return false;
+            }
+            providers.active = chosen;
+            factory
+        };
+        *self
+            .subtitle_factory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::clone(&factory);
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.renderer_attached {
+            return true;
+        }
+        let swapped = s.attach_renderer(&factory);
+        s.sync_cached_frames(false);
+        swapped
     }
 
     pub fn open_path(&self, path: &Path, now: Instant) -> Result<(), VideoDecodeError> {
@@ -801,7 +967,7 @@ impl LiveVideoFrameSource {
             .unwrap_or_default()
             .to_owned();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.ensure_renderer(&self.subtitle_factory);
+        s.ensure_renderer(&self.active_subtitle_factory());
         s.path = Some(path.to_path_buf());
         s.path_label = label;
         let _ = s.session.open_decoder(decoder, now)?;
@@ -821,7 +987,7 @@ impl LiveVideoFrameSource {
         now: Instant,
     ) -> Result<(), VideoDecodeError> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.ensure_renderer(&self.subtitle_factory);
+        s.ensure_renderer(&self.active_subtitle_factory());
         s.path = None;
         s.path_label = path_label.into();
         let _ = s.session.open_decoder(decoder, now)?;
@@ -833,22 +999,88 @@ impl LiveVideoFrameSource {
         Ok(())
     }
 
+    /// The legacy timebase, the shown frame's time in ms and that frame, for timing commands.
+    pub fn timing_snapshot(&self) -> Option<(LegacyTimebase, i32, i64)> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.metadata()?;
+        let frame = s.session.current_frame();
+        let tell_ms = s.session.frame_start_us(frame)? / 1_000;
+        Some((
+            s.session.legacy_timebase(),
+            i32::try_from(tell_ms).unwrap_or(i32::MAX),
+            frame,
+        ))
+    }
+
+    pub fn timebase_parts(&self) -> Option<(Vec<i32>, f64)> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.metadata()?;
+        Some(s.session.legacy_timebase_parts())
+    }
+
+    /// A line's first frame and the last frame before its end.
+    pub fn line_frames(&self, start_ms: i64, end_ms: i64) -> Option<(i64, i64)> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let last_frame = s.session.frame_count() - 1;
+        Some((
+            s.session
+                .frame_at_or_after_ms(start_ms)
+                .unwrap_or(last_frame),
+            s.session.frame_before_end_ms(end_ms).unwrap_or(0),
+        ))
+    }
+
+    pub fn set_replaced_timecodes(&self, timecodes: Option<Timecodes>) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.set_replaced_timecodes(timecodes);
+        s.sync_cached_frames(false);
+    }
+
+    pub fn frame_times(&self) -> Option<AegisubFrameTimes> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tc) = s.session.replaced_timecodes() {
+            let starts = match tc {
+                Timecodes::Vfr { pts_ms, .. } => pts_ms.clone(),
+                Timecodes::Cfr { frame_count, .. } => (0..*frame_count)
+                    .filter_map(|frame| tc.ms_at_frame(frame))
+                    .collect(),
+                Timecodes::None => Vec::new(),
+            };
+            return AegisubFrameTimes::from_frame_starts(starts);
+        }
+        s.session.metadata()?;
+        let starts = s
+            .session
+            .legacy_timebase_parts()
+            .0
+            .into_iter()
+            .map(i64::from)
+            .collect();
+        AegisubFrameTimes::from_frame_starts(starts)
+    }
+
     pub fn timeline_snapshot(
         &self,
     ) -> Option<(Option<PathBuf>, VideoMetadata, Timecodes, Vec<i32>)> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let meta = s.session.metadata()?;
-        let fps_num = if meta.duration_ms > 0 && meta.frame_count > 0 {
-            (meta.frame_count as f64 * 1_000_000.0 / meta.duration_ms as f64).round() as i64
-        } else {
-            24_000
-        };
-        let fps_den = if meta.duration_ms > 0 && meta.frame_count > 0 {
-            1_000
-        } else {
-            1_001
-        };
-        let timecodes = Timecodes::cfr(fps_num.max(1), fps_den, meta.frame_count);
+        let own = s
+            .session
+            .timecodes()
+            .filter(|tc| !matches!(tc, Timecodes::None));
+        let timecodes = own.cloned().unwrap_or_else(|| {
+            let fps_num = if meta.duration_ms > 0 && meta.frame_count > 0 {
+                (meta.frame_count as f64 * 1_000_000.0 / meta.duration_ms as f64).round() as i64
+            } else {
+                24_000
+            };
+            let fps_den = if meta.duration_ms > 0 && meta.frame_count > 0 {
+                1_000
+            } else {
+                1_001
+            };
+            Timecodes::cfr(fps_num.max(1), fps_den, meta.frame_count)
+        });
         let keyframes = s
             .session
             .keyframes()
@@ -876,21 +1108,51 @@ impl LiveVideoFrameSource {
     #[allow(dead_code)]
     pub fn set_subtitles(&self, ass_bytes: Vec<u8>) -> Result<u64, String> {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.ensure_renderer(&self.subtitle_factory);
+        s.ensure_renderer(&self.active_subtitle_factory());
         let generation = s.session.set_subtitles(ass_bytes)?;
         s.sync_cached_frames(false);
         Ok(generation)
     }
 
+    /// Shows the video in the script's `YCbCr Matrix`.
+    pub fn set_document_matrix(&self, matrix: &str) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if s.session.set_document_matrix(matrix).is_some() {
+            s.refresh_meta();
+            s.sync_cached_frames(true);
+        }
+    }
+
+    /// The colour space and range the video is read with, when they differ from the file's own.
     #[allow(dead_code)]
+    pub fn input_matrix(&self) -> Option<MatrixInput> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.player_colour()
+    }
+
+    /// The fonts the subtitles are drawn with besides the installed ones.
+    #[allow(dead_code)]
+    pub fn subtitle_fonts(&self) -> Vec<FontLease> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.fonts().to_vec()
+    }
+
     pub fn set_fonts(&self, fonts: Vec<FontLease>) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.ensure_renderer(&self.subtitle_factory);
+        s.ensure_renderer(&self.active_subtitle_factory());
         s.session.set_fonts(fonts);
         s.sync_cached_frames(false);
     }
 
     #[allow(dead_code)]
+    pub fn path(&self) -> Option<PathBuf> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .path
+            .clone()
+    }
+
     pub fn close(&self, now: Instant) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.close(now);
@@ -964,7 +1226,18 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
+        let audio_master_ms = if playing {
+            self.audio_master_ms()
+        } else {
+            None
+        };
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ms) = audio_master_ms {
+            let audio_us = ms.saturating_mul(1_000);
+            if (s.session.clock().position_us(now) - audio_us).abs() > AUDIO_DRIFT_US {
+                s.session.sync_audio_master_us(audio_us, now);
+            }
+        }
         let before_video_gen = s.video_generation;
         if let Some(target) = s.seek_throttle.tick(now) {
             let _ = s.session.seek_frame(target, now);
@@ -1002,6 +1275,16 @@ impl VideoFrameSource for LiveVideoFrameSource {
         changed
     }
 
+    fn presented_frame(&self) -> Option<i64> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.metadata().map(|_| s.session.current_frame())
+    }
+
+    fn frame_time_ms(&self, frame: i64) -> Option<i64> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.frame_start_us(frame).map(|us| us / 1_000)
+    }
+
     fn on_seek_requested(&self, frame: i64) {
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1011,21 +1294,36 @@ impl VideoFrameSource for LiveVideoFrameSource {
         }
     }
 
+    fn on_seek_settled(&self) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(Instant::now());
+    }
+
     fn on_play_pause_requested(&self) {
         let now = Instant::now();
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if s.session.is_playing() {
-            s.session.pause(now);
-            s.last_pts_us = None;
-            s.metrics.on_paused();
-        } else {
-            let _ = s.session.play(now);
-        }
+        let playing_from_ms = {
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            s.finish_seek(now);
+            if s.session.is_playing() {
+                s.session.pause(now);
+                s.last_pts_us = None;
+                s.metrics.on_paused();
+                None
+            } else {
+                let _ = s.session.play(now);
+                s.session
+                    .is_playing()
+                    .then(|| (s.session.clock().position_ms(now), f64::from(s.volume)))
+            }
+        };
+        self.follow_with_audio(playing_from_ms);
     }
 
     fn on_stop_requested(&self) {
+        self.follow_with_audio(None);
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(now);
         s.session.pause(now);
         s.last_pts_us = None;
         s.metrics.on_paused();
@@ -1036,13 +1334,27 @@ impl VideoFrameSource for LiveVideoFrameSource {
     fn on_step_frame(&self, delta: i64) {
         let now = Instant::now();
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.finish_seek(now);
         let _ = s.session.step_frames(delta, now);
         s.sync_cached_frames(false);
     }
 
     fn on_volume_changed(&self, volume: f32) {
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.volume = volume.clamp(0.0, 1.0);
+        let volume = volume.clamp(0.0, 1.0);
+        let playing = {
+            let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            s.volume = volume;
+            s.session.is_playing()
+        };
+        if playing
+            && let Some(output) = self
+                .audio_output
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+        {
+            output.control.set_volume(f64::from(volume));
+        }
     }
 
     fn on_aspect_override_changed(&self, override_w_over_h: Option<f64>) {
@@ -1101,6 +1413,7 @@ mod tests {
         timecodes: Timecodes,
         keyframes: Vec<i64>,
         use_gpu: bool,
+        decoded: Arc<Mutex<Vec<i64>>>,
     }
 
     impl FakeDecoder {
@@ -1125,6 +1438,7 @@ mod tests {
                 timecodes,
                 keyframes: vec![0, 10],
                 use_gpu,
+                decoded: Arc::default(),
             }
         }
     }
@@ -1196,6 +1510,7 @@ mod tests {
             frame: i64,
             pool: &mut FramePool,
         ) -> Result<VideoFrame, VideoDecodeError> {
+            self.decoded.lock().unwrap().push(frame);
             let w = self.meta.width as u32;
             let h = self.meta.height as u32;
             let fill = (frame.rem_euclid(200) + 20) as u8;
@@ -1383,7 +1698,10 @@ mod tests {
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
         let sub0 = source.current_subtitle_overlay().expect("rendered overlay");
         assert_eq!(sub0.format, VideoPixelFormat::Rgba8Premul);
-        assert_eq!(sub0.dirty_rect, Some([2, 1, 6, 4]));
+        assert_eq!(
+            sub0.dirty_rect, None,
+            "the whole picture replaces the last one"
+        );
         assert_eq!(
             &sub0.planes[0].as_ref().expect("rgba").bytes[..4],
             &[0xff, 0x80, 0x20, 0xff]
@@ -1410,6 +1728,29 @@ mod tests {
         assert!(after.generation > before_gen);
         assert_eq!(after.color_matrix, VideoColorMatrix::Bt2020);
         assert_eq!(after.color_range, VideoColorRange::Full);
+    }
+
+    #[test]
+    fn typing_during_playback_draws_new_subtitles_without_decoding_frames_again() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let t0 = Instant::now();
+        let decoder = FakeDecoder::new(20, false);
+        let decoded = Arc::clone(&decoder.decoded);
+        source
+            .open_decoder(Box::new(decoder), "typed.mkv", t0)
+            .expect("open");
+        for frame in 0..8 {
+            source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
+            source.poll_vsync(t0 + Duration::from_millis(frame * 40 + 5), 0, true);
+        }
+        assert_eq!(source.presented_frame(), Some(7));
+        let decoded = decoded.lock().unwrap();
+        assert!(decoded.is_sorted(), "went back: {decoded:?}");
     }
 
     #[test]
@@ -1605,5 +1946,104 @@ mod tests {
         assert!(sub_pool.in_flight.is_empty());
         assert!(sub_pool.last_overlay.is_none());
         assert!(sub_pool.last_drawn_bounds.is_none());
+    }
+
+    #[test]
+    fn a_tv_601_script_changes_the_video_s_matrix_and_others_keep_its_own() {
+        let unspecified = ColorSpace::Unspecified.to_ffms();
+        let bt709 = ColorSpace::Bt709.to_ffms();
+        for (own, height, script, shown) in [
+            (bt709, 720, "", VideoColorMatrix::Bt709),
+            (bt709, 720, "TV.601", VideoColorMatrix::Bt601),
+            (unspecified, 480, "None", VideoColorMatrix::Bt601),
+            (unspecified, 720, "None", VideoColorMatrix::Bt709),
+            (unspecified, 480, "TV.709", VideoColorMatrix::Bt601),
+        ] {
+            let source = LiveVideoFrameSource::new(
+                Arc::new(UnusedDecoderFactory),
+                Arc::new(FakeSubtitleFactory {
+                    renders: Arc::new(AtomicUsize::new(0)),
+                }),
+            );
+            let mut decoder = FakeDecoder::new(4, false);
+            decoder.meta.color_space = own;
+            decoder.meta.height = height;
+            source
+                .open_decoder(Box::new(decoder), "sample.mkv", Instant::now())
+                .expect("open decoder");
+            source.set_document_matrix(script);
+            let matrix = source.metadata().map(|meta| meta.matrix);
+            assert_eq!(matrix, Some(shown), "{own} {height} {script}");
+        }
+    }
+
+    #[test]
+    fn the_last_of_quick_seeks_is_shown_and_can_be_repeated_after_stepping() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::new(AtomicUsize::new(0)),
+            }),
+        );
+        source
+            .open_decoder(
+                Box::new(FakeDecoder::new(20, false)),
+                "sample.mkv",
+                Instant::now(),
+            )
+            .expect("open decoder");
+        source.on_seek_requested(5);
+        source.on_seek_requested(9);
+        source.on_seek_settled();
+        assert_eq!(source.presented_frame(), Some(9));
+        source.on_step_frame(1);
+        assert_eq!(source.presented_frame(), Some(10));
+        source.on_seek_requested(9);
+        source.on_seek_settled();
+        assert_eq!(source.presented_frame(), Some(9));
+    }
+
+    #[test]
+    fn timeline_keeps_the_video_s_own_frame_times() {
+        let cases = [
+            (
+                Timecodes::vfr(vec![20, 62, 103, 145], 1000.0 / 24.0),
+                [(0, 20), (1, 62), (3, 145)],
+            ),
+            (
+                Timecodes::vfr(vec![0, 40, 100, 120], 40.0),
+                [(0, 0), (2, 100), (3, 120)],
+            ),
+            (Timecodes::None, [(0, 0), (2, 80), (3, 120)]),
+        ];
+        for (own, frames) in cases {
+            let source = LiveVideoFrameSource::new(
+                Arc::new(UnusedDecoderFactory),
+                Arc::new(FakeSubtitleFactory {
+                    renders: Arc::new(AtomicUsize::new(0)),
+                }),
+            );
+            let mut decoder = FakeDecoder::new(4, false);
+            decoder.timecodes = own.clone();
+            source
+                .open_decoder(Box::new(decoder), "sample.mkv", Instant::now())
+                .expect("open decoder");
+            let (_, _, timeline, _) = source.timeline_snapshot().expect("timeline");
+            for (frame, ms) in frames {
+                assert_eq!(
+                    timeline.ms_at_frame(frame),
+                    Some(ms),
+                    "{own:?} frame {frame}"
+                );
+                assert_eq!(timeline.frame_at_ms(ms), Some(frame), "{own:?} at {ms} ms");
+                if !matches!(own, Timecodes::None) {
+                    assert_eq!(
+                        source.frame_time_ms(frame),
+                        Some(ms),
+                        "{own:?} source {frame}"
+                    );
+                }
+            }
+        }
     }
 }

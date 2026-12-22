@@ -1,7 +1,12 @@
 use std::sync::Arc;
 
-use gpui::{Bounds, Corners, PathBuilder, Pixels, RenderImage, Window, fill, point, px, size};
-use hikari_audio_core::{AudioDisplayOptions, AudioShape, AudioShapeKind};
+use gpui::{
+    App, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, RenderImage, SharedString,
+    TextAlign, TextRun, Window, fill, point, px, size,
+};
+use hikari_audio_core::{
+    AudioDisplayOptions, AudioShape, AudioShapeAlign, AudioShapeFont, AudioShapeKind,
+};
 use hikari_theme::{Colour, ResolvedTheme, ThemeRole};
 
 pub fn apply_theme_audio_colours(theme: &ResolvedTheme, out: &mut AudioDisplayOptions) {
@@ -73,7 +78,79 @@ pub fn paint_spectrum_tiles(
     }
 }
 
-pub fn paint_audio_shapes(window: &mut Window, bounds: Bounds<Pixels>, shapes: &[AudioShape]) {
+const BASE_FONT_PT: f32 = 9.0;
+const LINE_HEIGHT_FACTOR: f32 = 1.25;
+
+fn points_to_px(points: f32) -> f32 {
+    points * 4.0 / 3.0
+}
+
+fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
+    match font {
+        AudioShapeFont::Scale => (points_to_px(BASE_FONT_PT - 1.0), FontWeight::NORMAL),
+        AudioShapeFont::Cursor => (points_to_px(BASE_FONT_PT + 3.0), FontWeight::BOLD),
+        AudioShapeFont::Label => (points_to_px(BASE_FONT_PT + 1.0), FontWeight::BOLD),
+        AudioShapeFont::Syllable => (12.0, FontWeight::NORMAL),
+        AudioShapeFont::CurrentSyllable => (12.0, FontWeight::SEMIBOLD),
+    }
+}
+
+fn paint_text(window: &mut Window, cx: &mut App, origin: Point<Pixels>, shape: &AudioShape) {
+    if shape.text.is_empty() {
+        return;
+    }
+    let (font_px, weight) = shape_font(shape.font);
+    let mut font = window.text_style().font();
+    font.weight = weight;
+    let text = SharedString::from(shape.text.clone());
+    let shaped = |window: &mut Window, color: Hsla| {
+        window.text_system().shape_line(
+            text.clone(),
+            px(font_px),
+            &[TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color,
+                ..Default::default()
+            }],
+            None,
+        )
+    };
+    let line = shaped(window, Colour(shape.colour).to_gpui_rgba().into());
+    let width = f32::from(line.width);
+    let height = font_px * LINE_HEIGHT_FACTOR;
+    let mut x = shape.x1;
+    let mut y = shape.y1;
+    if shape.align != AudioShapeAlign::TopLeft {
+        x = shape.x1 + (shape.x2 - shape.x1 - width) / 2.0;
+    }
+    if shape.font == AudioShapeFont::Scale && shape.align == AudioShapeAlign::TopCenter {
+        x = x.max(0.0);
+    }
+    if shape.align == AudioShapeAlign::Center {
+        y = shape.y1 + (shape.y2 - shape.y1 - height) / 2.0;
+    }
+    let at = point(origin.x + px(x.round()), origin.y + px(y.round()));
+    if shape.outlined {
+        let outline = shaped(window, gpui::black());
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx != 0 || dy != 0 {
+                    let offset = point(at.x + px(dx as f32), at.y + px(dy as f32));
+                    let _ = outline.paint(offset, px(height), TextAlign::Left, None, window, cx);
+                }
+            }
+        }
+    }
+    let _ = line.paint(at, px(height), TextAlign::Left, None, window, cx);
+}
+
+pub fn paint_audio_shapes(
+    window: &mut Window,
+    cx: &mut App,
+    bounds: Bounds<Pixels>,
+    shapes: &[AudioShape],
+) {
     let origin = bounds.origin;
     for shape in shapes {
         if !shape.x1.is_finite()
@@ -140,7 +217,8 @@ pub fn paint_audio_shapes(window: &mut Window, bounds: Bounds<Pixels>, shapes: &
                     window.paint_path(path, colour);
                 }
             }
-            AudioShapeKind::Text | AudioShapeKind::Image => {}
+            AudioShapeKind::Text => paint_text(window, cx, origin, shape),
+            AudioShapeKind::Image => {}
         }
     }
 }
