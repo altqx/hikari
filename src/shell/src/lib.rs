@@ -269,8 +269,9 @@ pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_do
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
-    ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle,
-    StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest, WorkspaceHandle,
+    ProblemsEntity, ProblemsHandle, QcMarks, ServiceRegistryGlobal, SettingsHandle,
+    SharedSessionHandle, StatusBarHandle, TapTimingOn, TaskPoolGlobal, ToastHandle, VideoRequest,
+    WorkspaceHandle,
 };
 pub use settings_file_sync::install_settings_file_sync;
 pub use settings_page::{

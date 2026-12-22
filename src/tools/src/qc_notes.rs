@@ -491,25 +491,59 @@ pub fn import_qc_notes(mut current: Vec<QcNote>, incoming: &[QcNote], replace: b
 
 /// Finds the dialogue line anchored to a QC note at `ms` (latest active line, else nearest start within 15 s).
 pub fn qc_note_line<'a>(lines: impl IntoIterator<Item = &'a Line>, ms: i64) -> Option<LineId> {
-    let mut shown: Option<(i64, LineId)> = None;
-    let mut nearest: Option<(i64, LineId)> = None;
-    let mut nearest_distance = NEAREST_START_LIMIT_MS;
-    for line in lines {
+    qc_note_lines(lines, &[ms])
+        .pop()
+        .flatten()
+        .map(|at| at.line)
+}
+
+/// The line a QC note belongs to: its row from 0, and its times.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QcNoteLine {
+    pub line: LineId,
+    pub row: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// [`qc_note_line`] for every note time in `times`, which must be sorted, in one pass over `lines`.
+pub fn qc_note_lines<'a>(
+    lines: impl IntoIterator<Item = &'a Line>,
+    times: &[i64],
+) -> Vec<Option<QcNoteLine>> {
+    debug_assert!(times.is_sorted());
+    let mut shown: Vec<Option<QcNoteLine>> = vec![None; times.len()];
+    let mut nearest = shown.clone();
+    for (row, line) in lines.into_iter().enumerate() {
         if line.comment || line.unparsed {
             continue;
         }
-        let start = line.start.value.microseconds() / 1000;
-        let end = line.end.value.microseconds() / 1000;
-        if start <= ms && ms < end && shown.is_none_or(|(shown_start, _)| start > shown_start) {
-            shown = Some((start, line.id));
+        let at = QcNoteLine {
+            line: line.id,
+            row,
+            start_ms: line.start.value.microseconds() / 1000,
+            end_ms: line.end.value.microseconds() / 1000,
+        };
+        let first_from = |ms: i64| times.partition_point(|&time| time < ms);
+        for note in first_from(at.start_ms)..first_from(at.end_ms) {
+            if shown[note].is_none_or(|best| at.start_ms > best.start_ms) {
+                shown[note] = Some(at);
+            }
         }
-        let distance = (start - ms).abs();
-        if distance < nearest_distance {
-            nearest = Some((start, line.id));
-            nearest_distance = distance;
+        let near = first_from(at.start_ms - NEAREST_START_LIMIT_MS + 1)
+            ..first_from(at.start_ms + NEAREST_START_LIMIT_MS);
+        for note in near {
+            let distance = (at.start_ms - times[note]).abs();
+            if nearest[note].is_none_or(|best| distance < (best.start_ms - times[note]).abs()) {
+                nearest[note] = Some(at);
+            }
         }
     }
-    shown.or(nearest).map(|(_, id)| id)
+    shown
+        .into_iter()
+        .zip(nearest)
+        .map(|(shown, nearest)| shown.or(nearest))
+        .collect()
 }
 
 /// Formats `ms` as `h:mm:ss` for whole seconds, or `h:mm:ss.cc` otherwise.
