@@ -127,8 +127,13 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
             bars.changed.remove(id);
             bars.encodings.remove(id);
         }
+        WorkspaceChanged::Reference(Some(id)) => {
+            if !cx.global::<FileBars>().baselines.contains_key(id) {
+                remember(*id, false, cx);
+            }
+        }
         WorkspaceChanged::Activated(_) => check_external_change(cx),
-        WorkspaceChanged::TabLabelsChanged => {}
+        WorkspaceChanged::Reference(None) | WorkspaceChanged::TabLabelsChanged => {}
     }
 }
 
