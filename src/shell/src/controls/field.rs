@@ -6,9 +6,10 @@ use gpui::{
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription, Window,
     accesskit, anchored, canvas, deferred, div, point, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
-use hikari_i18n::FluentArgs;
+use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
@@ -19,8 +20,10 @@ use super::style::{
 };
 use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
-use crate::adapters::{I18nEntity, LocaleChanged};
-use crate::seams_adapters::I18nHandle;
+use crate::adapters::I18nEntity;
+
+const COMBO_TEXT_LEFT: f32 = 11.0;
+const COMBO_TEXT_RIGHT: f32 = 29.0;
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -310,6 +313,112 @@ impl RenderOnce for TextField {
     }
 }
 
+/// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
+/// 8 px and 2 px of its own.
+pub fn padded_text_area(input: Textarea) -> Textarea {
+    input.small().px(px(0.0)).py(px(4.0))
+}
+
+/// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
+/// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
+#[derive(IntoElement)]
+pub struct TextArea {
+    id: ElementId,
+    state: Entity<TextareaState>,
+    label: Option<SharedString>,
+    disabled: bool,
+    error: bool,
+    font: Option<(SharedString, f32)>,
+    line_height: Option<Pixels>,
+    height: Option<f32>,
+}
+
+impl TextArea {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<TextareaState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: None,
+            disabled: false,
+            error: false,
+            font: None,
+            line_height: None,
+            height: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Replaces the body font, as Qt's `font:` does.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    pub fn line_height(mut self, height: Pixels) -> Self {
+        self.line_height = Some(height);
+        self
+    }
+
+    /// The frame's height; text that doesn't fit scrolls.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl RenderOnce for TextArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: self.error,
+            hover_fill: None,
+        };
+        let (family, size) = match self.font {
+            Some((family, size)) => (Some(family), size),
+            None => (None, BODY_TEXT),
+        };
+        let mut input = padded_text_area(Textarea::new(&self.state))
+            .appearance(false)
+            .bordered(false)
+            .disabled(self.disabled)
+            .text_size(px(size))
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if let Some(family) = family {
+            input = input.font_family(family);
+        }
+        if let Some(height) = self.line_height {
+            input = input.line_height(height);
+        }
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let frame = field_frame(look, &c).id(self.id).items_start();
+        match self.height {
+            Some(height) => frame.h(px(height)).child(input.h_full()),
+            None => frame.h_auto().child(input),
+        }
+    }
+}
+
 pub type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// The tier of one [`ComboBox::presets`] row.
@@ -550,8 +659,8 @@ impl RenderOnce for ComboBox {
             .a11y_combobox(self.label.clone(), current_text.clone(), open)
             .min_w(px(self.min_width))
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .text_color(rgba(ink))
             .child(
                 div()
@@ -683,6 +792,8 @@ pub struct EditableComboBox {
     items: Vec<SharedString>,
     label: Option<SharedString>,
     disabled: bool,
+    font: Option<(SharedString, f32)>,
+    height: Option<f32>,
     on_select: Option<SelectHandler>,
 }
 
@@ -703,6 +814,8 @@ impl EditableComboBox {
             items,
             label: None,
             disabled: false,
+            font: None,
+            height: None,
             on_select: None,
         }
     }
@@ -714,6 +827,18 @@ impl EditableComboBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Replaces the body font of the text.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -757,8 +882,11 @@ impl RenderOnce for EditableComboBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some((family, _)) = self.font {
+            input = input.font_family(family);
+        }
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
@@ -815,9 +943,10 @@ impl RenderOnce for EditableComboBox {
             });
         }
         let face = field_frame(look, &c)
+            .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
@@ -1085,7 +1214,18 @@ enum SpinArrow {
     Down,
 }
 
-type SpinFormat = Rc<dyn Fn(i64, &App) -> SharedString>;
+type SpinFormat = Box<dyn Fn(&str) -> String>;
+
+const NUMBER_PLACE: &str = "\u{1}";
+
+/// A [`SpinBox::set_format`] text from a message whose `$arg1` is the number, such as "10 ms".
+/// Set it again when the language changes.
+pub fn number_format(i18n: &I18n, message: &str) -> impl Fn(&str) -> String + 'static {
+    let mut args = FluentArgs::new();
+    args.set("arg1", NUMBER_PLACE);
+    let text = i18n.format(message, &args);
+    move |number| text.replace(NUMBER_PLACE, number)
+}
 
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
 /// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
@@ -1101,8 +1241,8 @@ pub struct SpinBox {
     disabled: bool,
     aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
+    format: Option<SpinFormat>,
     _input_sub: Subscription,
-    _locale_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SpinBoxEvent> for SpinBox {}
@@ -1143,13 +1283,17 @@ impl SpinBox {
             disabled: false,
             aria_label: None,
             hovered: None,
+            format: None,
             _input_sub: sub,
-            _locale_sub: None,
         }
     }
 
     pub fn value(&self) -> i64 {
         self.value
+    }
+
+    pub fn typed_value(&self, cx: &App) -> Option<i64> {
+        self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
     pub fn set_step(&mut self, step: i64) {
@@ -1160,34 +1304,7 @@ impl SpinBox {
     /// for the lyrics import's centisecond spin boxes; the value stays an integer.
     pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.decimals = decimals;
-        self.show_value(window, cx);
-    }
-
-    /// Shows the value as `format` writes it, such as "10 ms", in the current language. Typed
-    /// text counts by its digits alone, and text without any is 0.
-    pub fn set_format(
-        &mut self,
-        format: impl Fn(i64, &App) -> SharedString + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.format = Some(Rc::new(format));
-        self._locale_sub = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.clone())
-            .map(|i18n| {
-                cx.subscribe_in(&i18n, window, |this, _, _: &LocaleChanged, window, cx| {
-                    this.show_value(window, cx);
-                })
-            });
-        self.show_value(window, cx);
-    }
-
-    fn show_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match &self.format {
-            Some(format) => format(self.value, cx),
-            None => value_text(self.value, self.decimals).into(),
-        };
+        let text = self.format_value(self.value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         cx.notify();
@@ -1203,11 +1320,37 @@ impl SpinBox {
         cx.notify();
     }
 
+    /// Puts text around the shown number, such as a unit; typing takes the number out of it again,
+    /// and text without one is 0.
+    pub fn set_format(
+        &mut self,
+        format: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = Some(Box::new(format));
+        let text = self.format_value(self.value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        self.value = value;
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        self.show_value(window, cx);
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
             cx.emit(SpinBoxEvent::Changed(value));
         }
@@ -1224,10 +1367,21 @@ impl SpinBox {
         self.commit_text(window, cx);
     }
 
+    fn format_value(&self, value: i64) -> String {
+        let number = value_text(value, self.decimals);
+        match &self.format {
+            Some(format) => format(&number),
+            None => number,
+        }
+    }
+
+    fn parse_text(&self, cx: &App) -> Option<i64> {
+        parse_value(&self.input.read(cx).value(), self.decimals)
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
         let unread = if self.format.is_some() { 0 } else { self.value };
-        let value = parse_value(&text, self.decimals).unwrap_or(unread);
+        let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);
     }
 
@@ -1416,6 +1570,7 @@ mod tests {
         assert_eq!(parse_value("12 frames", 0), Some(12));
         assert_eq!(parse_value("25 ms", 0), Some(25));
         assert_eq!(parse_value("-40 ms", 0), Some(-40));
+        assert_eq!(parse_value("2.50 s", 2), Some(250));
         assert_eq!(parse_value("1.5", 0), Some(15));
         assert_eq!(parse_value("", 2), None);
     }

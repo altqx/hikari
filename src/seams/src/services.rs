@@ -29,6 +29,8 @@ pub const SERVICE_SLOTS: [&str; 12] = [
 pub enum ServiceError {
     Failed(String),
     Unsupported(String),
+    Denied(String),
+    NotPrivate(String),
 }
 
 impl ServiceError {
@@ -48,7 +50,10 @@ impl ServiceError {
 impl fmt::Display for ServiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Failed(msg) | Self::Unsupported(msg) => f.write_str(msg),
+            Self::Failed(msg)
+            | Self::Unsupported(msg)
+            | Self::Denied(msg)
+            | Self::NotPrivate(msg) => f.write_str(msg),
         }
     }
 }
