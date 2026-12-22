@@ -73,6 +73,7 @@ pub const PANEL_GRID: &str = "grid";
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
+const KEYBOARD_MENU_INSET: f32 = 12.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -1705,12 +1706,9 @@ impl GridView {
     /// Where a menu opened from the keyboard goes: under the current cell, in window coordinates.
     pub fn keyboard_menu_anchor(&self) -> Point<Pixels> {
         let row = self.current_row().unwrap_or(0);
-        let col = self
-            .current_column()
-            .min(self.column_count().saturating_sub(1));
-        let cell = self.cell_rect(row, col);
+        let cell = self.cell_rect(row, 0);
         point(
-            self.origin.x + cell.origin.x,
+            self.origin.x + px(KEYBOARD_MENU_INSET),
             self.origin.y + cell.origin.y + cell.size.height,
         )
     }
