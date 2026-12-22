@@ -4,6 +4,7 @@ pub mod ass_input;
 pub mod commands;
 mod context_menu;
 pub mod fields;
+mod grammar;
 pub mod panel;
 pub mod remove_tags_options;
 pub mod tag_buttons;

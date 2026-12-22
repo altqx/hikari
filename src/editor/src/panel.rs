@@ -26,8 +26,9 @@ use hikari_shell::{
     LineSelection, LineSpan, LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences,
-    TextMenuAction, TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme,
-    build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open, window_spell_checker,
+    TextMenuAction, TextMenuCapabilities, WindowGrammar, WindowSpelling, WorkspaceHandle,
+    active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open,
+    window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -40,6 +41,7 @@ use crate::fields::{
     alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
     editor_tab_order, field_base_tooltip, margin_hint_text, pending_field_text,
 };
+use crate::grammar::ShownGrammar;
 use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
     save_remove_tags_options as persist_remove_tags_options,
@@ -101,8 +103,8 @@ pub struct EditorPanel {
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
-    active_session: Option<Entity<DocumentSessionEntity>>,
-    state: LineEditorState,
+    pub(crate) active_session: Option<Entity<DocumentSessionEntity>>,
+    pub(crate) state: LineEditorState,
     show_tags_pref: bool,
     show_frames_pref: bool,
     cycle_values: CycleValuesConfig,
@@ -121,6 +123,7 @@ pub struct EditorPanel {
     colour_popover: Entity<ColourPopover>,
     tag_list_popup: Entity<TagListPopup>,
     spell_marks: [Vec<SpellMark>; 2],
+    pub(crate) shown_grammar: ShownGrammar,
     draft_undo: Vec<(EditorTextRole, String, usize)>,
     draft_redo: Vec<(EditorTextRole, String, usize)>,
     last_active_line: Option<LineId>,
@@ -268,6 +271,7 @@ impl EditorPanel {
             colour_popover: colour_popover.clone(),
             tag_list_popup: tag_list_popup.clone(),
             spell_marks: [Vec::new(), Vec::new()],
+            shown_grammar: ShownGrammar::default(),
             draft_undo: Vec::new(),
             draft_redo: Vec::new(),
             last_active_line: None,
@@ -504,6 +508,7 @@ impl EditorPanel {
 
         panel._subscriptions = vec![
             cx.observe_global::<WindowSpelling>(Self::refresh_spelling),
+            cx.observe_global::<WindowGrammar>(Self::refresh_grammar),
             sub_ws,
             sub_shared,
             sub_settings,
@@ -899,7 +904,11 @@ impl EditorPanel {
                 .is_some_and(|s| s.read(cx).session().can_redo());
         let can_paste = clipboard_has_text(cx);
 
-        let (suggestions, word_range_utf16) = self.spelling_suggestions_at(role, offset_utf8, cx);
+        let grammar = self.shown_grammar.at(role, offset_utf8);
+        let (suggestions, word_range_utf16) = match &grammar {
+            Some(fix) => (fix.mark.suggestions.clone(), None),
+            None => self.spelling_suggestions_at(role, offset_utf8, cx),
+        };
         let spelling_toggle_visible = if self.state.translation_mode() {
             role == EditorTextRole::Translation
         } else {
@@ -926,6 +935,7 @@ impl EditorPanel {
             role,
             spelling_suggestions: suggestions,
             spelling_word_range_utf16: word_range_utf16,
+            grammar,
             spelling_toggle_visible,
             spelling_toggle_label: check_spelling_label(i18n),
             spelling_toggle_checked,
@@ -945,11 +955,14 @@ impl EditorPanel {
         let Some(replacement) = self.context_menu.spelling_suggestions.get(index).cloned() else {
             return false;
         };
+        let role = self.context_menu.role;
+        self.context_menu.close();
+        if let Some(fix) = self.context_menu.grammar.clone() {
+            return self.apply_grammar_fix(role, &fix, &replacement, window, cx);
+        }
         let Some(range) = self.context_menu.spelling_word_range_utf16.clone() else {
             return false;
         };
-        let role = self.context_menu.role;
-        self.context_menu.close();
         self.apply_spelling_fix(role, range.start, range.end, &replacement, window, cx)
     }
 
@@ -983,8 +996,6 @@ impl EditorPanel {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
-        self.draft_undo.clear();
-        self.draft_redo.clear();
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
@@ -992,12 +1003,18 @@ impl EditorPanel {
             })
         });
         if ok {
-            self.refresh_spell_marks(role, cx);
-            self.sync_inputs(cx);
+            self.show_fixed_text(role, cx);
             self.apply_pending_selection(Some(window), cx);
-            cx.notify();
         }
         ok
+    }
+
+    pub(crate) fn show_fixed_text(&mut self, role: EditorTextRole, cx: &mut Context<Self>) {
+        self.draft_undo.clear();
+        self.draft_redo.clear();
+        self.refresh_spell_marks(role, cx);
+        self.sync_inputs(cx);
+        cx.notify();
     }
 
     pub fn trigger_text_menu_action(
@@ -2850,6 +2867,7 @@ impl EditorPanel {
         self.context_menu.role = self.active_role;
         self.context_menu.spelling_suggestions.clear();
         self.context_menu.spelling_word_range_utf16 = None;
+        self.context_menu.grammar = None;
         self.context_menu.text_rows = build_text_menu_rows(i18n, caps);
         cx.notify();
     }
@@ -3582,6 +3600,7 @@ impl EditorPanel {
                             .or_else(|| view.last_bounds())
                             .unwrap_or_default()
                     });
+                    self.refresh_grammar(cx);
                     if self.state.show_tags() {
                         let typed_key = if effective_text.len() > prev_len && effective_caret > 0 {
                             let byte_end =
@@ -4020,6 +4039,7 @@ impl EditorPanel {
                 input.sync_from_state(&trans_text, &trans_runs, &trans_marks, cx);
             });
         }
+        self.refresh_grammar(cx);
         self.sync_fields_from_state();
     }
 

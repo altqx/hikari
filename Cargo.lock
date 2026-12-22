@@ -4057,6 +4057,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-grammar",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
