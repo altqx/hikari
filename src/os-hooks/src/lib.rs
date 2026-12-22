@@ -3,6 +3,7 @@
 pub mod console;
 pub mod crash;
 pub mod credentials;
+pub mod drives;
 pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod high_contrast;
@@ -26,6 +27,7 @@ pub use credentials::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
     app_key_store,
 };
+pub use drives::is_remote_drive;
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps, fault_for_test,

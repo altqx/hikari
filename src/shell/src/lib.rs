@@ -49,6 +49,7 @@ pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
 pub mod pending_edits;
+pub mod pointer_focus;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
@@ -60,6 +61,7 @@ pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
+pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -68,6 +70,7 @@ pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_grammar;
 pub mod window_spelling;
 
 pub use adapters::{
@@ -221,6 +224,7 @@ pub use panel_chrome::{
     empty_state_icon_asset_path, panel_padding_px,
 };
 pub use pending_edits::commit_pending_edits;
+pub use pointer_focus::{focus_stays, note_used_text_field};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
@@ -266,6 +270,7 @@ pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
     note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
 };
+pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,
@@ -305,6 +310,10 @@ pub use window_frame::{
     TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
     classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
     system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_grammar::{
+    GrammarMark, IgnoreGrammarGroupFn, LineGrammarFn, WindowGrammar, grammar_changed,
+    ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,

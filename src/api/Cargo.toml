@@ -16,12 +16,17 @@ hikari-audio-core = { path = "../audio-core" }
 hikari-automation = { path = "../automation" }
 hikari-base64.workspace = true
 hikari-document.workspace = true
+hikari-hotkeys.workspace = true
 hikari-lua-protocol = { path = "../lua-protocol" }
+hikari-media-helper.workspace = true
 hikari-node-effects = { path = "../node-effects" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
 hikari-subtitle.workspace = true
+hikari-tools = { path = "../tools" }
+hikari-vcs = { path = "../vcs" }
 hikari-visual-tools = { path = "../visual-tools" }
+hikari-workspace = { path = "../workspace" }
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
