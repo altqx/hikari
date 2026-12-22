@@ -938,10 +938,7 @@ impl UpdateInstaller {
         if let Some(parent) = target_path.parent()
             && fs::create_dir_all(parent).is_err()
         {
-            return self.fail_download(
-                format!("Cannot write the update to {}", parent.display()),
-                interactive,
-            );
+            return self.fail_download(cannot_write(target_path), interactive);
         }
         let part_path = PathBuf::from(format!("{target}.part"));
         let Ok(mut part) = File::create(&part_path) else {
