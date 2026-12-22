@@ -174,6 +174,10 @@ impl VideoPanelView {
             .h_full()
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
+            .selection_colors(
+                colour_to_rgba(roles.accent()),
+                colour_to_rgba(roles.on_accent()),
+            )
             .text_color(colour_to_rgba(roles.text()))
             .aria_label(self.t("video-jump-to", cx));
         Some(
