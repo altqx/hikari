@@ -33,9 +33,11 @@ pub struct Ffms2VideoDecoder {
     pts_us: Vec<i64>,
     keyframes: Vec<i64>,
     mode: OutputMode,
+    track: i32,
+    raw_pts: Vec<i64>,
 }
 
-fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
+pub(crate) fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
     match kind {
         sys::PIX_BGRA8 => Some(PixelFormat::Bgra8),
         sys::PIX_YUV420P8 => Some(PixelFormat::Yuv420p8),
@@ -122,11 +124,13 @@ impl Ffms2VideoDecoder {
         let frame_count = props.frames.max(0);
         let mut pts_us = Vec::with_capacity(frame_count as usize);
         let mut pts_ms = Vec::with_capacity(frame_count as usize);
+        let mut raw_pts = Vec::with_capacity(frame_count as usize);
         let mut keyframes = Vec::new();
         for f in 0..frame_count {
             if let Some((pts, keyframe)) = video.frame_info(f) {
                 let us = pts_to_us(pts, props.time_base_num, props.time_base_den);
                 pts_us.push(us);
+                raw_pts.push(pts);
                 pts_ms.push(us / 1_000);
                 if keyframe {
                     keyframes.push(i64::from(f));
@@ -181,7 +185,18 @@ impl Ffms2VideoDecoder {
             pts_us,
             keyframes,
             mode: OutputMode::NativePlanar,
+            track,
+            raw_pts,
         })
+    }
+
+    pub fn track(&self) -> i32 {
+        self.track
+    }
+
+    /// Every frame's timestamp in the track's own time base.
+    pub fn raw_pts(&self) -> &[i64] {
+        &self.raw_pts
     }
 
     pub fn pts_us(&self, frame: i64) -> Option<i64> {

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[cfg(feature = "vcpkg")]
+pub mod ahead;
+#[cfg(feature = "vcpkg")]
 mod backend;
 #[cfg(feature = "vcpkg")]
 pub mod checks;
@@ -13,6 +15,10 @@ pub mod decoder;
 pub mod index_file;
 #[cfg(feature = "vcpkg")]
 pub mod media;
+#[cfg(feature = "vcpkg")]
+pub mod playback;
+#[cfg(feature = "vcpkg")]
+pub mod playing;
 #[cfg(feature = "vcpkg")]
 mod sys;
 pub mod yuv_simd;
