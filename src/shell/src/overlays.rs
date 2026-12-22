@@ -1136,13 +1136,14 @@ impl DialogHost {
         let button = match (dialog.body, outcome) {
             (DialogBody::Spec { mut spec, .. }, Outcome::Button(button)) => {
                 if let Some(cb) = spec.on_close.take() {
-                    cb(button.as_deref(), cx);
+                    let button = button.clone();
+                    cx.defer(move |cx| cb(button.as_deref(), cx));
                 }
                 button
             }
             (DialogBody::Spec { mut spec, .. }, Outcome::Accept | Outcome::Reject) => {
                 if let Some(cb) = spec.on_close.take() {
-                    cb(None, cx);
+                    cx.defer(move |cx| cb(None, cx));
                 }
                 None
             }
@@ -2776,6 +2777,13 @@ impl ContextMenuHost {
 
     pub fn is_open(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// Whether the open menu hangs below the button at `trigger`.
+    pub fn is_open_below(&self, trigger: Bounds<Pixels>) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|menu| menu.anchor_bounds == Some(trigger))
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {

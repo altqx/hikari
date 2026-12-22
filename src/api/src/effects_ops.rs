@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use hikari_ass::ass_line_text;
 use hikari_document::{CommandRefusal, DocumentId, DocumentSession, SubtitleDocument};
 use hikari_node_effects::{
-    DocumentGraph, GraphEnd, GraphNode, GraphTarget, GraphWire, NodeEffectProblem, NodeEffectRun,
-    NodeGraph, ProblemSeverity, RefusedWire, WireRefusal, add_graph, apply_node_effect_session,
-    chosen_sources, document_graphs, edit_graph, field_spec, free_node_id, graph_from_json,
-    graph_json, is_graph_name, is_node_id, laid_out_graph, node_spec, port_type_name,
-    run_document_graph, run_node_effect, validate_graph, wire_refusal, with_wire, without_node,
+    DocumentGraph, GraphEnd, GraphNode, GraphTarget, GraphWire, NodeEffectProblem, NodeGraph,
+    RefusedWire, WireRefusal, add_graph, apply_node_effect_session, chosen_sources,
+    document_graphs, edit_graph, field_spec, free_node_id, graph_from_json, graph_json,
+    is_graph_name, is_node_id, laid_out_graph, node_spec, port_type_name, run_document_graph,
+    run_node_effect, validate_graph, wire_refusal, with_wire, without_node,
 };
 use hikari_subtitle::{Line, LineFields, LineId};
 use serde_json::{Map, Value, json};
@@ -16,12 +16,6 @@ use crate::host::ApiHost;
 use crate::nodes::problems_json;
 use crate::operations::resolve_document;
 use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
-
-fn run_ok(run: &NodeEffectRun) -> bool {
-    run.problems
-        .iter()
-        .all(|p| p.severity != ProblemSeverity::Error)
-}
 
 fn format_ass_line(line: &Line) -> String {
     let mut out = Vec::new();
@@ -233,17 +227,38 @@ fn restrict_sources(options: &mut hikari_node_effects::NodeEffectOptions<'_>, pa
 
 fn refusal_error(refusal: CommandRefusal, session: &DocumentSession) -> ApiResult {
     match refusal {
-        CommandRefusal::Protected => fail(
-            errors::PROTECTED,
-            "The comparison reference cannot be changed.",
-        ),
-        CommandRefusal::ReadOnly => fail(errors::READ_ONLY, "The Document cannot be changed now."),
         CommandRefusal::StaleRevision => fail_with(
             errors::STALE_REVISION,
             "The Document changed since that revision; read it again.",
             json!({ "current": session.revision() }),
         ),
-        _ => fail(errors::REFUSED, "The change could not be applied."),
+        CommandRefusal::ReadOnly => fail(errors::READ_ONLY, "A macro is running on the Document."),
+        CommandRefusal::Protected => fail(
+            errors::PROTECTED,
+            "The comparison reference cannot be changed.",
+        ),
+        CommandRefusal::InvalidDraft => fail_with(
+            errors::REFUSED,
+            "The Line editor holds a change that cannot be committed.",
+            json!({ "reason": "invalid_draft" }),
+        ),
+        CommandRefusal::GroupBreak => {
+            let lines: Vec<u64> = session.last_group_break().iter().map(|l| l.0).collect();
+            fail_with(
+                errors::REFUSED,
+                "The edits would break a Line group.",
+                json!({ "reason": "group_break", "lines": lines }),
+            )
+        }
+        CommandRefusal::UnknownLine => fail(
+            errors::NOT_FOUND,
+            "An edit names a Line that no longer exists.",
+        ),
+        CommandRefusal::Invalid => fail_with(
+            errors::REFUSED,
+            "The edits were refused.",
+            json!({ "reason": "invalid" }),
+        ),
     }
 }
 
@@ -436,7 +451,6 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
         );
     }
     let mut options = effects.options();
-    options.lua = None;
     options.trust_lua = false;
     restrict_sources(&mut options, params);
     let run = run_node_effect(document, &name, &style, &graph, options);
@@ -451,7 +465,7 @@ pub(crate) fn op_effects_preview(host: &ApiHost<'_>, caller: &Caller, params: &V
         .map(|l| Value::String(format_ass_line(l)))
         .collect();
     Ok(json!({
-        "ran": run.ran && run_ok(&run),
+        "ran": run.ran && run.problems.is_empty(),
         "complete": run.complete,
         "sources": run.sources.len() as u64,
         "generated": run.lines.len() as u64,
@@ -587,12 +601,10 @@ pub(crate) fn op_effects_apply(
             return no_graph(line);
         };
         let mut options = effects.options();
-        options.lua = None;
         options.trust_lua = false;
         let mut owners = None;
         if params.get("sources").is_some() {
             let mut all_opts = effects.options();
-            all_opts.lua = None;
             all_opts.trust_lua = false;
             if let Ok(all) = run_document_graph(document, g.line, all_opts) {
                 owners = Some(all);
@@ -602,7 +614,6 @@ pub(crate) fn op_effects_apply(
             let chosen = chosen_sources(document, &g.name, &g.style, parsed);
             if chosen.is_some() && parsed.target == GraphTarget::Karaoke {
                 let mut owner_opts = effects.options();
-                owner_opts.lua = None;
                 owner_opts.trust_lua = false;
                 owners = Some(run_node_effect(
                     document, &g.name, &g.style, parsed, owner_opts,
@@ -620,7 +631,7 @@ pub(crate) fn op_effects_apply(
                 );
             }
         };
-        if !run.ran || !run_ok(&run) {
+        if !run.ran || !run.problems.is_empty() {
             return fail_with(
                 errors::REFUSED,
                 "The graph doesn't run, so nothing was applied.",

@@ -1,11 +1,12 @@
 use gpui::{
     AnyView, App, AppContext as _, Context, Div, Img, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics};
 
 use crate::I18nHandle;
+use crate::controls::ToolButton;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::menu_hosts::context_menu_for;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -534,6 +535,8 @@ pub fn inline_bar(
         .unwrap_or_default();
     div()
         .id(id)
+        .role(accesskit::Role::Alert)
+        .aria_label(text.clone())
         .w_full()
         .flex()
         .items_center()
@@ -571,18 +574,7 @@ pub fn inline_bar(
         })
         .when_some(on_close, |d, on_close| {
             d.child(
-                icon_tool_button(
-                    "inline-bar-close",
-                    "tab-close",
-                    ToolButtonState {
-                        enabled: true,
-                        ..ToolButtonState::default()
-                    },
-                    window,
-                    cx,
-                )
-                .tooltip(text_tooltip(close_label))
-                .on_click(on_close),
+                ToolButton::new("inline-bar-close", "tab-close", close_label).on_click(on_close),
             )
         })
 }

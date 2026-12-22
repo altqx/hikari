@@ -18,9 +18,10 @@ use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, ToastHost, ToastLevel, TopMenu, ensure_theme_initialized, hotkey_id_of,
-    install_shell_globals, keep_shell_keys_reachable, open_dialog_window,
-    register_submenu_provider, route_shell_keys, update_context_menu,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
+    ensure_theme_initialized, focus_stays, hotkey_id_of, install_shell_globals,
+    keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
+    update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -282,6 +283,21 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         "a row mnemonic activates it"
     );
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
+
+    let release_alt_after = |vcx: &mut VisualTestContext, clicked: bool| {
+        vcx.simulate_modifiers_change(Modifiers::alt());
+        if clicked {
+            vcx.simulate_click(point(px(300.0), px(300.0)), Modifiers::alt());
+        }
+        vcx.simulate_modifiers_change(Modifiers::default());
+        bar.read_with(vcx, |b, _| b.is_keyboard_active())
+    };
+    assert!(
+        !release_alt_after(vcx, true),
+        "Alt held for a click or drag is not an Alt tap"
+    );
+    assert!(release_alt_after(vcx, false));
+    vcx.simulate_keystrokes("escape");
 
     bar.update(vcx, |b, cx| b.set_trailing_stops(2, cx));
     vcx.simulate_keystrokes("f10 left");
@@ -592,6 +608,70 @@ fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     vcx.simulate_keystrokes("ctrl-s");
     assert_eq!(runs.load(Ordering::SeqCst), 4);
+}
+
+struct TextAndPanel {
+    text: FocusHandle,
+    panel: FocusHandle,
+    menu: Entity<ContextMenuHost>,
+}
+
+impl Render for TextAndPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(
+                div()
+                    .id("text")
+                    .size(px(50.0))
+                    .key_context(TEXT_INPUT_KEY_CONTEXT)
+                    .track_focus(&self.text),
+            )
+            .child(div().track_focus(&self.panel))
+            .child(self.menu.clone())
+    }
+}
+
+#[gpui::test]
+fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
+    let (root, vcx) = cx.add_window_view(|_, cx| TextAndPanel {
+        text: cx.focus_handle(),
+        panel: cx.focus_handle(),
+        menu,
+    });
+    vcx.update(|window, _| window.activate_window());
+    let (text, panel) = root.read_with(vcx, |root, _| (root.text.clone(), root.panel.clone()));
+    let stays_after_focus = |place: &FocusHandle, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| window.focus(place, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| focus_stays(window, cx))
+    };
+    let stays = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| focus_stays(window, cx))
+    };
+
+    assert!(!stays_after_focus(&panel, vcx));
+    vcx.simulate_keystrokes("s");
+    assert!(!stays(vcx));
+
+    assert!(!stays_after_focus(&text, vcx));
+    vcx.simulate_keystrokes("a");
+    assert!(stays(vcx), "typed in");
+    assert!(!stays_after_focus(&panel, vcx));
+    assert!(
+        !stays_after_focus(&text, vcx),
+        "typing before counts no more"
+    );
+
+    assert!(!stays_after_focus(&panel, vcx));
+    vcx.simulate_click(point(px(10.0), px(10.0)), Modifiers::default());
+    assert!(stays(vcx), "clicked");
+
+    vcx.deactivate_window();
+    assert!(stays(vcx), "window in the background");
 }
 
 struct NoticeRoot {
