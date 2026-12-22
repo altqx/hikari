@@ -15,6 +15,7 @@ pub mod services_ui;
 pub mod template_editor;
 pub mod template_presets;
 pub mod template_state;
+pub mod trust;
 
 pub use colour::{
     ColourPopoverEvent, ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
@@ -88,3 +89,4 @@ pub use template_presets::{
     lua_message, stock_effect_of, strip_ass_tags_plain,
 };
 pub use template_state::{TemplateEditor, TemplateEditorEvent, TemplaterHelper};
+pub use trust::lua_trust;

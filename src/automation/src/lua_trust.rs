@@ -20,12 +20,13 @@ pub struct LuaTrust {
     approved: BTreeMap<SessionSerial, Vec<TrustState>>,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 struct TrustState {
     templates: String,
     fields: BTreeSet<String>,
     head: String,
     graph_lua: BTreeSet<String>,
+    templates_hold_lua: bool,
 }
 
 impl TrustState {
@@ -52,6 +53,22 @@ impl LuaTrust {
         let mut now = state_of(session, true);
         add_lua_of(graph, &mut now.graph_lua);
         flatten_graph(graph).is_ok() && self.covers(session.serial(), &now)
+    }
+
+    /// Whether a caller other than the user's own click may run the templater on the document as it
+    /// is, without the line being edited: its templates hold no Lua, or the document is trusted.
+    pub fn templater_may_run(&self, session: &DocumentSession) -> bool {
+        self.may_run(session, false)
+    }
+
+    /// Like [`Self::templater_may_run`], for a run that commits the line being edited first.
+    pub fn templater_may_run_with_draft(&self, session: &DocumentSession) -> bool {
+        self.may_run(session, true)
+    }
+
+    fn may_run(&self, session: &DocumentSession, with_draft: bool) -> bool {
+        let now = state_of(session, with_draft);
+        !now.templates_hold_lua || self.covers(session.serial(), &now)
     }
 
     pub fn trust(&mut self, session: &DocumentSession) {
@@ -184,6 +201,7 @@ fn state_of(session: &DocumentSession, with_draft: bool) -> TrustState {
             }
         });
     }
+    out.templates_hold_lua = whole && !out.templates.is_empty();
     if whole {
         out.head = head_of(session.document());
     }
