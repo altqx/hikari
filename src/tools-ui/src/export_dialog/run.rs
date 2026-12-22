@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::Task;
 use hikari_document::SubtitleDocument;
 use hikari_export::{ExportFormat, ExportOptions, ExportResult, Srv3StyleOptions, export_document};
+use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportStepOutcome, ExportStepState,
     ExportStepsContext, run_export_steps,
@@ -67,6 +68,7 @@ pub(super) struct ExportJob {
     pub options: ExportOptions,
     pub recipe: ExportRecipe,
     pub available: Vec<AvailableStep>,
+    pub frame_times: Option<AegisubFrameTimes>,
     pub filters: Option<Arc<dyn ExportFilterRunner>>,
     pub srv3_changed: Option<Vec<Srv3StyleOptions>>,
     pub consent: ExportConsent,
@@ -102,7 +104,7 @@ impl ExportJob {
                 });
             };
             let context = ExportStepsContext {
-                timecodes: None,
+                timecodes: self.frame_times.clone(),
                 filters: self.filters.as_deref(),
                 started: Some(&mut started),
             };

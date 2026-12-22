@@ -330,7 +330,7 @@ fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters
             .position(|step| Some(&step.id) == clean.as_ref());
         assert!(steps.set_on(at.expect("the Clean Tags step"), true));
     });
-    assert_ne!(filters_in_save(cx), Some(b"Clean Tags".to_vec()));
+    assert_eq!(filters_in_save(cx), None);
     let before_steps = written.load(Ordering::Relaxed);
     run(&dialog, cx);
     assert!(dialog.read_with(cx, |d, _| d.reported()));

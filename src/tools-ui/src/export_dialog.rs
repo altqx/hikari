@@ -3,6 +3,7 @@ mod srv3_table;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -33,6 +34,7 @@ use hikari_shell::{
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
 use crate::qt_controls::{role_px, text_width, text_width_at};
+use hikari_tools::AegisubFrameTimes;
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
     ExportStepOutcome, ExportStepSettings, ExportStepState, ExportStepValue, available_steps,
@@ -62,11 +64,23 @@ impl Global for RunsOn {}
 
 /// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
 /// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
-/// filter names (empty when none were on). `None` while it has not been exported since it opened.
+/// filter names. `None` until an export since it opened ran steps.
 pub fn export_filters_to_save(document: DocumentId, cx: &App) -> Option<Vec<u8>> {
     let line = cx.try_global::<ExportFiltersToSave>()?.0.get(&document)?;
     Some(line.clone().into_bytes())
 }
+
+/// The active video's frame times, or the open timecodes file's, for steps that need them.
+pub struct ExportFrameTimes(pub fn(&App) -> Option<AegisubFrameTimes>);
+
+impl Global for ExportFrameTimes {}
+
+pub(crate) fn export_frame_times(cx: &App) -> Option<AegisubFrameTimes> {
+    cx.try_global::<ExportFrameTimes>()
+        .and_then(|times| (times.0)(cx))
+}
+
+const EXPORT_FPS: RangeInclusive<f64> = 1.0..=1000.0;
 const MAX_REMEMBERED_EXPORTS: usize = 100;
 pub const NOTHING_LOST_BANNER_HEIGHT_PX: f32 = 30.0;
 pub const BASE_DIALOG_HEIGHT_PX: f32 = 420.0;
@@ -1098,7 +1112,10 @@ impl ExportDialogView {
     }
 
     pub fn merge_visible(&self) -> bool {
-        !is_ttml_format(self.format) && self.format != ExportFormat::Srv3
+        matches!(
+            self.format,
+            ExportFormat::Srt | ExportFormat::Sbv | ExportFormat::MicroDvd | ExportFormat::Mpl2
+        )
     }
 
     pub fn srv3_hint_visible(&self) -> bool {
@@ -1210,7 +1227,7 @@ impl ExportDialogView {
         if self.fps_visible() {
             return self
                 .parsed_fps()
-                .is_some_and(|fps| fps > 0.0 && fps.is_finite());
+                .is_some_and(|fps| EXPORT_FPS.contains(&fps));
         }
         true
     }
@@ -1743,7 +1760,8 @@ impl ExportDialogView {
         let Some(session_entity) = self.target_session(cx) else {
             return Err(text("export-there-is-nothing-to-export", cx));
         };
-        if self.before_export.steps.iter().any(|step| step.on) {
+        let with_steps = self.before_export.steps.iter().any(|step| step.on);
+        if with_steps {
             commit_pending_edits(cx);
         }
 
@@ -1775,6 +1793,7 @@ impl ExportDialogView {
                 steps: self.before_export.steps.clone(),
             },
             available: self.before_export.available.clone(),
+            frame_times: with_steps.then(|| export_frame_times(cx)).flatten(),
             filters: self.filter_runner.clone(),
             srv3_changed,
             consent,
@@ -1911,6 +1930,9 @@ impl ExportDialogView {
         let Some(document) = self.document_id else {
             return;
         };
+        if !recipe.steps.iter().any(|step| step.on) {
+            return;
+        }
         let line = export_filters_line(recipe, &self.before_export.available);
         let open = self.workspace.read(cx).open_documents().to_vec();
         let saved = cx.default_global::<ExportFiltersToSave>();
