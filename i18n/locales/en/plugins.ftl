@@ -44,7 +44,7 @@ plugins-the-signature-s-trusted-comment = The signature’s trusted comment was 
 
 plugins-the-minisig-file-beside-the = The .minisig file beside the package is not a minisign signature.
 
-plugins-full-trust-it-may-run = Full trust: it may run native code outside HikariSub’s limits.
+plugins-full-trust-it-may-show = Full trust: it may show its own web panels inside HikariSub.
 
 plugins-shows-its-own-panels-inside = Shows its own panels inside HikariSub
 
@@ -140,13 +140,13 @@ plugins-it-asks-for-these-permissions = It asks for these permissions
 
 plugins-it-asks-for-no-permissions = It asks for no permissions beyond the active subtitle file.
 
-plugins-install-it-only-if-you = Install it only if you trust { $arg1 }. It gets full access to your computer.
+plugins-install-it-only-if-trusted = Install it only if you trust { $arg1 }. It may show its own web panels inside HikariSub.
 
 plugins-signed-by-and-checked-against = Signed by { $arg1 } and checked against the marketplace.
 
 plugins-trust-and-install = Trust and install
 
-plugins-install-with-full-access = Install with full access
+plugins-install-with-full-trust = Install with full trust
 
 plugins-cancelling = Cancelling…
 

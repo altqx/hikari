@@ -37,8 +37,8 @@ pub use status_items::{
     PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,
 };
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, ShowPanel,
-    answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, PluginsUnsandboxed,
+    ShowPanel, answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
     report_failed_start, report_program_refusal, report_sandbox_refusal, run_plugin_command,
     set_plugin_enabled,
 };

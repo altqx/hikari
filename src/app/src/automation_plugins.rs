@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, WindowHandle};
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
+use hikari_os_hooks::OsSandbox;
 use hikari_plugins_ui::{
-    PluginRuntimeGlobal, PluginWidgetPanelRegistration, ProjectPluginSettingsGlobal,
-    register_plugins_wiring,
+    PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
+    ProjectPluginSettingsGlobal, register_plugins_wiring,
 };
+use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
     DialogSpec, I18nHandle, PanelRegistrationStore, WorkspaceHandle, shell_window_of,
 };
@@ -87,6 +89,8 @@ pub(crate) fn install(
         user_folder.map(Path::to_path_buf),
     );
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    let unsandboxed = !OsSandbox.system_coverage(false).complete();
+    cx.set_global(PluginsUnsandboxed(unsandboxed));
     register_plugins_wiring(Arc::new(show_panel), Arc::new(ask), cx);
     register_plugin_panels(cx);
     cx.set_global(project_plugin_settings::ProjectPluginSettingsRevision::default());

@@ -44,6 +44,12 @@ pub struct PluginsPanelRequest(pub Option<String>);
 
 impl Global for PluginsPanelRequest {}
 
+/// Whether this system lacks the sandbox, so that WebAssembly alone keeps a plugin to its permissions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PluginsUnsandboxed(pub bool);
+
+impl Global for PluginsUnsandboxed {}
+
 pub type PluginApiHandler = Rc<dyn Fn(&mut App, &str, ServiceCall) -> ServiceReply>;
 
 /// Answers the API, files and setting calls of plugins that the plugins UI doesn't serve itself.

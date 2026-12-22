@@ -20,7 +20,7 @@ use crate::controller::{
     PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
-use crate::wiring::PluginsPanelRequest;
+use crate::wiring::{PluginsPanelRequest, PluginsUnsandboxed};
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 pub const CMD_OPEN_PLUGIN_SETTINGS: &str = "PLUGINS_OPEN_SETTINGS";
@@ -189,6 +189,15 @@ impl PluginsPanelView {
 
         for reason in details.revoked_reason.iter().chain(&details.last_error) {
             pane = pane.child(div().text_xs().text_color(danger).child(reason.clone()));
+        }
+
+        let unsandboxed = cx
+            .try_global::<PluginsUnsandboxed>()
+            .is_some_and(|unsandboxed| unsandboxed.0);
+        if unsandboxed && details.runs_code {
+            let warning = colour_to_rgba(roles.warning());
+            let note = tr(&self.i18n, cx, "plugins-hikarisub-keeps-it-to-these");
+            pane = pane.child(div().text_xs().text_color(warning).child(note));
         }
 
         let mut actions = div()

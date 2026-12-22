@@ -274,8 +274,8 @@ A plugin gets only what its manifest asks for. The user sees each request in the
 - **The active document.** Every plugin can read and edit the subtitle file that's active. `documents.all` lets it see the other tabs too.
 - **Files.** A plugin has its own data and cache folders, and the `project` place: the folder of the Project the user works in, once the user trusts it. It can open files that the user picks or drops on its panel, and folders that it names in `permissions.files`, after the user chooses them. It gets handles, never paths. See [Files](plugins.md#files).
 - **Network.** HikariSub makes each request for the plugin, over HTTPS, and only to the hosts in `permissions.network`. See [Network](plugins.md#network).
-- **Restricted, the default tier.** The plugin's Lua has no `io`, `os`, `ffi` or `debug`. Its helper runs in the operating system's sandbox, and the plugin doesn't start where the sandbox can't apply.
-- **Full trust.** `"tier": "unrestricted"` gives the full LuaJIT libraries and [QML panels](plugins.md#qml-panels). The helper still runs in the sandbox. The user must agree to give the plugin full access to the computer. Ask for it only when the restricted tier can't do the job.
+- **Restricted, the default tier.** The plugin's Lua has no `io`, `os`, `ffi` or `debug`. Its helper runs in the operating system's sandbox where one is available.
+- **Full trust.** `"tier": "unrestricted"` gives the full LuaJIT libraries and [QML panels](plugins.md#qml-panels). The helper still runs in the sandbox. The user must agree to it in the install question. Ask for it only when the restricted tier can't do the job.
 
 A call that needs a permission the plugin doesn't have fails with the error `not_granted`. [The Hikari API](api.md#calls-callers-and-errors) lists every error code.
 

@@ -224,13 +224,13 @@ agent-unverified-source-signed-by-key = Unverified source, signed by key { $arg1
 
 agent-unverified-the-package-isn-t = Unverified: the package isn’t signed, so HikariSub can’t tell who made it.
 
-agent-install-with-full-access-9e81f76d = Install with full access?
+agent-install-with-full-trust-title = Install with full trust?
 
 agent-install-this-plugin = Install this plugin?
 
 agent-text-87606f5d = { $arg1 } { $arg2 } · { $arg3 }
 
-agent-full-trust-it-runs-outside = Full trust: it runs outside the sandbox and gets full access to your computer.
+agent-full-trust-it-may-show = Full trust: it may show its own web panels inside HikariSub.
 
 agent-restricted-it-runs-in-the = Restricted: it runs in the sandbox.
 
@@ -254,7 +254,7 @@ agent-install = Install
 
 agent-trust-and-install = Trust and install
 
-agent-install-with-full-access-649c7e9d = Install with full access
+agent-install-with-full-trust = Install with full trust
 
 agent-don-t-install = Don’t install
 
