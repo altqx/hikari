@@ -13,6 +13,7 @@ use hikari_theme::{TypeRole, UiFontStyled as _};
 use crate::adapters::I18nEntity;
 use crate::controls::{Button, ComboBox, Popover, control_scope, icon_element};
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::key_router::RECORDS_KEYS_CONTEXT;
 use crate::keymap::{
     HotkeyCapture, HotkeyWindow, capture_hotkey, capture_refusal_text, display_shortcut,
     hotkey_label, hotkey_name, hotkey_symbol,
@@ -577,6 +578,7 @@ impl HotkeyCapturePopup {
         };
         let mut keys = div()
             .id("hotkey-capture-keys")
+            .key_context(RECORDS_KEYS_CONTEXT)
             .track_focus(&self.keys_focus)
             .role(accesskit::Role::TextInput)
             .aria_label(self.title(cx))

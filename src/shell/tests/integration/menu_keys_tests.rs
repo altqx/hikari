@@ -9,8 +9,8 @@ use gpui::{
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, I18nEntity, Keymap,
-    LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, TopMenu, ensure_theme_initialized,
-    register_submenu_provider, route_shell_keys, update_context_menu,
+    LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TopMenu,
+    ensure_theme_initialized, register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -28,19 +28,24 @@ struct Root {
     menu: Entity<ContextMenuHost>,
     focus: FocusHandle,
     panel_keys: Arc<AtomicUsize>,
+    recording: bool,
 }
 
 impl Render for Root {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let panel_keys = self.panel_keys.clone();
         let panel_actions = self.panel_keys.clone();
+        let mut context = GRID_KEY_CONTEXT.to_owned();
+        if self.recording {
+            context = format!("{context} {RECORDS_KEYS_CONTEXT}");
+        }
         route_shell_keys(div())
             .size_full()
             .child(self.bar.clone())
             .child(
                 div()
                     .size_full()
-                    .key_context(GRID_KEY_CONTEXT)
+                    .key_context(context.as_str())
                     .track_focus(&self.focus)
                     .on_key_down(move |_, _, _| {
                         panel_keys.fetch_add(1, Ordering::SeqCst);
@@ -79,7 +84,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
     let panel_keys = Arc::new(AtomicUsize::new(0));
     let mut handles = None;
-    let (_, vcx) = cx.add_window_view(|window, cx| {
+    let (root, vcx) = cx.add_window_view(|window, cx| {
         let model = MenuBarModel::new(vec![
             TopMenu::new(
                 "file",
@@ -102,6 +107,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
             menu,
             focus,
             panel_keys: panel_keys.clone(),
+            recording: false,
         }
     });
     let (bar, menu, panel_focus) = handles.expect("hosts built");
@@ -114,6 +120,23 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         1,
         "the panel saw it first"
     );
+
+    let record = |on: bool, vcx: &mut VisualTestContext| {
+        root.update(vcx, |root, cx| {
+            root.recording = on;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    };
+    record(true, vcx);
+    vcx.simulate_keystrokes("ctrl-s f10 alt-f");
+    assert_eq!(saves.load(Ordering::SeqCst), 1);
+    assert!(
+        !bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()),
+        "shortcuts and the menu bar stand aside while a view records keys"
+    );
+    record(false, vcx);
+    panel_keys.store(1, Ordering::SeqCst);
 
     vcx.update(|window, cx| {
         hikari_shell::show_context_menu(
@@ -281,6 +304,7 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
             menu,
             focus,
             panel_keys,
+            recording: false,
         }
     });
     let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -344,6 +368,7 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             menu,
             focus,
             panel_keys: Arc::default(),
+            recording: false,
         }
     });
     vcx.simulate_resize(size(px(600.0), px(400.0)));
