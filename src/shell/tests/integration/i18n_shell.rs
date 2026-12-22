@@ -8,9 +8,10 @@ use hikari_dock::DockLabels;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::keymap_data::HOTKEY_NAMES;
 use hikari_shell::{
-    DialogHost, DialogSpec, I18nEntity, Keymap, LocaleChanged, MenuBarHost, MenuItem, SheetHost,
-    StatusBarHost, assert_pseudo_localized, default_menu_bar, hotkey_ftl_id, hotkey_label,
-    install_shell_globals, is_pseudo_localized, parse_mnemonic,
+    DialogHost, DialogSpec, I18nEntity, Keymap, LocaleChanged, LogNoticeRequest, LogPost,
+    LogSeverity, MenuBarHost, MenuItem, SheetHost, StatusBarHost, assert_pseudo_localized,
+    default_menu_bar, hotkey_ftl_id, hotkey_label, install_shell_globals, is_pseudo_localized,
+    parse_mnemonic, set_app_log_sink,
 };
 use hikari_theme::{DEFAULT_UI_FONT_FAMILY, UiFont};
 
@@ -544,4 +545,64 @@ fn pseudolocalized_window_leaves_no_source_text() {
     });
 
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn program_language_applies_at_first_start_and_switches_live() {
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_inner = Arc::clone(&ran);
+    let folder =
+        std::env::temp_dir().join(format!("hikari-i18n-first-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("profile folder");
+    let profile = folder.clone();
+
+    gpui_platform::headless().run(move |cx| {
+        let settings = cx.new(|_| {
+            hikari_shell::SettingsEntity::open_folder(
+                &profile,
+                hikari_settings::Defaults::default(),
+            )
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let posts: Rc<RefCell<Vec<LogPost>>> = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&posts);
+        set_app_log_sink(cx, move |post, _| sink.borrow_mut().push(post));
+        let window = hikari_settings::WindowId(0);
+        let system = vec!["pl-PL".to_owned(), "en-US".to_owned()];
+        i18n.update(cx, |e, cx| {
+            e.bind_settings_with_system_languages(&settings, window, &system, cx)
+        });
+        assert_eq!(i18n.read(cx).locale(), "pl");
+        assert_eq!(
+            settings.read(cx).text("editor.dictionaryLanguage", window),
+            "pl"
+        );
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "ta", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "ta");
+        assert_eq!(i18n.read(cx).get("grid-grid"), "கட்டம்");
+
+        settings.update(cx, |s, cx| {
+            s.set("program.language", "xx-YY", cx).expect("set")
+        });
+        assert_eq!(i18n.read(cx).locale(), "en");
+
+        cx.spawn(async move |cx| {
+            let warning = LogNoticeRequest::new(
+                LogSeverity::Warning,
+                "Language",
+                "Cannot find translation, language change failed",
+            );
+            assert_eq!(posts.borrow().as_slice(), [LogPost::Notice(warning)]);
+            ran_inner.store(true, Ordering::Relaxed);
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    });
+
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(ran.load(Ordering::Relaxed));
 }

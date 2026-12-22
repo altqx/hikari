@@ -188,6 +188,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/rust -p "test_*.py"
           python3 tools/rust/check-ui-strings.py
+          python3 tools/rust/check-fluent-ids.py
 
       - name: Crate layer boundaries
         run: |
