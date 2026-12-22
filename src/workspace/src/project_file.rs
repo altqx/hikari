@@ -5,8 +5,7 @@ use crate::toml_file::{
 };
 use hikari_settings::{
     FileProblem, MemoryStorage, SETTING_DEFINITIONS, SettingDefinition, SettingValue,
-    SettingsStorage, convert, find_setting, load_owned_file, read_owned_file,
-    write_file_atomically,
+    SettingsStorage, convert, find_setting, load_owned_file, read_owned_file, write_in_project,
 };
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -393,7 +392,7 @@ impl ProjectFile {
         let Some(edited) = edit_toml_file(&text, Self::VERSION, path, value) else {
             return false;
         };
-        if write_file_atomically(&file, edited.as_bytes(), None).is_err() {
+        if write_in_project(&self.root, &file, edited.as_bytes()).is_err() {
             return false;
         }
         if let Ok(parsed) = parse_toml_file(&edited, Self::VERSION) {

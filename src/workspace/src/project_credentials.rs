@@ -1,5 +1,5 @@
 use crate::toml_file::{edit_toml_file, format_key_segment, parse_toml_file};
-use hikari_settings::{ParseFailure, read_owned_file, write_file_atomically};
+use hikari_settings::{ParseFailure, read_owned_file, write_in_project};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -117,7 +117,7 @@ impl ProjectCredentials {
             out.push_str(name);
             out.push('\n');
         }
-        out == text || write_file_atomically(&file, out.as_bytes(), None).is_ok()
+        out == text || write_in_project(&self.root, &file, out.as_bytes()).is_ok()
     }
 }
 
