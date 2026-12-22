@@ -2,9 +2,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, DisplayEvent, Entity, Global,
+    Pixels, PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
@@ -24,6 +24,8 @@ mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+/// Lets the window system move its windows first when a screen is removed.
+const SCREENS_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 // MUST KILL: Qt derived this from the default layout's minimum; the dock has no layout minimum yet.
 const MIN_SIZE: Size<Pixels> = size(px(1036.0), px(502.0));
 /// The desktop file id: the Wayland app id and X11's `_GTK_APPLICATION_ID`.
@@ -224,7 +226,7 @@ fn hold_place(window: &Window, place: WindowPlace, cx: &mut App) {
     }
 }
 
-fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
+fn place_normal(window: &mut Window, place: WindowPlace, cx: &App) {
     let wayland = is_wayland(cx);
     if !wayland {
         window.set_maximized(false);
@@ -236,29 +238,8 @@ fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
         window.resize(target.size.max(&MIN_SIZE));
     }
     if place.maximized {
-        if wayland {
-            maximize_after_resize(window, cx);
-        } else {
-            window.set_maximized(true);
-        }
+        window.set_maximized(true);
     }
-}
-
-// MUST KILL: gpui's Wayland resize lands a task later; one that lands on a maximised window is a protocol error that ends the app.
-fn maximize_after_resize(window: &Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    window
-        .spawn(cx, async move |cx| {
-            cx.update(|window, cx| {
-                let wanted = with_windows(cx, |windows| {
-                    windows.entry(id).is_some_and(|w| w.place.maximized)
-                });
-                if wanted == Some(true) {
-                    window.set_maximized(true);
-                }
-            })
-        })
-        .detach();
 }
 
 fn window_title(cx: &App) -> String {
@@ -345,6 +326,16 @@ fn install(cx: &mut App) {
     }
     video_fullscreen::install(cx);
     cx.on_window_closed(on_window_closed).detach();
+    cx.observe_displays(|event, cx| {
+        if matches!(event, DisplayEvent::Removed(_)) && !is_wayland(cx) {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(SCREENS_SETTLE).await;
+                cx.update(keep_windows_whole);
+            })
+            .detach();
+        }
+    })
+    .detach();
     cx.on_app_quit(|cx| {
         with_windows(cx, |windows| windows.quitting = true);
         async {}
@@ -356,6 +347,28 @@ fn install(cx: &mut App) {
                 close_window(window, cx);
                 Ok(Value::Null)
             });
+        });
+    }
+}
+
+/// Qt's `keepShellWindowWhole`: brings each window in the normal state whole onto a screen.
+fn keep_windows_whole(cx: &mut App) {
+    let screens = screens(cx);
+    let Some(&primary) = screens.first() else {
+        return;
+    };
+    let open = with_windows(cx, |windows| {
+        windows.open.iter().map(|w| w.handle).collect::<Vec<_>>()
+    });
+    for handle in open.unwrap_or_default() {
+        let _ = handle.update(cx, |_, window, _| {
+            let frame = screen_rect(window.bounds());
+            let whole = whole_on_screens(frame, &screens, primary);
+            if whole != frame && !window.is_maximized() && !window.is_fullscreen() {
+                let whole = pixel_bounds(whole);
+                window.resize(whole.size.max(&MIN_SIZE));
+                window.set_position(whole.origin);
+            }
         });
     }
 }
