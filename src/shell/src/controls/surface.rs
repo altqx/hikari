@@ -30,6 +30,17 @@ pub fn list_surface(colours: &ControlColours) -> Div {
         .rounded(px(POPUP_RADIUS))
 }
 
+/// qt-final's `StyleRow` focus frame (Style manager and Styles panel lists): a 1 px focus-colour
+/// border over the whole current row while its list has active focus. Add it as the last child
+/// of a `relative` row.
+pub fn row_focus_frame(colours: &ControlColours) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .border_1()
+        .border_color(rgba(colours.focus))
+}
+
 /// qt-final's `GroupBox`: the title 9 px in, then a radius-4 line border around the content
 /// with 9 px padding.
 #[derive(IntoElement)]

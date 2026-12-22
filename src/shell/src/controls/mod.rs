@@ -38,11 +38,11 @@ pub use range::{
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
     RADIUS, button_height, darker, focus_ring, label_height, over, paint_check_mark, paint_chevron,
-    popover_shadow, rgba, with_opacity,
+    popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
-    frame, list_surface, popover_surface,
+    frame, list_surface, popover_surface, row_focus_frame,
 };
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use toggle::{
