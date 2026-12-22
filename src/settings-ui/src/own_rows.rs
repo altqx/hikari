@@ -886,6 +886,11 @@ impl SettingsPanelView {
         let key = frame.key;
         let hovered = self.hovered_row.as_ref() == Some(&key);
         div()
+            .when_some(landing, |el, bounds| {
+                el.on_children_prepainted(move |children, _, _| {
+                    bounds.set(children.last().copied());
+                })
+            })
             .id(SharedString::from(format!("setting-row-{key}")))
             .relative()
             .child(
@@ -899,11 +904,6 @@ impl SettingsPanelView {
                     .when(hovered, |el| el.bg(rgba(c.raised))),
             )
             .children(flashed.then(|| row_flash(&c)))
-            .when_some(landing, |el, bounds| {
-                el.on_children_prepainted(move |children, _, _| {
-                    bounds.set(children.last().copied());
-                })
-            })
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
                 this.set_hovered_row(hovering.then(|| key.clone()), cx);
             }))

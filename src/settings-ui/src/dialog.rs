@@ -44,7 +44,7 @@ impl SettingsDialogView {
                     let before = panel_for_search.read(cx).search_query().to_owned();
                     if let Some(rest) = without_broken_filter(&before, &query) {
                         query = rest;
-                        state.update(cx, |state, cx| state.set_value(&query, window, cx));
+                        state.update(cx, |state, cx| state.set_value(query.clone(), window, cx));
                     }
                     panel_for_search.update(cx, |panel, cx| panel.set_search_query(query, cx));
                 }
