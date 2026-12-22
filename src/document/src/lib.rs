@@ -14,7 +14,7 @@ pub mod text_import;
 mod write_coordinator;
 
 pub use atomic::{
-    MAX_SUBTITLE_LOAD_BYTES, READ_CHUNK_BYTES, atomic_write, read_file_cancellable,
+    MAX_SUBTITLE_LOAD_BYTES, READ_CHUNK_BYTES, SaveTarget, atomic_write, read_file_cancellable,
     read_file_cancellable_bounded,
 };
 pub use attachments::{

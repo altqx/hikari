@@ -293,6 +293,37 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
+/// Compares the tab's file with what the tab read or saved last, and marks a difference or a missing file.
+pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
+    };
+    let Some(path) = ws.destination(id) else {
+        return false;
+    };
+    let baseline = cx
+        .try_global::<FileBars>()
+        .and_then(|b| b.baselines.get(&id));
+    let Some(known) = baseline
+        .map(|b| b.bytes.as_slice())
+        .or_else(|| ws.known_bytes(id))
+    else {
+        return false;
+    };
+    let differs = fs::read(path).ok().as_deref() != Some(known);
+    if differs && cx.has_global::<FileBars>() {
+        cx.global_mut::<FileBars>().changed.insert(id);
+    }
+    differs
+}
+
+/// Takes what a save wrote as the tab's baseline at once, for a save that follows before the event arrives.
+pub fn saved(id: DocumentId, cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        remember(id, true, cx);
+    }
+}
+
 /// Qt's `changedOnDisk[id]`: another program changed the file since the tab read or saved it.
 pub fn changed_on_disk(id: DocumentId, cx: &App) -> bool {
     cx.try_global::<FileBars>()
@@ -450,7 +481,9 @@ pub fn install(cx: &mut App) {
         reg.register_handler(RELOAD, |_, _, cx| reload(cx));
         reg.register_handler(KEEP_MINE, |_, _, cx| keep_mine(cx));
         reg.register_handler(CHANGED_ON_DISK, |args, _, cx| {
-            Ok(json!({ "changed": changed_on_disk(document_arg(args)?, cx) }))
+            let id = document_arg(args)?;
+            let changed = differs_on_disk(id, cx) || changed_on_disk(id, cx);
+            Ok(json!({ "changed": changed }))
         });
         reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
             Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))

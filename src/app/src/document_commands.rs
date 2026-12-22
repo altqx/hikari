@@ -8,13 +8,13 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
-    Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan,
+    Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan, SaveTarget,
     SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    Need, WorkspaceHandle, command_window, post_notice,
+    Need, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
 };
 use serde_json::{Value, json};
 
@@ -109,21 +109,28 @@ pub(crate) fn document_to_save(
         .ok_or_else(|| CommandError::Execution("no active document to save".into()))
 }
 
+const SAVE_FAILED: &str = "editor-save-failed-the-file-on";
+const CHANGED_ON_DISK: &str = "editor-the-file-changed-on-disk";
+const USED_BY_ANOTHER_TAB: &str = "editor-another-open-document-uses-that";
+
 fn save_failed_notice(title: &str, cx: &App) -> LogNoticeRequest {
-    const TEXT: &str = "editor-save-failed-the-file-on";
+    not_saved_notice(title, SAVE_FAILED, cx)
+}
+
+fn not_saved_notice(title: &str, why: &str, cx: &App) -> LogNoticeRequest {
     let text = cx.try_global::<I18nHandle>().map_or_else(
-        || TEXT.to_owned(),
-        |i18n| i18n.0.read(cx).get(TEXT).into_owned(),
+        || why.to_owned(),
+        |i18n| i18n.0.read(cx).get(why).into_owned(),
     );
     LogNoticeRequest::new(LogSeverity::Error, title, text)
 }
 
-fn tell_not_written(document: DocumentId, destination: &Path, cx: &mut App) {
+fn tell_not_written(document: DocumentId, destination: &Path, why: &str, cx: &mut App) {
     let title = destination
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut notice = save_failed_notice(&title, cx).details(destination.display().to_string());
+    let mut notice = not_saved_notice(&title, why, cx).details(destination.display().to_string());
     notice.window = workspace_entity(cx)
         .ok()
         .and_then(|ws| ws.read(cx).window_of(document));
@@ -132,7 +139,7 @@ fn tell_not_written(document: DocumentId, destination: &Path, cx: &mut App) {
 
 pub(crate) enum SaveFailure {
     Refused(CommandError),
-    /// The write failed, and the user has been told.
+    /// The file is as it was, and the user has been told why.
     NotWritten(CommandError),
 }
 
@@ -152,6 +159,28 @@ pub(crate) fn save_document(
     try_save_document(id, save_as, cx).map_err(CommandError::from)
 }
 
+/// Why a save must leave `destination` alone: another tab has that file, or it isn't what this tab read or saved last.
+fn unsafe_to_write(
+    id: DocumentId,
+    destination: &Path,
+    ws: &gpui::Entity<WorkspaceEntity>,
+    cx: &mut App,
+) -> Option<&'static str> {
+    let target = SaveTarget::of(destination);
+    let is_target = |path: &Path| SaveTarget::of(path) == target;
+    let workspace = ws.read(cx);
+    let owner = workspace
+        .open_documents()
+        .iter()
+        .copied()
+        .filter(|&open| workspace.destination(open).is_some_and(is_target))
+        .min();
+    if owner.is_some_and(|owner| owner != id) {
+        return Some(USED_BY_ANOTHER_TAB);
+    }
+    (owner == Some(id) && crate::file_bars::differs_on_disk(id, cx)).then_some(CHANGED_ON_DISK)
+}
+
 /// Writes `id` to its destination, or to `save_as`, and marks the document saved.
 pub(crate) fn try_save_document(
     id: DocumentId,
@@ -163,6 +192,13 @@ pub(crate) fn try_save_document(
         .clone()
         .or_else(|| ws.read(cx).destination(id).map(Path::to_path_buf));
     if let Some(destination) = destination {
+        if let Some(why) = unsafe_to_write(id, &destination, &ws, cx) {
+            tell_not_written(id, &destination, why, cx);
+            return Err(SaveFailure::NotWritten(CommandError::Execution(format!(
+                "nothing was written to {}: {why}",
+                destination.display()
+            ))));
+        }
         crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
     }
     crate::lifecycle::before_save(id, cx);
@@ -177,7 +213,7 @@ pub(crate) fn try_save_document(
     let bytes = encode_save_plan(&plan);
     let previous = crate::lifecycle::earlier_save_source(&plan.destination, cx);
     let outcome = atomic_write(&target, &bytes, None).map_err(|err| {
-        tell_not_written(id, &plan.destination, cx);
+        tell_not_written(id, &plan.destination, SAVE_FAILED, cx);
         SaveFailure::NotWritten(CommandError::Execution(format!(
             "failed to save {}: {err:?}",
             plan.destination.display()
@@ -201,6 +237,7 @@ pub(crate) fn try_save_document(
     };
     let saved_to = completion.destination.clone();
     ws.update(cx, |w, cx| w.apply_save_completion(completion, cx));
+    crate::file_bars::saved(id, cx);
     crate::lifecycle::document_saved(id, &saved_to, previous, cx);
     Ok(json!({
         "bytes": byte_count,
@@ -654,6 +691,77 @@ mod tests {
             assert!(tmp.join("file-link.ass").is_symlink());
         }
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn a_save_never_replaces_a_file_changed_elsewhere_or_open_in_another_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let tmp = std::env::temp_dir().join(format!("hikari-save-safety-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        let [one, two] = ["one.ass", "two.ass"].map(|name| {
+            let path = tmp.join(name);
+            fs::write(
+                &path,
+                encode_subtitle(sample_doc(name).parts(), Default::default()),
+            )
+            .expect("source file");
+            path
+        });
+        let edit = |id, cx: &mut App| {
+            let ws = workspace_entity(cx).unwrap();
+            let session = ws.read(cx).session_entity(id).unwrap();
+            session.update(cx, |s, cx| {
+                let command = Command::new(
+                    "Edit",
+                    s.session().revision(),
+                    BTreeSet::new(),
+                    true,
+                    |doc: &mut SubtitleDocument| doc.set_script_info(b"Title", b"Edited".to_vec()),
+                );
+                s.run(command, cx).unwrap();
+            });
+        };
+        let ids = cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::file_bars::install(cx);
+            for path in [&one, &two] {
+                open_subtitle_file(path, cx).unwrap();
+            }
+            ws.read(cx).open_documents().to_vec()
+        });
+        let dirty = |id, cx: &App| {
+            let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+            ws.session(id, cx).unwrap().is_dirty()
+        };
+
+        cx.update(|cx| {
+            assert!(!dirty(ids[0], cx));
+            edit(ids[0], cx);
+            fs::write(&one, b"theirs").unwrap();
+            assert!(save_document(ids[0], None, cx).is_err());
+            assert_eq!(fs::read(&one).unwrap(), b"theirs");
+            assert!(dirty(ids[0], cx) && crate::file_bars::changed_on_disk(ids[0], cx));
+
+            assert!(crate::file_bars::accept_file_on_disk(ids[0], cx));
+            save_document(ids[0], None, cx).unwrap();
+            save_document(ids[0], None, cx).unwrap();
+            assert!(!dirty(ids[0], cx));
+
+            fs::remove_file(&one).unwrap();
+            assert!(save_document(ids[0], None, cx).is_err());
+            assert!(!one.exists());
+
+            let before = fs::read(&two).unwrap();
+            let spelled = tmp.join(".").join("two.ass");
+            assert!(save_document(ids[0], Some(spelled), cx).is_err());
+            assert_eq!(fs::read(&two).unwrap(), before);
+            save_document(ids[0], Some(tmp.join("three.ass")), cx).unwrap();
+        });
         let _ = fs::remove_dir_all(&tmp);
     }
 

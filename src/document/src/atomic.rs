@@ -1,7 +1,7 @@
 use crate::state::{LoadError, SaveError, WriteOutcome};
-use std::ffi::OsString;
+use hikari_file_port::{PermitId, WriteError, WriteOptions, write_file};
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -13,90 +13,59 @@ const MAX_TEMP_ATTEMPTS: u32 = 32;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-fn temp_path_for(path: &Path) -> PathBuf {
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let mut name = OsString::from(".");
-    if let Some(file_name) = path.file_name() {
-        name.push(file_name);
-    } else {
-        name.push("hikari");
-    }
-    name.push(format!(".hikari-tmp-{pid}-{seq}"));
-    path.with_file_name(name)
-}
+/// A file as saves tell files apart: links followed, also when the file itself doesn't exist yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveTarget(PathBuf);
 
-fn create_temp_file(path: &Path) -> Result<(PathBuf, File), SaveError> {
-    for _ in 0..MAX_TEMP_ATTEMPTS {
-        let candidate = temp_path_for(path);
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(SaveError::Io(err.to_string())),
+impl SaveTarget {
+    pub fn of(path: &Path) -> Self {
+        let found = fs::canonicalize(path).ok().or_else(|| {
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+            let folder = fs::canonicalize(parent.unwrap_or(Path::new("."))).ok()?;
+            Some(folder.join(path.file_name()?))
+        });
+        let path = found.unwrap_or_else(|| path.to_path_buf());
+        if cfg!(windows) {
+            Self(path.to_string_lossy().to_lowercase().into())
+        } else {
+            Self(path)
         }
     }
-    Err(SaveError::Io(String::from(
-        "could not allocate a unique temporary file",
-    )))
 }
 
-/// Writes `bytes` to a sibling temp file, fsyncs it, preserves permissions, and atomically replaces `path`.
+/// Writes `bytes` to a sibling temp file, fsyncs it, preserves permissions, and atomically replaces `path`. Any error,
+/// a failed fsync too, leaves `path` as it was.
 pub fn atomic_write(
     path: &Path,
     bytes: &[u8],
     permissions_of: Option<&Path>,
 ) -> Result<WriteOutcome, SaveError> {
+    let failed = |err: std::io::Error| SaveError::Io(err.to_string());
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent).map_err(|err| SaveError::Io(err.to_string()))?;
+        fs::create_dir_all(parent).map_err(failed)?;
     }
+    let borrowed = permissions_of
+        .filter(|_| !path.exists())
+        .and_then(|source| fs::metadata(source).ok())
+        .filter(fs::Metadata::is_file);
 
-    let existing_permissions = fs::metadata(path)
-        .ok()
-        .filter(|meta| meta.is_file())
-        .or_else(|| {
-            permissions_of
-                .and_then(|source| fs::metadata(source).ok())
-                .filter(|meta| meta.is_file())
-        })
-        .map(|meta| meta.permissions());
-
-    let (temp_path, mut file) = create_temp_file(path)?;
-
-    let write_result = (|| -> Result<bool, std::io::Error> {
-        if let Some(permissions) = existing_permissions {
-            let _ = fs::set_permissions(&temp_path, permissions);
+    let options = WriteOptions::default();
+    for attempt in 1.. {
+        let permit = PermitId(TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
+        match write_file(permit, path, bytes, &AtomicBool::new(false), &options) {
+            Ok(()) => break,
+            Err(WriteError::Io(err))
+                if err.kind() == ErrorKind::AlreadyExists && attempt < MAX_TEMP_ATTEMPTS => {}
+            Err(WriteError::Io(err)) => return Err(failed(err)),
+            Err(WriteError::Cancelled) => unreachable!("nothing cancels this write"),
         }
-        file.write_all(bytes)?;
-        let synced = file.sync_all().is_ok();
-        Ok(synced)
-    })();
-
-    drop(file);
-
-    let synced = match write_result {
-        Ok(synced) => synced,
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            return Err(SaveError::Io(err.to_string()));
-        }
-    };
-
-    if let Err(err) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(SaveError::Io(err.to_string()));
     }
-
-    Ok(if synced {
-        WriteOutcome::Written
-    } else {
-        WriteOutcome::DurabilityUncertain
-    })
+    if let Some(meta) = borrowed {
+        let _ = fs::set_permissions(path, meta.permissions());
+    }
+    Ok(WriteOutcome::Written)
 }
 
 pub(crate) fn map_read_error(err: std::io::Error) -> LoadError {
