@@ -7,24 +7,22 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, Global, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, canvas,
-    div, prelude::*, px, size,
+    EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*,
+    px, size,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{Defaults, MemoryStorage, Settings, WindowId as SettingsWindowId, ids};
 use hikari_shell::controls::{CONTROL_HEIGHT, ToolButton};
-use hikari_shell::qt_controls::{
-    button as qt_button, icon as qt_icon, primary_button, window_modal,
-};
+use hikari_shell::qt_controls::{button as qt_button, icon as qt_icon};
 use hikari_shell::{
-    CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, HotkeyWindow, I18nEntity,
-    I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor,
-    PanelRegistration, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba, register_panel_menu, show_context_menu,
-    window_project,
+    CommandDescriptor, CommandError, CommandRegistry, ContextMenuSpec, DialogButton,
+    DialogButtonRole, DialogSpec, HotkeyWindow, I18nEntity, I18nHandle, LayoutDirection,
+    LocaleChanged, LocaleDirectionExt as _, MenuItem, PanelDescriptor, PanelRegistration,
+    ProjectChanged, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, active_theme,
+    colour_to_rgba, register_panel_menu, show_context_menu, show_dialog, window_project,
 };
 use hikari_theme::{Roles, ThemeMetrics, TypeRole, UiFontStyled};
 use hikari_workspace::explorer::{FileKind, classify, opens_as_media};
@@ -43,6 +41,7 @@ const MAIN_WINDOW: SettingsWindowId = SettingsWindowId(0);
 const PANEL_ACTION_COMMAND: &str = "explorer.panel_action";
 const GROUP_BY_NAME_COMMAND: &str = "explorer.group_by_name";
 const ALL_FILES_COMMAND: &str = "explorer.all_files";
+const TRASH_FTL: &str = "explorer-move-to-the-trash-9ea9d5cf";
 const TOOLBAR_GAP: f32 = 2.0;
 const TOOLBAR_WIDTH: f32 = 4.0 * CONTROL_HEIGHT + 3.0 * TOOLBAR_GAP;
 
@@ -1350,6 +1349,7 @@ impl ExplorerPanelView {
             }
         }
         window.focus(&self.focus_handle, cx);
+        self.ask_about_trash(window, cx);
         cx.notify();
     }
 
@@ -1416,6 +1416,7 @@ impl ExplorerPanelView {
             {
                 open_subtitles(&path, "new", window, cx);
             }
+            self.ask_about_trash(window, cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -1612,60 +1613,37 @@ impl ExplorerPanelView {
         });
     }
 
-    fn render_trash_prompt(
-        &self,
-        prompt: &ExplorerTrashPrompt,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let confirm = primary_button(
-            "explorerTrashConfirm",
-            self.tr("explorer-move-to-the-trash-9ea9d5cf"),
-            true,
-            cx,
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-            let _ = this.controller.answer_trash_prompt(true);
-            this.controller.set_focus(ExplorerFocusTarget::ExplorerList);
-            window.focus(&this.focus_handle, cx);
-            cx.notify();
-        }));
-        let cancel = qt_button("explorerTrashCancel", self.tr("explorer-cancel"), true, cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                let _ = this.controller.answer_trash_prompt(false);
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            }));
-        window_modal(
-            window,
-            div()
-                .id("explorerTrashPrompt")
-                .w(px(320.0))
-                .p(px(16.0))
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .rounded(px(ThemeMetrics::POPUP_RADIUS))
-                .bg(colour_to_rgba(roles.panel()))
-                .border_1()
-                .border_color(colour_to_rgba(roles.line()))
-                .shadow_lg()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.tr("explorer-move-to-the-trash-9ea9d5cf")),
-                )
-                .child(SharedString::from(prompt.message.clone()))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .child(cancel)
-                        .child(confirm),
-                ),
-        )
+    fn ask_about_trash(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.controller.trash_prompt() else {
+            return;
+        };
+        let explorer = cx.entity().downgrade();
+        let spec = DialogSpec::new("explorerTrash", TRASH_FTL)
+            .message(prompt.message.clone())
+            .buttons(vec![
+                DialogButton {
+                    id: "trash".into(),
+                    label_ftl: TRASH_FTL.into(),
+                    role: DialogButtonRole::Danger,
+                },
+                DialogButton {
+                    id: "cancel".into(),
+                    label_ftl: "explorer-cancel".into(),
+                    role: DialogButtonRole::Cancel,
+                },
+            ])
+            .default_button("trash")
+            .on_close(move |button, cx| {
+                let trash = button == Some("trash");
+                let _ = explorer.update(cx, |view, cx| {
+                    let _ = view.controller.answer_trash_prompt(trash);
+                    view.controller.set_focus(ExplorerFocusTarget::ExplorerList);
+                    cx.notify();
+                });
+            });
+        cx.defer_in(window, move |_, window, cx| {
+            show_dialog(window, cx, spec);
+        });
     }
 }
 
@@ -1900,9 +1878,6 @@ impl Render for ExplorerPanelView {
             );
         }
 
-        if let Some(prompt) = self.controller.trash_prompt() {
-            root = root.child(self.render_trash_prompt(prompt, window, cx));
-        }
         root
     }
 }
