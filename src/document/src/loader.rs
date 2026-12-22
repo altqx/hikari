@@ -5,6 +5,7 @@ use hikari_ass::lyrics_import::{
     read_lyrics,
 };
 use hikari_ass::{Loaded, load_ass, load_ass_cancellable, load_subtitle};
+use hikari_subtitle::{DiagnosticKind, Record};
 use hikari_task_pool::TaskPool;
 use std::fmt;
 use std::fs;
@@ -201,6 +202,24 @@ fn lowercase_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn has_line(loaded: &Loaded) -> bool {
+    loaded
+        .document
+        .sections
+        .iter()
+        .flat_map(|section| section.records.iter())
+        .any(|record| matches!(record, Record::Line(_)))
+}
+
+fn has_unreadable_bytes(loaded: &Loaded) -> bool {
+    loaded.diagnostics.iter().any(|diagnostic| {
+        matches!(
+            diagnostic.kind,
+            DiagnosticKind::InvalidUtf8 | DiagnosticKind::UnsupportedEncoding
+        )
+    })
+}
+
 fn parse_loaded_bytes(
     bytes: &[u8],
     ext: &str,
@@ -239,8 +258,12 @@ fn parse_loaded_bytes(
         return result;
     }
     if ext.is_empty() || ext == "ass" || ext == "ssa" {
-        return load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
-            .ok_or(LoadError::Cancelled);
+        let loaded = load_ass_cancellable(bytes, &shared.cancel, &shared.bytes_processed)
+            .ok_or(LoadError::Cancelled)?;
+        if has_line(&loaded) || !has_unreadable_bytes(&loaded) {
+            return Ok(loaded);
+        }
+        return Ok(load_subtitle(bytes, "ass").unwrap_or(loaded));
     }
     load_subtitle(bytes, ext).ok_or(LoadError::InvalidFormat)
 }

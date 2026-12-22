@@ -430,9 +430,8 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     Ok(Value::Null)
 }
 
-/// Qt's `chooseReopenEncoding`: every reopen encoding, the detected one first.
 /// Qt's `chooseReopenEncoding`: the detected encoding first, then the rest, in a list dialog.
-fn choose_encoding(window: &mut Window, cx: &mut App) {
+pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = active(cx) else {
         return;
     };
