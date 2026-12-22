@@ -1022,6 +1022,7 @@ impl DialogContent for FontCollectorView {
             )
             .child(below(
                 Button::new("font-collector-start-menu", "▾")
+                    .aria_label(tr(cx, "fonts-more-ways-to-start"))
                     .primary()
                     .min_width(24.0)
                     .joined(JoinedEdges {
