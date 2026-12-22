@@ -46,6 +46,7 @@
 {"call": "settings.get", "params": {"settings": ["grid.copyColumns"]}, "exact": {"values": {"grid.copyColumns": 3}}}
 {"call": "settings.set", "params": {"setting": "grid.copyColumns", "value": "three"}, "error": "invalid_params", "errorData": {"pointer": "/value"}}
 {"call": "settings.set", "params": {"setting": "grid.noSuchSetting", "value": 1}, "error": "not_found"}
+{"call": "commands.run", "params": {"command": "GLOBAL_KEEP_ALL_AI_CHANGES"}, "error": "refused", "errorData": {"reason": "user_only"}}
 {"call": "settings.set", "params": {"setting": "trust.folders", "value": ["/"]}, "error": "refused", "errorData": {"setting": "trust.folders", "reason": "user_only"}}
 {"call": "settings.set", "params": {"setting": "plugin.org.example.word-count.countSpaces", "value": false}, "exact": {"setting": "plugin.org.example.word-count.countSpaces", "value": false}}
 {"call": "settings.set", "params": {"setting": "plugin.org.example.word-count.countSpaces", "value": "no"}, "error": "invalid_params", "errorData": {"pointer": "/value"}}

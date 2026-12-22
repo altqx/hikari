@@ -14,6 +14,7 @@ use crate::registry::{
 };
 
 const AI_EXCLUDE_SETTING: &str = "ai.exclude";
+const USER_ONLY_COMMANDS: [&str; 2] = ["GLOBAL_KEEP_AI_CHANGE", "GLOBAL_KEEP_ALL_AI_CHANGES"];
 
 pub(crate) fn op_project_info(host: &ApiHost<'_>) -> ApiResult {
     Ok(json!({ "project": project_json(host) }))
@@ -226,6 +227,13 @@ pub(crate) fn op_commands_run(
             Some((plugin, name)) => run_plugin_command(host, caller, command, plugin, name),
             None => no_command(command),
         };
+    }
+    if USER_ONLY_COMMANDS.contains(&command) {
+        return fail_with(
+            errors::REFUSED,
+            "Only the user can keep AI changes.",
+            json!({ "reason": "user_only" }),
+        );
     }
     let commands = host
         .commands
