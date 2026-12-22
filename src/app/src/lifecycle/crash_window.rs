@@ -10,9 +10,10 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
 };
 use hikari_crash_report::{
-    CrashRecord, CrashReports, CrashReportsConfig, ReportEvents, TelemetrySink,
+    CrashRecord, CrashReports, CrashReportsConfig, ReportEvents, TelemetrySink, record_of_minidump,
+    write_crash_record,
 };
-use hikari_os_hooks::RecoveryCallback;
+use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
 use hikari_settings::{MemoryStorage, Settings, SettingsStorage, WindowId, find_setting};
 use hikari_shell::{SettingsHandle, ToastHandle, ToastLevel};
 use serde_json::{Map, Value};
@@ -70,51 +71,14 @@ fn settings_snapshot(cx: &App) -> Settings<MemoryStorage> {
     Settings::new(storage)
 }
 
-const MINIDUMP_EXCEPTION_STREAM: u32 = 6;
-
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let raw = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes(raw.try_into().ok()?))
-}
-
-/// Signal number from a minidump's exception stream; on Linux the exception code is the signal.
-fn minidump_signal(dump: &[u8]) -> Option<u32> {
-    if dump.get(..4)? != b"MDMP" {
-        return None;
-    }
-    let streams = read_u32(dump, 8)? as usize;
-    let directory = read_u32(dump, 12)? as usize;
-    (0..streams.min(256)).find_map(|i| {
-        let entry = directory + i * 12;
-        (read_u32(dump, entry)? == MINIDUMP_EXCEPTION_STREAM)
-            .then(|| read_u32(dump, read_u32(dump, entry + 8)? as usize + 8))
-            .flatten()
-    })
-}
-
-fn signal_name(signal: Option<u32>) -> &'static str {
-    match signal {
-        Some(4) => "SIGILL",
-        Some(5) => "SIGTRAP",
-        Some(6) => "SIGABRT",
-        Some(7) => "SIGBUS",
-        Some(8) => "SIGFPE",
-        Some(11) => "SIGSEGV",
-        _ => "NATIVE_CRASH",
-    }
-}
-
-/// The out-of-process crash monitor leaves only a minidump, so a crash record is written from it here.
+/// The crash monitor writes the record beside its dump. A dump of an older version has none yet.
 fn adopt_minidumps(crashes: &Path, version: &str) {
-    let record = crashes.join("crash-record.txt");
+    let record = crashes.join(CRASH_RECORD_FILE);
     for dump in hikari_os_hooks::discover_pending_dumps(crashes) {
-        if !record.exists() {
-            let signal = std::fs::read(&dump).ok().and_then(|d| minidump_signal(&d));
-            let body = format!(
-                "hikari-crash 1\nversion {version}\ntype {}\nmechanism signal\n",
-                signal_name(signal)
-            );
-            let _ = std::fs::write(&record, body);
+        if !record.exists()
+            && let Ok(bytes) = std::fs::read(&dump)
+        {
+            write_crash_record(&record, &record_of_minidump(&bytes, &[], version));
         }
         let _ = std::fs::rename(&dump, dump.with_extension("dmp-seen"));
     }
@@ -127,7 +91,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
     let copied = Rc::new(RefCell::new(None));
     let current_file = Rc::new(RefCell::new(None));
     let config = CrashReportsConfig {
-        crash_record: Some(crashes.join("crash-record.txt")),
+        crash_record: Some(crashes.join(CRASH_RECORD_FILE)),
         freeze_record: Some(crashes.join("hang-record.txt")),
         pending_file: Some(reports_dir.join("crash-report.json")),
         log_tail: Some(reports_dir.join("log-tail.txt")),
@@ -642,7 +606,7 @@ mod tests {
         dump.extend_from_slice(&2_u32.to_le_bytes());
         dump.extend_from_slice(&32_u32.to_le_bytes());
         dump.resize(32, 0);
-        for (kind, rva) in [(3_u32, 0_u32), (MINIDUMP_EXCEPTION_STREAM, 56)] {
+        for (kind, rva) in [(3_u32, 0_u32), (6, 56)] {
             dump.extend_from_slice(&kind.to_le_bytes());
             dump.extend_from_slice(&16_u32.to_le_bytes());
             dump.extend_from_slice(&rva.to_le_bytes());
@@ -669,10 +633,6 @@ mod tests {
         assert_eq!(parsed.record_type, "SIGSEGV");
         assert_eq!(parsed.mechanism, "signal");
         assert!(hikari_os_hooks::discover_pending_dumps(&dir).is_empty());
-        assert_eq!(
-            minidump_signal(b"MDMP\0\0\0\0\x09\0\0\0\xff\xff\xff\xff"),
-            None
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

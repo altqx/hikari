@@ -3,10 +3,10 @@
 use hikari_helper_endpoint::{Handler, Request, Responder, run};
 use hikari_helper_framing::Outcome;
 use hikari_os_hooks::{
-    CRASH_MONITOR_FLAG, CrashGuard, HangWatchdog, HangWatchdogConfig, SingleInstance,
-    SingleInstanceLocation, SingleInstanceRequest, SingleInstanceRole, WindowRequest,
-    disable_core_dumps, fault_for_test, hold_setup_mutex_for_test, run_crash_monitor_server,
-    trigger_crash_for_test,
+    CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashGuard, HangWatchdog, HangWatchdogConfig,
+    SingleInstance, SingleInstanceLocation, SingleInstanceRequest, SingleInstanceRole,
+    WindowRequest, disable_core_dumps, fault_for_test, hold_setup_mutex_for_test,
+    install_panic_record_hook, run_crash_monitor_server,
 };
 use std::io::{self, Write};
 use std::path::Path;
@@ -16,6 +16,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+const VERSION: &str = "0.1.0-test.1";
 const NEVER_LISTENING_SOCKET: &str = "never-listening.sock";
 
 struct NoisyHandler;
@@ -51,6 +52,7 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
     disable_core_dumps();
     let exe = std::env::current_exe().expect("own path");
     let dumps = dir.join("dumps");
+    install_panic_record_hook(dumps.join(CRASH_RECORD_FILE), VERSION.to_owned());
     let socket = dir.join(match how {
         "quit-while-connecting" => NEVER_LISTENING_SOCKET,
         "monitor-ends-early" => "a-file/crash.sock",
@@ -61,7 +63,7 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
         let (app_input, app) = io::pipe().expect("app pipe");
         let (server_socket, stop) = (socket.clone(), Arc::new(AtomicBool::new(false)));
         let server = thread::spawn(move || {
-            run_crash_monitor_server(&server_socket, &dumps, &stop, app_input)
+            run_crash_monitor_server(&server_socket, &dumps, VERSION, &stop, app_input)
         });
         let guard = loop {
             match CrashGuard::attach_to_server(&socket) {
@@ -97,10 +99,12 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
         .spawn()
         .expect("start a child");
     std::mem::forget((guard, child));
-    if how == "exit" {
-        process::exit(0);
+    match how {
+        "exit" => process::exit(0),
+        "abort" => process::abort(),
+        "panic" => panic!("intentional panic"),
+        _ => fault_for_test(),
     }
-    fault_for_test()
 }
 
 fn run_single_instance_child(mode: &str, files: Vec<String>) -> ! {
@@ -178,9 +182,6 @@ fn main() {
                 let role = instance.claim(&request, true, Duration::from_millis(3_000));
                 process::exit(role_exit_code(role));
             }
-            "crash-probe" if args.len() >= 4 => {
-                trigger_crash_for_test(&args[3], Path::new(&args[1]), &args[2]);
-            }
             CRASH_MONITOR_FLAG if args.len() >= 3 && args[1].ends_with(NEVER_LISTENING_SOCKET) => {
                 thread::sleep(Duration::from_secs(30));
                 let _ = std::fs::write(
@@ -193,6 +194,7 @@ fn main() {
                 let ran = run_crash_monitor_server(
                     Path::new(&args[1]),
                     Path::new(&args[2]),
+                    VERSION,
                     &stop,
                     io::stdin(),
                 );

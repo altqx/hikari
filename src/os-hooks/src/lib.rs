@@ -4,6 +4,7 @@ pub mod crash;
 pub mod credentials;
 pub mod freed_memory;
 pub mod hang_watchdog;
+mod loaded;
 pub mod locale_formats;
 pub mod private_pipe;
 pub mod protocol_channel;
@@ -12,12 +13,13 @@ pub mod sandbox;
 pub mod screen_sampler;
 pub mod single_instance;
 pub mod single_instance_host;
+mod stack;
 pub mod user_alone;
 pub mod win_update;
 
 pub use crash::{
-    CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
-    run_crash_monitor_server, write_panic_record,
+    CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard, discover_pending_dumps,
+    install_panic_record_hook, run_crash_monitor_server, write_panic_record,
 };
 pub use credentials::{
     APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
@@ -26,7 +28,6 @@ pub use credentials::{
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps, fault_for_test,
-    install_crash_signal_handler, trigger_crash_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};

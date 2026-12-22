@@ -5,15 +5,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crash_handler::{CrashContext, CrashEventResult, CrashHandler};
+use hikari_crash_report::{CrashRecord, RUST_PANIC_TYPE, record_of_minidump, write_crash_record};
 use minidumper::{Client, LoopAction, MinidumpBinary, Server, ServerHandler, SocketName};
 
+use crate::loaded::frames_at;
+use crate::stack::{self, Stack};
+
+/// The file in the folder of crash files that says what the last crash was.
+pub const CRASH_RECORD_FILE: &str = "crash-record.txt";
 pub const CRASH_MONITOR_FLAG: &str = "--crash-monitor";
 const MSG_SHUTDOWN: u32 = 0x5155_4954;
+const MSG_STACK: u32 = 0x5354_4143;
 const MONITOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const MONITOR_EXIT_GRACE: Duration = Duration::from_millis(500);
@@ -63,8 +70,18 @@ impl From<crash_handler::Error> for CrashError {
 
 struct DumpHandler {
     dump_dir: PathBuf,
+    version: String,
     counter: AtomicU64,
     shutdown_requested: Arc<AtomicBool>,
+    /// The dump of the crash this monitor writes the record of.
+    recorded: Mutex<Option<Vec<u8>>>,
+}
+
+impl DumpHandler {
+    fn record(&self, dump: &[u8], stack: &[u64]) {
+        let record = record_of_minidump(dump, stack, &self.version);
+        write_crash_record(&self.dump_dir.join(CRASH_RECORD_FILE), &record);
+    }
 }
 
 impl ServerHandler for DumpHandler {
@@ -85,13 +102,26 @@ impl ServerHandler for DumpHandler {
     fn on_minidump_created(&self, result: Result<MinidumpBinary, minidumper::Error>) -> LoopAction {
         if let Ok(mut bin) = result {
             let _ = bin.file.flush();
+            let dump = bin.contents.or_else(|| fs::read(&bin.path).ok());
+            let has_record = self.dump_dir.join(CRASH_RECORD_FILE).exists();
+            if let Some(dump) = dump.filter(|_| !has_record) {
+                self.record(&dump, &[]);
+                *self.recorded.lock().unwrap_or_else(PoisonError::into_inner) = Some(dump);
+            }
         }
-        LoopAction::Exit
+        LoopAction::Continue
     }
 
-    fn on_message(&self, kind: u32, _buffer: Vec<u8>) {
-        if kind == MSG_SHUTDOWN {
-            self.shutdown_requested.store(true, Ordering::Release);
+    fn on_message(&self, kind: u32, buffer: Vec<u8>) {
+        match kind {
+            MSG_SHUTDOWN => self.shutdown_requested.store(true, Ordering::Release),
+            MSG_STACK => {
+                let recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(dump) = &*recorded {
+                    self.record(dump, &Stack::from_bytes(&buffer));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -104,13 +134,13 @@ impl ServerHandler for DumpHandler {
     }
 }
 
-/// Runs the out-of-process minidump server until a crash dump is written, all clients disconnect, `stop` is raised,
-/// or `app` ends: the read end of a pipe the watched app holds open for as long as it runs.
+/// Runs the out-of-process minidump server until all clients disconnect, `stop` is raised, or `app` ends: the read end of a pipe the watched app holds open for as long as it runs.
 ///
 /// An app that says nothing is kept: sleep, a debugger or a stopped process can silence a healthy one.
 pub fn run_crash_monitor_server(
     socket_path: &Path,
     dump_dir: &Path,
+    version: &str,
     stop: &Arc<AtomicBool>,
     mut app: impl Read + Send + 'static,
 ) -> Result<(), CrashError> {
@@ -135,8 +165,10 @@ pub fn run_crash_monitor_server(
     let mut server = Server::with_name(SocketName::Path(socket_path))?;
     let handler = DumpHandler {
         dump_dir: dump_dir.to_path_buf(),
+        version: version.to_owned(),
         counter: AtomicU64::new(0),
         shutdown_requested: Arc::clone(stop),
+        recorded: Mutex::new(None),
     };
 
     let result = server.run(Box::new(handler), stop.as_ref(), None);
@@ -148,7 +180,45 @@ pub fn run_crash_monitor_server(
     Ok(())
 }
 
-type ClientSlot = Arc<OnceLock<Client>>;
+/// The monitor drops the connection a dump was asked on, so the crashed thread's stack has its own.
+struct Connection {
+    dump: Client,
+    stack: Client,
+}
+
+impl Connection {
+    fn open(socket_path: &Path) -> Result<Self, minidumper::Error> {
+        let client = || Client::with_name(SocketName::Path(socket_path));
+        Ok(Self {
+            dump: client()?,
+            stack: client()?,
+        })
+    }
+
+    /// The dump goes first: reading a damaged stack can end the process.
+    fn report(&self, context: &CrashContext) -> bool {
+        let is_dumped = self.dump.request_dump(context).is_ok();
+        let stack = stack_of(context);
+        let is_sent = self.stack.send_message(MSG_STACK, stack.as_bytes());
+        if is_sent.is_ok() {
+            let _ = self.stack.ping();
+        }
+        is_dumped
+    }
+}
+
+#[cfg(windows)]
+fn stack_of(context: &CrashContext) -> Stack {
+    // SAFETY: `crash-handler` passes on the pointers of the exception filter that is calling it.
+    unsafe { stack::of_exception(context.exception_pointers.cast()) }
+}
+
+#[cfg(not(windows))]
+fn stack_of(_context: &CrashContext) -> Stack {
+    stack::here()
+}
+
+type ClientSlot = Arc<OnceLock<Connection>>;
 
 /// The started monitor process, held by the thread that connects to it.
 struct Monitor {
@@ -169,7 +239,7 @@ impl CrashGuard {
     pub fn attach_to_server(socket_path: &Path) -> Result<Self, CrashError> {
         let slot = ClientSlot::default();
         let handler = attach_handler(&slot)?;
-        let _ = slot.set(Client::with_name(SocketName::Path(socket_path))?);
+        let _ = slot.set(Connection::open(socket_path)?);
         Ok(Self {
             handler: Some(handler),
             client: slot,
@@ -214,14 +284,12 @@ impl CrashGuard {
 
 fn attach_handler(slot: &ClientSlot) -> Result<CrashHandler, CrashError> {
     let slot = Arc::clone(slot);
-    // SAFETY: The closure runs in signal/exception context and only reads an atomic and invokes
-    // minidumper::Client::request_dump, which is designed for crash-handler execution.
+    stack::prepare();
+    // SAFETY: The closure runs in signal/exception context. It only reads an atomic, sends to open sockets from
+    // buffers on the stack, and unwinds with an unwinder that `prepare` has loaded.
     let event = unsafe {
         crash_handler::make_crash_event(move |ctx: &CrashContext| {
-            CrashEventResult::Handled(
-                slot.get()
-                    .is_some_and(|client| client.request_dump(ctx).is_ok()),
-            )
+            CrashEventResult::Handled(slot.get().is_some_and(|connection| connection.report(ctx)))
         })
     };
     Ok(CrashHandler::attach(event)?)
@@ -246,8 +314,8 @@ impl Monitor {
         let (stop_connecting, stopped) = mpsc::channel();
         let connecting = std::thread::spawn(move || {
             match wait_for_monitor(&mut child, &socket_path, &stopped) {
-                Some(Ok(client)) => {
-                    let _ = slot.set(client);
+                Some(Ok(connection)) => {
+                    let _ = slot.set(connection);
                     on_settled(Ok(()));
                 }
                 Some(Err(err)) => {
@@ -279,11 +347,11 @@ fn wait_for_monitor(
     child: &mut Child,
     socket_path: &Path,
     stopped: &Receiver<()>,
-) -> Option<Result<Client, CrashError>> {
+) -> Option<Result<Connection, CrashError>> {
     let deadline = Instant::now() + MONITOR_CONNECT_TIMEOUT;
     loop {
-        if let Ok(client) = Client::with_name(SocketName::Path(socket_path)) {
-            return Some(Ok(client));
+        if let Ok(connection) = Connection::open(socket_path) {
+            return Some(Ok(connection));
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Some(Err(CrashError::MonitorEnded(status)));
@@ -305,8 +373,8 @@ fn end_now(child: &mut Child) {
 impl Drop for CrashGuard {
     fn drop(&mut self) {
         let child = self.monitor.take().and_then(Monitor::stop_connecting);
-        if let Some(client) = self.client.get() {
-            let _ = client.send_message(MSG_SHUTDOWN, Vec::new());
+        if let Some(connection) = self.client.get() {
+            let _ = connection.stack.send_message(MSG_SHUTDOWN, Vec::new());
         }
         drop(self.handler.take());
         self.client = ClientSlot::default();
@@ -340,11 +408,18 @@ pub fn write_panic_record(path: &Path, app_version: &str) -> io::Result<()> {
     {
         ensure_dir(parent)?;
     }
-    let body = format!("hikari-crash 1\nversion {app_version}\ntype rust-panic\nmechanism panic\n");
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, body.as_bytes())?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    let record = CrashRecord {
+        version: app_version.to_owned(),
+        record_type: RUST_PANIC_TYPE.to_owned(),
+        mechanism: "panic".to_owned(),
+        frames: frames_at(stack::here().addresses()),
+        ..CrashRecord::default()
+    };
+    if write_crash_record(path, &record) {
+        Ok(())
+    } else {
+        Err(io::Error::other("the crash record was not written"))
+    }
 }
 
 /// Lists pending `.dmp` minidump files in `dump_dir` in sorted order.

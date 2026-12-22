@@ -68,9 +68,10 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CRASH_RECORD_FILE, CrashError, CrashGuard,
+    InstanceEndpoint, NativeScreenSampler, SingleInstancePayload, SingleInstanceServer,
+    acquire_or_forward, app_key_store, install_panic_record_hook, run_crash_monitor_server,
+    session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -1253,7 +1254,7 @@ fn setup_crash_capture(
     monitor_failed: oneshot::Sender<CrashError>,
 ) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
-    install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
+    install_panic_record_hook(crash_dir.join(CRASH_RECORD_FILE), app_version());
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
     CrashGuard::start(&socket, &crash_dir, move |settled| {
@@ -1290,7 +1291,13 @@ fn main() -> ExitCode {
         }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
-            return match run_crash_monitor_server(&socket, &dump_dir, &stop, std::io::stdin()) {
+            return match run_crash_monitor_server(
+                &socket,
+                &dump_dir,
+                &app_version(),
+                &stop,
+                std::io::stdin(),
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("crash monitor failed: {err}");

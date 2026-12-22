@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{
     AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_or_forward,
-    discover_pending_dumps, run_crash_monitor_server, session_scope_key, write_panic_record,
+    discover_pending_dumps, run_crash_monitor_server, session_scope_key,
 };
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -111,8 +111,9 @@ fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
     let (app_input, app) = std::io::pipe().expect("app pipe");
     let stop = Arc::new(AtomicBool::new(false));
     let (socket_srv, dumps, stop_srv) = (socket.clone(), dir.join("dumps"), Arc::clone(&stop));
-    let server_thread =
-        thread::spawn(move || run_crash_monitor_server(&socket_srv, &dumps, &stop_srv, app_input));
+    let server_thread = thread::spawn(move || {
+        run_crash_monitor_server(&socket_srv, &dumps, "0.1.0", &stop_srv, app_input)
+    });
     let guard = attach_to_monitor(&socket);
     assert!(!stop.load(Ordering::Acquire));
 
@@ -139,7 +140,7 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
     let socket_srv = socket.clone();
     let dumps_srv = dumps.clone();
     let server_thread = thread::spawn(move || {
-        run_crash_monitor_server(&socket_srv, &dumps_srv, &stop_srv, app_input)
+        run_crash_monitor_server(&socket_srv, &dumps_srv, "0.1.0", &stop_srv, app_input)
     });
     let guard = attach_to_monitor(&socket);
 
@@ -158,13 +159,6 @@ fn crash_monitor_round_trip_and_pending_dump_discovery() {
         !socket.exists(),
         "monitor must remove unix socket file on clean exit"
     );
-
-    let record_path = dir.join("panic-record.txt");
-    write_panic_record(&record_path, "0.1.0-beta.7").expect("write panic record");
-    let record_text = fs::read_to_string(&record_path).expect("read panic record");
-    assert!(record_text.starts_with("hikari-crash 1\n"));
-    assert!(record_text.contains("type rust-panic\n"));
-    assert!(record_text.contains("mechanism panic\n"));
 
     fs::create_dir_all(&dumps).expect("create dumps dir");
     fs::write(dumps.join("b.dmp"), b"MDMP").expect("write b.dmp");
