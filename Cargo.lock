@@ -3744,6 +3744,7 @@ dependencies = [
  "hikari-thread-store",
  "httparse",
  "jiff 1.1.1",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
