@@ -1134,7 +1134,7 @@ impl FontCatalogWindowView {
                 )
                 .w(px(240.0))
                 .px(px(4.0))
-                .child(body_input(&self.name)),
+                .child(body_input(&self.name, cx)),
             )
             .when(!problem.is_empty(), |el| {
                 el.child(div().w(px(240.0)).text_color(danger).child(problem))
@@ -1189,7 +1189,7 @@ impl FontCatalogWindowView {
                     icon_element("search", 14.0, c.muted, false, window, cx),
                     |el, i| el.child(i),
                 ))
-                .child(body_input(&self.search)),
+                .child(body_input(&self.search, cx)),
             )
             .child(
                 ToolButton::new(

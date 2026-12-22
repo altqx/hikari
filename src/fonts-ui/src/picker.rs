@@ -960,7 +960,7 @@ impl FontPickerView {
                     &c,
                 )
                 .w(px(260.0))
-                .child(body_input(&self.characters)),
+                .child(body_input(&self.characters, cx)),
             )
             .child(
                 div()
@@ -1227,7 +1227,7 @@ impl Render for FontPickerView {
             icon_element("search", 14.0, c.muted, false, window, cx),
             |el, i| el.child(i),
         ))
-        .child(body_input(&self.search));
+        .child(body_input(&self.search, cx));
 
         let catalogue_chip =
             chip(
@@ -1335,7 +1335,7 @@ impl Render for FontPickerView {
                 )
                 .w(px(96.0))
                 .px(px(4.0))
-                .child(body_input(&self.size)),
+                .child(body_input(&self.size, cx)),
             )
             .child(
                 small_label(crate::collector_view::tr(cx, "fonts-style"), rgba(c.muted))

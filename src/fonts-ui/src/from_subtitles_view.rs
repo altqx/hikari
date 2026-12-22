@@ -163,7 +163,7 @@ impl Render for FontsFromSubtitlesView {
             let face = field_frame(look, &c)
                 .w(px(FIELD_WIDTH))
                 .pl(px(4.0))
-                .child(div().flex_1().child(body_input(&self.catalogue)))
+                .child(div().flex_1().child(body_input(&self.catalogue, cx)))
                 .child(
                     div()
                         .id("fonts-from-subtitles-open")
