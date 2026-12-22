@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::AppContext as _;
 use hikari_panel_workspace::{LogSeverity, app_log};
 use hikari_settings::WindowId;
@@ -22,7 +24,13 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                     .window(WindowId(2)),
             );
             let log = app_log(cx);
+            log.lock()
+                .set_mask(Arc::new(|text| text.replace("s3cret", "•••")));
             log_notice(cx, LogSeverity::Info, "Save", "third");
+            post_notice(
+                cx,
+                LogNoticeRequest::new(LogSeverity::Info, "Key", "is s3cret").details("KEY=s3cret"),
+            );
 
             let other_reader = app_log(cx);
             let mut store = other_reader.lock();
@@ -65,6 +73,12 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                         "third".into(),
                         String::new()
                     ),
+                    (
+                        LogSeverity::Info,
+                        "Key".into(),
+                        "is •••".into(),
+                        "KEY=•••".into()
+                    ),
                 ]
             );
             let windows: Vec<_> = store
@@ -77,13 +91,14 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
                 vec![
                     ("first".into(), 0),
                     ("second".into(), 2),
-                    ("third".into(), 0)
+                    ("third".into(), 0),
+                    ("is •••".into(), 0)
                 ]
             );
             drop(store);
             assert_eq!(log.lock().error_count(), 1);
 
-            let popped: Vec<_> = (1..=4)
+            let popped: Vec<_> = (1..=3)
                 .filter_map(|id| toasts.read(cx).toast(id))
                 .map(|t| (t.level, t.message.to_string(), t.expires_at.is_some()))
                 .collect();

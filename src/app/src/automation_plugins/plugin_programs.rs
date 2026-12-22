@@ -22,6 +22,7 @@ use hikari_automation::{
 use hikari_document::LineId;
 use hikari_i18n::FluentArgs;
 use hikari_os_hooks::OsSandbox;
+use hikari_panel_workspace::app_log;
 use hikari_plugin_protocol::manifest::{
     LanguageServerScope, LanguageServerTags, Manifest, setting_values,
 };
@@ -168,13 +169,19 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         transport,
     )));
     let shared = Arc::new(Shared::default());
+    let secret_mask = plugin_secrets(cx).map(|secrets| lock(&secrets).mask());
+    let secret_mask = secret_mask.unwrap_or_default();
+    let log_mask = secret_mask.clone();
+    app_log(cx)
+        .lock()
+        .set_mask(Arc::new(move |text| log_mask.masked(text)));
 
     let lookup_shared = shared.clone();
     let network_shared = shared.clone();
     let refused_shared = shared.clone();
     let (news, mut heard) = unbounded::<ProgramNews>();
     let program_lines = news.clone();
-    let programs = Arc::new(PluginPrograms::new(
+    let programs = PluginPrograms::new(
         move |id| {
             let plugins = lock(&lookup_shared.plugins);
             let entry = plugins.get(id)?;
@@ -205,7 +212,8 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         move |event| {
             let _ = news.unbounded_send(ProgramNews::Event(event));
         },
-    ));
+    );
+    let programs = Arc::new(programs.with_secret_mask(secret_mask));
 
     let servers_shared = shared.clone();
     let start_programs = programs.clone();
