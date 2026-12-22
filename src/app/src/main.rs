@@ -19,6 +19,7 @@ mod comparison;
 mod crash_monitor_log;
 mod document_commands;
 mod file_bars;
+mod freed_memory;
 mod lifecycle;
 mod mcp_switch;
 mod media_association;
@@ -1321,6 +1322,7 @@ fn main() -> ExitCode {
         AppMode::Mcp(switch) => return switch.run(),
         AppMode::Desktop(cfg) => cfg,
     };
+    freed_memory::limit_arenas();
 
     let interactive = !config.quit_after_first_frame;
     if interactive
@@ -1407,6 +1409,7 @@ fn main() -> ExitCode {
             );
             crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
+            freed_memory::return_on_close(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

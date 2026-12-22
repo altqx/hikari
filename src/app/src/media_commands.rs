@@ -687,6 +687,7 @@ fn unload_video_command(
         });
     }
     forget_keyframes_file(cx);
+    crate::freed_memory::return_soon(cx);
     Ok(json!({ "unloaded": true }))
 }
 

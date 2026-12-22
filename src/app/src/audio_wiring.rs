@@ -129,7 +129,7 @@ pub fn close_audio(cx: &mut App) {
     else {
         return;
     };
-    cx.global_mut::<AppAudioHandle>().path = None;
+    let had_audio = cx.global_mut::<AppAudioHandle>().path.take().is_some();
     peaks.set_audio(None);
     if let Ok(mut slot) = shared.audio.lock() {
         *slot = None;
@@ -142,6 +142,9 @@ pub fn close_audio(cx: &mut App) {
             view.stop_playback(cx);
             view.set_audio(None, cx);
         });
+    }
+    if had_audio {
+        crate::freed_memory::return_soon(cx);
     }
 }
 
