@@ -20,6 +20,7 @@ mod open_video_question;
 mod recent;
 mod release_notes;
 mod report_issue;
+mod resolution_question;
 mod saving;
 pub(crate) mod session;
 mod updates_ui;
@@ -32,6 +33,7 @@ pub(crate) use file_menu::{
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
+pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::save_active;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 

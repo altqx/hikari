@@ -1,13 +1,22 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, SharedString};
+use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
-use hikari_panel_video::video_open_policy_from_settings;
-use hikari_settings::{SettingValue, ids};
+use hikari_panel_video::{VideoSnapshotMode, active_video_panel, video_open_policy_from_settings};
+use hikari_seams::{TextMeasurePort, TextMeasureStyle};
+use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, SettingsHandle,
-    WorkspaceHandle,
+    MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
+    ServiceRegistryGlobal, SettingsHandle, ToastLevel, WorkspaceHandle,
 };
+use hikari_subtitle::SubtitleFormat;
+use hikari_tools::perspective;
+use hikari_tools::resample::{
+    ResampleOptions, ResolutionChoice, change_resolution, script_resolution,
+};
+use hikari_tools::script_resolution::Resolution as ScriptResolution;
 use hikari_video::properties::{
     LayoutResMismatch, Resolution, VideoColour, VideoOpenAutoAction, VideoOpenPlan,
     VideoOpenPolicy, VideoOpenPrompt, VideoOpenWarning, VideoPropertyAction,
@@ -15,7 +24,8 @@ use hikari_video::properties::{
 };
 use hikari_video::sources::is_dummy_video;
 
-use crate::media_commands::{translate, translate_args};
+use crate::lifecycle::{Answer, Sizes, ask_resolution};
+use crate::media_commands::{post_notice, translate, translate_args};
 use crate::video_wiring::LiveVideoHandle;
 
 struct Question {
@@ -38,57 +48,200 @@ pub(crate) fn check_opened_video(cx: &mut App) {
         .try_global::<SettingsHandle>()
         .map(|h| video_open_policy_from_settings(h.0.read(cx)))
         .unwrap_or_default();
-    // MUST KILL: the layout question comes alone until the video size question exists
-    let policy = VideoOpenPolicy {
-        dont_ask_for_bad_resolution: true,
-        ..policy
-    };
-    let (document, window, plan) = {
+    let (document, window, mut plan, subtitles) = {
         let ws = ws.read(cx);
         let Some((document, session)) = ws.active_document().zip(ws.active_session(cx)) else {
             return;
         };
-        let plan = evaluate_video_open_checks(session.document(), size, colour, policy);
-        (document, ws.active_window(), plan)
+        let checks = VideoOpenPolicy {
+            dont_ask_for_bad_resolution: true,
+            ..policy
+        };
+        let plan = if is_dummy(&video) {
+            VideoOpenPlan::default()
+        } else {
+            evaluate_video_open_checks(session.document(), size, colour, checks)
+        };
+        let asks_size = !policy.dont_ask_for_bad_resolution
+            && ws.destination(document).is_some()
+            && session.document().parts().format == SubtitleFormat::Ass;
+        let subtitles = asks_size
+            .then(|| script_resolution(session.document()))
+            .filter(|&made| made != tools_size(size));
+        (document, ws.active_window(), plan, subtitles)
     };
     apply(document, &plan.auto_actions, cx);
-    for question in questions(plan, cx) {
-        let video = video.clone();
+    let shown = Shown {
+        document,
+        window,
+        video,
+    };
+    let Some(subtitles) = subtitles else {
+        ask_all(questions(plan, cx), &shown, cx);
+        return;
+    };
+    let asked = plan.prompts.len();
+    plan.prompts
+        .retain(|p| !matches!(p, VideoOpenPrompt::MissingLayoutResolution { .. }));
+    let sizes = Sizes {
+        subtitles,
+        video: tools_size(size),
+        missing_layout: plan.prompts.len() < asked,
+    };
+    let picture = active_video_panel(cx).and_then(|panel| {
+        let panel = panel.read(cx);
+        panel.capture_snapshot(VideoSnapshotMode::RawVideo, cx).ok()
+    });
+    let answered = move |answer: Answer, cx: &mut App| {
+        if answer.dont_ask {
+            let asks_no_more = SettingValue::Bool(true);
+            remember(ids::VIDEO_DONT_ASK_FOR_BAD_RESOLUTION, asks_no_more, cx);
+        }
+        if shown.is_current(cx) {
+            fit_to_video(document, sizes, &answer, cx);
+        }
+        ask_all(questions(plan, cx), &shown, cx);
+    };
+    ask_resolution(sizes, picture, answered, cx);
+}
+
+#[derive(Clone)]
+struct Shown {
+    document: DocumentId,
+    window: WindowId,
+    video: PathBuf,
+}
+
+impl Shown {
+    fn is_current(&self, cx: &App) -> bool {
+        shown_video(cx).is_some_and(|(path, _, _)| path == self.video)
+    }
+}
+
+fn ask_all(questions: Vec<Question>, shown: &Shown, cx: &mut App) {
+    let window = shown.window;
+    for question in questions {
+        let shown = shown.clone();
         let Question {
             spec,
             actions,
             setting,
             left,
         } = question;
-        crate::shell_messages::ask(
-            window,
-            spec,
-            move |outcome, cx| {
-                let chosen = actions
-                    .into_iter()
-                    .find(|(id, _, _)| *id == outcome.choice_id);
-                if outcome.dont_ask_again {
-                    let answer = match &chosen {
-                        Some((_, _, value)) => SettingValue::Int(*value),
-                        None => left,
-                    };
-                    remember(setting, answer, cx);
-                }
-                if let Some((_, action, _)) = chosen
-                    && shown_video(cx).is_some_and(|(path, _, _)| path == video)
-                {
-                    apply(document, &[action], cx);
-                }
-            },
-            cx,
-        );
+        let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
+            let chosen = actions
+                .into_iter()
+                .find(|(id, _, _)| *id == outcome.choice_id);
+            if outcome.dont_ask_again {
+                let answer = chosen
+                    .as_ref()
+                    .map_or(left, |(_, _, value)| SettingValue::Int(*value));
+                remember(setting, answer, cx);
+            }
+            if let Some((_, action, _)) = chosen
+                && shown.is_current(cx)
+            {
+                apply(shown.document, &[action], cx);
+            }
+        };
+        crate::shell_messages::ask(window, spec, answered, cx);
+    }
+}
+
+fn tools_size(size: Resolution) -> ScriptResolution {
+    ScriptResolution {
+        width: size.width,
+        height: size.height,
+    }
+}
+
+struct Measure(Arc<dyn TextMeasurePort>);
+
+impl perspective::TextMeasurePort for Measure {
+    fn measure(&mut self, style: &[String], text: &str) -> Option<perspective::TextExtents> {
+        let style = TextMeasureStyle::from_ass_style_fields(style);
+        let size = self.0.measure(&style, text)?;
+        Some(perspective::TextExtents {
+            width: size.width,
+            height: size.height,
+            descent: size.descent,
+            extlead: size.ext_lead,
+        })
+    }
+}
+
+/// qt-final's `matchVideoResolution`: one undo step, nothing if the script's size changed meanwhile.
+fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut App) {
+    let video = sizes.video;
+    if answer.choice == ResolutionChoice::Keep {
+        if answer.set_layout {
+            let layout = Resolution {
+                width: video.width,
+                height: video.height,
+            };
+            let action = VideoOpenAutoAction::SetLayoutResolution(layout);
+            apply(document, &[action], cx);
+        }
+        return;
+    }
+    let session = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).session_entity(document));
+    let Some(session) = session else {
+        return;
+    };
+    let mut measure = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .map(|services| Arc::clone(services.0.text_measure()))
+        .filter(|port| !port.is_noop())
+        .map(Measure);
+    let (mut unscaled, mut unadjusted) = (0_i64, 0_i64);
+    let done = session.update(cx, |entity, cx| {
+        entity.update_session(cx, |s| {
+            if script_resolution(s.document()) != sizes.subtitles {
+                return Ok(());
+            }
+            let mut count_unscaled = |_: i32, _: &str, _: &str| unscaled += 1;
+            let mut count_unadjusted = |_: i32| unadjusted += 1;
+            let options = ResampleOptions {
+                stretch: answer.choice == ResolutionChoice::Stretch,
+                frame_height: video.height,
+                layout: answer.set_layout.then_some(video),
+                measure: perspective::TextMeasure {
+                    port: measure
+                        .as_mut()
+                        .map(|port| port as &mut dyn perspective::TextMeasurePort),
+                    ..Default::default()
+                },
+                unscaled: Some(&mut count_unscaled),
+                unadjusted: Some(&mut count_unadjusted),
+                ..ResampleOptions::default()
+            };
+            let resample = answer.choice != ResolutionChoice::SizeOnly;
+            change_resolution(s, sizes.subtitles, video, resample, options)
+        })
+    });
+    if let Err(err) = done {
+        eprintln!("subtitles not fitted to the video: {err:?}");
+    }
+    for (count, text) in [
+        (unscaled, "conversion-value-s-could-not-be"),
+        (unadjusted, "conversion-rotated-line-s-could-not"),
+    ] {
+        if count > 0 {
+            let mut args = FluentArgs::new();
+            args.set("count", count);
+            let title = translate("conversion-resample-subtitles", cx);
+            let text = translate_args(text, &args, cx);
+            post_notice(ToastLevel::Warning, title, text, cx);
+        }
     }
 }
 
 fn shown_video(cx: &App) -> Option<(PathBuf, Resolution, VideoColour)> {
     let live = &cx.try_global::<LiveVideoHandle>()?.0;
     let (path, meta, _, _) = live.timeline_snapshot()?;
-    let path = path.filter(|path: &PathBuf| !is_dummy(path))?;
+    let path = path?;
     let size = Resolution {
         width: meta.width,
         height: meta.height,
