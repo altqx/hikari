@@ -18,7 +18,9 @@ use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{
     BODY_TEXT, ControlColours, EditableComboBox, FieldLook, field_frame, rgba, tab_focused,
 };
-use hikari_shell::{CommandRegistry, I18nHandle, LocaleChanged, active_theme, colour_to_rgba};
+use hikari_shell::{
+    CommandRegistry, I18nHandle, LocaleChanged, TextMenu, active_theme, colour_to_rgba,
+};
 use hikari_theme::ThemeMetrics;
 
 use crate::review_strip::word_diff_runs;
@@ -1051,12 +1053,13 @@ impl InlineAiBoxView {
     fn render_instruction(
         &self,
         instruction: &Entity<TextareaState>,
-        window: &Window,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
         let focus = instruction.read(cx).focus_handle(cx);
-        let editing = focus.is_focused(window);
+        let menu = TextMenu::new(instruction, window, cx);
+        let editing = focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: false,
             editing,
@@ -1071,7 +1074,7 @@ impl InlineAiBoxView {
             .size_full()
             .text_size(px(BODY_TEXT))
             .text_color(rgba(c.text));
-        field_frame(look, &c)
+        menu.attach(field_frame(look, &c), cx)
             .id("inlineAiInstruction")
             .w_full()
             .h(px(64.0))
@@ -1080,7 +1083,7 @@ impl InlineAiBoxView {
             .into_any_element()
     }
 
-    fn render_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_box(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let title_icon = if self.translating() {
             "language"
