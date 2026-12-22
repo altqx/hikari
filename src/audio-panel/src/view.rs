@@ -30,8 +30,8 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, SettingsChanged,
     SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines, WorkspaceHandle, active_theme,
-    colour_to_rgba, context_menu_for, open_button_shortcut_gesture, show_context_menu, shown_keys,
-    shown_lines,
+    colour_to_rgba, context_menu_for, open_button_shortcut_gesture, panel_in, show_context_menu,
+    shown_keys, shown_lines,
 };
 use hikari_theme::ThemeRole;
 
@@ -243,6 +243,11 @@ pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
     cx.try_global::<ActiveAudioPanel>()
         .and_then(|slot| slot.0.as_ref())
         .and_then(WeakEntity::upgrade)
+}
+
+/// The Audio panel of the shell window `window`, shown or not.
+pub fn audio_panel_in(window: WindowId, cx: &App) -> Option<Entity<AudioPanelView>> {
+    panel_in(window, cx)
 }
 
 fn set_active_audio_panel(panel: &Entity<AudioPanelView>, cx: &mut App) {
@@ -1200,13 +1205,7 @@ impl AudioPanelView {
         let target = legacy_key_from_position(&spans, active, delta);
         let selected = self.write_session(cx, |session| {
             let id = session.document().lines().nth(target.max(0) as usize)?.id;
-            session.set_selection(Selection {
-                active: Some(id),
-                anchor: Some(id),
-                extent: Some(id),
-                selected: BTreeSet::from([id]),
-            });
-            Some(())
+            session.move_selection(Selection::single(id)).then_some(())
         });
         if selected.flatten().is_none() {
             return false;

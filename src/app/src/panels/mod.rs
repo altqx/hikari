@@ -1,5 +1,6 @@
 mod api;
 mod commands;
+mod guide;
 mod ids;
 mod layout;
 mod layout_dialogs;
@@ -9,10 +10,13 @@ mod side_bars;
 mod status;
 mod view_menu;
 
+pub(crate) use guide::focused_guide_page;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -31,7 +35,7 @@ use hikari_node_panel::NodeEffects;
 use hikari_settings::Tier;
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle,
+    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, dispatch_floating_shortcut,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -365,6 +369,12 @@ pub(crate) fn build_dock(
             }),
             metas,
         );
+        dock.set_floating_key_handler(
+            Some(Arc::new(|_, event, main_window, window, cx| {
+                dispatch_floating_shortcut(event, main_window, window, cx)
+            })),
+            cx,
+        );
         for (name, width, height) in ids::MINIMUM_BODIES {
             dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);
         }
@@ -472,6 +482,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         }
     })
     .detach();
+    crate::assistant_wiring::follow_original_panel(dock, cx);
     let i18n = cx.global::<Panels>().i18n.clone();
     let dock_for_locale = dock.downgrade();
     cx.subscribe(&i18n, move |_, event: &LocaleChanged, cx| {

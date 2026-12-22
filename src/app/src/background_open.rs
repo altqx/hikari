@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,25 +10,95 @@ use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString, Task,
 };
 use hikari_ass::load_ass;
-use hikari_document::{BackgroundLoadOptions, LoadCompletion, LoadError, WakeFn};
+use hikari_document::{
+    BackgroundLoadOptions, DocumentId, LoadCompletion, LoadError, StagedOpen, WakeFn,
+};
 use hikari_export::{ass_from_srv3, is_srv3_extension};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_panel_tabs::{CancelOpenCallback, OpenToastSync};
+use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    I18nHandle, LastDirMemory, OpenFileRequest, TaskPoolGlobal, ToastHandle, ToastLevel,
-    WorkspaceHandle, subtitles_filters,
+    I18nHandle, OpenFileRequest, SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel,
+    WorkspaceHandle, command_window, is_shell_window_open, picker_start_folder, subtitles_filters,
 };
 use hikari_task_pool::TaskPool;
 use hikari_text_encoding::{detect_lyrics_encoding, lyrics_utf8};
 use hikari_workspace::{
-    BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, SessionBatchId,
+    BackgroundOpenCoordinator, OpenEntryPoint, OpenJobId, PROGRESS_TOAST_DELAY, TabMediaPaths,
 };
 use serde_json::json;
 
-use crate::video_wiring::{LiveVideoHandle, renderer_script};
+use crate::lifecycle::{Wording, after_review, review_then};
+use crate::media_association::offer_associations;
+use crate::media_tabs::give_tab_video;
+use crate::tab_media::{carry_tab_media, tab_media, tab_media_paths};
+use crate::video_wiring::{LiveVideoHandle, session_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
+
+/// Which tab the first opened file takes: `BySetting` is qt-final's `reviewOpen`, `ThisTab` its
+/// `here` form, `UntouchedTab` its `openInTab` and `UntitledTab` its `openDropped`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenPlace {
+    #[default]
+    NewTab,
+    UntouchedTab,
+    UntitledTab,
+    BySetting,
+    ThisTab,
+}
+
+impl OpenPlace {
+    /// The `tab` argument of `GLOBAL_OPEN_SUBS`: `this`, `new`, or none to follow the setting.
+    fn from_args(args: &serde_json::Value) -> Self {
+        match args.get("tab").and_then(serde_json::Value::as_str) {
+            Some("this") => Self::ThisTab,
+            Some("new") => Self::UntouchedTab,
+            _ => Self::BySetting,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoToOpen {
+    pub path: PathBuf,
+    pub full_screen: bool,
+}
+
+/// Where opened files go; no `window` means the active one when they have loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenTarget {
+    pub window: Option<WindowId>,
+    pub place: OpenPlace,
+    /// Opened once the subtitles are shown.
+    pub video: Option<VideoToOpen>,
+    /// The videos that go with the files, in order; one more than there are files gets its own tab.
+    pub tab_videos: Vec<PathBuf>,
+    /// Files after one that can't be read still open, as when saved tabs come back.
+    pub past_failures: bool,
+}
+
+#[derive(Clone)]
+enum LoadedFile {
+    Staged(Box<StagedOpen>),
+    Failed(String),
+    Cancelled,
+}
+
+struct OpenRequest {
+    jobs: Vec<OpenJobId>,
+    done: HashMap<OpenJobId, LoadedFile>,
+    target: OpenTarget,
+}
+
+struct StagedFiles {
+    files: Vec<StagedOpen>,
+    window: WindowId,
+    replaces: Option<DocumentId>,
+    video: Option<VideoToOpen>,
+    tab_videos: Vec<PathBuf>,
+}
 
 /// Global GPUI handle for the desktop app's background subtitle open coordinator (#1664).
 pub struct BackgroundOpenHandle(pub Entity<BackgroundOpenService>);
@@ -40,6 +111,7 @@ pub struct BackgroundOpenService {
     toast_sync: OpenToastSync,
     i18n: I18n,
     async_launch: bool,
+    requests: Vec<OpenRequest>,
     pending_cancels: Arc<Mutex<Vec<OpenJobId>>>,
     wake_tx: UnboundedSender<()>,
     _wake_task: Task<()>,
@@ -68,6 +140,7 @@ impl BackgroundOpenService {
             toast_sync: OpenToastSync::new(),
             i18n: I18n::bundled(),
             async_launch: false,
+            requests: Vec::new(),
             pending_cancels: Arc::new(Mutex::new(Vec::new())),
             wake_tx,
             _wake_task: wake_task,
@@ -152,26 +225,35 @@ impl BackgroundOpenService {
         job
     }
 
-    /// Starts a coordinated multi-file batch off the UI thread.
-    pub fn open_session_batch(
+    /// Loads `paths` off the UI thread and shows them together, in order, once all have loaded.
+    pub fn open_files(
         &mut self,
         paths: Vec<PathBuf>,
+        entry_point: OpenEntryPoint,
+        target: OpenTarget,
         cx: &mut Context<Self>,
-    ) -> (SessionBatchId, Vec<OpenJobId>) {
-        let pool = task_pool(cx);
-        let wake = self.worker_wake();
-        let now = Instant::now();
-        let result = self
-            .coordinator
-            .start_session_batch(&pool, paths, Some(wake), now);
-        self.arm_toast_timer(cx);
-        self.sync_toasts(now, cx);
-        result
+    ) -> Vec<OpenJobId> {
+        let mut jobs = Vec::with_capacity(paths.len());
+        for path in paths {
+            let job = self.open_file(path, entry_point, cx);
+            if !jobs.contains(&job) {
+                jobs.push(job);
+            }
+        }
+        if !jobs.is_empty() {
+            self.requests.push(OpenRequest {
+                jobs: jobs.clone(),
+                done: HashMap::new(),
+                target,
+            });
+        }
+        jobs
     }
 
     /// Cancels every in-flight background load and clears loading toasts (e.g. on app quit).
     pub fn cancel_all(&mut self, cx: &mut Context<Self>) {
         self.coordinator.cancel_all();
+        self.requests.clear();
         self._toast_timer_task = None;
         if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
             self.toast_sync.clear(&toasts, cx);
@@ -201,40 +283,39 @@ impl BackgroundOpenService {
         }
 
         let completions = self.coordinator.poll_completions();
-        for (_, entry_point, completion) in &completions {
-            match completion {
+        for (job, entry_point, completion) in &completions {
+            let file = match completion {
                 LoadCompletion::Loaded(staged) if *entry_point == OpenEntryPoint::OpenReference => {
-                    let activated =
-                        cx.try_global::<WorkspaceHandle>()
-                            .map(|h| h.0.clone())
-                            .map(|ws| {
-                                ws.update(cx, |w, cx| {
-                                    w.activate_staged_as_reference(staged.clone(), cx)
-                                })
-                            });
-                    if let Some(Err(err)) = activated {
-                        push_load_error_toast(&staged.path, &err, cx);
-                    }
+                    open_reference(staged.clone(), cx);
+                    continue;
                 }
-                LoadCompletion::Loaded(staged) => {
-                    let encoded = renderer_script(&staged.loaded.document, cx);
-                    let activated = cx
-                        .try_global::<WorkspaceHandle>()
-                        .map(|h| h.0.clone())
-                        .map(|ws| ws.update(cx, |w, cx| w.activate_staged(staged.clone(), cx)));
-                    if let Some(Err(err)) = activated {
-                        push_load_error_toast(&staged.path, &err, cx);
-                    } else if let Some(live) =
-                        cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0))
-                    {
-                        let _ = live.set_subtitles(encoded);
-                    }
-                }
+                LoadCompletion::Loaded(staged) => LoadedFile::Staged(Box::new(staged.clone())),
                 LoadCompletion::Failed { path, error } => {
-                    push_load_error_toast(path, error, cx);
+                    LoadedFile::Failed(load_error_message(path, error, cx))
                 }
-                LoadCompletion::Cancelled { .. } => {}
+                LoadCompletion::Cancelled { .. } => LoadedFile::Cancelled,
+            };
+            let mut asked = false;
+            for request in &mut self.requests {
+                if request.jobs.contains(job) {
+                    request.done.insert(*job, file.clone());
+                    asked = true;
+                }
             }
+            if !asked {
+                self.requests.push(OpenRequest {
+                    jobs: vec![*job],
+                    done: HashMap::from([(*job, file)]),
+                    target: OpenTarget::default(),
+                });
+            }
+        }
+        for request in self
+            .requests
+            .extract_if(.., |r| r.done.len() == r.jobs.len())
+            .collect::<Vec<_>>()
+        {
+            show_loaded(request, cx);
         }
 
         if self.coordinator.active_count() == 0 {
@@ -268,7 +349,7 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
-fn load_options() -> BackgroundLoadOptions {
+pub(crate) fn load_options() -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
@@ -308,20 +389,177 @@ fn format_load_error_message(i18n: &I18n, path: &std::path::Path, error: &LoadEr
     }
 }
 
-fn push_load_error_toast(path: &std::path::Path, error: &LoadError, cx: &mut App) {
-    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+fn load_error_message(path: &std::path::Path, error: &LoadError, cx: &App) -> String {
+    match cx.try_global::<I18nHandle>() {
+        Some(h) => format_load_error_message(h.0.read(cx).runtime(), path, error),
+        None => format_load_error_message(&I18n::bundled(), path, error),
+    }
+}
+
+fn push_error_toast(message: String, cx: &mut App) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        toasts.update(cx, |host, cx| {
+            host.push(ToastLevel::Error, message, Some(ERROR_TOAST_TTL), cx);
+        });
+    }
+}
+
+fn open_reference(staged: StagedOpen, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let message = match cx.try_global::<I18nHandle>() {
-        Some(h) => format_load_error_message(h.0.read(cx).runtime(), path, error),
-        None => {
-            let bundled = I18n::bundled();
-            format_load_error_message(&bundled, path, error)
-        }
+    let path = staged.path.clone();
+    if let Err(err) = ws.update(cx, |w, cx| w.activate_staged_as_reference(staged, cx)) {
+        push_error_toast(load_error_message(&path, &err, cx), cx);
+    }
+}
+
+fn has_no_media(document: DocumentId, cx: &App) -> bool {
+    tab_media(document, cx).is_none_or(|media| media.opened_audio.is_empty())
+        && tab_media_paths(document, cx) == TabMediaPaths::default()
+}
+
+/// Whether `window` shows an untitled tab nobody has used, which an opened file takes over.
+pub(crate) fn shows_untouched_tab(window: WindowId, cx: &App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
     };
-    toasts.update(cx, |host, cx| {
-        host.push(ToastLevel::Error, message, Some(ERROR_TOAST_TTL), cx);
-    });
+    ws.active_in(window).is_some_and(|id| {
+        ws.destination(id).is_none()
+            && has_no_media(id, cx)
+            && ws
+                .session(id, cx)
+                .is_some_and(|s| !s.is_dirty() && s.history_size() == 1)
+    })
+}
+
+fn replaced_tab(place: OpenPlace, window: WindowId, cx: &App) -> Option<DocumentId> {
+    let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
+    let shown = ws.active_in(window)?;
+    let untitled = ws.destination(shown).is_none();
+    let replaces = match place {
+        OpenPlace::NewTab => false,
+        OpenPlace::UntouchedTab => shows_untouched_tab(window, cx),
+        OpenPlace::UntitledTab => untitled,
+        OpenPlace::BySetting => {
+            untitled
+                || !cx
+                    .try_global::<SettingsHandle>()
+                    .is_some_and(|h| h.0.read(cx).boolean(ids::SUBTITLES_OPEN_IN_NEW_TAB, window))
+        }
+        OpenPlace::ThisTab => true,
+    };
+    replaces.then_some(shown)
+}
+
+/// Shows a finished request's files, first asking about unsaved work in the tab they replace.
+/// Like qt-final, files after one that failed to load aren't opened.
+fn show_loaded(mut request: OpenRequest, cx: &mut App) {
+    let mut target = request.target;
+    let mut files = Vec::with_capacity(request.jobs.len());
+    for job in &request.jobs {
+        match request.done.remove(job) {
+            Some(LoadedFile::Staged(staged)) => files.push(*staged),
+            Some(LoadedFile::Failed(message)) => {
+                push_error_toast(message, cx);
+                if !target.past_failures {
+                    target.tab_videos.truncate(files.len());
+                    break;
+                }
+            }
+            Some(LoadedFile::Cancelled) | None => {
+                if files.len() < target.tab_videos.len() {
+                    target.tab_videos.remove(files.len());
+                }
+            }
+        }
+    }
+    if files.is_empty() && target.tab_videos.is_empty() {
+        return;
+    }
+    after_review(move |cx| place_files(files, target, cx), cx);
+}
+
+fn place_files(files: Vec<StagedOpen>, target: OpenTarget, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let window = target
+        .window
+        .filter(|&w| is_shell_window_open(w, cx))
+        .unwrap_or_else(|| ws.read(cx).active_window());
+    let replaces = replaced_tab(target.place, window, cx);
+    let unsaved = replaces.filter(|&id| ws.read(cx).session(id, cx).is_some_and(|s| s.is_dirty()));
+    let wording = if files.len() == 1 && target.tab_videos.is_empty() {
+        Wording::Open
+    } else {
+        Wording::Files
+    };
+    let staged = StagedFiles {
+        files,
+        window,
+        replaces,
+        video: target.video,
+        tab_videos: target.tab_videos,
+    };
+    match unsaved {
+        Some(document) => {
+            review_then(&[document], wording, |cx| show_staged(staged, cx), cx);
+        }
+        None => show_staged(staged, cx),
+    }
+}
+
+fn show_staged(staged: StagedFiles, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let mut replaces = staged.replaces;
+    let mut last = None;
+    let mut videos = staged.tab_videos.into_iter();
+    let mut files = staged.files.into_iter();
+    for _ in 0..files.len().max(videos.len()) {
+        let opened = match files.next() {
+            Some(file) => {
+                let path = file.path.clone();
+                ws.update(cx, |w, cx| w.activate_staged_in(staged.window, file, cx))
+                    .map_err(|err| load_error_message(&path, &err, cx))
+            }
+            None => Ok(ws.update(cx, |w, cx| w.create_new_in(staged.window, cx))),
+        };
+        let id = match opened {
+            Ok(id) => id,
+            Err(problem) => {
+                push_error_toast(problem, cx);
+                break;
+            }
+        };
+        let replaced = replaces.take();
+        if let Some(old) = replaced {
+            ws.update(cx, |w, cx| w.replace_tab(old, id, cx));
+            carry_tab_media(old, id, cx);
+        }
+        if let Some(video) = videos.next() {
+            give_tab_video(id, video, cx);
+        } else if replaced.is_some() && staged.video.is_none() {
+            offer_associations(id, cx);
+        }
+        last = Some(id);
+    }
+    if let Some(id) = last {
+        ws.update(cx, |w, cx| w.set_active(id, cx));
+    }
+    let shown = last.filter(|&id| ws.read(cx).active_document() == Some(id));
+    if let (Some(live), Some(id)) = (
+        cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)),
+        shown,
+    ) && let Some(session) = ws.read(cx).session(id, cx)
+    {
+        let _ = live.set_subtitles(session_script(session, cx));
+    }
+    if let Some(video) = staged.video.filter(|_| last.is_some()) {
+        crate::file_io::open_video(video.path, video.full_screen, staged.window, cx);
+    }
 }
 
 /// Installs [`BackgroundOpenHandle`], registers `GLOBAL_OPEN_SUBS`, and cancels in-flight opens on app quit.
@@ -333,7 +571,7 @@ pub fn install_background_open(cx: &mut App) {
 
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
-            reg.register_handler("GLOBAL_OPEN_SUBS", |args, _window, cx| {
+            reg.register_handler("GLOBAL_OPEN_SUBS", |args, window, cx| {
                 if let Some(raw_file) = args.get("file") {
                     let file = raw_file.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
                         CommandError::Execution(
@@ -346,11 +584,16 @@ pub fn install_background_open(cx: &mut App) {
                         .ok_or_else(|| {
                             CommandError::Execution("BackgroundOpenHandle is not installed".into())
                         })?;
-                    let job = handle.update(cx, |svc, cx| {
-                        svc.open_file(PathBuf::from(file), OpenEntryPoint::FileOpen, cx)
+                    let target = OpenTarget {
+                        window: command_window(window.as_deref(), cx),
+                        place: OpenPlace::from_args(args),
+                        ..OpenTarget::default()
+                    };
+                    let jobs = handle.update(cx, |svc, cx| {
+                        svc.open_files(vec![file.into()], OpenEntryPoint::FileOpen, target, cx)
                     });
                     return Ok(json!({
-                        "job": job.0,
+                        "job": jobs.first().map(|job| job.0),
                         "path": file,
                     }));
                 }
@@ -361,11 +604,8 @@ pub fn install_background_open(cx: &mut App) {
                     .ok_or_else(|| {
                         CommandError::Execution("FileDialogService is not installed".into())
                     })?;
-                let initial_dir = cx
-                    .try_global::<LastDirMemory>()
-                    .and_then(|mem| mem.directory_for(FileDialogRole::Subtitles))
-                    .map(PathBuf::from)
-                    .unwrap_or_default();
+                let initial_dir =
+                    picker_start_folder(FileDialogRole::Subtitles, None, cx).unwrap_or_default();
                 let prompt: SharedString = cx
                     .try_global::<I18nHandle>()
                     .map(|h| SharedString::from(h.0.read(cx).get("documents-open-subtitles")))
@@ -378,28 +618,24 @@ pub fn install_background_open(cx: &mut App) {
                     role: FileDialogRole::Subtitles,
                     prompt_ftl: Cow::Borrowed("documents-open-subtitles"),
                     filters: subtitles_filters(),
-                    multiple: true,
+                    multiple: false,
                     initial_dir: None,
+                };
+                let Some(shell) = command_window(window.as_deref(), cx) else {
+                    return Ok(serde_json::Value::Null);
                 };
                 backend.open_files(
                     request,
                     initial_dir,
                     prompt,
                     cx,
-                    Box::new(|outcome, cx| {
+                    Box::new(move |outcome, cx| {
                         let FileDialogOutcome::Selected(paths) = outcome else {
                             return;
                         };
-                        let Some(handle) =
-                            cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone())
-                        else {
-                            return;
-                        };
-                        handle.update(cx, |svc, cx| {
-                            for path in paths {
-                                svc.open_file(path, OpenEntryPoint::FileOpen, cx);
-                            }
-                        });
+                        if let Some(path) = paths.into_iter().next() {
+                            crate::file_io::open_chosen_subtitles(path, shell, cx);
+                        }
                     }),
                 );
                 Ok(json!({ "picker": true }))
@@ -423,30 +659,46 @@ pub fn set_async_launch(enabled: bool, cx: &mut App) {
     }
 }
 
-/// Dispatches launch subtitle paths asynchronously when interactive async launch is enabled.
-pub fn try_open_launch_subtitles(paths: &[PathBuf], cx: &mut App) -> bool {
-    if paths.is_empty() {
-        return false;
-    }
+/// Opens subtitle files for `target`, loading them on this thread when a harness turned async launch off.
+pub fn open_subtitles(
+    paths: Vec<PathBuf>,
+    entry_point: OpenEntryPoint,
+    target: OpenTarget,
+    cx: &mut App,
+) {
     let Some(handle) = cx.try_global::<BackgroundOpenHandle>().map(|h| h.0.clone()) else {
-        return false;
+        return;
     };
-    if !handle.read(cx).async_launch() {
-        return false;
+    if paths.is_empty() && target.tab_videos.is_empty() {
+        return;
     }
-    handle.update(cx, |svc, cx| {
-        if paths.len() == 1 {
-            svc.open_file(paths[0].clone(), OpenEntryPoint::CommandLine, cx);
-        } else {
-            let _ = svc.open_session_batch(paths.to_vec(), cx);
+    if paths.is_empty() {
+        after_review(move |cx| place_files(Vec::new(), target, cx), cx);
+        return;
+    }
+    if entry_point != OpenEntryPoint::CommandLine
+        || !target.tab_videos.is_empty()
+        || handle.read(cx).async_launch()
+    {
+        handle.update(cx, |svc, cx| {
+            svc.open_files(paths, entry_point, target, cx);
+        });
+        return;
+    }
+    for path in paths {
+        if let Err(err) = crate::video_wiring::open_subtitle_file(&path, cx) {
+            eprintln!("launch subtitle open skipped: {err}");
         }
-    });
-    true
+    }
+    if let (Some(video), Some(window)) = (target.video, target.window) {
+        crate::file_io::open_video(video.path, video.full_screen, window, cx);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tab_media::update_tab_media;
     use hikari_ass::load_ass;
     use hikari_document::BackgroundLoadOptions;
     use hikari_shell::{I18nEntity, ToastHost, WorkspaceEntity};
@@ -535,8 +787,6 @@ mod tests {
             CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &json!({ "file": "" }), None, cx)
         });
         assert!(matches!(bad_err, Err(CommandError::Execution(_))));
-
-        assert!(!cx.update(|cx| try_open_launch_subtitles(std::slice::from_ref(&fast_path), cx)));
 
         let dispatched = cx
             .update(|cx| {
@@ -667,6 +917,166 @@ mod tests {
                     .iter()
                     .any(|m| m.contains("Could not import bad.srv3 as YouTube timed text.")),
                 "{shown:?}"
+            );
+        });
+    }
+
+    fn install_with_media(
+        pool: &Arc<TaskPool>,
+        cx: &mut App,
+    ) -> (Entity<WorkspaceEntity>, Entity<BackgroundOpenService>) {
+        cx.set_global(TaskPoolGlobal(Arc::clone(pool)));
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(ws.clone()));
+        cx.set_global(CommandRegistry::with_builtin_actions());
+        install_background_open(cx);
+        crate::tab_media::install(cx);
+        crate::media_association::install_media_association(cx);
+        (ws, cx.global::<BackgroundOpenHandle>().0.clone())
+    }
+
+    #[gpui::test]
+    fn files_get_their_videos_and_a_replaced_tab_still_offers_the_video_beside_them(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = TempDir::new("videos");
+        let subtitles = dir.path().join("a.ass");
+        fs::write(&subtitles, SAMPLE_ASS).unwrap();
+        fs::write(dir.path().join("a.mkv"), b"").unwrap();
+        let pool = Arc::new(TaskPool::new(2));
+        let (workspace, service) = cx.update(|cx| install_with_media(&pool, cx));
+        let open = |place, tab_videos: &[&str], cx: &mut gpui::TestAppContext| {
+            let target = OpenTarget {
+                place,
+                tab_videos: tab_videos.iter().map(PathBuf::from).collect(),
+                ..OpenTarget::default()
+            };
+            cx.update(|cx| {
+                open_subtitles(
+                    vec![subtitles.clone()],
+                    OpenEntryPoint::DragDrop,
+                    target,
+                    cx,
+                );
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+        };
+
+        cx.update(|cx| {
+            let untitled = workspace.update(cx, |ws, cx| ws.create_new(cx));
+            update_tab_media(untitled, cx, |media| media.keyframes = "kept.txt".into());
+        });
+        open(OpenPlace::UntitledTab, &[], cx);
+        let answered = cx.update(|cx| {
+            let replacement = workspace.read(cx).active_document().expect("shown");
+            assert_eq!(tab_media_paths(replacement, cx).keyframes, "kept.txt");
+            let from_folder = json!({ "answer": 1 });
+            CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+        });
+        assert_eq!(answered.expect("answer")["loaded"], true);
+
+        open(OpenPlace::NewTab, &["/v/1.mkv", "/v/2.mkv"], cx);
+        cx.update(|cx| {
+            let tabs = workspace.read(cx).open_documents().to_vec();
+            let videos: Vec<_> = tabs[1..]
+                .iter()
+                .map(|&tab| PathBuf::from(tab_media_paths(tab, cx).video))
+                .collect();
+            let expected = ["/v/1.mkv", "/v/2.mkv"].map(|v| std::path::absolute(v).unwrap());
+            assert_eq!(videos, expected);
+            assert_eq!(workspace.read(cx).active_document(), tabs.last().copied());
+        });
+
+        let second = dir.path().join("b.ass");
+        fs::write(&second, SAMPLE_ASS).unwrap();
+        service.update(cx, |s, cx| {
+            let target = OpenTarget {
+                tab_videos: vec!["/v/a.mkv".into(), "/v/b.mkv".into()],
+                ..OpenTarget::default()
+            };
+            let files = vec![subtitles.clone(), second.clone()];
+            let jobs = s.open_files(files, OpenEntryPoint::DragDrop, target, cx);
+            s.coordinator.cancel(jobs[0]);
+        });
+        pool.wait_idle();
+        service.update(cx, |s, cx| s.poll(cx));
+        cx.update(|cx| {
+            let shown = workspace.read(cx).active_document().expect("shown");
+            let video = PathBuf::from(tab_media_paths(shown, cx).video);
+            assert_eq!(workspace.read(cx).destination(shown), Some(&*second));
+            assert_eq!(video, std::path::absolute("/v/b.mkv").unwrap());
+        });
+    }
+
+    #[gpui::test]
+    fn opened_files_keep_their_order_and_never_replace_unsaved_work(cx: &mut gpui::TestAppContext) {
+        let dir = TempDir::new("targets");
+        let file = |name: &str| dir.path().join(name);
+        for name in ["a.ass", "b.ass", "c.ass", "d.ass"] {
+            fs::write(file(name), SAMPLE_ASS).unwrap();
+        }
+        let pool = Arc::new(TaskPool::new(2));
+        let (workspace, service) = cx.update(|cx| install_with_media(&pool, cx));
+        let open = |names: &[&str], place, cx: &mut gpui::TestAppContext| {
+            let paths = names.iter().map(|n| file(n)).collect();
+            let target = OpenTarget {
+                place,
+                past_failures: names.last() == Some(&"c.ass"),
+                ..OpenTarget::default()
+            };
+            service.update(cx, |s, cx| {
+                s.open_files(paths, OpenEntryPoint::DragDrop, target, cx);
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+            workspace.read_with(cx, |ws, _| {
+                ws.open_documents()
+                    .iter()
+                    .map(|&id| {
+                        ws.destination(id)
+                            .and_then(Path::file_name)
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        workspace.update(cx, |ws, cx| ws.create_new(cx));
+        let tabs = open(&["b.ass", "a.ass"], OpenPlace::UntouchedTab, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass"]);
+        let tabs = open(&["missing.ass", "c.ass"], OpenPlace::UntouchedTab, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass", "c.ass"]);
+        let tabs = open(&["d.ass", "missing.ass", "a.ass"], OpenPlace::NewTab, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass", "c.ass", "d.ass"]);
+
+        let unsaved = workspace.update(cx, |ws, cx| {
+            let document = ws.active_session(cx).expect("open").document().clone();
+            ws.create_unsaved(document, cx)
+        });
+        cx.update(|cx| {
+            update_tab_media(unsaved, cx, |media| {
+                media.video = "old.mkv".into();
+                media.keyframes = "old_keyframes.txt".into();
+            });
+        });
+        let tabs = open(&["a.ass"], OpenPlace::BySetting, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass", "c.ass", "d.ass", ""]);
+        let tabs = open(&["c.ass"], OpenPlace::NewTab, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass", "c.ass", "d.ass", ""]);
+        workspace.read_with(cx, |ws, cx| {
+            assert!(ws.session(unsaved, cx).is_some_and(|s| s.is_dirty()));
+        });
+        cx.update(|cx| crate::lifecycle::answer_review(true, cx));
+        let tabs = open(&["missing.ass"], OpenPlace::NewTab, cx);
+        assert_eq!(tabs, ["b.ass", "a.ass", "c.ass", "d.ass", "a.ass", "c.ass"]);
+        cx.update(|cx| {
+            let replacement = workspace.read(cx).open_documents()[4];
+            let media = tab_media_paths(replacement, cx);
+            assert_eq!(
+                (&*media.video, &*media.keyframes),
+                ("", "old_keyframes.txt")
             );
         });
     }

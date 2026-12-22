@@ -1,16 +1,22 @@
 use std::io::Read as _;
 use std::time::Duration;
 
+use hikari_net_sys::{SystemProxy, client_config, send_through, system_proxy_for};
+use url::Url;
+
 use crate::error::{VcsFailure, VcsProblem};
 use crate::hosts::{HttpRequest, HttpResponse, HttpTransport};
 
-/// Covers a whole request. Other running copies wait for as long while a sign-in is renewed.
+/// Covers a whole request once its proxy is known. Other running copies wait for as long while a sign-in is renewed.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 const LONGEST_ANSWER: u64 = 32 << 20;
 
-/// HTTPS to the Hosts, with the system's certificates.
+type ProxyFor = Box<dyn Fn(&Url) -> Option<SystemProxy> + Send + Sync>;
+
+/// HTTPS to the Hosts, with the system's certificates and through its proxy.
 pub struct HttpsTransport {
     agent: ureq::Agent,
+    proxy_for: ProxyFor,
 }
 
 impl HttpsTransport {
@@ -19,24 +25,14 @@ impl HttpsTransport {
     }
 
     fn with(time_limit: Duration, https_only: bool) -> Self {
-        let certificates: Vec<_> = rustls_native_certs::load_native_certs()
-            .certs
-            .into_iter()
-            .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-            .collect();
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .root_certs(ureq::tls::RootCerts::new_with_certs(&certificates))
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .https_only(https_only)
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(time_limit))
-            .build();
+        let config = client_config(|config| {
+            config
+                .https_only(https_only)
+                .timeout_global(Some(time_limit))
+        });
         Self {
             agent: ureq::Agent::new_with_config(config),
+            proxy_for: Box::new(system_proxy_for),
         }
     }
 }
@@ -49,6 +45,8 @@ impl Default for HttpsTransport {
 
 impl HttpTransport for HttpsTransport {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure> {
+        let invalid = || failed("The request to the site isn't valid.");
+        let address = Url::parse(&request.url).map_err(|_| invalid())?;
         let mut builder = ureq::http::Request::builder()
             .method(request.method.as_str())
             .uri(&request.url);
@@ -57,8 +55,10 @@ impl HttpTransport for HttpsTransport {
         }
         let http_request = builder
             .body(request.body.unwrap_or_default())
-            .map_err(|_| failed("The request to the site isn't valid."))?;
-        let response = self.agent.run(http_request).map_err(|e| explain(&e))?;
+            .map_err(|_| invalid())?;
+        let proxy = (self.proxy_for)(&address);
+        let response = send_through(&self.agent, proxy.as_ref(), http_request);
+        let response = response.map_err(|e| explain(&e))?;
 
         let status = response.status().as_u16();
         let headers = response
@@ -146,6 +146,48 @@ mod tests {
         assert!(sent.contains("authorization: bearer tok"));
         let reached = other.accept().map(|_| ());
         assert_eq!(reached.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn a_proxy_gets_the_sites_name_and_the_token_only_inside_tls() {
+        const TLS_HANDSHAKE: u8 = 0x16;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = SystemProxy::parse(&format!("http://ana:s3cret@{address}"));
+        let seen = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut asked = String::new();
+            while !asked.ends_with("\r\n\r\n") {
+                reader.read_line(&mut asked).unwrap();
+            }
+            write!(&stream, "HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            let tunnelled = reader.fill_buf().unwrap().to_vec();
+            (asked, tunnelled)
+        });
+        let transport = HttpsTransport {
+            proxy_for: Box::new(move |_| proxy.clone()),
+            ..HttpsTransport::new()
+        };
+        let failure = transport.send(HttpRequest {
+            method: "GET".to_owned(),
+            url: "https://git.example.invalid/user".to_owned(),
+            headers: vec![("Authorization".to_owned(), "Bearer tok".to_owned())],
+            body: None,
+        });
+        let (asked, tunnelled) = seen.join().unwrap();
+        assert!(
+            asked.starts_with("CONNECT git.example.invalid:443 "),
+            "{asked}"
+        );
+        assert!(!asked.contains("Bearer"), "{asked}");
+        assert_eq!(tunnelled[0], TLS_HANDSHAKE);
+        assert!(!String::from_utf8_lossy(&tunnelled).contains("Bearer"));
+        let failure = failure.unwrap_err().to_string();
+        assert!(
+            !failure.contains("s3cret") && !failure.contains("tok"),
+            "{failure}"
+        );
     }
 
     #[test]

@@ -6,3 +6,4 @@ mod popup_dropdown_tests;
 mod seams_tests;
 mod shell_a11y_tests;
 mod shell_tests;
+mod text_menu_tests;

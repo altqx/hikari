@@ -137,6 +137,24 @@ impl WorkspaceEntity {
         true
     }
 
+    /// Closes `old` and gives the tab `new` of the same window its place.
+    pub fn replace_tab(
+        &mut self,
+        old: DocumentId,
+        new: DocumentId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if old == new || self.window_of(old) != self.window_of(new) {
+            return false;
+        }
+        let Some(at) = self.open_order.iter().position(|&id| id == old) else {
+            return false;
+        };
+        self.open_order.retain(|&id| id != new);
+        self.open_order.insert(at, new);
+        self.close(old, cx)
+    }
+
     /// Closes `window`'s documents and activates `heir` if `window` was active, unless some have
     /// unsaved edits: then nothing closes and those come back as the error.
     pub fn remove_window(
@@ -296,6 +314,12 @@ mod tests {
                 (Some(b), Some(a))
             );
             assert_eq!(w.active_window(), SECOND);
+
+            assert!(!w.replace_tab(b, a, cx));
+            let e = w.create_new_in(SECOND, cx);
+            assert!(w.replace_tab(d, e, cx));
+            assert_eq!(w.documents_in(SECOND).collect::<Vec<_>>(), vec![e, a]);
+            assert_eq!(w.active_in(SECOND), Some(e));
         });
     }
 

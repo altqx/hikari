@@ -9,7 +9,7 @@ use hikari_audio_core::{
     AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTimingSelection, KaraokeMousePort,
     karaoke_label_measure,
 };
-use hikari_shell::{WorkspaceHandle, set_status_text};
+use hikari_shell::{WorkspaceHandle, focus_stays, set_status_text};
 
 use super::{AudioPanelVideoHandle, AudioPanelView, SCROLLBAR_THICKNESS, TimingCommit};
 
@@ -61,11 +61,12 @@ impl AudioPanelView {
             end_ms: self.selection_end_ms,
             modified: self.modified,
         };
-        let keyframes: Vec<i32> = self
+        let ints = |ms: &[i64]| -> Vec<i32> { ms.iter().map(|&ms| ms as i32).collect() };
+        let (keyframes, keyframe_snap) = self
             .shared
             .timeline
             .lock()
-            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
+            .map(|tl| (ints(tl.keyframes_ms()), ints(&tl.keyframe_snap_ms())))
             .unwrap_or_default();
         let private: (Vec<AudioLineSpan>, i32);
         let (spans, active) = if self.shared.session.is_some() {
@@ -81,7 +82,7 @@ impl AudioPanelView {
             draw_keyframes: self.display_options.draw_keyframes,
             inactive_lines: self.display_options.inactive_lines,
             keyframes_ms: &keyframes,
-            keyframe_snap_ms: &keyframes,
+            keyframe_snap_ms: &keyframe_snap,
             lines: spans,
             active,
             video_frame: self
@@ -270,15 +271,19 @@ impl AudioPanelView {
         };
         let x = f32::from(event.position.x - bounds.origin.x).floor();
         let y = f32::from(event.position.y - bounds.origin.y).floor();
+        let was_over = self.pointer_over;
         self.pointer_over = self.has_audio()
             && x >= 0.0
             && y >= 0.0
             && x < f32::from(bounds.size.width)
             && y < self.view.height() as f32;
         if self.pointer_over
+            && !was_over
+            && event.pressed_button.is_none()
             && self.audio_settings.auto_focus
             && !self.tap_on()
-            && !self.focus_handle.is_focused(window)
+            && !self.focus_handle.contains_focused(window, cx)
+            && !focus_stays(window, cx)
         {
             window.focus(&self.focus_handle, cx);
         }
