@@ -745,8 +745,8 @@ impl WindowChrome {
     }
 }
 
-fn title_height(custom: bool) -> f32 {
-    if custom {
+pub(crate) fn title_height(window: &Window, cx: &App) -> f32 {
+    if draws_own_frame(window, cx) {
         ThemeMetrics::TITLE_BAR_HEIGHT
     } else {
         ThemeMetrics::HEADER_HEIGHT
@@ -789,7 +789,7 @@ fn show_quick_open(
                 .collect()
         })
         .unwrap_or_default();
-    let top_inset = title_height(draws_own_frame(window, cx));
+    let top_inset = title_height(window, cx);
     quick_open.update(cx, |view, cx| {
         view.set_top_inset(top_inset);
         if !view.controller().visible() {
@@ -870,7 +870,7 @@ impl Render for WindowChrome {
         self.custom = draws_own_frame(window, cx);
         let theme = active_theme(cx);
         let roles = theme.roles;
-        let height = title_height(self.custom);
+        let height = title_height(window, cx);
         let node_checked = cx.global::<CommandRegistry>().is_checked(NODE_EFFECTS, cx);
         let has_document = cx
             .try_global::<WorkspaceHandle>()
