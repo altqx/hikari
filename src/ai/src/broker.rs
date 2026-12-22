@@ -159,7 +159,7 @@ fn take_lines(partial: &mut Vec<u8>, data: &[u8]) -> Option<Vec<Vec<u8>>> {
 fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
     lines
         .iter()
-        .flat_map(|line| line.iter().copied().chain([b'\n']))
+        .flat_map(|line| line.iter().copied().chain(*b"\n"))
         .collect()
 }
 

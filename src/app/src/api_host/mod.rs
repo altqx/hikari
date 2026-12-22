@@ -469,6 +469,12 @@ fn active_document(cx: &App) -> Option<DocumentId> {
         .active_document()
 }
 
+fn holds_code_or_settings(path: &str, cx: &mut App) -> bool {
+    with_api_host(cx, |_, host| {
+        check_write_place(host, &Caller::default(), path, path).is_err()
+    })
+}
+
 pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {
     if !cx.has_global::<AppApi>() {
         cx.set_global(AppApi::new(user_folder));
@@ -507,11 +513,7 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                     let _ = reply.send(result);
                 }
                 Job::HoldsCodeOrSettings { path, reply } => {
-                    let result = cx.update(|cx| {
-                        with_api_host(cx, |_, host| {
-                            check_write_place(host, &Caller::default(), &path, &path).is_err()
-                        })
-                    });
+                    let result = cx.update(|cx| holds_code_or_settings(&path, cx));
                     let _ = reply.send(result);
                 }
             }
