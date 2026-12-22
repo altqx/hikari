@@ -1017,6 +1017,9 @@ impl AudioPanelView {
     }
 
     pub fn commit_timing(&mut self, next_line: bool, cx: &mut Context<Self>) -> bool {
+        if !self.has_audio() {
+            return false;
+        }
         let karaoke_text = if self.karaoke_mode && self.karaoke.count() > 0 {
             let text_u16 = self.karaoke.text(self.selection_start_ms);
             Some(String::from_utf16_lossy(&text_u16).into_bytes())
@@ -1403,6 +1406,7 @@ impl AudioPanelView {
                 cx.notify();
                 true
             }
+            "AUDIO_LEAD_IN" | "AUDIO_LEAD_OUT" if !self.has_audio() => true,
             "AUDIO_LEAD_IN" => {
                 let (s, e) = legacy_add_lead(
                     self.selection_start_ms,
@@ -1470,6 +1474,12 @@ impl AudioPanelView {
         ctrl: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_audio() {
+            if self.timing.holding() {
+                self.timing.reset();
+            }
+            return;
+        }
         if self.karaoke_mode && self.audio_settings.onset_snap {
             self.ensure_vocal_onsets();
         }
@@ -1626,7 +1636,8 @@ impl AudioPanelView {
         };
         let lx = f32::from(event.position.x - bounds.origin.x);
         let ly = f32::from(event.position.y - bounds.origin.y);
-        self.pointer_over = lx >= 0.0
+        self.pointer_over = self.has_audio()
+            && lx >= 0.0
             && ly >= 0.0
             && lx < f32::from(bounds.size.width)
             && ly < self.view.height() as f32;
