@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
-use interprocess::local_socket::{ListenerOptions, Stream, prelude::*};
+use interprocess::local_socket::{Listener, ListenerOptions, Stream, prelude::*};
 use serde::{Deserialize, Serialize};
 
 const FRAME_MAGIC: &[u8; 8] = b"HKSI0001";
@@ -193,7 +193,33 @@ pub fn acquire_or_forward(
         }
         Err(err) => return Err(err),
     };
+    serve(endpoint, listener, wake).map(AcquireOutcome::Primary)
+}
 
+/// Starts listening unless another instance already does. That one is left alone.
+pub fn acquire_if_free(
+    endpoint: InstanceEndpoint,
+    wake: Option<WakeFn>,
+) -> io::Result<Option<SingleInstanceServer>> {
+    if connect(&endpoint)?.is_some() {
+        return Ok(None);
+    }
+    endpoint.remove_stale();
+    match ListenerOptions::new()
+        .name(endpoint.to_local_name()?)
+        .create_sync()
+    {
+        Ok(listener) => serve(endpoint, listener, wake).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::AddrInUse => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn serve(
+    endpoint: InstanceEndpoint,
+    listener: Listener,
+    wake: Option<WakeFn>,
+) -> io::Result<SingleInstanceServer> {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
@@ -226,27 +252,33 @@ pub fn acquire_or_forward(
             }
         })?;
 
-    Ok(AcquireOutcome::Primary(SingleInstanceServer {
+    Ok(SingleInstanceServer {
         endpoint,
         rx,
         stop,
         worker: Some(worker),
-    }))
+    })
 }
 
-fn try_forward(endpoint: &InstanceEndpoint, payload: &SingleInstancePayload) -> io::Result<bool> {
-    let name = endpoint.to_local_name()?;
-    let mut stream = match Stream::connect(name) {
-        Ok(stream) => stream,
+/// `None` when nobody listens.
+fn connect(endpoint: &InstanceEndpoint) -> io::Result<Option<Stream>> {
+    match Stream::connect(endpoint.to_local_name()?) {
+        Ok(stream) => Ok(Some(stream)),
         Err(err)
             if matches!(
                 err.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return Ok(false);
+            Ok(None)
         }
-        Err(err) => return Err(err),
+        Err(err) => Err(err),
+    }
+}
+
+fn try_forward(endpoint: &InstanceEndpoint, payload: &SingleInstancePayload) -> io::Result<bool> {
+    let Some(mut stream) = connect(endpoint)? else {
+        return Ok(false);
     };
 
     let body = serde_json::to_vec(payload)

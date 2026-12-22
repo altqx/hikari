@@ -65,8 +65,9 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_if_free,
+    acquire_or_forward, app_key_store, install_panic_record_hook, run_crash_monitor_server,
+    session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -651,7 +652,6 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
-    settings_folder: Option<&Path>,
     services: ServiceRegistry,
     plugin_runtime: PluginRuntimeGlobal,
 ) {
@@ -675,7 +675,7 @@ fn install_standard_globals(
     }
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
-        let settings = match settings_folder {
+        let settings = match user_folder {
             Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, defaults)),
             None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
@@ -740,7 +740,7 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
-        if let Some(folder) = settings_folder {
+        if let Some(folder) = user_folder {
             merge_old_dictionary_folder(folder);
         }
         let folders = dictionary_folders(user_folder);
@@ -1312,15 +1312,10 @@ fn main() -> ExitCode {
         .root()
         .to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
-    // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
-    let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let (mut services, audio_peaks) =
+    let (services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
-    if settings_folder.is_none() {
-        services.set_credential_store(app_key_store(None));
-    }
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1337,7 +1332,7 @@ fn main() -> ExitCode {
         SingleInstanceServer,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive && !config.no_single_instance && config.health_file.is_none() {
+    if interactive && !config.no_single_instance {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1345,14 +1340,18 @@ fn main() -> ExitCode {
             let wake = Arc::new(move || {
                 let _ = wake_tx.unbounded_send(());
             });
-            match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
-                Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
-                Ok(AcquireOutcome::Primary(server)) => {
-                    single_instance = Some((server, wake_rx));
+            let acquired = if config.health_file.is_some() {
+                acquire_if_free(endpoint, Some(wake))
+            } else {
+                match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
+                    Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
+                    Ok(AcquireOutcome::Primary(server)) => Ok(Some(server)),
+                    Err(err) => Err(err),
                 }
-                Err(err) => {
-                    eprintln!("single-instance IPC unavailable: {err}");
-                }
+            };
+            match acquired {
+                Ok(server) => single_instance = server.map(|server| (server, wake_rx)),
+                Err(err) => eprintln!("single-instance IPC unavailable: {err}"),
             }
         }
     }
@@ -1376,13 +1375,7 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(
-                cx,
-                user_folder_for_app.as_deref(),
-                settings_folder.as_deref(),
-                services,
-                plugin_runtime,
-            );
+            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
@@ -1738,7 +1731,7 @@ mod tests {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, None, services, plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
@@ -1981,7 +1974,7 @@ mod tests {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
                 let wired = build_service_registry(&runtime, None);
-                install_standard_globals(cx, None, None, wired, runtime);
+                install_standard_globals(cx, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
                 assert!(source.metadata().is_none());

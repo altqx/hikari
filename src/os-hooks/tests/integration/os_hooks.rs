@@ -6,8 +6,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{
-    AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_or_forward,
-    discover_pending_dumps, run_crash_monitor_server, session_scope_key, write_panic_record,
+    AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_if_free,
+    acquire_or_forward, discover_pending_dumps, run_crash_monitor_server, session_scope_key,
+    write_panic_record,
 };
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -75,7 +76,11 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
     let received = primary.drain();
     assert_eq!(received, vec![forwarded_payload]);
 
+    let refused = acquire_if_free(endpoint.clone(), None).expect("look for a primary");
+    assert!(refused.is_none(), "the running instance keeps its place");
     drop(primary);
+    let free = acquire_if_free(endpoint.clone(), None).expect("acquire a free endpoint");
+    drop(free.expect("nobody listens any more"));
 
     // After primary drops cleanly, a new instance can acquire the same endpoint.
     let reacquired = acquire_or_forward(endpoint, &SingleInstancePayload::default(), None)

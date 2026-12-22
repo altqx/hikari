@@ -1369,6 +1369,7 @@ impl Render for UpdateInstallingWindow {
                     .flex_col()
                     .gap(px(4.0))
                     .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .text_size(px(BODY_TEXT_PX * 14.0 / 13.0))
