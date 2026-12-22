@@ -6,10 +6,8 @@ use hikari_shell::SettingsEntity;
 
 /// Opens the stored settings after applying the import Getting started left for this start.
 pub(crate) fn open(user_folder: &Path, defaults: Defaults) -> SettingsEntity {
-    let mut import = SettingsImportStore::for_user_folder(
-        FileStore::open(user_folder, defaults),
-        user_folder,
-    );
+    let mut import =
+        SettingsImportStore::for_user_folder(FileStore::open(user_folder, defaults), user_folder);
     import.recover();
     SettingsEntity::from_file_store(import.into_settings())
 }
