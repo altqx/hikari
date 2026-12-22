@@ -4,7 +4,8 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_api::registry::ApiResult;
 use hikari_api::{
-    Api, ApiHost, Caller, DocumentHost, Problems, ProgramHost, ProjectHost, ProjectState,
+    Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
+    ProjectState, Registry,
 };
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
 use hikari_plugin_runtime::programs::PluginPrograms;
@@ -95,6 +96,30 @@ pub(crate) fn call_for_plugin(
     }
 }
 
+/// Calls `callback` for each `event` that `caller` may hear, until [`forget_caller`]. Returns
+/// whether the API has that event.
+pub(crate) fn subscribe_caller(
+    caller: &Caller,
+    event: &str,
+    callback: EventCallback,
+    cx: &App,
+) -> bool {
+    let Some(app_api) = cx.try_global::<AppApi>() else {
+        return false;
+    };
+    if Registry::global().find_event(event).is_none() {
+        return false;
+    }
+    app_api.events.clone().subscribe(
+        caller.id.clone(),
+        caller.all_documents,
+        Vec::new(),
+        [event.to_owned()],
+        callback,
+    );
+    true
+}
+
 /// Folds the steps `caller` left in an open group.
 pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
     let is_open = cx
@@ -106,11 +131,12 @@ pub(crate) fn end_open_group(caller: &str, cx: &mut App) {
     }
 }
 
-/// Takes back all a stopped plugin held: its file handles, open group, marks and problems.
+/// Takes back all a stopped plugin held: its events, file handles, open group, marks and problems.
 pub(crate) fn forget_caller(caller: &str, cx: &mut App) {
     with_api_host(cx, |api, host| {
         api.end_group(caller, host);
         api.revoke_files(caller);
+        api.unsubscribe_caller(caller);
         if let Some(marks) = host.marks.as_deref_mut() {
             marks.clear_owner(caller);
         }

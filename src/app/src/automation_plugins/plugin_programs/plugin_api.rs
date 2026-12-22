@@ -3,10 +3,11 @@ use std::fs;
 use std::sync::Arc;
 use std::thread;
 
+use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use gpui::App;
 use hikari_api::registry::ApiResult;
-use hikari_api::{ProblemField, ProblemSeverity, Problems};
+use hikari_api::{ApiEvent, ProblemField, ProblemSeverity, Problems};
 use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
     LanguageProblemsSink as _, ProblemEdit,
@@ -19,9 +20,9 @@ use hikari_plugins_ui::{PluginApi, PluginCall, answer_plugin};
 use hikari_shell::WorkspaceHandle;
 use serde_json::{Value, json};
 
-use super::{PluginEntry, Shared, lock};
+use super::{PluginEntry, PluginNews, SETTINGS_CHANGED, Shared, lock};
 use crate::api_host::{
-    PluginAnswer, call_for_plugin, end_open_group, forget_caller, with_api_host,
+    PluginAnswer, call_for_plugin, end_open_group, forget_caller, subscribe_caller, with_api_host,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -52,6 +53,7 @@ fn caller_id(plugin: &str) -> String {
 pub(super) struct AppPluginApi {
     pub shared: Arc<Shared>,
     pub programs: Arc<PluginPrograms>,
+    pub news: UnboundedSender<PluginNews>,
 }
 
 impl PluginApi for AppPluginApi {
@@ -87,6 +89,30 @@ impl PluginApi for AppPluginApi {
             _ => Some(ServiceReply::refused(PluginRpcError::unknown_operation(
                 "host service",
             ))),
+        }
+    }
+
+    fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError> {
+        if event == SETTINGS_CHANGED || event.starts_with("program.") {
+            return Ok(());
+        }
+        let caller = lock(&self.shared.plugins)
+            .get(plugin)
+            .map(|entry| plugin_caller(&entry.manifest))
+            .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
+        let (news, plugin) = (self.news.clone(), plugin.to_owned());
+        let tell = Box::new(move |event: &ApiEvent| {
+            let _ = news.unbounded_send(PluginNews::Api {
+                plugin: plugin.clone(),
+                event: event.name.clone(),
+                data: event.data().clone(),
+            });
+        });
+        if subscribe_caller(&caller, event, tell, cx) {
+            Ok(())
+        } else {
+            let message = format!("there is no event “{event}”");
+            Err(PluginRpcError::refused("not_found", message))
         }
     }
 

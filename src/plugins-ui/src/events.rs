@@ -18,6 +18,12 @@ impl PluginEvents {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn hears(&self, plugin: &str, event: &str) -> bool {
+        self.subscribed()
+            .get(plugin)
+            .is_some_and(|events| events.contains(event))
+    }
+
     pub(crate) fn subscribe(&self, plugin: &str, event: &str) {
         self.subscribed()
             .entry(plugin.to_owned())
@@ -40,10 +46,9 @@ impl PluginEvents {
 
 /// Queues `program.output` or `program.exited` for the plugin that started the program.
 pub fn emit_program_event(event: ProgramEvent, cx: &mut App) {
-    let subscribed = cx.try_global::<PluginEvents>().is_some_and(|events| {
-        let hearing = events.subscribers(event.name());
-        hearing.iter().any(|plugin| plugin == event.plugin_id())
-    });
+    let subscribed = cx
+        .try_global::<PluginEvents>()
+        .is_some_and(|events| events.hears(event.plugin_id(), event.name()));
     if subscribed {
         deliver_program_event(event, cx);
     }

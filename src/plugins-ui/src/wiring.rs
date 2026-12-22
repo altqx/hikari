@@ -59,6 +59,9 @@ pub trait PluginApi {
     fn answer(&self, call: &PluginCall, request: ServiceCall, cx: &mut App)
     -> Option<ServiceReply>;
 
+    /// Has the app announce `event` to the plugin with [`crate::emit_plugin_event`].
+    fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError>;
+
     /// The plugin finished a command, an event or a timer.
     fn unit_ended(&self, plugin: &str, cx: &mut App);
 
@@ -509,6 +512,21 @@ fn api_call(
     PluginApiFallback::answer(cx, call, request)
 }
 
+fn subscribe(plugin: &str, event: &str, cx: &mut App) -> ServiceReply {
+    let events = cx.default_global::<PluginEvents>().clone();
+    if events.hears(plugin, event) {
+        return ServiceReply::done();
+    }
+    let api = PluginApiFallback::of(cx);
+    match api.map_or(Ok(()), |api| api.subscribe(plugin, event, cx)) {
+        Ok(()) => {
+            events.subscribe(plugin, event);
+            ServiceReply::done()
+        }
+        Err(error) => ServiceReply::refused(error),
+    }
+}
+
 fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> ServiceReply {
     let known = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
         rt.with_state(|st| {
@@ -556,11 +574,7 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
             panel_id,
             tree_json,
         } => render_panel(&plugin, &panel_id, &tree_json, cx),
-        ServiceCall::Subscribe { event } => {
-            cx.default_global::<PluginEvents>()
-                .subscribe(&plugin, &event);
-            ServiceReply::done()
-        }
+        ServiceCall::Subscribe { event } => subscribe(&plugin, &event, cx),
         ServiceCall::EditLock => return take_edit_turn(call, cx),
         ServiceCall::EditUnlock => {
             release_edit_turn(&plugin, cx);

@@ -37,7 +37,9 @@ use serde_json::Value;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
-pub(crate) use plugin_calls::{PluginAnswer, call_for_plugin, end_open_group, forget_caller};
+pub(crate) use plugin_calls::{
+    PluginAnswer, call_for_plugin, end_open_group, forget_caller, subscribe_caller,
+};
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
 
 fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {

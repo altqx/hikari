@@ -54,6 +54,7 @@ use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project
 
 const TICK: Duration = Duration::from_millis(250);
 const PLUGIN_API_VERSION: i64 = 1;
+const SETTINGS_CHANGED: &str = "plugin_settings.changed";
 
 enum ServersNews {
     Plugins,
@@ -61,9 +62,14 @@ enum ServersNews {
     Quit(oneshot::Sender<()>),
 }
 
-enum ProgramNews {
+enum PluginNews {
     Line(String, String),
     Event(ProgramEvent),
+    Api {
+        plugin: String,
+        event: String,
+        data: Value,
+    },
 }
 
 #[derive(Clone)]
@@ -180,8 +186,9 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let lookup_shared = shared.clone();
     let network_shared = shared.clone();
     let refused_shared = shared.clone();
-    let (news, mut heard) = unbounded::<ProgramNews>();
+    let (news, mut heard) = unbounded::<PluginNews>();
     let program_lines = news.clone();
+    let api_news = news.clone();
     let programs = Arc::new(PluginPrograms::new(
         move |id| {
             let plugins = lock(&lookup_shared.plugins);
@@ -208,10 +215,10 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
             }),
         },
         move |plugin, line| {
-            let _ = program_lines.unbounded_send(ProgramNews::Line(plugin.into(), line.into()));
+            let _ = program_lines.unbounded_send(PluginNews::Line(plugin.into(), line.into()));
         },
         move |event| {
-            let _ = news.unbounded_send(ProgramNews::Event(event));
+            let _ = news.unbounded_send(PluginNews::Event(event));
         },
     ));
 
@@ -254,13 +261,14 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let names = global.shared.clone();
     cx.spawn(async move |cx| {
         while let Some(news) = heard.next().await {
-            cx.update(|cx| tell_program_news(&names, news, cx));
+            cx.update(|cx| tell_plugin_news(&names, news, cx));
         }
     })
     .detach();
     let plugin_api = plugin_api::AppPluginApi {
         shared: global.shared.clone(),
         programs: global.programs.clone(),
+        news: api_news,
     };
     cx.default_global::<PluginApiFallback>()
         .set(Rc::new(plugin_api));
@@ -362,15 +370,20 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
     out
 }
 
-fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
+fn tell_plugin_news(shared: &Shared, news: PluginNews, cx: &mut App) {
     match news {
-        ProgramNews::Line(plugin, line) => {
+        PluginNews::Line(plugin, line) => {
             let name = lock(&shared.plugins)
                 .get(&plugin)
                 .map_or(plugin, |entry| entry.name.clone());
             log_line(cx, LogSeverity::Info, name, line);
         }
-        ProgramNews::Event(event) => emit_program_event(event, cx),
+        PluginNews::Event(event) => emit_program_event(event, cx),
+        PluginNews::Api {
+            plugin,
+            event,
+            data,
+        } => emit_plugin_event(&event, &data, Some(&plugin), cx),
     }
 }
 
@@ -420,19 +433,14 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
     }
     let resettled = sync_plugins(global, tracked, cx);
     finish_downloads(global, tracked, cx);
-    let docs_before = tracked.docs.clone();
-    let active_before = tracked.active.map(|(doc, _)| doc);
     let docs_changed = sync_documents(global, tracked, cx);
     if docs_changed {
         let _ = global.servers.send(ServersNews::Documents);
     }
     start_plugins(global, tracked, cx);
-    if docs_changed {
-        tell_documents_changed(&docs_before, active_before, tracked, cx);
-    }
     for (plugin, ids) in resettled {
         emit_plugin_event(
-            "plugin_settings.changed",
+            SETTINGS_CHANGED,
             &json!({ "ids": ids }),
             Some(plugin.as_str()),
             cx,
@@ -463,36 +471,6 @@ fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
     for id in ready {
         start_plugin(&id, cx);
         tracked.started.insert(id);
-    }
-}
-
-fn tell_documents_changed(
-    before: &[(u64, u64)],
-    active_before: Option<u64>,
-    tracked: &Tracked,
-    cx: &mut App,
-) {
-    let previous: BTreeMap<u64, u64> = before.iter().copied().collect();
-    let active = tracked.active.map(|(doc, _)| doc);
-    let same_set = before.len() == tracked.docs.len()
-        && tracked.docs.iter().all(|(id, _)| previous.contains_key(id));
-    if !same_set || active != active_before {
-        emit_plugin_event(
-            "documents.changed",
-            &json!({ "documents": active.into_iter().collect::<Vec<_>>(), "editingTarget": active }),
-            None,
-            cx,
-        );
-    }
-    for &(doc, revision) in &tracked.docs {
-        if previous.get(&doc).is_some_and(|&was| was != revision) {
-            emit_plugin_event(
-                "document.changed",
-                &json!({ "document": doc, "revision": revision, "step": "" }),
-                None,
-                cx,
-            );
-        }
     }
 }
 
