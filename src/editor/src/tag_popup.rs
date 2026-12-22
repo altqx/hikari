@@ -462,6 +462,7 @@ impl Render for TagListPopup {
         div()
             .id("lineTextTagList")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .on_any_mouse_down(|_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();

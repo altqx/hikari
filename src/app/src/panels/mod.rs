@@ -442,6 +442,7 @@ pub(crate) fn build_dock(
                     cx.update(startup_restore_rejected);
                 }
                 cx.update(crate::reference_wiring::follow_layout);
+                cx.update(arrangement_swapped);
             })
             .detach();
         }
@@ -470,6 +471,7 @@ fn follow_restored_layout(restore: Task<Result<RestoreOutcome, DockError>>, cx: 
     cx.spawn(async move |cx| {
         let _ = restore.await;
         cx.update(crate::reference_wiring::follow_layout);
+        cx.update(arrangement_swapped);
     })
     .detach();
 }
