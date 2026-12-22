@@ -213,6 +213,27 @@ fn whole_on(frame: ScreenRect, target: ScreenRect) -> ScreenRect {
     ScreenRect::new(x, y, outer_w, outer_h)
 }
 
+/// Keeps `frame` where its top `strip` can be grabbed on one of `screens`, else moves it whole onto
+/// `fallback`.
+pub fn reachable_on_screens(
+    frame: ScreenRect,
+    strip: i32,
+    screens: &[ScreenRect],
+    fallback: ScreenRect,
+) -> ScreenRect {
+    const LEAST_WIDTH: i32 = 80;
+    let top = ScreenRect::new(frame.x, frame.y, frame.width, frame.height.min(strip));
+    let reachable = screens.iter().any(|screen| {
+        let on = screen.intersected(top);
+        on.width >= LEAST_WIDTH.min(top.width) && on.height > 0
+    });
+    if reachable {
+        frame
+    } else {
+        whole_on(frame, fallback)
+    }
+}
+
 /// Moves `frame` whole onto the screen in `screens` it overlaps most (or `fallback` if none),
 /// shrinking to fit if needed and leaving `frame` unchanged when already whole on any screen.
 pub fn whole_on_screens(
@@ -323,4 +344,38 @@ pub fn groups_by_nearness(place: ScreenRect, groups: &[ScreenRect]) -> Vec<usize
         }
     });
     order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_move_only_when_their_header_is_out_of_reach() {
+        let left = ScreenRect::new(0, 0, 1600, 1000);
+        let right = ScreenRect::new(1600, 0, 1600, 1000);
+        let fitted = |x, y, width, height| {
+            let frame = ScreenRect::new(x, y, width, height);
+            reachable_on_screens(frame, 30, &[left, right], left)
+        };
+        for (x, y) in [(200, 200), (1500, 300), (3120, 300), (-458, 970)] {
+            assert_eq!(fitted(x, y, 538, 178), ScreenRect::new(x, y, 538, 178));
+        }
+        assert_eq!(
+            fitted(3147, 300, 538, 178),
+            ScreenRect::new(1062, 300, 538, 178)
+        );
+        assert_eq!(
+            fitted(300, -40, 538, 178),
+            ScreenRect::new(300, 0, 538, 178)
+        );
+        assert_eq!(
+            fitted(-3000, 200, 2000, 1200),
+            ScreenRect::new(0, 0, 1600, 1000)
+        );
+        assert_eq!(
+            fitted(1000, 990, 60, 178),
+            ScreenRect::new(1000, 990, 60, 178)
+        );
+    }
 }

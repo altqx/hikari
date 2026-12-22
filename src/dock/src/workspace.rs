@@ -1,6 +1,7 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
@@ -17,13 +18,15 @@ use crate::envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, RestoreOutcome, WorkspaceEnvelope,
 };
 use crate::error::DockError;
-use crate::floating::{FloatingHost, FloatingKeyHandler, FloatingWindowConfig};
+use crate::floating::{
+    DockHome, FloatClosed, FloatingHost, FloatingKeyHandler, FloatingWindowConfig,
+};
 use crate::focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
     panel_initial_focus, register_workspace,
 };
 use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
-use crate::group_header::MenuRequester;
+use crate::group_header::{FloatToggler, MenuRequester};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
     compute_group_header_layout,
@@ -33,11 +36,15 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
+use crate::place::{PanelPlace, docked_rect};
 use crate::sidebars::{
     SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
 };
 use crate::tabs::{TabLayoutController, TabSwitchOutcome};
+
+/// Lets the window system move its windows first when a screen changes.
+const SCREENS_SETTLE: Duration = Duration::from_millis(250);
 
 /// Events emitted by [`DockWorkspace`] to the host shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +67,9 @@ pub enum DockWorkspaceEvent {
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
 pub type PanelBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<DockPanelEntry>>;
+
+/// Docks a panel that has no place to go back to.
+pub type DockAtFirstPlace = fn(&Entity<DockWorkspace>, &DockPanelEntry, &mut Window, &mut App);
 
 /// High-level per-window docking coordinator combining [`DockArea`], [`FloatingHost`],
 /// [`TabLayoutController`] (ADR 0020), [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
@@ -88,8 +98,13 @@ pub struct DockWorkspace {
     panel_metas: HashMap<String, DockPanelMeta>,
     sidebar_resize: Option<(SideBarEdge, f32)>,
     painted_size: Rc<Cell<Size<Pixels>>>,
+    middle_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
     center_overlay: Option<CenterOverlay>,
+    places: BTreeMap<String, PanelPlace>,
+    sidebar_origins: HashMap<String, (SideBarEdge, usize)>,
+    closed_floating: BTreeSet<String>,
+    dock_at_first_place: Option<DockAtFirstPlace>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -148,7 +163,48 @@ impl DockWorkspace {
         );
         *a11y.header.menu_requester.borrow_mut() = Some(requester.clone());
         a11y.header.rtl.set(sidebars.rtl);
-        floating_host.update(cx, |host, _| host.menu_requester = Some(requester));
+        let weak = cx.entity().downgrade();
+        let dock_home: DockHome = Rc::new(move |entry, window, cx| {
+            if let Some(ws) = weak.upgrade() {
+                Self::dock_in_place(&ws, entry, window, cx);
+            }
+        });
+        let weak = cx.entity().downgrade();
+        let float_closed: FloatClosed = Rc::new(move |panels, cx| {
+            let _ = weak.update(cx, |ws, cx| {
+                ws.closed_floating.extend(panels);
+                cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                cx.notify();
+            });
+        });
+        let weak = cx.entity().downgrade();
+        let float_toggler: FloatToggler = Rc::new(move |name, cx| {
+            let weak = weak.clone();
+            cx.defer(move |cx| {
+                let _ = main_window.update(cx, |_, window, cx| {
+                    if let Some(ws) = weak.upgrade() {
+                        Self::handle_header_double_click(&ws, &name, window, cx).detach();
+                    }
+                });
+            });
+        });
+        *a11y.header.float_toggler.borrow_mut() = Some(float_toggler.clone());
+        floating_host.update(cx, |host, _| {
+            host.menu_requester = Some(requester);
+            host.dock_home = Some(dock_home);
+            host.float_closed = Some(float_closed);
+            host.float_toggler = Some(float_toggler);
+        });
+        let weak = floating_host.downgrade();
+        cx.observe_displays(move |_, cx| {
+            let weak = weak.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(SCREENS_SETTLE).await;
+                let _ = weak.update(cx, |host, cx| host.keep_on_screen(cx));
+            })
+            .detach();
+        })
+        .detach();
 
         cx.subscribe_in(
             &dock_area,
@@ -204,8 +260,13 @@ impl DockWorkspace {
             panel_metas: HashMap::new(),
             sidebar_resize: None,
             painted_size: Rc::new(Cell::new(Size::default())),
+            middle_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
             center_overlay: None,
+            places: BTreeMap::new(),
+            sidebar_origins: HashMap::new(),
+            closed_floating: BTreeSet::new(),
+            dock_at_first_place: None,
         }
     }
 
@@ -549,7 +610,7 @@ impl DockWorkspace {
     }
 
     pub fn capture_envelope(ws: &Entity<Self>, cx: &mut App) -> WorkspaceEnvelope {
-        let (preset, saved_layout, dock_area, floating_host) = {
+        let (preset, saved_layout, dock_area, floating_host, places, closed_floating) = {
             let state = ws.read(cx);
             let active = &state.tabs.active_tab().arrangement;
             (
@@ -557,6 +618,8 @@ impl DockWorkspace {
                 active.saved_layout.clone(),
                 state.dock_area.clone(),
                 state.floating_host.clone(),
+                state.places.clone(),
+                state.closed_floating.clone(),
             )
         };
         let locked = dock_area.read(cx).is_locked();
@@ -570,6 +633,9 @@ impl DockWorkspace {
             dock,
             floating: Vec::new(),
             floating_windows,
+            places,
+            float_bounds: floating_host.read(cx).past_bounds(),
+            closed_floating,
         }
     }
 
@@ -612,6 +678,8 @@ impl DockWorkspace {
             return Task::ready(Err(DockError::Engine(err.to_string())));
         }
 
+        self.places = target.places.clone();
+        self.closed_floating = target.closed_floating.clone();
         self.tabs.set_active_arrangement(target.clone());
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
@@ -620,6 +688,9 @@ impl DockWorkspace {
         }
         let restore_floating =
             FloatingHost::restore_floating(self.floating_host.clone(), floating, available, cx);
+        self.floating_host.update(cx, |host, _| {
+            host.set_past_bounds(target.float_bounds);
+        });
         cx.notify();
         cx.spawn(async move |_, _| {
             restore_floating.await?;
@@ -634,7 +705,152 @@ impl DockWorkspace {
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
         let host = ws.read(cx).floating_host.clone();
+        let movable = !ws.read(cx).is_locked(cx)
+            && ws
+                .read(cx)
+                .panel_meta(panel_name)
+                .is_some_and(|meta| meta.floatable);
+        if movable {
+            let from_sidebar = ws.update(cx, |ws, cx| {
+                ws.closed_floating.remove(panel_name);
+                ws.take_from_sidebar(panel_name, cx)
+            });
+            let entry = ws.read(cx).catalog.get(panel_name);
+            if let Some(entry) = entry.filter(|_| from_sidebar) {
+                Self::dock_in_place(ws, &entry, window, cx);
+            }
+            ws.update(cx, |ws, cx| {
+                ws.remember_place(panel_name, cx);
+                ws.float_over_place(panel_name, window, cx);
+            });
+        }
         FloatingHost::tear_out(host, panel_name, window, cx)
+    }
+
+    /// Sets where a panel docks when nothing it was next to is docked any more.
+    pub fn set_dock_at_first_place(&mut self, dock: DockAtFirstPlace) {
+        self.dock_at_first_place = Some(dock);
+    }
+
+    /// Closes the floating windows and forgets where panels were, for a layout that replaces the
+    /// one they were in.
+    pub fn clear_floats_and_places(&mut self, cx: &mut Context<Self>) {
+        self.places.clear();
+        self.closed_floating.clear();
+        self.floating_host.update(cx, |host, cx| {
+            host.close_all_without_docking(cx);
+            host.set_past_bounds(BTreeMap::new());
+        });
+    }
+
+    fn remember_place(&mut self, panel_name: &str, cx: &App) {
+        let docked = self.dock_area.read(cx).dump(cx);
+        if let Some(place) = PanelPlace::of(&docked, panel_name) {
+            let absent = self
+                .places
+                .iter()
+                .filter(|(name, _)| PanelPlace::of(&docked, name).is_none())
+                .map(|(_, place)| place);
+            let place = place.beside_absent(panel_name, absent);
+            self.places.insert(panel_name.to_owned(), place);
+        }
+    }
+
+    /// A panel that never floated opens over its docked place, at the size of its body.
+    fn float_over_place(&mut self, panel_name: &str, window: &Window, cx: &mut Context<Self>) {
+        let area = self.dock_area.read(cx);
+        let Some(docked) = docked_rect(&area.dump(cx), middle_bounds(area), panel_name) else {
+            return;
+        };
+        let header = Size {
+            width: px(0.0),
+            height: px(DOCK_HEADER_HEIGHT),
+        };
+        let over = Bounds::new(window.bounds().origin + docked.origin, docked.size - header);
+        self.floating_host
+            .update(cx, |host, _| host.float_first_at(panel_name, over));
+    }
+
+    fn take_from_sidebar(&mut self, panel_name: &str, cx: &mut Context<Self>) -> bool {
+        let Some(edge) = self.sidebars.contains_panel(panel_name) else {
+            return false;
+        };
+        let panels = &self.sidebars.slot(edge).panels;
+        let index = panels.iter().position(|p| p == panel_name).unwrap_or(0);
+        self.sidebar_origins
+            .insert(panel_name.to_owned(), (edge, index));
+        self.sidebars.remove_panel(panel_name);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        cx.notify();
+        true
+    }
+
+    fn return_to_sidebar(
+        &mut self,
+        panel_name: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((edge, index)) = self.sidebar_origins.remove(panel_name) else {
+            return false;
+        };
+        self.floating_host.update(cx, |host, cx| {
+            host.close_panel_without_docking(panel_name, cx)
+        });
+        let both_fit = self.both_side_bars_fit(window, cx);
+        self.sidebars.insert_panel(panel_name, edge, index);
+        self.sidebars.keep_one_unless_both_fit(edge, both_fit);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        cx.notify();
+        true
+    }
+
+    /// Docks a closed or floating panel where it was, else at its first place.
+    pub fn dock_in_place(
+        ws: &Entity<Self>,
+        entry: &DockPanelEntry,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (area, catalog, place, first) = {
+            let ws = ws.read(cx);
+            (
+                ws.dock_area.clone(),
+                ws.catalog.clone(),
+                ws.places.get(entry.name()).cloned(),
+                ws.dock_at_first_place,
+            )
+        };
+        let restored = place.is_some_and(|place| {
+            area.update(cx, |area, cx| {
+                place.restore(area, entry, &catalog, window, cx)
+            })
+        });
+        if restored {
+            return;
+        }
+        match first {
+            Some(dock) => dock(ws, entry, window, cx),
+            None => area.update(cx, |area, cx| {
+                let placement = entry.meta().preferred_placement;
+                area.add_panel_view(entry.panel_view(), placement, None, window, cx);
+            }),
+        }
+    }
+
+    /// Floats `panel_name` again if it was floating when it was closed.
+    pub fn reopen_floating(
+        ws: &Entity<Self>,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let floated = ws.update(cx, |ws, _| ws.closed_floating.remove(panel_name));
+        if !floated || ws.read(cx).is_locked(cx) {
+            return false;
+        }
+        Self::tear_out_panel(ws, panel_name, window, cx).detach();
+        true
     }
 
     pub fn dock_back_panel(
@@ -676,6 +892,8 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
         let both_fit = self.both_side_bars_fit(window, cx);
+        self.remember_place(panel_name, cx);
+        self.sidebar_origins.remove(panel_name);
         let result = self.sidebars.move_panel_to_sidebar(
             panel_name,
             edge,
@@ -873,35 +1091,54 @@ impl DockWorkspace {
         Ok(())
     }
 
-    /// Toggles `panel_name` between docked and floating, refusing when the layout is locked.
+    /// The panel menu's Float or Dock: a panel floated from a side bar goes back into it.
     pub fn toggle_floating(
         ws: &Entity<Self>,
         panel_name: &str,
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<bool, DockError>> {
-        if ws.read(cx).is_locked(cx) {
-            let panel = Some(panel_name.to_string());
-            ws.update(cx, |_, cx| {
-                cx.emit(DockWorkspaceEvent::LayoutChangeRefused { panel_name: panel });
-            });
-            return Task::ready(Err(DockError::LayoutLocked));
+        let returned = !ws.read(cx).is_locked(cx)
+            && ws.read(cx).floating_host.read(cx).floats_alone(panel_name)
+            && ws.update(cx, |ws, cx| ws.return_to_sidebar(panel_name, window, cx));
+        if returned {
+            Self::focus_on_next_frame(ws, panel_name, window);
+            return Task::ready(Ok(false));
         }
-        if ws.read(cx).floating_host.read(cx).is_floating(panel_name) {
+        Self::handle_header_double_click(ws, panel_name, window, cx)
+    }
+
+    /// Floats `panel_name`, docks it back where it was docked if it floats alone, or gives it a
+    /// floating window of its own if it shares one. Refuses while the layout is locked.
+    pub fn handle_header_double_click(
+        ws: &Entity<Self>,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<bool, DockError>> {
+        let refused = ws.update(cx, |ws, cx| {
+            ws.refuse_drag_if_locked(Some(panel_name), cx).err()
+        });
+        if let Some(err) = refused {
+            return Task::ready(Err(err));
+        }
+        let host = ws.read(cx).floating_host.clone();
+        if host.read(cx).floats_alone(panel_name) {
             let docked = Self::dock_back_panel(ws, panel_name, window, cx);
             if docked.is_ok() {
-                let (ws, name) = (ws.downgrade(), panel_name.to_owned());
-                window.on_next_frame(move |window, cx| {
-                    let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
-                });
+                Self::focus_on_next_frame(ws, panel_name, window);
             }
             return Task::ready(docked.map(|()| false));
         }
-        let tear = Self::tear_out_panel(ws, panel_name, window, cx);
+        let floating = if host.read(cx).is_floating(panel_name) {
+            FloatingHost::detach(&host, panel_name, cx)
+        } else {
+            Self::tear_out_panel(ws, panel_name, window, cx)
+        };
         let main_window = window.window_handle();
         let (ws, name) = (ws.downgrade(), panel_name.to_owned());
         cx.spawn(async move |cx| {
-            tear.await?;
+            floating.await?;
             let _ = main_window.update(cx, |_, window, cx| {
                 ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx))
             });
@@ -909,13 +1146,11 @@ impl DockWorkspace {
         })
     }
 
-    pub fn handle_header_double_click(
-        ws: &Entity<Self>,
-        panel_name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<bool, DockError>> {
-        Self::toggle_floating(ws, panel_name, window, cx)
+    fn focus_on_next_frame(ws: &Entity<Self>, panel_name: &str, window: &Window) {
+        let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+        window.on_next_frame(move |window, cx| {
+            let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
+        });
     }
 
     pub fn set_panel_min_size(
@@ -1087,9 +1322,11 @@ impl DockWorkspace {
             self.floating_host.update(cx, |host, cx| {
                 host.close_panel_without_docking(panel_name, cx)
             });
+            self.closed_floating.insert(panel_name.to_owned());
             cx.notify();
             return Ok(true);
         }
+        self.remember_place(panel_name, cx);
         let entry = self
             .catalog
             .get(panel_name)
@@ -1139,6 +1376,7 @@ impl DockWorkspace {
             cx.notify();
             return Ok(());
         }
+        self.remember_place(panel_name, cx);
         let entry = self
             .catalog
             .get(panel_name)
@@ -1407,7 +1645,7 @@ impl DockWorkspace {
         let least = self.panel_least_sizes(cx);
         let mut fits = Vec::new();
         if let Some(tree) = self.dock_area.read(cx).layout(DockPlacement::Center) {
-            collect_fits(tree.root(), &least, &mut fits);
+            collect_fits(tree.root(), &least, self.middle_size.get(), &mut fits);
         }
         if fits.is_empty() {
             return;
@@ -1417,6 +1655,26 @@ impl DockWorkspace {
                 area.set_split_sizes(node, sizes, window, cx);
             }
         });
+    }
+
+    fn middle_measurer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let measured = self.middle_size.clone();
+        let workspace = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                if measured.replace(bounds.size) == bounds.size {
+                    return;
+                }
+                window.defer(cx, move |window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.fit_middle_to_minimums(window, cx);
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 
     /// The least window size that holds the middle's least layout, each open side bar at its
@@ -1772,6 +2030,7 @@ impl DockWorkspace {
                     host.update(cx, |host, cx| {
                         host.close_panel_without_docking(&name, cx);
                     });
+                    ws.update(cx, |ws, _| ws.closed_floating.insert(name));
                 }
             }
         }
@@ -2020,7 +2279,12 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.dock_area.clone())
+                    .children(
+                        self.center_overlay
+                            .is_none()
+                            .then(|| self.dock_area.clone()),
+                    )
+                    .child(self.middle_measurer(cx))
                     .children(
                         self.center_overlay
                             .clone()
@@ -2041,7 +2305,20 @@ impl Render for DockWorkspace {
 }
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
-const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
+
+fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
+    let open = |edge| {
+        let size = area.dock_size(edge).filter(|_| area.is_dock_open(edge));
+        size.unwrap_or(px(0.0))
+    };
+    let mut middle = area.bounds();
+    let left = open(DockPlacement::Left);
+    middle.origin.x += left;
+    middle.size.width -= left + open(DockPlacement::Right);
+    middle.size.height -= open(DockPlacement::Bottom);
+    middle
+}
 
 fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     f32::from(match axis {
@@ -2078,6 +2355,7 @@ fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixel
 fn collect_fits(
     node: &PaneNode,
     least: &HashMap<PanelId, Size<Pixels>>,
+    room: Size<Pixels>,
     fits: &mut Vec<(NodeId, Vec<Pixels>)>,
 ) {
     let PaneRef::Split {
@@ -2089,18 +2367,41 @@ fn collect_fits(
         return;
     };
     let stored: Option<Vec<f32>> = sizes.iter().map(|size| size.map(f32::from)).collect();
-    if let Some(stored) = stored {
+    let mut shown = stored.map(|stored| scaled_to(&stored, along(room, axis)));
+    if let Some(sizes) = &mut shown {
         let mins: Vec<f32> = children
             .iter()
             .map(|child| layout_least(child, axis, least))
             .collect();
-        if let Some(fitted) = fit_sizes(&stored, &mins) {
-            fits.push((node.id(), fitted.into_iter().map(px).collect()));
+        if let Some(fitted) = fit_sizes(sizes, &mins) {
+            fits.push((node.id(), fitted.iter().copied().map(px).collect()));
+            *sizes = fitted;
         }
     }
-    for child in children {
-        collect_fits(child, least, fits);
+    for (ix, child) in children.iter().enumerate() {
+        let slot = px(shown.as_ref().map_or(0.0, |sizes| sizes[ix]));
+        let room = match axis {
+            Axis::Horizontal => Size {
+                width: slot,
+                ..room
+            },
+            Axis::Vertical => Size {
+                height: slot,
+                ..room
+            },
+        };
+        collect_fits(child, least, room, fits);
     }
+}
+
+fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {
+    let total: f32 = sizes.iter().sum();
+    let scale = if room > 0.0 && total > 0.0 {
+        room / total
+    } else {
+        1.0
+    };
+    sizes.iter().map(|size| size * scale).collect()
 }
 
 fn fit_sizes(sizes: &[f32], mins: &[f32]) -> Option<Vec<f32>> {
@@ -2497,6 +2798,7 @@ mod tests {
             ws
         });
         let mut saved = vcx.update(|_, cx| DockWorkspace::capture_envelope(&ws, cx));
+        let without_floats = saved.to_json().expect("layout json");
         saved.floating.push(crate::FloatingPanelState {
             panel_name: "Log".into(),
             last_placement: DockPlacement::Center,
@@ -2515,6 +2817,21 @@ mod tests {
         assert_eq!(
             ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_names()),
             ["Log"]
+        );
+
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.closed_floating.insert("Log".into());
+                ws.restore_layout_json(&without_floats, false, None, window, cx)
+                    .detach();
+            });
+        });
+        vcx.run_until_parked();
+        let after = vcx.update(|_, cx| DockWorkspace::capture_envelope(&ws, cx));
+        assert!(after.floating_windows.is_empty());
+        assert!(
+            after.float_bounds.is_empty() && after.closed_floating.is_empty(),
+            "the replaced layout's floats don't reach the next one"
         );
     }
 
@@ -2627,6 +2944,175 @@ mod tests {
         vcx.run_until_parked();
         cover(vcx, false);
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
+    }
+
+    #[gpui::test]
+    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["video", "Editor"] {
+                let panel = cx.new(|cx| FieldPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    field: cx.focus_handle(),
+                    header_field: None,
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        let group = |name| {
+                            let view = panels.get(name).unwrap().panel_view();
+                            crate::DockLayout::tabs().panel_view(view, cx)
+                        };
+                        let split = crate::DockLayout::h_split()
+                            .child(group("video"), Some(px(560.0)))
+                            .child(group("Editor"), Some(px(400.0)));
+                        a.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
+            vcx.simulate_resize(gpui::size(px(width), px(800.0)));
+            vcx.run_until_parked();
+            ws.read_with(vcx, |ws, cx| {
+                let tree = ws.dock_area.read(cx).layout(DockPlacement::Center);
+                let PaneRef::Split { sizes, .. } = tree.unwrap().root().kind() else {
+                    panic!("a split");
+                };
+                sizes
+                    .iter()
+                    .map(|size| size.map(|size| f32::from(size).round()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        widths(960.0, vcx);
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let least = |width| Some(gpui::size(px(width), px(100.0)));
+                ws.set_panel_min_size("video", least(462.0), window, cx);
+                ws.set_panel_min_size("Editor", least(402.0), window, cx);
+            });
+        });
+        let editor = ws.read_with(vcx, |ws, _| ws.panel_least_size("Editor").unwrap().width);
+        let editor = f32::from(editor);
+        for width in [960.0, 900.0, 885.0] {
+            assert_eq!(
+                widths(width, vcx),
+                [Some(width - editor), Some(editor)],
+                "{width}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn double_clicks_and_the_panel_menu_float_and_dock_like_kddw(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["video", "grid", "Styles", "Search"] {
+                let panel = cx.new(|cx| StubPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            crate::panel::register_catalog_panels(&catalog, |_, _, _, _| None, cx);
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let mut split = crate::DockLayout::v_split();
+                        for name in ["video", "grid"] {
+                            let view = panels.get(name).unwrap().panel_view();
+                            split =
+                                split.child(crate::DockLayout::tabs().panel_view(view, cx), None);
+                        }
+                        area.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&["Styles", "Search"], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+        let double_click = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            vcx.update(|window, cx| {
+                DockWorkspace::handle_header_double_click(&ws, name, window, cx).detach();
+            });
+            vcx.run_until_parked();
+        };
+        let menu = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            vcx.update(|window, cx| {
+                DockWorkspace::toggle_floating(&ws, name, window, cx).detach();
+            });
+            vcx.run_until_parked();
+        };
+        let shares_float_with = |vcx: &mut gpui::VisualTestContext, name: &str| {
+            ws.read_with(vcx, |ws, cx| {
+                ws.floating_host().read(cx).floating_group_panels(name)
+            })
+        };
+        let side_bar = |vcx: &mut gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, _| {
+                ws.sidebars().slot(SideBarEdge::Left).panels.clone()
+            })
+        };
+
+        menu(vcx, "Styles");
+        assert_eq!(shares_float_with(vcx, "Styles"), ["Styles"]);
+        double_click(vcx, "Styles");
+        assert!(shares_float_with(vcx, "Styles").is_empty());
+        assert_eq!(
+            side_bar(vcx),
+            ["Search"],
+            "a double-click docks beside the panels"
+        );
+        assert!(ws.read_with(vcx, |ws, cx| ws.is_panel_shown("Styles", cx)));
+
+        menu(vcx, "Search");
+        assert!(side_bar(vcx).is_empty());
+        menu(vcx, "Search");
+        assert!(shares_float_with(vcx, "Search").is_empty());
+        assert_eq!(
+            side_bar(vcx),
+            ["Search"],
+            "the menu docks into the side bar"
+        );
+
+        double_click(vcx, "video");
+        vcx.update(|window, cx| {
+            let host = ws.read(cx).floating_host().clone();
+            host.update(cx, |host, cx| {
+                host.pair_floating_panels("video", "grid", window, cx)
+                    .expect("grid joins video's window");
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(shares_float_with(vcx, "grid").len(), 2);
+        double_click(vcx, "grid");
+        assert_eq!(shares_float_with(vcx, "grid"), ["grid"]);
+        assert_eq!(shares_float_with(vcx, "video"), ["video"]);
     }
 
     #[test]

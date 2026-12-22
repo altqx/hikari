@@ -25,7 +25,7 @@ use hikari_shell::{
         field_frame, icon_element, rgba, tier_transfer_menu,
     },
     dialog_body, dialog_window_handle, open_clash_review, post_notice, show_context_menu,
-    show_dialog_window,
+    show_dialog_window, with_text_menu,
 };
 
 use crate::catalog_window::FontCatalogWindowState;
@@ -830,7 +830,7 @@ fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>, child: impl IntoElement) -> Div {
 }
 
 impl FontCatalogWindowView {
-    fn render_catalogues(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_catalogues(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let chosen = self.chosen(cx);
         let editable = self.editable(cx).is_some();
@@ -1086,7 +1086,7 @@ impl FontCatalogWindowView {
     fn render_name_popover(
         &self,
         popover: NamePopover,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
@@ -1140,16 +1140,21 @@ impl FontCatalogWindowView {
             .gap(px(8.0))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
-                field_frame(
-                    FieldLook {
-                        editing: focused,
-                        ..FieldLook::default()
-                    },
-                    &c,
+                with_text_menu(
+                    field_frame(
+                        FieldLook {
+                            editing: focused,
+                            ..FieldLook::default()
+                        },
+                        &c,
+                    ),
+                    &self.name,
+                    window,
+                    cx,
                 )
                 .w(px(240.0))
                 .px(px(4.0))
-                .child(body_input(&self.name)),
+                .child(body_input(&self.name, cx)),
             )
             .when(!problem.is_empty(), |el| {
                 el.child(div().w(px(240.0)).text_color(danger).child(problem))
@@ -1174,7 +1179,7 @@ impl FontCatalogWindowView {
             .into_any_element()
     }
 
-    fn render_fonts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_fonts(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = ControlColours::active(cx);
         let chosen = self.chosen_name(cx);
         let can_toggle = self.editable(cx).is_some();
@@ -1191,12 +1196,17 @@ impl FontCatalogWindowView {
             .items_center()
             .gap(px(6.0))
             .child(
-                field_frame(
-                    FieldLook {
-                        editing: search_focused,
-                        ..FieldLook::default()
-                    },
-                    &c,
+                with_text_menu(
+                    field_frame(
+                        FieldLook {
+                            editing: search_focused,
+                            ..FieldLook::default()
+                        },
+                        &c,
+                    ),
+                    &self.search,
+                    window,
+                    cx,
                 )
                 .flex_1()
                 .pl(px(28.0))
@@ -1204,7 +1214,7 @@ impl FontCatalogWindowView {
                     icon_element("search", 14.0, c.muted, false, window, cx),
                     |el, i| el.child(i),
                 ))
-                .child(body_input(&self.search)),
+                .child(body_input(&self.search, cx)),
             )
             .child(
                 ToolButton::new(

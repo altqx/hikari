@@ -6,6 +6,8 @@ use hikari_node_effects::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::registry::ApiResult;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodePort {
     pub name: String,
@@ -123,4 +125,24 @@ pub(crate) fn problems_json(problems: &[GraphProblem]) -> Value {
             })
             .collect(),
     )
+}
+
+pub(crate) fn op_nodes_catalogue(params: &Value) -> ApiResult {
+    let category = params.get("category").and_then(Value::as_str);
+    let nodes = node_catalogue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .to_json(category);
+    Ok(json!({ "nodes": nodes }))
+}
+
+pub(crate) fn op_nodes_validate(params: &Value) -> ApiResult {
+    let problems = match hikari_node_effects::graph_from_json(&params["graph"]) {
+        Ok(graph) => hikari_node_effects::validate_graph(&graph),
+        Err(problem) => vec![problem],
+    };
+    Ok(json!({
+        "valid": problems.is_empty(),
+        "problems": problems_json(&problems),
+    }))
 }

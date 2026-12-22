@@ -826,6 +826,7 @@ impl Render for FontCollectorView {
                         .child(
                             Input::new(&self.path)
                                 .appearance(false)
+                                .selection_colors(rgba(c.accent), rgba(c.on_accent))
                                 .with_size(Size::Size(small / 0.875))
                                 .disabled(!path_enabled)
                                 .h(px(22.0)),

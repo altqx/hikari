@@ -39,7 +39,7 @@ use hikari_shell::{
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
     StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu, window_spell_checker,
+    show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
@@ -922,6 +922,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -1187,6 +1188,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -3229,12 +3231,7 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridActiveLineEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
+            this.publish_selection(cx);
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, _: &GridFilterChanged, cx| {
@@ -3242,13 +3239,8 @@ impl GridPanelView {
         }));
 
         subs.push(cx.subscribe(&grid, |this, _, event: &GridClickEvent, cx| {
-            if let Some(session) = this.active_session.clone() {
-                let sel = this.grid.read(cx).model.selection().clone();
-                session.update(cx, |s, cx| {
-                    s.set_selection(sel, cx);
-                });
-            }
-            if event.double_click
+            if this.publish_selection(cx)
+                && event.double_click
                 && let Some(focus) = cx.try_global::<EditorFocusHandle>().map(|h| h.0.clone())
             {
                 let field = if event.in_end_column {
@@ -3587,14 +3579,17 @@ impl GridPanelView {
                         ext.problems.insert(id, level);
                     }
                 }
-                if let Some(first) = p.marks_for_line(id).first() {
-                    let sc = match &first.kind {
+                let source_control = p.marks_for_line(id).iter().find_map(|mark| {
+                    Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
                         RowMarkKind::Removed => SourceControlMark::Removed,
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
-                    };
-                    ext.source_control.insert(id, sc);
+                        RowMarkKind::Noted { .. } => return None,
+                    })
+                });
+                if let Some(mark) = source_control {
+                    ext.source_control.insert(id, mark);
                 }
             }
             (marks, ext)
@@ -3649,6 +3644,20 @@ impl GridPanelView {
             }
             _ => {}
         }
+    }
+
+    fn publish_selection(&self, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.active_session.clone() else {
+            return false;
+        };
+        let wanted = self.grid.read(cx).model.selection().clone();
+        let moved = session.update(cx, |session, cx| session.set_selection(wanted, cx));
+        if !moved {
+            let kept = session.read(cx).selection().clone();
+            self.grid
+                .update(cx, |grid, cx| grid.set_selection(kept, None, cx));
+        }
+        moved
     }
 
     fn leave_filter(&mut self, to_first_line: bool, window: &mut Window, cx: &mut Context<Self>) {

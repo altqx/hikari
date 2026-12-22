@@ -2955,7 +2955,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3026,7 +3026,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3067,7 +3067,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3114,7 +3114,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3125,7 +3125,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.6#c62fe3c0366a8a99feccf8e3bec87075638221b5"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3271,7 +3271,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3421,7 +3421,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.13#84ba2d85b1ba5b94f31dcf88ca67a6dec176edb6"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3789,13 +3789,18 @@ dependencies = [
  "hikari-automation",
  "hikari-base64",
  "hikari-document",
+ "hikari-hotkeys",
  "hikari-lua-protocol",
+ "hikari-media-helper",
  "hikari-node-effects",
  "hikari-plugin-protocol",
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
+ "hikari-tools",
+ "hikari-vcs",
  "hikari-visual-tools",
+ "hikari-workspace",
  "regex",
  "serde",
  "serde_json",
@@ -3869,6 +3874,7 @@ dependencies = [
  "hikari-tools",
  "hikari-tools-ui",
  "hikari-updates",
+ "hikari-vcs",
  "hikari-vcs-panel",
  "hikari-video",
  "hikari-visual-overlay",
@@ -3919,6 +3925,7 @@ dependencies = [
  "realfft",
  "rustfft",
  "serde_json",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 
@@ -3974,6 +3981,7 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
+ "hikari-tool-process",
  "hikari-tools",
  "serde_json",
  "sha2 0.11.3",
@@ -4094,6 +4102,7 @@ dependencies = [
 name = "hikari-external-aligner"
 version = "0.1.0"
 dependencies = [
+ "hikari-tool-process",
  "serde_json",
 ]
 
@@ -4186,6 +4195,7 @@ dependencies = [
  "hikari-ass",
  "hikari-document",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde_json",
 ]
 
@@ -4223,6 +4233,7 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-messages",
+ "hikari-tool-process",
 ]
 
 [[package]]
@@ -4246,10 +4257,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-hss-compile"
+version = "0.1.0"
+dependencies = [
+ "hikari-ass",
+ "hikari-document",
+ "hikari-export",
+ "hikari-hss",
+ "hikari-hss-session",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hikari-hss-session"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-automation",
  "hikari-document",
  "hikari-grid-core",
  "hikari-hss",
@@ -4599,6 +4623,7 @@ name = "hikari-panel-home"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-crash-report",
  "hikari-document",
  "hikari-i18n",
@@ -4787,6 +4812,7 @@ dependencies = [
  "hikari-net-sys",
  "hikari-plugin-protocol",
  "hikari-seams",
+ "hikari-tool-process",
  "regex",
  "ring",
  "serde",
@@ -5098,6 +5124,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
  "hikari-file-port",
+ "hikari-hss",
  "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",
