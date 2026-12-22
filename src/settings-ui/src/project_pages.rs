@@ -19,11 +19,12 @@ use hikari_shell::{
     project_overrides, project_values, put_project_setting, spelling_project_choices,
     window_project,
 };
-use hikari_theme::UiFont;
 
 use crate::catalogue_text;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{RowInput, SaveTyped, body_text_px, input_frame, sized_input};
+use crate::qt_page::{
+    HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of, sized_input,
+};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -38,7 +39,6 @@ pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
 const WINDOW: WindowId = WindowId(0);
 const CHOICE_WIDTH: f32 = 260.0;
 const PICK_WIDTH: f32 = 320.0;
-const NOTE_TEXT: f32 = 12.0;
 
 pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("title", "script-properties-title"),
@@ -48,11 +48,6 @@ pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("timing", "script-properties-timer"),
     ("update", "script-properties-editing"),
 ];
-
-fn note_height(cx: &App) -> f32 {
-    let font = UiFont::current(cx);
-    (f32::from(font.line_height) * NOTE_TEXT / f32::from(font.size)).ceil()
-}
 
 pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
@@ -194,7 +189,7 @@ impl SettingsPanelView {
             div()
                 .id(SharedString::from(format!("yours-elsewhere-{setting}")))
                 .text_size(px(NOTE_TEXT))
-                .line_height(px(note_height(cx)))
+                .line_height(line_of(NOTE_TEXT, cx))
                 .text_color(rgba(c.muted))
                 .underline()
                 .cursor_pointer()
@@ -459,8 +454,8 @@ impl SettingsPanelView {
                     .child(
                         div()
                             .mt(px(12.0))
-                            .text_size(px(20.0))
-                            .line_height(px(24.0))
+                            .text_size(px(HEADING_TEXT))
+                            .line_height(line_of(HEADING_TEXT, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgba(c.text))
                             .child(title),
@@ -586,7 +581,7 @@ impl SettingsPanelView {
         let note_el = (!note.is_empty()).then(|| {
             div()
                 .text_size(px(NOTE_TEXT))
-                .line_height(px(note_height(cx)))
+                .line_height(line_of(NOTE_TEXT, cx))
                 .text_color(rgba(c.muted))
                 .child(note)
         });
@@ -598,7 +593,7 @@ impl SettingsPanelView {
         let place_el = div()
             .id(SharedString::from(format!("project-elsewhere-{id}")))
             .text_size(px(NOTE_TEXT))
-            .line_height(px(note_height(cx)))
+            .line_height(line_of(NOTE_TEXT, cx))
             .text_color(rgba(c.muted))
             .when(place.link.is_some(), |el| el.underline().cursor_pointer())
             .children(warn_icon)
