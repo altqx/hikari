@@ -142,9 +142,9 @@ impl NodeSourcesView {
             vec![id]
         };
         self.effects.update(cx, |e, cx| {
-            e.with_document(cx, |c, s| {
+            e.with_document(cx, |c, _| {
                 c.set_source_selection(&selection);
-                c.set_source(id, s);
+                c.set_source(id);
             });
         });
         self.list_scroll.scroll_to_item(row);

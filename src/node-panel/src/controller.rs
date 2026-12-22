@@ -595,11 +595,78 @@ struct BackgroundApplyJob {
     handle: Option<thread::JoinHandle<()>>,
 }
 
-struct BackgroundPreviewJob {
+/// One preview run on a copy of the document, for a background thread.
+pub struct PreviewJob {
+    document: SubtitleDocument,
+    new_document: bool,
+    name: String,
+    style: String,
+    graph: NodeGraph,
+    source: LineId,
+    measure: Option<Arc<dyn TextMeasurePort>>,
+    glyphs: Option<Arc<dyn GlyphOutlinePort>>,
+    lua: Option<Arc<dyn LuaNodeExecutor>>,
+    trust_lua: bool,
+    audio: Option<(Arc<dyn AudioPeaksPort>, String)>,
+    video: Option<Resolution>,
+    cache: Arc<NodeEffectCache>,
     progress: Arc<NodeEffectProgress>,
     generation: u64,
-    result: Arc<Mutex<Option<(NodeEffectRun, NodeValueTrace)>>>,
-    handle: Option<thread::JoinHandle<()>>,
+}
+
+pub struct PreviewResult {
+    generation: u64,
+    stopped: bool,
+    run: NodeEffectRun,
+    trace: NodeValueTrace,
+}
+
+impl PreviewJob {
+    /// Blocks until the run ends or the controller stops it.
+    pub fn run(self) -> PreviewResult {
+        let run = self.run_graph(true, None);
+        let mut trace = NodeValueTrace::default();
+        if !self.stopped() && run.ran && !run_has_errors(&run) {
+            self.run_graph(false, Some(&mut trace));
+        }
+        PreviewResult {
+            generation: self.generation,
+            stopped: self.stopped(),
+            run,
+            trace,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.progress.stop.load(Ordering::Relaxed)
+    }
+
+    fn run_graph(&self, cached: bool, trace: Option<&mut NodeValueTrace>) -> NodeEffectRun {
+        let options = NodeEffectOptions {
+            measure: self.measure.as_deref(),
+            lua: self.lua.as_deref(),
+            audio: self.audio.as_ref().map(|(port, identity)| AudioPeaksInput {
+                port: port.as_ref(),
+                identity: identity.clone(),
+            }),
+            glyphs: self.glyphs.as_deref(),
+            video: self.video,
+            sources: Some(BTreeSet::from([self.source])),
+            trust_lua: self.trust_lua,
+            new_document: self.new_document,
+            threads: 1,
+            cache: cached.then_some(self.cache.as_ref()),
+            trace,
+            progress: Some(self.progress.as_ref()),
+        };
+        run_node_effect(
+            &self.document,
+            &self.name,
+            &self.style,
+            &self.graph,
+            options,
+        )
+    }
 }
 
 pub type UrlOpener = Box<dyn Fn(&str) -> bool>;
@@ -671,9 +738,12 @@ pub struct NodeEffectsController {
     seed_counter: i64,
 
     applying: Option<BackgroundApplyJob>,
-    preview_job: Option<BackgroundPreviewJob>,
+    preview_running: Option<Arc<NodeEffectProgress>>,
     preview_generation: u64,
     preview_pending: bool,
+    preview_due: bool,
+    preview_waits: u64,
+    previews: u64,
 }
 
 impl Default for NodeEffectsController {
@@ -756,9 +826,12 @@ impl NodeEffectsController {
             compare: CompareController::default(),
             seed_counter: 1,
             applying: None,
-            preview_job: None,
+            preview_running: None,
             preview_generation: 0,
             preview_pending: false,
+            preview_due: false,
+            preview_waits: 0,
+            previews: 0,
         }
     }
 
@@ -853,13 +926,12 @@ impl NodeEffectsController {
             if let Some(s) = session {
                 self.commit(s);
             }
-            self.cancel_preview();
-            self.preview_pending = false;
+            self.stop_preview();
             self.compare.reset();
         } else if let Some(s) = session {
             self.grid_selection = s.selection().selected.clone();
             self.refresh(s);
-            self.run_preview_sync(s);
+            self.schedule_preview();
         }
     }
 
@@ -875,8 +947,8 @@ impl NodeEffectsController {
             && (!self.graphs.is_empty() == self.current.is_some())
         {
             self.check_trust(session);
-            if self.follow_active_line(session) && self.shown {
-                self.run_preview_sync(session);
+            if self.follow_active_line(session) {
+                self.schedule_preview();
             }
             return;
         }
@@ -886,8 +958,7 @@ impl NodeEffectsController {
 
     fn start_over(&mut self, serial: Option<SessionSerial>) {
         self.drop_pending();
-        self.cancel_preview();
-        self.preview_pending = false;
+        self.stop_preview();
         self.compare.reset();
         self.seen_serial = serial;
         self.seen_revision = None;
@@ -1101,9 +1172,7 @@ impl NodeEffectsController {
             self.selection.clear();
         }
         self.update_sources(session);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     fn candidate_lines<'a>(&self, doc: &'a SubtitleDocument) -> Vec<&'a Line> {
@@ -1393,14 +1462,12 @@ impl NodeEffectsController {
         self.source
     }
 
-    pub fn set_source(&mut self, id: LineId, session: &DocumentSession) {
+    pub fn set_source(&mut self, id: LineId) {
         if self.source == Some(id) || !self.candidates.contains(&id) {
             return;
         }
         self.source = Some(id);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     pub fn source_selection(&self) -> Vec<LineId> {
@@ -1497,8 +1564,8 @@ impl NodeEffectsController {
     pub fn trust_changed(&mut self, session: &DocumentSession) {
         let was_trusted = self.lua_trusted;
         self.check_trust(session);
-        if self.shown && self.lua_trusted != was_trusted {
-            self.run_preview_sync(session);
+        if self.lua_trusted != was_trusted {
+            self.schedule_preview();
         }
     }
 
@@ -1678,8 +1745,13 @@ impl NodeEffectsController {
             return;
         }
         self.source = Some(found);
-        self.cancel_preview();
-        self.run_preview_sync(session);
+        self.schedule_preview();
+    }
+
+    /// What [`Self::video_document`] depends on besides the document; `None` when it shows nothing.
+    pub fn video_state(&self) -> Option<(u64, Option<LineId>, bool)> {
+        self.video_preview()
+            .then_some((self.previews, self.source, self.compare.comparing_source))
     }
 
     /// Produces the preview/compare SubtitleDocument shown on the video surface.
@@ -1754,227 +1826,97 @@ impl NodeEffectsController {
         self.lua_port_cached.clone()
     }
 
-    fn make_options<'a>(
-        &'a self,
-        lua: Option<&'a dyn LuaNodeExecutor>,
-        session: &DocumentSession,
-        sources: Option<BTreeSet<LineId>>,
-        progress: Option<&'a NodeEffectProgress>,
-        trace: Option<&'a mut NodeValueTrace>,
-        use_cache: bool,
-    ) -> NodeEffectOptions<'a> {
-        let audio = self
-            .audio_port
-            .as_ref()
-            .map(|(port, identity)| AudioPeaksInput {
-                port: port.as_ref(),
-                identity: identity.clone(),
-            });
-        NodeEffectOptions {
-            measure: self.measure.as_deref(),
-            lua,
-            audio,
-            glyphs: if self.draws_text() {
-                self.glyphs.as_deref()
-            } else {
-                None
-            },
-            video: self.video_resolution,
-            sources,
-            trust_lua: self.trusted(),
-            new_document: session.is_new_document(),
-            threads: 1,
-            cache: use_cache.then_some(self.cache.as_ref()),
-            trace,
-            progress,
-        }
-    }
-
-    pub fn cancel_preview(&mut self) {
+    fn cancel_preview(&mut self) {
         self.preview_generation += 1;
-        if let Some(job) = &self.preview_job {
-            job.progress.stop.store(true, Ordering::Relaxed);
+        if let Some(progress) = &self.preview_running {
+            progress.stop.store(true, Ordering::Relaxed);
         }
     }
 
-    pub fn stop_preview(&mut self) {
+    fn stop_preview(&mut self) {
         self.cancel_preview();
         self.preview_pending = false;
-        if let Some(mut job) = self.preview_job.take()
-            && let Some(handle) = job.handle.take()
-        {
-            let _ = handle.join();
+        self.preview_due = false;
+    }
+
+    fn schedule_preview(&mut self) {
+        self.cancel_preview();
+        if self.shown {
+            self.preview_due = true;
+            self.preview_waits += 1;
         }
     }
 
-    /// Runs preview synchronously on the current source Line.
-    pub fn run_preview_sync(&mut self, session: &DocumentSession) {
-        if self.applying.is_some() {
-            return;
+    /// While a preview is due: a number that changes when the wait before it starts again.
+    pub fn preview_wait(&self) -> Option<u64> {
+        self.preview_due.then_some(self.preview_waits)
+    }
+
+    /// The run a due preview needs, for a background thread; give its result to
+    /// [`Self::finish_preview`]. While another run is still stopping, the new one follows it.
+    pub fn start_preview(&mut self, session: &DocumentSession) -> Option<PreviewJob> {
+        self.preview_due = false;
+        if self.applying.is_some() || !self.shown {
+            return None;
         }
-        let (Some(g), Some(graph), Some(src)) = (
+        let (Some(g), Some(graph), Some(source)) = (
             self.current_graph().cloned(),
             self.graph.clone(),
             self.source,
         ) else {
-            self.cancel_preview();
-            self.preview = None;
-            self.trace = NodeValueTrace::default();
-            self.run_problems.clear();
-            self.run_failed = false;
-            self.compare.reset();
-            return;
+            self.stop_preview();
+            self.clear_preview();
+            return None;
         };
-
-        let lua_arc = self.ensure_lua_port();
-        let mut src_set = BTreeSet::new();
-        src_set.insert(src);
-        let run = {
-            let opts = self.make_options(
-                lua_arc.as_deref(),
-                session,
-                Some(src_set.clone()),
-                None,
-                None,
-                true,
-            );
-            run_node_effect(session.document(), &g.name, &g.style, &graph, opts)
-        };
-        let mut trace = NodeValueTrace::default();
-        if run.ran && !run_has_errors(&run) {
-            let opts = self.make_options(
-                lua_arc.as_deref(),
-                session,
-                Some(src_set),
-                None,
-                Some(&mut trace),
-                false,
-            );
-            let _ = run_node_effect(session.document(), &g.name, &g.style, &graph, opts);
-        }
-        self.apply_preview_result(run, trace);
-    }
-
-    /// Starts preview on a background thread; calling again cancels the in-progress run and replaces it.
-    pub fn start_preview_async(&mut self, session: &DocumentSession) {
-        if self.applying.is_some() {
-            return;
-        }
-        let (Some(g), Some(graph), Some(src)) = (
-            self.current_graph().cloned(),
-            self.graph.clone(),
-            self.source,
-        ) else {
-            self.run_preview_sync(session);
-            return;
-        };
-        if self.preview_job.is_some() {
+        if self.preview_running.is_some() {
             self.cancel_preview();
             self.preview_pending = true;
-            return;
+            return None;
         }
-
         self.preview_generation += 1;
-        let generation = self.preview_generation;
+        self.preview_pending = false;
         let progress = Arc::new(NodeEffectProgress::default());
-        let progress_clone = Arc::clone(&progress);
-        let result_slot = Arc::new(Mutex::new(None));
-        let result_clone = Arc::clone(&result_slot);
-        let doc = session.document().clone();
-        let new_doc = session.is_new_document();
-        let trust_lua = self.trusted();
-        let video = self.video_resolution;
-        let cache = Arc::clone(&self.cache);
-        let measure = self.measure.clone();
-        let glyphs = if self.draws_text() {
-            self.glyphs.clone()
-        } else {
-            None
-        };
-        let lua_arc = self.ensure_lua_port();
-        let audio_port = self.audio_port.clone();
-
-        let handle = thread::spawn(move || {
-            let mut src_set = BTreeSet::new();
-            src_set.insert(src);
-            let make_audio = || {
-                audio_port.as_ref().map(|(port, identity)| AudioPeaksInput {
-                    port: port.as_ref(),
-                    identity: identity.clone(),
-                })
-            };
-            let opts = NodeEffectOptions {
-                measure: measure.as_deref(),
-                lua: lua_arc.as_deref(),
-                audio: make_audio(),
-                glyphs: glyphs.as_deref(),
-                video,
-                sources: Some(src_set.clone()),
-                trust_lua,
-                new_document: new_doc,
-                threads: 1,
-                cache: Some(cache.as_ref()),
-                trace: None,
-                progress: Some(progress_clone.as_ref()),
-            };
-            let run = run_node_effect(&doc, &g.name, &g.style, &graph, opts);
-            let mut trace = NodeValueTrace::default();
-            if !progress_clone.stop.load(Ordering::Relaxed) && run.ran && !run_has_errors(&run) {
-                let opts2 = NodeEffectOptions {
-                    measure: measure.as_deref(),
-                    lua: lua_arc.as_deref(),
-                    audio: make_audio(),
-                    glyphs: glyphs.as_deref(),
-                    video,
-                    sources: Some(src_set),
-                    trust_lua,
-                    new_document: new_doc,
-                    threads: 1,
-                    cache: None,
-                    trace: Some(&mut trace),
-                    progress: Some(progress_clone.as_ref()),
-                };
-                let _ = run_node_effect(&doc, &g.name, &g.style, &graph, opts2);
-            }
-            if let Ok(mut guard) = result_clone.lock() {
-                *guard = Some((run, trace));
-            }
-        });
-
-        self.preview_job = Some(BackgroundPreviewJob {
+        self.preview_running = Some(Arc::clone(&progress));
+        Some(PreviewJob {
+            document: session.document().clone(),
+            new_document: session.is_new_document(),
+            name: g.name,
+            style: g.style,
+            graph,
+            source,
+            measure: self.measure.clone(),
+            glyphs: self.draws_text().then(|| self.glyphs.clone()).flatten(),
+            lua: self.ensure_lua_port(),
+            trust_lua: self.trusted(),
+            audio: self.audio_port.clone(),
+            video: self.video_resolution,
+            cache: Arc::clone(&self.cache),
             progress,
-            generation,
-            result: result_slot,
-            handle: Some(handle),
-        });
+            generation: self.preview_generation,
+        })
     }
 
-    pub fn poll_preview(&mut self, session: &DocumentSession) -> bool {
-        let finished = self
-            .preview_job
-            .as_ref()
-            .is_some_and(|job| job.result.lock().is_ok_and(|g| g.is_some()));
-        if !finished {
-            return false;
-        }
-        let mut job = self.preview_job.take().unwrap();
-        if let Some(h) = job.handle.take() {
-            let _ = h.join();
-        }
-        let stale = job.generation != self.preview_generation
-            || job.progress.stop.load(Ordering::Relaxed)
+    /// Shows the result unless something changed since the run started. Returns whether another
+    /// preview waited for this one to end.
+    pub fn finish_preview(&mut self, result: PreviewResult) -> bool {
+        self.preview_running = None;
+        let stale = result.stopped
+            || result.generation != self.preview_generation
             || self.applying.is_some()
             || !self.shown;
-        if !stale
-            && let Ok(mut guard) = job.result.lock()
-            && let Some((run, trace)) = guard.take()
-        {
-            self.apply_preview_result(run, trace);
+        if !stale {
+            self.apply_preview_result(result.run, result.trace);
         }
-        if std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown {
-            self.start_preview_async(session);
-        }
-        true
+        std::mem::take(&mut self.preview_pending) && self.applying.is_none() && self.shown
+    }
+
+    fn clear_preview(&mut self) {
+        self.preview = None;
+        self.previews += 1;
+        self.trace = NodeValueTrace::default();
+        self.run_problems.clear();
+        self.run_failed = false;
+        self.compare.reset();
     }
 
     fn apply_preview_result(&mut self, run: NodeEffectRun, trace: NodeValueTrace) {
@@ -1984,6 +1926,7 @@ impl NodeEffectsController {
             self.trace = trace;
             self.preview_seconds = run.seconds;
             self.preview = Some(run);
+            self.previews += 1;
             self.preview_kept = false;
         } else {
             self.preview_kept = self.preview.is_some();
@@ -2005,9 +1948,7 @@ impl NodeEffectsController {
         self.pending = true;
         self.edits += 1;
         self.check_trust(session);
-        if self.shown {
-            self.run_preview_sync(session);
-        }
+        self.schedule_preview();
     }
 
     fn edit_view(&mut self, v: NodeGraph, session: &DocumentSession) {
@@ -4326,7 +4267,7 @@ impl NodeEffectsController {
                     sources: None,
                     trust_lua,
                     new_document: new_doc,
-                    threads: 1,
+                    threads: 0,
                     cache: Some(cache.as_ref()),
                     trace: None,
                     progress: Some(op.as_ref()),
@@ -4344,7 +4285,7 @@ impl NodeEffectsController {
                 sources: (!every_line).then_some(lines_bg),
                 trust_lua,
                 new_document: new_doc,
-                threads: 1,
+                threads: 0,
                 cache: Some(cache.as_ref()),
                 trace: None,
                 progress: Some(rp.as_ref()),
@@ -4420,8 +4361,8 @@ impl NodeEffectsController {
         if edited {
             self.seen_revision = None;
             self.refresh(session);
-        } else if self.shown {
-            self.run_preview_sync(session);
+        } else {
+            self.schedule_preview();
         }
     }
 }
