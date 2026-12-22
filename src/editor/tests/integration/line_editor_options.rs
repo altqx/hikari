@@ -17,11 +17,11 @@ use hikari_seams::{EditorField, TextOffsetSpace};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
-    EditorFocusEntity, EditorFocusHandle, HotkeyWindow, I18nEntity, I18nHandle,
+    CommandRegistry, EditorFocusEntity, EditorFocusHandle, HotkeyWindow, I18nEntity, I18nHandle,
     InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText, MediaSessionEntity,
     MediaSessionHandle, SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle,
     WorkspaceEntity, WorkspaceHandle, edited_caret, install_shell_globals, line_selection,
-    select_in_line,
+    register_shell_window, select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -85,6 +85,7 @@ fn open_sample_line(vcx: &mut VisualTestContext, row: usize) {
 fn build_panel(cx: &mut TestAppContext) -> (Entity<EditorPanel>, &mut VisualTestContext) {
     cx.update(install_editor_globals);
     let (panel, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
         let i18n = cx.global::<I18nHandle>().0.clone();
         EditorPanel::new(i18n, window, cx)
     });
@@ -545,7 +546,7 @@ fn closing_the_last_document_empties_the_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn line_selection_follows_an_edit_and_keeps_raw_and_shown_offsets_apart(cx: &mut TestAppContext) {
+fn line_selection_follows_edits_and_works_while_the_document_is_locked(cx: &mut TestAppContext) {
     let (panel, vcx) = build_panel(cx);
     assert!(vcx.update(|_, cx| line_selection(WindowId(0), LineText::Edited, cx).is_none()));
     open_sample_line(vcx, 0);
@@ -575,6 +576,15 @@ fn line_selection_follows_an_edit_and_keeps_raw_and_shown_offsets_apart(cx: &mut
         let selection = line_selection(WindowId(0), LineText::OnVideo, cx).expect("a line is open");
         assert_eq!(selection.shown_utf16, 0..2);
         assert_eq!(selection.raw_utf16, 10..12);
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .expect("active session");
+        session.update(cx, |s, cx| {
+            s.update_session(cx, |session| session.set_read_only(true));
+        });
         select_in_line(WindowId(0), LineText::Edited, LineSpan::Shown(3..900), cx);
     });
     vcx.run_until_parked();
@@ -583,5 +593,54 @@ fn line_selection_follows_an_edit_and_keeps_raw_and_shown_offsets_apart(cx: &mut
         let selection = line_selection(WindowId(0), LineText::Edited, cx).expect("a line is open");
         assert_eq!(selection.shown_utf16, 3..8);
         assert_eq!(selection.raw_utf16, 18..23);
+    });
+}
+
+#[gpui::test]
+fn commands_and_selections_stay_in_the_window_they_come_from(cx: &mut TestAppContext) {
+    let (first, vcx) = build_panel(cx);
+    open_sample_line(vcx, 1);
+    vcx.run_until_parked();
+    let second_window = vcx.add_window(|window, cx| {
+        let shell = register_shell_window(window, cx);
+        assert_eq!(shell, WindowId(1));
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        EditorPanel::new(i18n, window, cx)
+    });
+    let second = second_window.root(vcx).expect("open");
+    vcx.update(|_, cx| {
+        register_editor_commands(second.clone(), cx);
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        workspace.update(cx, |ws, cx| ws.activate_window(WindowId(1), cx));
+    });
+    open_sample_line(vcx, 1);
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        select_in_line(WindowId(0), LineText::Edited, LineSpan::Shown(1..1), cx);
+        select_in_line(WindowId(1), LineText::Edited, LineSpan::Shown(0..4), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let shown = |window, cx: &App| {
+            line_selection(WindowId(window), LineText::Edited, cx).map(|s| s.shown_utf16)
+        };
+        assert_eq!(shown(0, cx), Some(1..1));
+        assert_eq!(shown(1, cx), Some(0..4));
+    });
+
+    vcx.update(|window, cx| {
+        CommandRegistry::dispatch_global(
+            "GLOBAL_INSERT_HARD_SPACE",
+            &serde_json::Value::Null,
+            Some(window),
+            cx,
+        )
+        .expect("the first window has a line editor");
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        assert_eq!(first.read(cx).state().text(), "s\\hign");
+        assert_eq!(second.read(cx).state().text(), "sign");
     });
 }
