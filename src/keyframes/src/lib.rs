@@ -96,6 +96,16 @@ pub fn parse_reader<R: Read>(mut reader: R) -> io::Result<Vec<i32>> {
     Ok(keyframes)
 }
 
+/// Aegisub's "# keyframe format v1" file listing `frames`, one per line.
+pub fn format(frames: &[i64]) -> String {
+    let mut out = String::from("# keyframe format v1\nfps 0\n");
+    for frame in frames {
+        out.push_str(&frame.to_string());
+        out.push('\n');
+    }
+    out
+}
+
 /// The keyframes a keyframe file lists; empty for an unknown format.
 ///
 /// Reads Aegisub's "# keyframe format v1" (each later line read as C's `atoi`, so its "fps" line
@@ -263,6 +273,13 @@ fn atoi(line: &[u8]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_keyframes_read_back_like_aegisub() {
+        let text = format(&[0, 24, 300]);
+        assert_eq!(text, "# keyframe format v1\nfps 0\n0\n24\n300\n");
+        assert_eq!(parse(text.as_bytes()), vec![0, 0, 24, 300]);
+    }
 
     fn bytes_of(hex: &str) -> Vec<u8> {
         if hex == "-" {

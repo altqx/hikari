@@ -25,7 +25,8 @@ pub use crash::{
     run_crash_monitor_server, write_panic_record,
 };
 pub use credentials::{
-    APP_KEY_SERVICE, CredentialError, FileKeyStore, OsCredentialStore, app_key_store,
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
+    app_key_store,
 };
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
