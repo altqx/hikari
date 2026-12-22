@@ -28,6 +28,17 @@ pub use backend::Ffms2;
 #[cfg(feature = "vcpkg")]
 pub use decoder::{Ffms2DecoderFactory, Ffms2VideoDecoder};
 
+/// Ends the process here with `status` if a graphics driver was used. NVIDIA's exit handler can wait forever for its own threads.
+#[cfg(feature = "vcpkg")]
+pub fn exit_past_drivers(status: i32) {
+    if playback::DRIVER_USED.load(std::sync::atomic::Ordering::Relaxed) {
+        playback::exit_at_once(status);
+    }
+}
+
+#[cfg(not(feature = "vcpkg"))]
+pub fn exit_past_drivers(_status: i32) {}
+
 /// Names the FFMS2 index file of a video opened with one audio track, or -1 for none.
 pub type IndexFileOf = Arc<dyn Fn(&Path, i32) -> PathBuf + Send + Sync>;
 
@@ -39,6 +50,10 @@ pub struct Ffms2DecoderFactory;
 impl Ffms2DecoderFactory {
     pub fn new(_threads: i32, _index_file: Option<IndexFileOf>) -> Self {
         Self
+    }
+
+    pub fn hardware_switch(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::default()
     }
 }
 

@@ -1,6 +1,8 @@
 use crate::IndexFileOf;
+use crate::ahead::Limits;
 use crate::index_file::{first_audio_track, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
+use crate::playing::{PlayingDecoder, hardware_devices};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
 use hikari_seams::{Timecodes, VideoMetadata};
@@ -11,6 +13,7 @@ use hikari_video::frame::{
 };
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug)]
 enum OutputMode {
@@ -415,6 +418,7 @@ impl VideoDecoder for Ffms2VideoDecoder {
 pub struct Ffms2DecoderFactory {
     threads: i32,
     index_file: Option<IndexFileOf>,
+    hardware: Arc<AtomicBool>,
 }
 
 impl Ffms2DecoderFactory {
@@ -422,7 +426,13 @@ impl Ffms2DecoderFactory {
         Self {
             threads,
             index_file,
+            hardware: Arc::default(),
         }
+    }
+
+    /// Whether videos opened from now on play through the graphics card's decoder.
+    pub fn hardware_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.hardware)
     }
 }
 
@@ -436,11 +446,16 @@ impl VideoDecoderFactory for Ffms2DecoderFactory {
         path: &Path,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        Ok(Box::new(Ffms2VideoDecoder::open_indexed(
+        let exact = Ffms2VideoDecoder::open_indexed(
             path,
             self.threads,
             self.index_file.as_ref(),
             progress,
-        )?))
+        )?;
+        if !self.hardware.load(Ordering::Relaxed) {
+            return Ok(Box::new(exact));
+        }
+        let (devices, limits) = (hardware_devices(), Limits::default());
+        Ok(Box::new(PlayingDecoder::new(exact, path, devices, limits)))
     }
 }

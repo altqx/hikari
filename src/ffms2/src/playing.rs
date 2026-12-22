@@ -74,6 +74,7 @@ pub struct PlayingDecoder {
     devices: Vec<Device>,
     limits: Limits,
     ahead: Ahead,
+    untold: Option<String>,
 }
 
 impl PlayingDecoder {
@@ -89,6 +90,7 @@ impl PlayingDecoder {
             devices,
             limits,
             ahead: Ahead::Unused,
+            untold: None,
         }
     }
 
@@ -100,17 +102,22 @@ impl PlayingDecoder {
         }
     }
 
-    fn start(&self) -> Ahead {
+    fn stop(&mut self, stop: Stop) {
+        self.untold = Some(stop.to_string());
+        self.ahead = Ahead::Stopped(stop);
+    }
+
+    fn start(&self) -> Result<DecodeAhead, Stop> {
         let stamps = FrameStamps::new(
             self.exact.raw_pts().to_vec(),
             self.exact.keyframes().to_vec(),
         );
         let Some(stamps) = stamps else {
-            return Ahead::Stopped(Stop::UnknownTimestamp);
+            return Err(Stop::UnknownTimestamp);
         };
         let metadata = self.exact.metadata();
         let (path, track, devices) = (self.path.clone(), self.exact.track(), self.devices.clone());
-        Ahead::Running(DecodeAhead::start(
+        Ok(DecodeAhead::start(
             Arc::new(stamps),
             (metadata.width, metadata.height),
             self.limits,
@@ -183,7 +190,10 @@ impl VideoDecoder for PlayingDecoder {
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError> {
         if matches!(self.ahead, Ahead::Unused) && !self.devices.is_empty() {
-            self.ahead = self.start();
+            match self.start() {
+                Ok(ahead) => self.ahead = Ahead::Running(ahead),
+                Err(stop) => self.stop(stop),
+            }
         }
         if let Ahead::Running(ahead) = &mut self.ahead {
             match ahead.take(frame, |bytes| pool.take(bytes)) {
@@ -193,7 +203,7 @@ impl VideoDecoder for PlayingDecoder {
                     }
                 }
                 Answer::NotYet => {}
-                Answer::Stopped(stop) => self.ahead = Ahead::Stopped(stop),
+                Answer::Stopped(stop) => self.stop(stop),
             }
         }
         self.exact.decode_frame(frame, pool)
@@ -203,6 +213,10 @@ impl VideoDecoder for PlayingDecoder {
         if let Ahead::Running(ahead) = &mut self.ahead {
             ahead.pause();
         }
+    }
+
+    fn take_fallback_reason(&mut self) -> Option<String> {
+        self.untold.take()
     }
 
     fn decode_bgra(

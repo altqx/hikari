@@ -1,7 +1,9 @@
 use crate::media::{ERROR_LEN, MediaError};
 use std::ffi::c_char;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Device {
@@ -48,6 +50,8 @@ const _: () = {
 };
 
 unsafe extern "C" {
+    fn _exit(status: std::ffi::c_int) -> !;
+
     fn hk_playback_open(
         path: *const u8,
         path_len: usize,
@@ -79,6 +83,8 @@ unsafe extern "C" {
     ) -> i32;
 }
 
+pub(crate) static DRIVER_USED: AtomicBool = AtomicBool::new(false);
+
 /// One track of a file, decoded in order.
 pub struct Stream(NonNull<std::ffi::c_void>);
 
@@ -92,6 +98,7 @@ impl Stream {
             _ => &[],
         };
         let mut error = [0; ERROR_LEN];
+        DRIVER_USED.store(true, Ordering::Relaxed);
         // SAFETY: both byte ranges and the error buffer are valid for the call.
         let raw = unsafe {
             hk_playback_open(
@@ -168,4 +175,10 @@ impl Drop for Stream {
         // SAFETY: self holds a live stream, closed once.
         unsafe { hk_playback_close(self.0.as_ptr()) }
     }
+}
+
+pub(crate) fn exit_at_once(status: i32) -> ! {
+    let _ = std::io::stdout().flush();
+    // SAFETY: `_exit` only takes the status and does not return.
+    unsafe { _exit(status) }
 }

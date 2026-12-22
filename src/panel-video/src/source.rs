@@ -167,6 +167,11 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         None
     }
 
+    /// Why the graphics card does not decode this video while it plays, told once.
+    fn take_fallback_reason(&self) -> Option<String> {
+        None
+    }
+
     /// Whether the picture of the last seek is still being decoded.
     fn is_seeking(&self) -> bool {
         false

@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -564,6 +565,20 @@ fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, Str
         .open(path)
         .and_then(|decoder| show_opened_video(&live, path, decoder, VideoAudio::Own, cx))
         .map_err(|e| format!("failed to open video {}: {e}", path.display()))
+}
+
+/// Keeps `switch` at the setting that turns the graphics card's decoder off.
+pub fn follow_hardware_setting(switch: Arc<AtomicBool>, cx: &mut App) {
+    switch.store(setting(ids::VIDEO_HARDWARE_DECODING, cx), Ordering::Relaxed);
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&settings, move |_, event: &SettingsChanged, cx| {
+        if event.full_reload || event.changed_ids.contains(&ids::VIDEO_HARDWARE_DECODING) {
+            switch.store(setting(ids::VIDEO_HARDWARE_DECODING, cx), Ordering::Relaxed);
+        }
+    })
+    .detach();
 }
 
 /// Puts a video that has been opened in the panel, the timeline and Recent videos, and opens its audio.

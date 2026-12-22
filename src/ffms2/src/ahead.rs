@@ -4,7 +4,6 @@ use crate::media::MediaError;
 use crate::playback::{Picture, Stream};
 use crate::sys;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -37,6 +36,20 @@ pub enum Stop {
     UnknownTimestamp,
     MissingPicture,
     OtherSize,
+}
+
+/// Technical details for the Log, in English like FFmpeg's own messages.
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Failed(reason) => reason,
+            Self::NoAnswer => "the driver does not answer",
+            Self::TooSlow => "the decoder does not keep up",
+            Self::UnknownTimestamp => "the timestamps do not match the index",
+            Self::MissingPicture => "a picture is missing",
+            Self::OtherSize => "the picture size changes",
+        })
+    }
 }
 
 /// Which frame each timestamp is, from FFMS2's index.
@@ -146,48 +159,6 @@ impl Shared {
     }
 }
 
-static ACTIVE: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
-static LEAVING: AtomicBool = AtomicBool::new(false);
-
-fn count_active(change: impl FnOnce(&mut usize)) {
-    change(&mut ACTIVE.0.lock().unwrap_or_else(|e| e.into_inner()));
-    ACTIVE.1.notify_all();
-}
-
-/// A thread that may be inside a driver call.
-struct Active;
-
-impl Active {
-    fn new() -> Self {
-        count_active(|n| *n += 1);
-        Self
-    }
-
-    fn idle<T>(wait: impl FnOnce() -> T) -> T {
-        count_active(|n| *n -= 1);
-        let result = wait();
-        count_active(|n| *n += 1);
-        result
-    }
-}
-
-impl Drop for Active {
-    fn drop(&mut self) {
-        count_active(|n| *n -= 1);
-    }
-}
-
-/// Ends all decoding for good. False when a driver call has not returned within `limit`; exit handlers could then hang.
-pub fn leave_drivers(limit: Duration) -> bool {
-    LEAVING.store(true, Ordering::Release);
-    let count = ACTIVE.0.lock().unwrap_or_else(|e| e.into_inner());
-    let (count, _) = ACTIVE
-        .1
-        .wait_timeout_while(count, limit, |n| *n > 0)
-        .unwrap_or_else(|e| e.into_inner());
-    *count == 0
-}
-
 pub struct DecodeAhead {
     shared: Arc<Shared>,
     limits: Limits,
@@ -205,11 +176,9 @@ impl DecodeAhead {
         let shared = Arc::new(Shared::default());
         shared.lock().busy_since = Some(Instant::now());
         let worker = Arc::clone(&shared);
-        let active = Active::new();
         let spawned = std::thread::Builder::new()
             .name("video-ahead".to_owned())
             .spawn(move || {
-                let _active = active;
                 if let Err(stop) = run(&worker, &stamps, size, open) {
                     worker.lock().stopped.get_or_insert(stop);
                 }
@@ -396,17 +365,13 @@ fn run<S: PictureSource>(
         }
         shared.changed.notify_all();
     }
-    if LEAVING.load(Ordering::Acquire) {
-        // Closing would enter the driver while exit handlers may run; the process frees it anyway.
-        std::mem::forget(source);
-    }
     Ok(())
 }
 
 fn next_work(shared: &Shared, previous: &mut Option<i64>) -> Option<i64> {
     let mut state = shared.lock();
     loop {
-        if state.closing || state.stopped.is_some() || LEAVING.load(Ordering::Acquire) {
+        if state.closing || state.stopped.is_some() {
             return None;
         }
         if state.has_work() {
@@ -415,12 +380,10 @@ fn next_work(shared: &Shared, previous: &mut Option<i64>) -> Option<i64> {
             }
             return state.wanted;
         }
-        state = Active::idle(|| {
-            shared
-                .changed
-                .wait(state)
-                .unwrap_or_else(|e| e.into_inner())
-        });
+        state = shared
+            .changed
+            .wait(state)
+            .unwrap_or_else(|e| e.into_inner());
     }
 }
 

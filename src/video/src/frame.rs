@@ -579,6 +579,11 @@ pub trait VideoDecoder: Send {
 
     fn playback_paused(&mut self) {}
 
+    /// Why playing went back to the slower decoder, told once.
+    fn take_fallback_reason(&mut self) -> Option<String> {
+        None
+    }
+
     fn decode_bgra(
         &mut self,
         frame: i64,
