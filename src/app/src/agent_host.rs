@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,9 +22,14 @@ struct WorkspaceSnapshot {
     project: Option<String>,
 }
 
+pub(crate) enum Opening {
+    Link(String),
+    File(PathBuf),
+}
+
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
-    urls: UnboundedSender<String>,
+    openings: UnboundedSender<Opening>,
     api: Arc<dyn AiApiHost>,
     review: Arc<ReviewController>,
 }
@@ -33,11 +38,11 @@ impl AppAgentWorkspaceHost {
     pub(crate) fn new(
         api: Arc<dyn AiApiHost>,
         review: Arc<ReviewController>,
-    ) -> (Arc<Self>, UnboundedReceiver<String>) {
-        let (urls, rx) = unbounded();
+    ) -> (Arc<Self>, UnboundedReceiver<Opening>) {
+        let (openings, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
-            urls,
+            openings,
             api,
             review,
         });
@@ -118,7 +123,17 @@ impl AgentWorkspaceHost for AppAgentWorkspaceHost {
 
     fn open_url(&self, url: &str) -> bool {
         let allowed = url.starts_with("https://") || url.starts_with("http://");
-        allowed && self.urls.unbounded_send(url.to_owned()).is_ok()
+        allowed
+            && self
+                .openings
+                .unbounded_send(Opening::Link(url.to_owned()))
+                .is_ok()
+    }
+
+    fn open_file(&self, path: &Path) -> bool {
+        self.openings
+            .unbounded_send(Opening::File(path.to_owned()))
+            .is_ok()
     }
 
     fn project_folder(&self) -> Option<String> {
@@ -142,7 +157,7 @@ impl Global for AgentHostSync {}
 pub(crate) fn bind_agent_host(
     host: Arc<AppAgentWorkspaceHost>,
     controller: AgentController,
-    mut urls: UnboundedReceiver<String>,
+    mut openings: UnboundedReceiver<Opening>,
     cx: &mut App,
 ) {
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
@@ -169,8 +184,11 @@ pub(crate) fn bind_agent_host(
     }
     cx.set_global(AgentHostSync { _subs: subs });
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(url) = urls.next().await {
-            cx.update(|cx| cx.open_url(&url));
+        while let Some(opening) = openings.next().await {
+            cx.update(|cx| match opening {
+                Opening::Link(url) => cx.open_url(&url),
+                Opening::File(path) => cx.open_with_system(&path),
+            });
         }
     })
     .detach();

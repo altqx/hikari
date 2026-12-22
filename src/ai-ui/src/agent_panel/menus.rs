@@ -1,4 +1,4 @@
-use gpui::{Bounds, Context, Pixels, SharedString, WeakEntity, Window, point, px};
+use gpui::{Bounds, Context, Pixels, Point, SharedString, WeakEntity, Window, point, px};
 use hikari_shell::{ContextMenuSpec, MenuItem, show_context_menu};
 
 use super::AgentPanelView;
@@ -237,6 +237,17 @@ impl AgentPanelView {
     }
 
     pub(super) fn open_thread_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let button = self.anchors.thread_menu.get();
+        self.open_thread_menu_at(button.origin, Some(button), window, cx);
+    }
+
+    pub(super) fn open_thread_menu_at(
+        &mut self,
+        anchor: Point<Pixels>,
+        below: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(thread) = self.controller.thread() else {
             return;
         };
@@ -259,8 +270,10 @@ impl AgentPanelView {
             MenuItem::Separator,
             row("delete", "delete", "agent-delete-thread-039099ac").into(),
         ];
-        let button = self.anchors.thread_menu.get();
-        let spec = ContextMenuSpec::new(button.origin, rows).below(button);
+        let mut spec = ContextMenuSpec::new(anchor, rows);
+        if let Some(below) = below {
+            spec = spec.below(below);
+        }
         open(spec, Self::thread_action_chosen, window, cx);
     }
 

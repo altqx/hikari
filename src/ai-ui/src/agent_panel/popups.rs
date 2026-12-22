@@ -2,18 +2,19 @@ use std::cell::Cell;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight, MouseDownEvent,
-    Pixels, Rgba, SharedString, Stateful, Window, anchored, canvas, deferred, div, point,
-    prelude::*, px,
+    Pixels, Rgba, SharedString, Stateful, Window, accesskit, anchored, canvas, deferred, div,
+    point, prelude::*, px,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use hikari_ai::model_picker::ModelPickerRowKind;
+use hikari_i18n::FluentArgs;
 use hikari_shell::controls::{Button, CheckBox, TextField, theme_icon};
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled};
 
 use super::AgentPanelView;
 use super::menus::clamp_left;
-use crate::tr_cx;
+use crate::{tr_cx, tr_fmt_cx};
 
 const PICK_ROW_HEIGHT: f32 = 24.0;
 const PICK_HEADING_HEIGHT: f32 = 20.0;
@@ -359,13 +360,20 @@ pub(super) fn chooser_button(
     let roles = active_theme(cx).roles;
     let hover = colour_to_rgba(roles.hover());
     let pressed = colour_to_rgba(roles.pressed());
+    let focus = colour_to_rgba(roles.focus());
     div()
         .id(id)
+        .role(accesskit::Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |s| s.border_color(focus))
         .relative()
         .min_w_0()
         .overflow_hidden()
         .h(px(ThemeMetrics::CONTROL_HEIGHT))
-        .px(px(6.0))
+        .px(px(5.0))
         .flex()
         .items_center()
         .gap(px(4.0))
@@ -393,8 +401,19 @@ pub(super) fn file_chip(
     cx: &App,
 ) -> Stateful<Div> {
     let roles = active_theme(cx).roles;
+    let spoken = match &note {
+        Some(note) => {
+            let mut args = FluentArgs::new();
+            args.set("arg1", name.as_str());
+            args.set("arg2", note.to_string());
+            tr_fmt_cx(cx, "agent-text-d7a57088", &args)
+        }
+        None => SharedString::from(name.clone()),
+    };
     div()
         .id(id)
+        .role(accesskit::Role::Group)
+        .aria_label(spoken)
         .flex_none()
         .max_w(px(280.0))
         .min_w_0()
@@ -431,10 +450,14 @@ pub(super) fn file_chip(
         }))
 }
 
-pub(super) fn chip_remove_button(window: &Window, cx: &App) -> Stateful<Div> {
+pub(super) fn chip_remove_button(name: &str, window: &Window, cx: &App) -> Stateful<Div> {
+    let mut args = FluentArgs::new();
+    args.set("arg1", name);
     let hover = colour_to_rgba(active_theme(cx).roles.hover());
     div()
         .id("fileChipRemove")
+        .role(accesskit::Role::Button)
+        .aria_label(tr_fmt_cx(cx, "agent-remove-ae0fcf7c", &args))
         .flex_none()
         .size(px(18.0))
         .flex()
@@ -472,7 +495,7 @@ impl AgentPanelView {
             .text_color(colour_to_rgba(roles.text()))
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 this.renaming_thread = None;
-                this.focus_composer(window, cx);
+                this.focus_panel(window, cx);
             }))
             .child(
                 div()
@@ -504,13 +527,13 @@ impl AgentPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        let mut args = hikari_i18n::FluentArgs::new();
+        let mut args = FluentArgs::new();
         args.set("arg1", title);
         let delete = Button::new("agentDeleteConfirm", tr_cx(cx, "agent-delete-12243ae1"))
             .danger()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.confirm_delete(cx);
-                this.focus_composer(window, cx);
+                this.focus_panel(window, cx);
             }));
         let cancel = Button::new("agentDeleteCancel", tr_cx(cx, "agent-cancel"))
             .primary()
@@ -539,7 +562,7 @@ impl AgentPanelView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr_cx(cx, "agent-delete-thread-6dda65d4")),
                 )
-                .child(crate::tr_fmt_cx(cx, "agent-delete-46175a0d", &args))
+                .child(tr_fmt_cx(cx, "agent-delete-46175a0d", &args))
                 .child(
                     div()
                         .text_color(colour_to_rgba(roles.muted()))
