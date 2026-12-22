@@ -423,7 +423,8 @@ pub struct GrammarServiceEntity {
     editor_check_seq: [u64; 2],
     toast: Option<GrammarRuleToast>,
     walk: Option<ActiveGrammarWalk>,
-    _subs: Vec<Subscription>,
+    _settings_sub: Subscription,
+    _spelling_sub: Option<Subscription>,
 }
 
 impl EventEmitter<GrammarUiEvent> for GrammarServiceEntity {}
@@ -438,12 +439,8 @@ impl GrammarServiceEntity {
         cx: &mut Context<Self>,
     ) -> Self {
         let (dialect, groups_on) = read_grammar_settings(settings.read(cx), WindowId(0));
-        let mut subs = vec![cx.subscribe(&settings, Self::on_settings_changed)];
-        if let Some(sp) = &spelling {
-            subs.push(cx.subscribe(sp, |this, _, _: &SpellingUiEvent, cx| {
-                this.bump_generation(cx);
-            }));
-        }
+        let settings_sub = cx.subscribe(&settings, Self::on_settings_changed);
+        let spelling_sub = spelling.as_ref().map(|s| Self::follow_spelling(s, cx));
         let entity = Self {
             settings,
             spelling,
@@ -460,13 +457,19 @@ impl GrammarServiceEntity {
             editor_check_seq: [0, 0],
             toast: None,
             walk: None,
-            _subs: subs,
+            _settings_sub: settings_sub,
+            _spelling_sub: spelling_sub,
         };
         if entity.dialect.is_on() {
             let cfg = entity.current_config(cx);
             entity.backend.configure(&cfg);
         }
         entity
+    }
+
+    /// The shell window it checks for.
+    pub(crate) fn window(&self) -> WindowId {
+        self.window
     }
 
     pub fn grammar_on(&self) -> bool {
@@ -507,9 +510,30 @@ impl GrammarServiceEntity {
         self.toast.as_ref()
     }
 
-    pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
+    /// Checks for the active shell `window`: with its settings, its project's dictionary and
+    /// `spelling`, its spelling service.
+    pub fn follow_window(
+        &mut self,
+        window: WindowId,
+        spelling: Option<Entity<SpellingServiceEntity>>,
+        root: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.window = window;
+        (self.dialect, self.groups_on) = read_grammar_settings(self.settings.read(cx), window);
+        self._spelling_sub = spelling.as_ref().map(|s| Self::follow_spelling(s, cx));
+        self.spelling = spelling;
         self.project_root = root;
         self.bump_generation(cx);
+    }
+
+    fn follow_spelling(
+        spelling: &Entity<SpellingServiceEntity>,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe(spelling, |this, _, _: &SpellingUiEvent, cx| {
+            this.bump_generation(cx);
+        })
     }
 
     pub fn set_dialect(&mut self, dialect: GrammarDialect, cx: &mut Context<Self>) {

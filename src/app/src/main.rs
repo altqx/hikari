@@ -87,8 +87,8 @@ use hikari_shell::{
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -690,6 +690,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
