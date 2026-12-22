@@ -783,6 +783,7 @@ fn qc_notes_and_srv3_options_are_the_properties_the_tools_read() {
     let expected = TOOLS
         .replace("srv3: glow+hard karaoke #FFE45C - -", "srv3: soft - - - -")
         .replace("[style Sign]", "[style Board]")
+        .replace("12:40.5123", "12:40.512")
         .replace("author: Mika\n", "author: Mika\ndone\n");
     let id = written
         .split_once("] 14:00")
