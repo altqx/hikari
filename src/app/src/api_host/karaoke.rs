@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use hikari_api::{AlignRequest, AlignResult, KaraokeHost};
 use hikari_audio_core::{
@@ -8,12 +8,6 @@ use hikari_audio_core::{
 use hikari_seams::MorphAnalyzer;
 
 use super::slow::{Done, SlowWork, Wanted};
-
-static HYPHENATION: LazyLock<Hyphenation> = LazyLock::new(|| {
-    Hyphenation::from_patterns(include_str!(
-        "../../../../assets/hyphenation/hyph_en_US.dic"
-    ))
-});
 
 type Readings = Box<dyn Fn(&[u16]) -> Vec<ReadingWord>>;
 
@@ -57,7 +51,7 @@ impl KaraokeHost for KaraokePort<'_> {
     }
 
     fn hyphenation(&self) -> Option<&Hyphenation> {
-        Some(&HYPHENATION)
+        Some(Hyphenation::english())
     }
 
     fn readings(&self) -> Option<ReadingAnalyzer<'_>> {
