@@ -1,5 +1,7 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,12 +57,15 @@ pub fn register_automation_runtime(
     }
     register_commands(show_panel, cx);
 
-    let mut card = ProgressToast::default();
+    let notice = Rc::new(RefCell::new(ProgressToast::default()));
+    let finished = Rc::clone(&notice);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
-                AutomationRuntimeEvent::RunFinished { .. } => card.finish(&runtime, cx),
+                AutomationRuntimeEvent::RunFinished { .. } => {
+                    finished.borrow_mut().finish(&runtime, cx);
+                }
                 AutomationRuntimeEvent::Notice { error, message } => {
                     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
                         let level = if *error {
@@ -81,9 +86,10 @@ pub fn register_automation_runtime(
         },
     )
     .detach();
-    let mut live = ProgressToast::default();
-    cx.observe(&runtime, move |runtime, cx| live.sync(&runtime, cx))
-        .detach();
+    cx.observe(&runtime, move |runtime, cx| {
+        notice.borrow_mut().sync(&runtime, cx);
+    })
+    .detach();
 
     let checks = runtime.clone();
     MenuOpenHooks::add(cx, AUTOMATION_MENU, move |cx| {
