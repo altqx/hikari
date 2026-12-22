@@ -492,6 +492,9 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
             "media-play"
         });
     }
+    if id == "videoMenuOpenEditor" {
+        row = row.icon("editor");
+    }
     Some(row.into())
 }
 
