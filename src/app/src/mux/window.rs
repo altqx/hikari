@@ -138,6 +138,7 @@ pub(super) struct MuxWindow {
     step: Step,
     stage: Stage,
     problem: Option<MuxError>,
+    chooser_failure: Option<String>,
     languages: Vec<SharedString>,
 }
 
@@ -190,6 +191,7 @@ impl MuxWindow {
                 step: Step::Subtitles,
                 stage: Stage::Editing,
                 problem: None,
+                chooser_failure: None,
                 languages,
             };
             this.look_for_tools(video, window, cx);
@@ -586,6 +588,14 @@ impl MuxWindow {
         let weak = cx.entity().downgrade();
         let handle = window.window_handle();
         Box::new(move |outcome, cx| {
+            let failure = match &outcome {
+                FileDialogOutcome::Error(reason) => Some(reason.clone()),
+                FileDialogOutcome::Selected(_) | FileDialogOutcome::Cancelled => None,
+            };
+            let _ = weak.update(cx, |this, cx| {
+                this.chooser_failure = failure;
+                cx.notify();
+            });
             let FileDialogOutcome::Selected(paths) = outcome else {
                 return;
             };
@@ -633,9 +643,6 @@ impl MuxWindow {
             Step::Subtitles => {
                 let count = kept(TrackType::Subtitles).count() as i64;
                 let tracks = tr_count(cx, "matroska-mux-subtitle-tracks", count, &[]);
-                if self.source.is_none() {
-                    return tracks;
-                }
                 let (fonts, _) = self.font_summary(cx);
                 SharedString::from(format!("{tracks} · {fonts}"))
             }
@@ -654,7 +661,7 @@ impl MuxWindow {
                 } else {
                     "matroska-mux-output-new-file"
                 };
-                let output = plan.output_path.display().to_string();
+                let output = with_its_folder(&plan.output_path);
                 tr_args(cx, id, &[("arg1", output)])
             }
         }
@@ -670,13 +677,14 @@ impl MuxWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let p = palette(cx);
-        let open = self.step == step;
+        let editing = matches!(self.stage, Stage::Editing);
+        let open = editing && self.step == step;
+        let is_read = self.source.is_some() && self.reading.is_none();
         let problem = self
             .problem_of(step, plan, cx)
-            .filter(|_| self.reading.is_none());
-        let summary = self.summary(step, plan, cx);
-        let fonts_differ =
-            step == Step::Subtitles && self.source.is_some() && self.font_summary(cx).1;
+            .filter(|_| is_read || step == Step::Video && self.reading.is_none());
+        let summary = (is_read || step == Step::Video).then(|| self.summary(step, plan, cx));
+        let fonts_differ = step == Step::Subtitles && is_read && self.font_summary(cx).1;
         let status = match problem {
             Some(problem) => div()
                 .flex()
@@ -692,6 +700,7 @@ impl MuxWindow {
                     cx,
                 ))
                 .child(problem),
+            None if !is_read => div(),
             None if fonts_differ => div().children(icon(
                 "notice-warning",
                 14.0,
@@ -716,11 +725,14 @@ impl MuxWindow {
             .gap(px(10.0))
             .h(px(38.0))
             .px(px(12.0))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.step = step;
-                cx.notify();
-            }))
+            .when(editing, |header| {
+                header
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.step = step;
+                        cx.notify();
+                    }))
+            })
             .child(
                 div()
                     .size(px(20.0))
@@ -744,7 +756,7 @@ impl MuxWindow {
                     .min_w_0()
                     .truncate()
                     .text_color(p.muted)
-                    .child(summary),
+                    .children(summary),
             )
             .child(status);
         let body = open.then(|| {
@@ -950,9 +962,9 @@ impl MuxWindow {
                 .gap(px(10.0))
                 .text_size(px(BODY_TEXT_PX * 11.0 / 13.0))
                 .text_color(muted)
-                .child(head(220.0, "matroska-mux-field-track"))
-                .child(head(220.0, "matroska-mux-field-name"))
-                .child(head(190.0, "matroska-mux-field-language")),
+                .child(head(210.0, "matroska-mux-field-track"))
+                .child(head(180.0, "matroska-mux-field-name"))
+                .child(head(230.0, "matroska-mux-field-language")),
         );
         for (index, (track, fields)) in plan.tracks.iter().zip(&self.fields).enumerate() {
             if shown(track.track_type) {
@@ -1019,15 +1031,15 @@ impl MuxWindow {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(div().w(px(220.0)).min_w_0().child(keep))
+            .child(div().w(px(210.0)).min_w_0().child(keep))
             .child(
-                div().w(px(220.0)).child(
+                div().w(px(180.0)).child(
                     TextField::new(("mux-name", index), &fields.name)
                         .aria_label(tr(cx, "matroska-mux-field-name"))
                         .disabled(!track.keep),
                 ),
             )
-            .child(div().w(px(190.0)).child(picker))
+            .child(div().w(px(230.0)).child(picker))
             .child(
                 div()
                     .flex_1()
@@ -1160,7 +1172,16 @@ impl MuxWindow {
                 text::error(problem, cx),
                 Vec::new(),
             ),
-            _ => return None,
+            _ => (
+                "notice-error",
+                p.raw_danger,
+                tr_args(
+                    cx,
+                    "matroska-mux-error-chooser",
+                    &[("reason", self.chooser_failure.clone()?)],
+                ),
+                Vec::new(),
+            ),
         };
         let mut column = div()
             .flex_1()
@@ -1351,6 +1372,12 @@ fn font_note(font: &MuxFont, cx: &App) -> SharedString {
     tr(cx, id)
 }
 
+fn with_its_folder(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default();
+    let folder = file.parent().and_then(Path::file_name).unwrap_or_default();
+    Path::new(folder).join(name).display().to_string()
+}
+
 fn dialogs(cx: &App) -> Option<Arc<dyn hikari_shell::FileDialogBackend>> {
     let dialogs = cx.try_global::<FileDialogService>()?;
     Some(Arc::clone(dialogs.backend()))
@@ -1418,9 +1445,9 @@ impl Render for MuxWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let plan = self.current_plan(cx);
         let can_mux = self.can_mux(&plan, cx);
-        let editing = matches!(self.stage, Stage::Editing) && self.tools.is_some();
+        let shows_steps = matches!(self.stage, Stage::Editing | Stage::Running { .. });
         let mut steps = div().flex().flex_col().gap(px(8.0));
-        if editing {
+        if shows_steps && self.tools.is_some() {
             for (index, (step, heading)) in STEPS.into_iter().enumerate() {
                 steps = steps.child(self.card(index + 1, step, heading, &plan, window, cx));
             }

@@ -201,6 +201,7 @@ matroska-mux-subtitle-tracks =
     }
 
 matroska-mux-error-language = “{ $tag }” is not a language code
+matroska-mux-error-chooser = File chooser didn’t open: { $reason }
 matroska-mux-error-tool-missing = MKVToolNix 54.0 or newer is needed to mux. Install it, or locate it if it is installed.
 matroska-mux-error-tool-too-old = MKVToolNix { $found } is too old. This needs { $needed } or newer.
 matroska-mux-error-tool-not-started = { $tool } could not be started: { $reason }
