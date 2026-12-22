@@ -33,7 +33,8 @@ use hikari_dock::{
     DockWorkspace, DockWorkspaceEvent, FloatingHost, FloatingOverlay, FloatingWindowConfig,
     InsertTarget, MenuTrigger, NodeId, PaneTree, PanelCatalog, PanelHeaderDescriptor, PanelId,
     Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
-    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
+    SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness, layout_least,
+    shown_sizes,
 };
 use hikari_node_panel::NodeEffects;
 use hikari_panel_video::active_video_panel;
@@ -62,7 +63,6 @@ const REFERENCE_HEIGHT: f32 = 160.0;
 const SPELLCHECKER_HEIGHT: f32 = 200.0;
 const BOTTOM_DOCK_HEIGHT: f32 = 180.0;
 const TAB_GROUP_LEAST: f32 = 100.0;
-const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
 const PANEL_ORDER: &[&str] = &[
     ids::VIDEO,
@@ -952,7 +952,7 @@ fn joined_slots(
         return None;
     };
     let joins = axis == wanted_axis && (root.id() == node || children[ix].id() == node);
-    joins.then(|| (split.id(), ix, resolve_split_sizes(sizes, total)))
+    joins.then(|| (split.id(), ix, shown_sizes(sizes, total)))
 }
 
 fn split_after(
@@ -987,7 +987,6 @@ fn split_after(
         None => (0, vec![f32::from(room?.along(axis))]),
     };
     let at = ix + 1;
-    slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
     slots.insert(at, 0.0);
     let edit = area.layout(DockPlacement::Center).and_then(|tree| {
         let own = tree.find_panel_node(panel)?;
@@ -1002,7 +1001,7 @@ fn split_after(
         }
         let mins: Vec<f32> = children
             .iter()
-            .map(|child| node_least(child, axis, least))
+            .map(|child| layout_least(child, axis, least))
             .collect();
         Some((split, resize_split_slots(&slots, &mins, at, wanted)?))
     });
@@ -1024,7 +1023,7 @@ fn tab_when_too_tight(
         let root = tree.root();
         let fits = [Axis::Horizontal, Axis::Vertical]
             .into_iter()
-            .all(|axis| node_least(root, axis, least) <= f32::from(container.along(axis)));
+            .all(|axis| layout_least(root, axis, least) <= f32::from(container.along(axis)));
         if fits {
             return None;
         }
@@ -1064,7 +1063,7 @@ fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, 
         return;
     };
     let mut origin = bounds.origin;
-    let resolved = resolve_split_sizes(sizes, f32::from(bounds.size.along(axis)));
+    let resolved = shown_sizes(sizes, f32::from(bounds.size.along(axis)));
     for (child, extent) in children.iter().zip(resolved) {
         let mut child_size = bounds.size;
         match axis {
@@ -1072,10 +1071,9 @@ fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, 
             Axis::Vertical => child_size.height = px(extent),
         }
         group_places(child, Bounds::new(origin, child_size), out);
-        let step = px(extent + SPLIT_HANDLE_WIDTH);
         match axis {
-            Axis::Horizontal => origin.x += step,
-            Axis::Vertical => origin.y += step,
+            Axis::Horizontal => origin.x += px(extent),
+            Axis::Vertical => origin.y += px(extent),
         }
     }
 }
@@ -2017,34 +2015,6 @@ fn panel_least_map(ws: &DockWorkspace, cx: &App) -> HashMap<PanelId, Size<Pixels
         .collect()
 }
 
-fn resolve_split_sizes(sizes: &[Option<Pixels>], total: f32) -> Vec<f32> {
-    if sizes.is_empty() {
-        return Vec::new();
-    }
-    let usable = (total - SPLIT_HANDLE_WIDTH * sizes.len().saturating_sub(1) as f32).max(0.0);
-    let known: f32 = sizes.iter().filter_map(|s| s.map(f32::from)).sum();
-    let unknown = sizes.iter().filter(|s| s.is_none()).count();
-    if unknown > 0 {
-        let each = ((usable - known).max(0.0)) / unknown as f32;
-        return sizes
-            .iter()
-            .map(|s| s.map(f32::from).unwrap_or(each))
-            .collect();
-    }
-    if usable > 0.0 && known > 0.0 {
-        let scale = usable / known;
-        sizes
-            .iter()
-            .map(|s| s.map(f32::from).unwrap_or(0.0) * scale)
-            .collect()
-    } else {
-        sizes
-            .iter()
-            .map(|s| s.map(f32::from).unwrap_or(0.0))
-            .collect()
-    }
-}
-
 fn node_size_in_tree(
     node: &PaneNode,
     target: NodeId,
@@ -2065,7 +2035,7 @@ fn node_size_in_tree(
         Axis::Horizontal => f32::from(available.width),
         Axis::Vertical => f32::from(available.height),
     };
-    let resolved = resolve_split_sizes(sizes, total);
+    let resolved = shown_sizes(sizes, total);
     for (child, extent) in children.iter().zip(resolved) {
         let child_available = match axis {
             Axis::Horizontal => size(px(extent), available.height),
@@ -2076,36 +2046,6 @@ fn node_size_in_tree(
         }
     }
     None
-}
-
-fn node_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
-    match node.kind() {
-        PaneRef::Tabs { panels, .. } => panels
-            .iter()
-            .filter_map(|id| least.get(id))
-            .map(|s| {
-                f32::from(match axis {
-                    Axis::Horizontal => s.width,
-                    Axis::Vertical => s.height,
-                })
-            })
-            .fold(TAB_GROUP_LEAST, f32::max),
-        PaneRef::Split {
-            axis: split_axis,
-            children,
-            ..
-        } if split_axis == axis => {
-            children
-                .iter()
-                .map(|c| node_least(c, axis, least))
-                .sum::<f32>()
-                + SPLIT_HANDLE_WIDTH * children.len().saturating_sub(1) as f32
-        }
-        PaneRef::Split { children, .. } => children
-            .iter()
-            .map(|c| node_least(c, axis, least))
-            .fold(0.0, f32::max),
-    }
 }
 
 fn resize_in_tree(
@@ -2126,10 +2066,10 @@ fn resize_in_tree(
     else {
         return None;
     };
-    let current = resolve_split_sizes(sizes, split_total);
+    let current = shown_sizes(sizes, split_total);
     let mins: Vec<f32> = children
         .iter()
-        .map(|c| node_least(c, axis, least))
+        .map(|c| layout_least(c, axis, least))
         .collect();
     let resized = resize_split_slots(&current, &mins, child_ix, wanted)?;
     Some((split_id, resized.into_iter().map(px).collect()))
@@ -2157,7 +2097,7 @@ fn find_deepest_split(
         Axis::Horizontal => f32::from(available.width),
         Axis::Vertical => f32::from(available.height),
     };
-    let resolved = resolve_split_sizes(sizes, total);
+    let resolved = shown_sizes(sizes, total);
     for (ix, (child, extent)) in children.iter().zip(resolved).enumerate() {
         let child_available = match axis {
             Axis::Horizontal => size(px(extent), available.height),
@@ -2683,7 +2623,7 @@ mod tests {
             Some(vec![468.0, 147.0, 160.0])
         );
         assert_eq!(
-            resolve_split_sizes(&[Some(px(200.0)), None], 501.0),
+            shown_sizes(&[Some(px(200.0)), None], 500.0),
             vec![200.0, 300.0]
         );
     }

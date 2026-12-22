@@ -2393,7 +2393,6 @@ impl Render for DockWorkspace {
 }
 
 const TAB_GROUP_LEAST_WIDTH: f32 = 100.0;
-pub(crate) const SPLIT_HANDLE_WIDTH: f32 = 1.0;
 
 pub(crate) fn middle_bounds(area: &DockArea) -> Bounds<Pixels> {
     let open = |edge| {
@@ -2415,11 +2414,9 @@ fn along(size: Size<Pixels>, axis: Axis) -> f32 {
     })
 }
 
-pub(crate) fn layout_least(
-    node: &PaneNode,
-    axis: Axis,
-    least: &HashMap<PanelId, Size<Pixels>>,
-) -> f32 {
+/// The least extent `node` takes along `axis`. The borders between panels are drawn over the
+/// panels and take no room.
+pub fn layout_least(node: &PaneNode, axis: Axis, least: &HashMap<PanelId, Size<Pixels>>) -> f32 {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => panels
             .iter()
@@ -2430,13 +2427,10 @@ pub(crate) fn layout_least(
             axis: split_axis,
             children,
             ..
-        } if split_axis == axis => {
-            children
-                .iter()
-                .map(|child| layout_least(child, axis, least))
-                .sum::<f32>()
-                + SPLIT_HANDLE_WIDTH * children.len().saturating_sub(1) as f32
-        }
+        } if split_axis == axis => children
+            .iter()
+            .map(|child| layout_least(child, axis, least))
+            .sum::<f32>(),
         PaneRef::Split { children, .. } => children
             .iter()
             .map(|child| layout_least(child, axis, least))
@@ -2484,6 +2478,18 @@ fn collect_fits(
         };
         collect_fits(child, least, room, fits);
     }
+}
+
+/// The sizes a split's children are drawn with when it has `room`.
+pub fn shown_sizes(stored: &[Option<Pixels>], room: f32) -> Vec<f32> {
+    let known: f32 = stored.iter().flatten().copied().map(f32::from).sum();
+    let open = stored.iter().filter(|size| size.is_none()).count();
+    let share = (room - known).max(0.0) / open.max(1) as f32;
+    let sizes: Vec<f32> = stored
+        .iter()
+        .map(|size| size.map_or(share, f32::from))
+        .collect();
+    scaled_to(&sizes, room)
 }
 
 pub(crate) fn scaled_to(sizes: &[f32], room: f32) -> Vec<f32> {

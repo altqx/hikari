@@ -8,7 +8,9 @@ use gpui::{
 use gpui_component::dock::{NodeId, PaneNode, PaneRef, PanelId};
 
 use crate::panel::{DockArea, DockPlacement};
-use crate::workspace::{SPLIT_HANDLE_WIDTH, layout_least, middle_bounds, scaled_to};
+use crate::workspace::{layout_least, middle_bounds, scaled_to};
+
+const LINE_WIDTH: Pixels = px(1.0);
 
 /// How far from a border the pointer still takes hold of it.
 const REACH: Pixels = px(5.0);
@@ -88,10 +90,7 @@ fn borders(
                 split: node.id(),
                 index,
                 axis,
-                line: Bounds::new(
-                    slot.origin,
-                    place.size.apply_along(axis, |_| px(SPLIT_HANDLE_WIDTH)),
-                ),
+                line: Bounds::new(slot.origin, place.size.apply_along(axis, |_| LINE_WIDTH)),
                 sizes: sizes.clone(),
                 least: least_sizes.clone(),
             });
@@ -180,7 +179,7 @@ pub(crate) fn border_layer(
             covering(Bounds::new(at, size(px(0.0), px(0.0))).dilate(REACH))
                 .id(("hikari-border-crossing", ix))
                 .occlude()
-                .cursor(CursorStyle::ResizeUpLeftDownRight)
+                .cursor(CursorStyle::AllScroll)
                 .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
         });
     let moved_area = area.clone();
@@ -201,7 +200,7 @@ pub(crate) fn border_layer(
                     .iter()
                     .map(|border| (border.split, border.moved(by.along(border.axis).into())))
                     .collect();
-                cx.set_active_drag_cursor_style(CursorStyle::ResizeUpLeftDownRight, window);
+                cx.set_active_drag_cursor_style(CursorStyle::AllScroll, window);
                 set_sizes(&moved_area, sizes, window, cx);
             }),
     )
