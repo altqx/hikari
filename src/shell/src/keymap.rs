@@ -340,6 +340,25 @@ pub fn pressed_keystroke<'a>(ks: &'a Keystroke, cx: &App) -> Cow<'a, Keystroke> 
     with_held_shift(ks, shift_held)
 }
 
+/// The character a number pad key types, from its GPUI name (`"numpad5"`, `"numpad+"`).
+fn numpad_character(ks: &Keystroke) -> Option<&str> {
+    ks.key
+        .strip_prefix("numpad")
+        .filter(|character| character.len() == 1)
+}
+
+fn main_row_keystroke(ks: &Keystroke) -> Option<Keystroke> {
+    Some(Keystroke {
+        key: numpad_character(ks)?.to_owned(),
+        ..ks.clone()
+    })
+}
+
+fn types_on_numpad(ks: &Keystroke) -> bool {
+    let m = ks.modifiers;
+    !m.control && !m.alt && !m.platform && numpad_character(ks).is_some()
+}
+
 /// Returns true when a focused text input should keep this keystroke rather than letting a hotkey steal it.
 pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let m = ks.modifiers;
@@ -352,6 +371,11 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let shift_only = !m.control && m.shift;
     let ctrl_shift = m.control && m.shift;
 
+    if let Some(character) = numpad_character(ks) {
+        return no_mod
+            && !allow_numpad_hotkeys
+            && character.as_bytes().iter().all(u8::is_ascii_digit);
+    }
     if no_mod
         && matches!(
             key,
@@ -381,14 +405,6 @@ pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
                 .key_char
                 .as_deref()
                 .is_some_and(|s| !s.is_empty() && !s.chars().all(char::is_control)))
-    {
-        return true;
-    }
-    if !allow_numpad_hotkeys
-        && no_mod
-        && let Some(digit) = key.strip_prefix("numpad")
-        && digit.len() == 1
-        && digit.as_bytes()[0].is_ascii_digit()
     {
         return true;
     }
@@ -573,16 +589,21 @@ impl Keymap {
         if in_text_field && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
+        let typed_into_field = in_text_field && types_on_numpad(ks);
+        if typed_into_field && scope != HotkeyWindow::Editor {
+            return None;
+        }
         let key = NormalizedKey::from_keystroke(&with_held_shift(ks, self.shift_held))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
         }
-        if scope != HotkeyWindow::Global
-            && let Some(action) = self.dispatch.get(&(HotkeyWindow::Global, key))
-        {
-            return Some(action.as_str());
+        if typed_into_field {
+            return None;
         }
-        None
+        let global = |key| self.dispatch.get(&(HotkeyWindow::Global, key));
+        global(key)
+            .or_else(|| global(NormalizedKey::from_keystroke(&main_row_keystroke(ks)?)?))
+            .map(String::as_str)
     }
 
     pub fn shortcut_for(&self, action: &str, preferred: Option<HotkeyWindow>) -> Option<&str> {
