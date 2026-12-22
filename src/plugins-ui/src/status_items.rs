@@ -23,7 +23,7 @@ struct Plugin {
 
 /// Outcome of `status_items.set`, as qt-final's `PluginRuntime::setStatusItem` answers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StatusItemOutcome {
+pub enum StatusItemOutcome {
     Set,
     NotRunning,
     UnknownItem,
@@ -148,6 +148,7 @@ pub(crate) fn hide_status_items(plugin: &str, cx: &mut App) {
     update(cx, |shown| shown.0.remove(plugin));
 }
 
-pub(crate) fn set_status_item(plugin: &str, change: &Value, cx: &mut App) -> StatusItemOutcome {
+/// Changes one of the running plugin's status items by the fields of `status_items.set`.
+pub fn set_status_item(plugin: &str, change: &Value, cx: &mut App) -> StatusItemOutcome {
     update(cx, |shown| shown.set(plugin, change))
 }

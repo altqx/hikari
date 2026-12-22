@@ -529,6 +529,16 @@ impl PluginProcess {
         self.next(now);
     }
 
+    pub fn takes_commands(&self) -> Result<(), RunRefusal> {
+        if self.held {
+            return Err(RunRefusal::Held);
+        }
+        if self.state == ProcessState::LoadFailed {
+            return Err(RunRefusal::NotRunning);
+        }
+        Ok(())
+    }
+
     /// Queues a command and starts a stopped host.
     pub fn run(
         &mut self,
@@ -537,12 +547,7 @@ impl PluginProcess {
         via: Via,
         now: Instant,
     ) -> Result<u64, RunRefusal> {
-        if self.held {
-            return Err(RunRefusal::Held);
-        }
-        if self.state == ProcessState::LoadFailed {
-            return Err(RunRefusal::NotRunning);
-        }
+        self.takes_commands()?;
         if self.queue.len() >= MAX_QUEUED {
             return Err(RunRefusal::QueueFull);
         }

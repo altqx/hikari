@@ -11,7 +11,7 @@ use hikari_shell::{
 use hikari_theme::plugin_icon_role;
 use serde_json::{Value, json};
 
-use crate::processes::{plugin_load_error, queue_plugin_command};
+use crate::processes::{plugin_load_error, queue_plugin_command, takes_commands};
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
 use crate::wiring::{notice, tr};
 
@@ -42,7 +42,18 @@ pub struct PluginPaletteCommand {
     pub unavailable: Option<String>,
 }
 
-fn facts(cx: &App) -> ConditionFacts {
+/// A plugin command as the shared API lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginApiCommand {
+    /// The id in the plugin's manifest.
+    pub id: String,
+    pub title: String,
+    /// Why the command can't run now, in the user's language.
+    pub unavailable: Option<String>,
+}
+
+/// What the conditions of plugin commands see now.
+pub fn command_facts(cx: &App) -> ConditionFacts {
     cx.try_global::<CommandConditions>()
         .map(|conditions| (conditions.0)(cx))
         .unwrap_or_default()
@@ -104,7 +115,7 @@ fn read_command<R>(
 }
 
 fn availability(plugin: &str, command: &str, cx: &App) -> CommandAvailability {
-    let facts = facts(cx);
+    let facts = command_facts(cx);
     match read_command(plugin, command, cx, |_, command| unmet(command, &facts)) {
         None => CommandAvailability::Hidden,
         Some(None) => CommandAvailability::Enabled,
@@ -162,7 +173,7 @@ fn run(plugin: &str, command: &str, via: Via, cx: &mut App) -> Result<(), String
 
 /// The commands of the plugins that are on, by plugin name, without those a plugin keeps out of the palette.
 pub fn palette_commands(cx: &App) -> Vec<PluginPaletteCommand> {
-    let facts = facts(cx);
+    let facts = command_facts(cx);
     enabled_by_name(cx)
         .iter()
         .flat_map(|(plugin, name, manifest)| {
@@ -192,6 +203,28 @@ pub fn run_palette_command(id: &str, cx: &mut App) -> Result<(), String> {
         return Err(tr(cx, "plugins-the-plugin-isn-t-running", &[]));
     };
     run(&plugin, &command, "palette", cx)
+}
+
+/// The commands `plugin` can take now; none while it is off, stopped by the user or not loaded.
+pub fn api_commands(plugin: &str, facts: &ConditionFacts, cx: &App) -> Vec<PluginApiCommand> {
+    if !takes_commands(plugin, cx) {
+        return Vec::new();
+    }
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>() else {
+        return Vec::new();
+    };
+    let commands = rt.with_state(|st| {
+        let plugin = st.plugins.get(plugin).filter(|p| p.enabled);
+        plugin.map_or_else(Vec::new, |p| p.manifest.commands.clone())
+    });
+    commands
+        .into_iter()
+        .map(|command| PluginApiCommand {
+            unavailable: unmet(&command, facts).map(|reason| tr(cx, reason, &[])),
+            id: command.id,
+            title: command.title,
+        })
+        .collect()
 }
 
 fn row(plugin: &str, command: &Command) -> LiteralMenuItem {

@@ -289,6 +289,10 @@ pub fn queue_plugin_command(
     Ok(())
 }
 
+pub(crate) fn takes_commands(plugin: &str, cx: &App) -> bool {
+    may_start(cx) && read_process(plugin, cx, |p| p.takes_commands().is_ok()).unwrap_or(false)
+}
+
 /// Queues an event for a running plugin. One that waits with the same `coalesce` key takes the newer data.
 pub fn deliver_to_plugin(
     plugin: &str,
@@ -897,7 +901,7 @@ mod tests {
             None
         }
 
-        fn revoke(&self, _: &str, _: &mut App) {
+        fn ended(&self, _: &str, _: &mut App) {
             self.0.borrow_mut().clear();
         }
     }

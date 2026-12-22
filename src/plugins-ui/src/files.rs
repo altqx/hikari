@@ -43,7 +43,8 @@ pub trait PluginFileAccess: 'static {
     ) -> Result<(), PluginRpcError>;
     /// The trusted Project's folder in the window the user works in.
     fn project_folder(&self, cx: &App) -> Option<PathBuf>;
-    fn revoke(&self, plugin: &str, cx: &mut App);
+    /// The plugin stopped, so its handles end and an undo step it left open closes.
+    fn ended(&self, plugin: &str, cx: &mut App);
 }
 
 #[derive(Clone)]
@@ -734,7 +735,7 @@ pub(crate) fn forget_files(plugin: &str, cx: &mut App) {
         withdraw_question(id, cx);
     }
     if let Ok(access) = access(cx) {
-        access.revoke(plugin, cx);
+        access.ended(plugin, cx);
     }
     show_next(cx);
 }
