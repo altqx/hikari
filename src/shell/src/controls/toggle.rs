@@ -56,6 +56,7 @@ pub struct CheckBox {
     disabled: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
+    focusable: bool,
     on_toggle: Option<ToggleHandler>,
 }
 
@@ -74,6 +75,7 @@ impl CheckBox {
             disabled: false,
             tooltip: None,
             focus: None,
+            focusable: true,
             on_toggle: None,
         }
     }
@@ -87,6 +89,12 @@ impl CheckBox {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.state = checked.into();
+        self
+    }
+
+    /// Leaves the box out of the Tab order, for a list whose rows act on it.
+    pub fn no_focus(mut self) -> Self {
+        self.focusable = false;
         self
     }
 
@@ -156,7 +164,8 @@ impl RenderOnce for CheckBox {
             c.on_accent
         };
         let group: SharedString = format!("hikari-check-{:?}", self.id).into();
-        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let focus = (enabled && self.focusable)
+            .then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
         let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let space = space_held(&self.id, window, cx);
         let space_down = enabled && *space.read(cx);
