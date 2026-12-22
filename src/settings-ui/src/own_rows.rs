@@ -27,6 +27,7 @@ use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
     InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_look, sized_input,
 };
+use crate::renderers::subtitle_renderers;
 
 const INDENT: f32 = 24.0;
 const LINK_INDENT: f32 = 22.0;
@@ -177,20 +178,22 @@ impl SettingsPanelView {
     }
 
     /// Controls drawn after the row's own one.
-    pub(crate) fn row_extras(&self, id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if id != ids::FONTS_EXTERNAL_DIRECTORY {
-            return Vec::new();
-        }
-        vec![
-            Button::new(
+    pub(crate) fn row_extras(&self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = match id {
+            ids::FONTS_EXTERNAL_DIRECTORY => Button::new(
                 "settings-choose-fonts-folder",
                 self.tr("options-choose-f13a012b", cx),
             )
-            .icon("folder-open")
             .aria_label(self.tr("options-choose-external-font-folder", cx))
-            .on_click(cx.listener(|this, _, _, cx| this.choose_fonts_folder(cx)))
-            .into_any_element(),
-        ]
+            .on_click(cx.listener(|this, _, _, cx| this.choose_fonts_folder(cx))),
+            ids::TRANSLATION_GLOSSARY => Button::new(
+                "settings-open-glossary",
+                self.tr("options-open-settings-file", cx),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings_file(cx))),
+            _ => return None,
+        };
+        Some(button.icon("folder-open").into_any_element())
     }
 
     fn choose_fonts_folder(&mut self, cx: &mut Context<Self>) {
@@ -354,7 +357,6 @@ impl SettingsPanelView {
                 has_stable_only_option(PACKAGE.kind, PACKAGE.aur_channel)
             }
             ids::UPDATER_AUTO_INSTALL => PACKAGE.kind.installs_updates(),
-            ids::AUDIO_OUTPUT_HOST_API => cfg!(windows),
             _ => true,
         }
     }
@@ -444,8 +446,22 @@ impl SettingsPanelView {
             == 0
     }
 
+    fn draws_with_libass(&self, cx: &App) -> bool {
+        let renderers = subtitle_renderers(cx);
+        let chosen = self
+            .settings
+            .read(cx)
+            .text(ids::VIDEO_SUBTITLE_PROVIDER, WindowId::YOURS);
+        let chosen = renderers
+            .iter()
+            .find(|name| **name == chosen)
+            .or(renderers.first());
+        renderers.len() < 2 || chosen.is_some_and(|name| name == "libass")
+    }
+
     pub(crate) fn row_enabled(&self, id: &str, cx: &App) -> bool {
         match id {
+            ids::VIDEO_PREVIEW_SUBTITLES_AT => self.draws_with_libass(cx),
             ids::VIDEO_SCROLL_ACTION
             | ids::VIDEO_CTRL_SCROLL_ACTION
             | ids::VIDEO_SHIFT_SCROLL_ACTION => self.zooms_like_aegisub(cx),
@@ -459,6 +475,10 @@ impl SettingsPanelView {
                 self.tr("options-middle-drag-pans-a-touchpad", cx)
             }
             ids::VIDEO_ZOOM_MODEL => self.tr("options-the-wheel-zooms-around-the", cx),
+            ids::VIDEO_PREVIEW_SUBTITLES_AT if self.draws_with_libass(cx) => {
+                self.tr("options-screen-size-draws-subtitles-at", cx)
+            }
+            ids::VIDEO_PREVIEW_SUBTITLES_AT => self.tr("options-video-resolution-only-with", cx),
             _ => row.description.clone().into(),
         }
     }

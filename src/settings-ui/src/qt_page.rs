@@ -45,7 +45,7 @@ const NUMBER_WIDTH: f32 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
     Number(NumberSpec),
-    Percent(NumberSpec),
+    Percent,
     Text,
 }
 
@@ -83,6 +83,7 @@ pub(crate) enum RowControl {
         values: Option<Vec<String>>,
     },
     Text,
+    OutputDevice,
     Value,
 }
 
@@ -193,6 +194,9 @@ impl SettingsPanelView {
         if row.id == ids::VIDEO_ZOOM_PERCENT {
             return RowControl::Percent;
         }
+        if row.id == ids::AUDIO_OUTPUT_DEVICE {
+            return RowControl::OutputDevice;
+        }
         if let Some(choices) = &self.style_choices {
             let names = |names: &[String]| {
                 (
@@ -251,14 +255,14 @@ impl SettingsPanelView {
                 RowControl::Number(NumberSpec {
                     min: b.min,
                     max: b.max,
-                    unit_ftl: None,
+                    unit: None,
                 })
             }
             (_, SettingValue::Bool(_)) => RowControl::Check,
             (_, SettingValue::Int(_)) => RowControl::Number(NumberSpec {
                 min: i64::from(i32::MIN),
                 max: i64::from(i32::MAX),
-                unit_ftl: None,
+                unit: None,
             }),
             (_, SettingValue::Text(_)) => RowControl::Text,
             (_, SettingValue::List(_)) => RowControl::Value,
@@ -316,6 +320,9 @@ impl SettingsPanelView {
             if matches!(kind, InputKind::Number(_)) {
                 state.set_text_align(TextAlign::Center, cx);
             }
+            if setting == ids::TRANSLATION_SOURCE_LANGUAGE {
+                state = state.placeholder(self.tr("project-detect", cx));
+            }
             state
         });
         let id = setting.to_owned();
@@ -340,7 +347,21 @@ impl SettingsPanelView {
     fn commit_input(&mut self, setting: &str, kind: InputKind, text: &str, cx: &mut Context<Self>) {
         self.show_stored_value(setting);
         let value = match kind {
-            InputKind::Number(spec) | InputKind::Percent(spec) => {
+            InputKind::Percent if text.is_empty() => {
+                self.reset_setting(setting, cx);
+                return;
+            }
+            InputKind::Percent => {
+                let shown = number_of(&self.settings.read(cx).value(setting, WindowId::YOURS));
+                match text.parse::<i64>() {
+                    Ok(n) if n != start_zoom_shown(shown) => SettingValue::Int(n),
+                    _ => {
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            InputKind::Number(spec) => {
                 let digits: String = text
                     .chars()
                     .filter(|c| c.is_ascii_digit() || *c == '-')
@@ -636,19 +657,13 @@ impl SettingsPanelView {
         let control = self.row_control(&row, cx);
         let mut frame = RowFrame::plain(row.id.clone(), row.label.clone().into());
         frame.settings = vec![row.id.clone()];
+        if row.id == ids::AUDIO_OUTPUT_DEVICE {
+            frame
+                .settings
+                .insert(0, ids::AUDIO_OUTPUT_DEVICE_NAME.to_owned());
+        }
         frame.note = self.row_note(&row, cx);
         frame.under.extend(self.yours_elsewhere(&row.id, cx));
-        if let Some(ftl) = row.apply_notice_ftl {
-            let c = ControlColours::active(cx);
-            frame.under.push(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(NOTE_LINE))
-                    .text_color(rgba(c.muted))
-                    .child(self.tr(ftl, cx))
-                    .into_any_element(),
-            );
-        }
         if matches!(control, RowControl::Check) {
             let checked = matches!(row.value, SettingValue::Bool(true));
             let toggled = row.id.clone();
@@ -696,9 +711,7 @@ impl SettingsPanelView {
                 let stepper = spin_arrows(&format!("spin-{id}"), &c, move |delta, _window, cx| {
                     let _ = this.update(cx, |this, cx| this.step_number(&step_id, spec, delta, cx));
                 });
-                let unit = spec
-                    .unit_ftl
-                    .map(|ftl| self.i18n.read(cx).get(ftl).into_owned());
+                let unit = spec.unit.map(|unit| label_text(&unit, cx, &self.i18n));
                 div()
                     .flex()
                     .flex_row()
@@ -718,13 +731,8 @@ impl SettingsPanelView {
                     .into_any_element()
             }
             RowControl::Percent => {
-                let spec = NumberSpec {
-                    min: 0,
-                    max: i64::from(i32::MAX),
-                    unit_ftl: None,
-                };
-                let current = number_of(value).to_string();
-                let input = self.input_for(id, InputKind::Percent(spec), &current, window, cx);
+                let current = start_zoom_shown(number_of(value)).to_string();
+                let input = self.input_for(id, InputKind::Percent, &current, window, cx);
                 div()
                     .flex()
                     .flex_row()
@@ -738,6 +746,7 @@ impl SettingsPanelView {
                     .child(div().text_color(rgba(c.muted)).child("%"))
                     .into_any_element()
             }
+            RowControl::OutputDevice => self.output_device_box(window, cx),
             RowControl::Text => {
                 let current = match value {
                     SettingValue::Text(t) => t.clone(),
@@ -792,18 +801,14 @@ impl SettingsPanelView {
                     SettingValue::Int(n) => n.to_string(),
                     SettingValue::Bool(b) => b.to_string(),
                 };
-                field_frame(
-                    FieldLook {
-                        disabled: true,
-                        ..FieldLook::default()
-                    },
-                    &c,
-                )
-                .flex_1()
-                .px(px(6.0))
-                .text_color(rgba(c.muted))
-                .child(text)
-                .into_any_element()
+                field_frame(FieldLook::default(), &c)
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(8.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(text)
+                    .into_any_element()
             }
         }
     }
@@ -1045,6 +1050,15 @@ pub(crate) fn body_text_px(cx: &App) -> Pixels {
         .map_or(BODY_TEXT_FALLBACK_PX, |font| font.size_px))
 }
 
+/// The start zoom in percent: values outside the range zoom mode uses show as twice the size.
+fn start_zoom_shown(stored: i64) -> i64 {
+    if (100..=1100).contains(&stored) {
+        stored
+    } else {
+        200
+    }
+}
+
 fn number_of(value: &SettingValue) -> i64 {
     match value {
         SettingValue::Int(n) => *n,
@@ -1112,7 +1126,7 @@ mod tests {
         let spec = NumberSpec {
             min: 5,
             max: 3600,
-            unit_ftl: None,
+            unit: None,
         };
         cx.update(|_, cx| {
             panel.update(cx, |panel, cx| panel.step_number(every, spec, 1, cx));
@@ -1124,6 +1138,16 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(stored(every, cx), before + 1));
+
+        let zoom = ids::VIDEO_ZOOM_PERCENT;
+        for (typed, kept) in [("200", 0), ("150", 150), ("", 0)] {
+            cx.update(|_, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.commit_input(zoom, InputKind::Percent, typed, cx);
+                });
+                assert_eq!(stored(zoom, cx), kept, "{typed:?}");
+            });
+        }
 
         cx.update(|window, cx| {
             let kept = field(&panel, kept, cx);

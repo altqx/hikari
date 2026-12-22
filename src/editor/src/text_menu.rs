@@ -2,33 +2,11 @@ use std::ops::Range;
 
 use hikari_editor_core::EditorTextRole;
 use hikari_i18n::FluentArgs;
-use hikari_shell::I18nEntity;
+use hikari_shell::{I18nEntity, TextMenuRow};
 
 pub const GRID_ALIGN_DISTRIBUTE_ICON_ROLE: &str = "align-distribute";
 pub const PHANTOM_KEEP_START_ICON_ROLE: &str = "phantom-keep-start";
 pub const PHANTOM_KEEP_END_ICON_ROLE: &str = "phantom-keep-end";
-
-/// Standard editing action inside the text field context menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TextMenuAction {
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    Delete,
-    SelectAll,
-}
-
-/// One action row inside [`EditorContextMenuState`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextMenuRow {
-    pub id: &'static str,
-    pub action: TextMenuAction,
-    pub label: String,
-    pub shortcut: String,
-    pub enabled: bool,
-}
 
 /// Snapshot of the edit box's right-click / Menu-key context menu.
 #[derive(Debug, Clone, Default)]
@@ -53,93 +31,6 @@ impl EditorContextMenuState {
     pub fn close(&mut self) {
         self.open = false;
     }
-}
-
-/// Parameters for building [`build_text_menu_rows`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TextMenuCapabilities {
-    pub read_only: bool,
-    pub has_selection: bool,
-    pub has_text: bool,
-    pub can_undo: bool,
-    pub can_redo: bool,
-    pub can_paste: bool,
-}
-
-/// Builds the 7 standard text context menu rows (`textUndo`..`textSelectAll`).
-pub fn build_text_menu_rows(i18n: &I18nEntity, cap: TextMenuCapabilities) -> Vec<TextMenuRow> {
-    #[cfg(target_os = "macos")]
-    let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) =
-        ("Cmd+Z", "Cmd+Shift+Z", "Cmd+X", "Cmd+C", "Cmd+V", "Cmd+A");
-    #[cfg(target_os = "windows")]
-    let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) =
-        ("Ctrl+Z", "Ctrl+Y", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A");
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let (undo_k, redo_k, cut_k, copy_k, paste_k, all_k) = (
-        "Ctrl+Z",
-        "Ctrl+Shift+Z",
-        "Ctrl+X",
-        "Ctrl+C",
-        "Ctrl+V",
-        "Ctrl+A",
-    );
-
-    vec![
-        TextMenuRow {
-            id: "textUndo",
-            action: TextMenuAction::Undo,
-            label: i18n.get("text-menu-undo").into_owned(),
-            shortcut: undo_k.to_owned(),
-            enabled: !cap.read_only && cap.can_undo,
-        },
-        TextMenuRow {
-            id: "textRedo",
-            action: TextMenuAction::Redo,
-            label: i18n.get("text-menu-redo").into_owned(),
-            shortcut: redo_k.to_owned(),
-            enabled: !cap.read_only && cap.can_redo,
-        },
-        TextMenuRow {
-            id: "textCut",
-            action: TextMenuAction::Cut,
-            label: i18n.get("text-menu-cut").into_owned(),
-            shortcut: cut_k.to_owned(),
-            enabled: !cap.read_only && cap.has_selection,
-        },
-        TextMenuRow {
-            id: "textCopy",
-            action: TextMenuAction::Copy,
-            label: i18n.get("text-menu-copy").into_owned(),
-            shortcut: copy_k.to_owned(),
-            enabled: cap.has_selection,
-        },
-        TextMenuRow {
-            id: "textPaste",
-            action: TextMenuAction::Paste,
-            label: i18n.get("text-menu-paste").into_owned(),
-            shortcut: paste_k.to_owned(),
-            enabled: !cap.read_only && cap.can_paste,
-        },
-        TextMenuRow {
-            id: "textDelete",
-            action: TextMenuAction::Delete,
-            label: i18n.get("text-menu-delete").into_owned(),
-            shortcut: if cfg!(target_os = "macos") {
-                "⌦"
-            } else {
-                "Del"
-            }
-            .to_owned(),
-            enabled: !cap.read_only && cap.has_selection,
-        },
-        TextMenuRow {
-            id: "textSelectAll",
-            action: TextMenuAction::SelectAll,
-            label: i18n.get("text-menu-select-all").into_owned(),
-            shortcut: all_k.to_owned(),
-            enabled: cap.has_text,
-        },
-    ]
 }
 
 /// Inline spelling suggestion popover opened on double-click of a misspelled word.

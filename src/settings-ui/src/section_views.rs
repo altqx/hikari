@@ -14,6 +14,7 @@ const OWN_SECTIONS: &[&str] = &[
     "appearance.window",
     "general.trustedFolders",
     "automation.keptAnswersAndPresets",
+    "updates.installing",
 ];
 
 impl SettingsPanelView {

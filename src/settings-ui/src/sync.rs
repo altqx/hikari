@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use gpui::{App, Entity, Global, SharedString, Subscription};
+use gpui::{App, Entity, Global, SharedString, Subscription, WindowAppearance};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -54,6 +54,17 @@ pub(crate) fn shown_theme(
         system_scheme.map(ThemeType::is_dark),
         |side| settings.text(theme_pair_setting(side), window),
     )
+}
+
+/// The look title bars get for the theme `shown`; `None` leaves them the system's.
+pub fn title_bar_look(follows_system: bool, shown: ThemeType) -> Option<WindowAppearance> {
+    if follows_system {
+        None
+    } else if shown.is_dark() {
+        Some(WindowAppearance::Dark)
+    } else {
+        Some(WindowAppearance::Light)
+    }
 }
 
 /// Resolves the active built-in theme and user accent/colour picks from `settings`.
@@ -452,4 +463,22 @@ pub fn apply_validated_settings(
         let _ = entity.apply_batch(batch, cx);
     });
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_bars_match_a_fixed_theme_and_leave_a_followed_system_alone() {
+        for (theme, look) in [
+            (ThemeType::Light, WindowAppearance::Light),
+            (ThemeType::Dark, WindowAppearance::Dark),
+            (ThemeType::HighContrastLight, WindowAppearance::Light),
+            (ThemeType::HighContrastDark, WindowAppearance::Dark),
+        ] {
+            assert_eq!(title_bar_look(false, theme), Some(look));
+            assert_eq!(title_bar_look(true, theme), None);
+        }
+    }
 }

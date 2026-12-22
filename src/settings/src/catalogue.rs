@@ -540,16 +540,16 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "editor.showAsItWas",
-        section: "lineEditor.display",
-        label_ftl: "options-show-the-line-as-it",
-        description_ftl: Some("options-above-the-text-with-what"),
-    },
-    CatalogueRow {
         setting: "editor.timesToFramesSwitch",
         section: "lineEditor.display",
         label_ftl: "options-show-video-frames-instead-of",
         description_ftl: Some("options-in-the-line-editor-and"),
+    },
+    CatalogueRow {
+        setting: "editor.showAsItWas",
+        section: "lineEditor.display",
+        label_ftl: "options-show-the-line-as-it",
+        description_ftl: Some("options-above-the-text-with-what"),
     },
     CatalogueRow {
         setting: "editor.dontGoToNextLineOnTimesEdit",
@@ -828,12 +828,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "video.zoomPercent",
-        section: "video.view",
-        label_ftl: "options-start-zoom",
-        description_ftl: None,
-    },
-    CatalogueRow {
         setting: "video.scrollAction",
         section: "video.view",
         label_ftl: "options-wheel-on-the-video",
@@ -849,6 +843,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         setting: "video.shiftScrollAction",
         section: "video.view",
         label_ftl: "options-shift-wheel-on-the-video",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.zoomPercent",
+        section: "video.view",
+        label_ftl: "options-start-zoom",
         description_ftl: None,
     },
     CatalogueRow {
@@ -894,18 +894,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "video.untaggedMatrixWarning",
-        section: "video.scriptResolution",
-        label_ftl: "options-warn-when-the-video-has-00a40865",
-        description_ftl: None,
-    },
-    CatalogueRow {
-        setting: "video.hdrWarning",
-        section: "video.scriptResolution",
-        label_ftl: "options-warn-when-the-video-has-9c878c26",
-        description_ftl: None,
-    },
-    CatalogueRow {
         setting: "video.missingMatrix",
         section: "video.scriptResolution",
         label_ftl: "options-no-ycbcr-matrix-in-the",
@@ -927,6 +915,18 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         setting: "video.layoutResMismatch",
         section: "video.scriptResolution",
         label_ftl: "options-a-different-layout-resolution-from",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.untaggedMatrixWarning",
+        section: "video.scriptResolution",
+        label_ftl: "options-warn-when-the-video-has-00a40865",
+        description_ftl: None,
+    },
+    CatalogueRow {
+        setting: "video.hdrWarning",
+        section: "video.scriptResolution",
+        label_ftl: "options-warn-when-the-video-has-9c878c26",
         description_ftl: None,
     },
     CatalogueRow {
@@ -1560,6 +1560,16 @@ pub fn catalogue_page_of(setting: &str) -> &'static str {
         ""
     } else {
         page_id_of_section(section)
+    }
+}
+
+/// The tags and codes that a catalogued text names, as its Fluent arguments.
+pub fn catalogue_text_args(ftl: &str) -> &'static [(&'static str, &'static str)] {
+    match ftl {
+        "options-shift-enter-inserts-a-soft" => &[("arg1", "\\n")],
+        "options-long-syllables-for" => &[("arg1", "\\kf")],
+        "options-switch-long-syllables-between-and" => &[("arg1", "\\k"), ("arg2", "\\kf")],
+        _ => &[],
     }
 }
 

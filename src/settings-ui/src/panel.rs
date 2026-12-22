@@ -11,12 +11,11 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
-use hikari_i18n::FluentArgs;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_ROWS, CatalogueSearchResult, PluginCatalogueRow, SetError,
-    SettingLink, SettingValue, WindowId, apply_notice_ftl, catalogue_description, catalogue_label,
-    catalogue_page_of, catalogue_projectable, catalogue_section_of, find_setting, ids,
-    options_page_of_id, parse_setting_link, search_catalogue,
+    SettingLink, SettingValue, WindowId, catalogue_description, catalogue_label, catalogue_page_of,
+    catalogue_projectable, catalogue_section_of, find_setting, ids, options_page_of_id,
+    parse_setting_link, search_catalogue,
 };
 use hikari_shell::{
     AppLinkRouter, CommandDescriptor, CommandRegistry, HotkeyWindow, I18nEntity, KeymapHandle,
@@ -26,6 +25,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
+use crate::catalogue_text;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -80,17 +80,6 @@ pub struct VisibleSettingRow {
     pub value: SettingValue,
     pub is_modified: bool,
     pub projectable: bool,
-    pub next_open_notice: bool,
-    pub apply_notice_ftl: Option<&'static str>,
-}
-
-/// The script text a row's label names.
-fn label_value(setting: &str) -> Option<&'static str> {
-    match setting {
-        ids::EDITOR_SOFT_LINE_BREAK => Some("\\n"),
-        ids::AUDIO_KARAOKE_KF_THRESHOLD => Some("\\kf"),
-        _ => None,
-    }
 }
 
 fn is_known_settings_page(page_id: &str, cx: &App) -> bool {
@@ -118,6 +107,7 @@ pub struct SettingsPanelView {
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) appearance: Option<crate::appearance_page::AppearanceViews>,
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
+    pub(crate) output_devices: crate::output_devices::OutputDevices,
     pub(crate) content_scroll: ScrollHandle,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
@@ -203,6 +193,7 @@ impl SettingsPanelView {
             input_subscriptions: Vec::new(),
             appearance: None,
             style_choices: None,
+            output_devices: crate::output_devices::OutputDevices::default(),
             content_scroll: ScrollHandle::new(),
             project_keys: None,
             search_query: String::new(),
@@ -224,6 +215,7 @@ impl SettingsPanelView {
             }
         }
         view.sync_project_scope(cx);
+        Self::follow_output_devices(cx);
         view
     }
 
@@ -566,7 +558,7 @@ impl SettingsPanelView {
     pub fn visible_rows_for_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
-        let tr = |id: &'static str| i18n.runtime().get(id);
+        let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let settings = self.settings.read(cx);
         let modified: BTreeSet<&'static str> = settings
             .modified_setting_ids(WindowId::YOURS)
@@ -592,32 +584,14 @@ impl SettingsPanelView {
             {
                 continue;
             }
-            let notice = apply_notice_ftl(row.setting);
             rows.push(VisibleSettingRow {
                 id: row.setting.to_owned(),
                 section: row.section.to_owned(),
-                label: label_value(row.setting).map_or_else(
-                    || catalogue_label(row.setting, &tr),
-                    |value| {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", value);
-                        i18n.format(row.label_ftl, &args)
-                    },
-                ),
-                description: match (row.setting, row.description_ftl) {
-                    (ids::AUDIO_KARAOKE_KF_THRESHOLD, Some(ftl)) => {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", "\\k");
-                        args.set("arg2", "\\kf");
-                        i18n.format(ftl, &args)
-                    }
-                    _ => catalogue_description(row.setting, &tr),
-                },
+                label: catalogue_label(row.setting, &tr),
+                description: catalogue_description(row.setting, &tr),
                 value: settings.value(row.setting, WindowId::YOURS),
                 is_modified: modified.contains(row.setting),
                 projectable: proj,
-                next_open_notice: notice.is_some(),
-                apply_notice_ftl: notice,
             });
         }
 
@@ -686,7 +660,7 @@ impl SettingsPanelView {
         let project = self.page_state.read(cx).tab == SettingsTab::Project;
         let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
         let i18n = self.i18n.read(cx);
-        let tr = |id: &'static str| i18n.runtime().get(id);
+        let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let mut res = search_catalogue(query, &self.plugin_rows, &changed, project, &tr);
 
         let lower_words: Vec<String> = query
@@ -828,7 +802,7 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
-    crate::file_notices::post_settings_file_problems(cx);
+    crate::file_notices::report_settings_files(cx);
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {

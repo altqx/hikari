@@ -31,7 +31,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
+    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture, panel_in,
     show_context_menu, shown_keys,
 };
 use hikari_theme::ThemeRole;
@@ -266,6 +266,11 @@ pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
     cx.try_global::<ActiveAudioPanel>()
         .and_then(|slot| slot.0.as_ref())
         .and_then(WeakEntity::upgrade)
+}
+
+/// The Audio panel of the shell window `window`, shown or not.
+pub fn audio_panel_in(window: WindowId, cx: &App) -> Option<Entity<AudioPanelView>> {
+    panel_in(window, cx)
 }
 
 fn set_active_audio_panel(panel: &Entity<AudioPanelView>, cx: &mut App) {

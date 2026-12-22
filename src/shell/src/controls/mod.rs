@@ -5,7 +5,10 @@ mod date_picker;
 mod field;
 mod focus;
 mod gallery;
+mod input_box;
 mod popover;
+mod quick_frame;
+mod quick_pick;
 mod range;
 mod style;
 mod surface;
@@ -36,10 +39,14 @@ pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
+pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 pub use popover::{Popover, PopoverHandler};
+pub use quick_frame::QuickPlace;
+pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
-    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, scroll_thumb, slider_value_at,
+    ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, accessible_slider, scroll_thumb,
+    slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,

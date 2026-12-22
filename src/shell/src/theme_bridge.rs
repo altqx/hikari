@@ -1,7 +1,8 @@
 use gpui::{App, Rgba};
+use hikari_settings::ids;
 use hikari_theme::{
-    BuiltinTheme, Colour, HikariTheme, ResolvedTheme, ThemePicks, apply_to_gpui, builtin_resolved,
-    init,
+    BuiltinTheme, Colour, HikariTheme, ResolvedTheme, ThemePicks, ThemeType, apply_to_gpui,
+    builtin_resolved, init,
 };
 
 #[inline]
@@ -26,4 +27,13 @@ pub fn ensure_theme_initialized(cx: &mut App) {
 /// Applies a resolved theme to [`HikariTheme`] and refreshes all GPUI windows.
 pub fn set_active_theme(id: impl Into<String>, resolved: ResolvedTheme, cx: &mut App) {
     apply_to_gpui(id, resolved, cx);
+}
+
+pub const fn theme_pair_setting(side: ThemeType) -> &'static str {
+    match side {
+        ThemeType::Light => ids::APPEARANCE_LIGHT_THEME,
+        ThemeType::Dark => ids::APPEARANCE_DARK_THEME,
+        ThemeType::HighContrastLight => ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME,
+        ThemeType::HighContrastDark => ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME,
+    }
 }
