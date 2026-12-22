@@ -3,23 +3,23 @@
 //! Host side of the HKRI helper process protocol.
 
 mod core;
+mod process;
 
 pub use crate::core::{Event, Handler, HostCore, HostError, HostEvent, Limits, State};
 
 use hikari_helper_framing::{Decoder, Outcome, kind};
+use hikari_seams::{ProcessHandle, StartedProcess};
+use process::Launch;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 const READ_CHUNK: usize = 1 << 16;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-type PrepareHook = Box<dyn FnOnce(&mut Command) + Send + 'static>;
 type LifecycleHook = Arc<dyn Fn(HostEvent) + Send + Sync + 'static>;
 
 struct Shared {
@@ -34,15 +34,13 @@ struct Shared {
 }
 
 struct HostInner {
-    program: OsString,
-    arguments: Vec<OsString>,
-    prepare: Mutex<Option<PrepareHook>>,
+    launch: Mutex<Option<Launch>>,
     state: Mutex<Shared>,
     writer_ready: Condvar,
     state_changed: Condvar,
     callback_done: Condvar,
-    stdin: Mutex<Option<ChildStdin>>,
-    child: Mutex<Option<Child>>,
+    stdin: Mutex<Option<Box<dyn Write + Send>>>,
+    child: Mutex<Option<Box<dyn ProcessHandle>>>,
     stderr_thread: Mutex<Option<JoinHandle<()>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -52,11 +50,15 @@ impl HostInner {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn lock_launch(&self) -> MutexGuard<'_, Option<Launch>> {
+        self.launch.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn kill_and_reap(&self) {
         let mut child_guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(mut child) = child_guard.take() {
-            let _ = child.kill();
-            wait_child_bounded(&mut child, SHUTDOWN_WAIT);
+            child.kill_tree();
+            wait_child_bounded(child.as_mut(), SHUTDOWN_WAIT);
             self.lock_state().process_id = 0;
         }
     }
@@ -119,7 +121,7 @@ impl HostInner {
             } else {
                 let mut child_guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(mut child) = child_guard.take() {
-                    wait_child_bounded(&mut child, SHUTDOWN_WAIT);
+                    wait_child_bounded(child.as_mut(), SHUTDOWN_WAIT);
                 }
             }
             self.join_stderr();
@@ -157,9 +159,9 @@ impl HostInner {
         {
             let mut child_guard = self.child.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(mut child) = child_guard.take() {
-                if !wait_child_bounded(&mut child, SHUTDOWN_WAIT) {
-                    let _ = child.kill();
-                    let _ = wait_child_bounded(&mut child, SHUTDOWN_WAIT);
+                if !wait_child_bounded(child.as_mut(), SHUTDOWN_WAIT) {
+                    child.kill_tree();
+                    let _ = wait_child_bounded(child.as_mut(), SHUTDOWN_WAIT);
                 }
                 self.lock_state().process_id = 0;
             }
@@ -168,19 +170,8 @@ impl HostInner {
     }
 }
 
-fn wait_child_bounded(child: &mut Child, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return true,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    return false;
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }
+fn wait_child_bounded(child: &mut dyn ProcessHandle, timeout: Duration) -> bool {
+    !matches!(child.wait_timeout(timeout), Ok(None))
 }
 
 fn run_writer(inner: Arc<HostInner>) {
@@ -221,7 +212,7 @@ fn run_writer(inner: Arc<HostInner>) {
     }
 }
 
-fn run_stderr(inner: Arc<HostInner>, mut stderr: ChildStderr) {
+fn run_stderr(inner: Arc<HostInner>, mut stderr: Box<dyn Read + Send>) {
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
         match stderr.read(&mut buf) {
@@ -233,7 +224,7 @@ fn run_stderr(inner: Arc<HostInner>, mut stderr: ChildStderr) {
     }
 }
 
-fn run_stdout(inner: Arc<HostInner>, mut stdout: ChildStdout) {
+fn run_stdout(inner: Arc<HostInner>, mut stdout: Box<dyn Read + Send>) {
     let mut decoder = Decoder::new();
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
@@ -514,11 +505,20 @@ impl HelperHost {
         protocol_version: u16,
         limits: Limits,
     ) -> Self {
+        let mut command = Command::new(program.into());
+        command.args(arguments.into_iter().map(Into::into));
+        Self::launching(Launch::Program(command), protocol_version, limits)
+    }
+
+    /// Hosts a helper that runs already, e.g. in a sandbox.
+    pub fn started(process: StartedProcess, protocol_version: u16, limits: Limits) -> Self {
+        Self::launching(Launch::Started(process), protocol_version, limits)
+    }
+
+    fn launching(launch: Launch, protocol_version: u16, limits: Limits) -> Self {
         Self {
             inner: Arc::new(HostInner {
-                program: program.into(),
-                arguments: arguments.into_iter().map(Into::into).collect(),
-                prepare: Mutex::new(None),
+                launch: Mutex::new(Some(launch)),
                 state: Mutex::new(Shared {
                     core: HostCore::new(protocol_version, limits),
                     stopping: false,
@@ -540,12 +540,10 @@ impl HelperHost {
         }
     }
 
-    pub fn with_prepare(self, prepare: impl FnOnce(&mut Command) + Send + 'static) -> Self {
-        *self
-            .inner
-            .prepare
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(prepare));
+    pub fn with_prepare(self, prepare: impl FnOnce(&mut Command)) -> Self {
+        if let Some(Launch::Program(command)) = self.inner.lock_launch().as_mut() {
+            prepare(command);
+        }
         self
     }
 
@@ -569,26 +567,16 @@ impl HelperHost {
             guard.core.limits().handshake_timeout
         };
 
-        let mut command = Command::new(&self.inner.program);
-        hikari_tool_process::without_console(&mut command)
-            .args(&self.inner.arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-        if let Some(prepare) = self
-            .inner
-            .prepare
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            prepare(&mut command);
-        }
-
-        let mut child = match command.spawn() {
-            Ok(child) => child,
+        let Some(launch) = self.inner.lock_launch().take() else {
+            return;
+        };
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            stderr,
+        } = match launch.start() {
+            Ok(process) => process,
             Err(_) => {
                 let lifecycle = {
                     let mut guard = self.inner.lock_state();
@@ -607,16 +595,13 @@ impl HelperHost {
             }
         };
 
-        let pid = child.id();
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
+        let pid = handle.id();
 
         *self
             .inner
             .child
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(child);
+            .unwrap_or_else(PoisonError::into_inner) = Some(handle);
         self.inner.lock_state().process_id = pid;
 
         let stderr_inner = Arc::clone(&self.inner);
