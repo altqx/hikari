@@ -3733,6 +3733,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-thread-store",
  "httparse",
+ "jiff 1.1.1",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -3747,6 +3748,7 @@ dependencies = [
 name = "hikari-ai-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "hikari-a11y",
  "hikari-ai",
@@ -3761,6 +3763,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 
@@ -4128,6 +4131,7 @@ name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-document",
  "hikari-editor-core",
@@ -4141,6 +4145,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -4785,6 +4790,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-video",
  "serde_json",
 ]
 
@@ -4799,6 +4805,7 @@ dependencies = [
 name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "gpui_platform",
@@ -4807,6 +4814,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-fonts",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-perf",
@@ -4817,6 +4825,7 @@ dependencies = [
  "hikari-theme",
  "hikari-workspace",
  "jiff 1.1.1",
+ "notify",
  "serde",
  "serde_json",
 ]
@@ -4838,6 +4847,7 @@ name = "hikari-spelling-ui"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -4931,6 +4941,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-tool-process"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
@@ -4996,6 +5013,7 @@ dependencies = [
  "hikari-ass",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde",
  "serde_json",
 ]

@@ -21,6 +21,7 @@ hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-thread-store.workspace = true
 httparse.workspace = true
+jiff = "=1.1.1"
 rustls.workspace = true
 rustls-native-certs.workspace = true
 rustls-pki-types.workspace = true
