@@ -560,6 +560,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: false,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let filters = request.filters;
         let role = request.role;
@@ -605,6 +606,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: true,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let role = request.role;
         cx.spawn(async move |cx| {
