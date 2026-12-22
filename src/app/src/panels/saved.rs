@@ -7,6 +7,7 @@ use hikari_dock::{BasePanelView, DockLayout, WorkspaceEnvelope};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{
     ClashAction, ClashChoice, Tier, landing_name_by, numbered_name, other_tier, project_path_of,
+    write_file_atomically,
 };
 use serde_json::{Map, Value, json};
 
@@ -488,12 +489,7 @@ impl TierFile {
         let not_written = || LayoutNotice::SavedNotWritten {
             path: path.to_path_buf(),
         };
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(|_| not_written())?;
-        }
-        let staged = with_suffix(path, ".new");
-        fs::write(&staged, text).map_err(|_| not_written())?;
-        fs::rename(staged, path).map_err(|_| not_written())
+        write_file_atomically(path, text.as_bytes(), None).map_err(|_| not_written())
     }
 
     fn names(&self) -> impl Iterator<Item = &str> {

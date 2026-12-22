@@ -4,6 +4,7 @@ mod guide;
 mod ids;
 mod layout;
 mod layout_dialogs;
+mod layout_files;
 mod menu;
 mod notices;
 mod saved;
@@ -47,10 +48,8 @@ use hikari_theme::ThemeMetrics;
 use crate::assistant_wiring::arrangement_swapped;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
 pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING};
-use saved::{
-    Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
-    parse_arrangement_text,
-};
+use layout_files::LayoutSave;
+use saved::{Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts};
 pub(crate) use view_menu::layout_rows;
 
 const LAYOUT_FILE: &str = "layout.json";
@@ -114,6 +113,7 @@ pub(crate) struct ShellPanels {
     i18n: Entity<I18nEntity>,
     folder: Option<PathBuf>,
     layout_locked: bool,
+    node_effects_layout: Option<String>,
     windows: BTreeMap<WindowId, Panels>,
     tabs: tab_layouts::TabStore,
 }
@@ -529,6 +529,7 @@ fn install_shared(i18n: &Entity<I18nEntity>, cx: &mut App) {
         i18n: i18n.clone(),
         folder: user_folder(cx),
         layout_locked: false,
+        node_effects_layout: None,
         windows: BTreeMap::new(),
         tabs: tab_layouts::TabStore::default(),
     });
@@ -1360,8 +1361,8 @@ fn enter_node_effects_tree(
     for name in preset_panels(NODE_EFFECTS) {
         build_entry(name, &catalog, &i18n, window, cx);
     }
-    let saved =
-        folder(cx).and_then(|folder| fs::read_to_string(folder.join(NODE_EFFECTS_FILE)).ok());
+    let last_used = cx.global::<ShellPanels>().node_effects_layout.clone();
+    let saved = last_used.or_else(|| fs::read_to_string(folder(cx)?.join(NODE_EFFECTS_FILE)).ok());
     let Some(raw) = saved else {
         install_tree(dock, NODE_EFFECTS, window, cx);
         return;
@@ -1385,7 +1386,7 @@ fn drop_node_effects(shell: WindowId, cx: &mut App) -> Option<(String, SideBarFr
     if !in_node_effects(shell, cx) {
         return None;
     }
-    write_node_effects_file(shell, cx);
+    write_node_effects_layout(shell, When::InBackground, cx);
     let before = panels_mut(shell, cx)?.before_node_effects.take();
     if let Some(effects) = NodeEffects::try_global(cx) {
         effects.update(cx, |effects, cx| effects.set_mode(false, cx));
@@ -1393,12 +1394,14 @@ fn drop_node_effects(shell: WindowId, cx: &mut App) -> Option<(String, SideBarFr
     before
 }
 
-fn write_node_effects_file(shell: WindowId, cx: &mut App) {
+fn write_node_effects_layout(shell: WindowId, when: When, cx: &mut App) {
     let Some((folder, dock)) = folder(cx).zip(dock(shell, cx)) else {
         return;
     };
     if let Ok(json) = DockWorkspace::save_layout_json(&dock, cx) {
-        let _ = fs::write(folder.join(NODE_EFFECTS_FILE), json);
+        cx.global_mut::<ShellPanels>().node_effects_layout = Some(json.clone());
+        let save = LayoutSave::new(folder.join(NODE_EFFECTS_FILE), json);
+        run_save(save, when, |_, _| {}, cx);
     }
 }
 
@@ -2223,9 +2226,9 @@ fn save_for_quit(cx: &mut App) {
         return;
     };
     if in_node_effects(shell, cx) {
-        write_node_effects_file(shell, cx);
+        write_node_effects_layout(shell, When::Now, cx);
     }
-    write_layout(shell, cx);
+    write_layout(shell, When::Now, cx);
     for window in open {
         write_side_bars(window, cx);
     }
@@ -2233,7 +2236,7 @@ fn save_for_quit(cx: &mut App) {
 
 fn save_now(shell: WindowId, cx: &mut App) {
     if windows(cx).first() == Some(&shell) {
-        write_layout(shell, cx);
+        write_layout(shell, When::InBackground, cx);
     }
     write_side_bars(shell, cx);
 }
@@ -2255,7 +2258,31 @@ fn write_side_bars(shell: WindowId, cx: &mut App) {
     }
 }
 
-fn write_layout(shell: WindowId, cx: &mut App) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum When {
+    Now,
+    InBackground,
+}
+
+fn run_save(
+    save: LayoutSave,
+    when: When,
+    done: impl FnOnce(bool, &mut App) + 'static,
+    cx: &mut App,
+) {
+    if when == When::Now {
+        done(save.run(), cx);
+        return;
+    }
+    let written = cx.background_spawn(async move { save.run() });
+    cx.spawn(async move |cx| {
+        let written = written.await;
+        cx.update(|cx| done(written, cx));
+    })
+    .detach();
+}
+
+fn write_layout(shell: WindowId, when: When, cx: &mut App) {
     if cx.global::<ShellPanels>().layout_locked {
         return;
     }
@@ -2266,19 +2293,20 @@ fn write_layout(shell: WindowId, cx: &mut App) {
         return;
     };
     let path = folder.join(LAYOUT_FILE);
-    let old = fs::read_to_string(&path).ok();
-    if old.as_deref() == Some(json.as_str()) {
-        return;
-    }
-    if let Some(old) = old.filter(|o| parse_arrangement_text(o).is_some()) {
-        let _ = fs::write(folder.join(LAYOUT_BACKUP_FILE), old);
-    }
     let not_written = LayoutNotice::PanelLayoutNotWritten { path: path.clone() };
-    if fs::write(&path, json).is_err() {
-        add_panel_notice(shell, not_written, cx);
-    } else if let Some(panels) = panels_mut(shell, cx) {
-        panels.panel_notices.retain(|n| *n != not_written);
-    }
+    let save = LayoutSave::new(path, json).backup_to(folder.join(LAYOUT_BACKUP_FILE));
+    run_save(
+        save,
+        when,
+        move |written, cx| {
+            if !written {
+                add_panel_notice(shell, not_written, cx);
+            } else if let Some(panels) = panels_mut(shell, cx) {
+                panels.panel_notices.retain(|n| *n != not_written);
+            }
+        },
+        cx,
+    );
 }
 
 #[cfg(test)]
