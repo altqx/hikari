@@ -5,6 +5,10 @@ HIKARI_ICON_SHEET_ROLES limits it to those roles (comma-separated). HIKARI_ICON_
 file of [{"title": ..., "roles": [...]}] that groups the sheet. HIKARI_ICON_SHEET_BEFORE names a folder of
 earlier SVGs: a role whose earlier SVG differs gets a "before" row above its own. HIKARI_ICON_SHEET_SIZES
 (comma-separated pixels, default 16,32) sets the sizes each cell shows before the disabled 16 px one.
+HIKARI_ICON_SHEET_APPEARANCES (comma-separated theme ids) limits the columns to those themes.
+HIKARI_ICON_SHEET_32=1 limits the sheet to the roles with a 32 px drawing and shows it after the 16 px sizes.
+HIKARI_ICON_SHEET_EMPTY_STATE=1 writes the empty-state mock instead: each role with a 32 px drawing above its
+label, as the shared empty state draws them, beside the 16 px drawing scaled to 32 px.
 """
 
 import html
@@ -23,6 +27,11 @@ APPEARANCES = [
     ("highContrastWhite", "High contrast white"),
     ("highContrastBlack", "High contrast black"),
 ]
+_ONLY = [a for a in os.environ.get("HIKARI_ICON_SHEET_APPEARANCES", "").split(",") if a]
+if _ONLY:
+    APPEARANCES = [a for a in APPEARANCES if a[0] in _ONLY]
+SHOW_32 = os.environ.get("HIKARI_ICON_SHEET_32") == "1"
+EMPTY_STATE = os.environ.get("HIKARI_ICON_SHEET_EMPTY_STATE") == "1"
 SLOTS = ["normal", "accent", "disabled"]
 SIZES = [int(s) for s in os.environ.get("HIKARI_ICON_SHEET_SIZES", "16,32").split(",") if s]
 
@@ -34,21 +43,23 @@ def theme_colours():
         with open(os.path.join(THEMES, aid + ".json"), encoding="utf-8") as f:
             roles = json.load(f)["roles"]
         out[aid] = {
-            "background": roles["background"], "text": roles["text"],
+            "background": roles["background"], "text": roles["text"], "muted": roles["muted"], "panel": roles["panel"],
             "normal": roles["text"], "accent": roles["accent"], "disabled": roles["disabled"],
         }
     return out
 
 
 def inline(svg, size):
-    svg = re.sub(r'width="16" height="16"', 'width="%d" height="%d"' % (size, size), svg)
+    svg = re.sub(r'width="\d+" height="\d+"', 'width="%d" height="%d"' % (size, size), svg, count=1)
     return svg.replace('<g id="accent">', '<g class="accent">').strip()
 
 
-def row(role, meta, svg, surfaces, cls=""):
+def row(role, meta, svg, surfaces, cls="", svg32=None):
+    own = '<span class=d32>%s</span>' % inline(svg32, 32) if svg32 else ""
+    off = inline(svg32, 32) if svg32 else inline(svg, 16)
     cells = "".join(
-        '<td class="sw %s">%s<span class="off">%s</span></td>'
-        % (aid, "".join("<span>%s</span>" % inline(svg, size) for size in SIZES), inline(svg, 16))
+        '<td class="sw %s">%s%s<span class="off">%s</span></td>'
+        % (aid, "".join("<span>%s</span>" % inline(svg, size) for size in SIZES), own, off)
         for aid, _ in APPEARANCES)
     return "<tr%s><td><code>%s</code><div class=meta>%s</div></td>%s<td class=meta>%s</td></tr>" % (
         cls, html.escape(role), meta, cells, html.escape(surfaces))
@@ -65,8 +76,44 @@ def rows_for(icon, before_dir):
     meta = html.escape(icon["label"]) + (" &middot; mirrors in RTL" if icon["mirror"] else "")
     if icon.get("pending"):
         meta += " &middot; pending " + html.escape(icon["pending"])
-    out.append(row(icon["role"], meta, svg, ", ".join(icon["surfaces"])))
+    svg32 = open(os.path.join(ICONS, icon["size32"]), encoding="utf-8").read() if SHOW_32 else None
+    out.append(row(icon["role"], meta, svg, ", ".join(icon["surfaces"]), svg32=svg32))
     return out
+
+
+def empty_state_page(icons, colours):
+    css, blocks = [], []
+    for aid, name in APPEARANCES:
+        c = colours[aid]
+        css.append(".%(a)s{background:%(bg)s;color:%(fg)s}.%(a)s .es{background:%(panel)s}"
+                   ".%(a)s .es svg{color:%(muted)s}.%(a)s .es .t{color:%(fg)s}"
+                   % {"a": aid, "bg": c["background"], "fg": c["text"], "panel": c["panel"], "muted": c["muted"]})
+        cells = []
+        for icon in icons:
+            mocks = "".join(
+                '<div class=es>%s<div class=t>%s</div></div>' % (
+                    re.sub(r' id="accent"', "", inline(open(os.path.join(ICONS, f), encoding="utf-8").read(), 32)),
+                    html.escape(icon["label"]))
+                for f in (icon["file"], icon["size32"]))
+            cells.append('<div class=pair><code>%s</code><div class=mocks>%s</div></div>' % (
+                html.escape(icon["role"]), mocks))
+        blocks.append('<section class=%s><h2>%s</h2><div class=grid>%s</div></section>' % (aid, name, "".join(cells)))
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>HikariSub 32 px icons in the empty state</title>
+<style>
+body{margin:0;font:13px/1.4 'Noto Sans',system-ui,sans-serif}
+section{padding:12px 16px 16px}h2{font-size:14px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(4,max-content);gap:10px 16px}
+.pair code{font-size:11px;opacity:.7}.mocks{display:flex;gap:4px;margin-top:2px}
+.es{width:136px;height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+.es svg{display:block}
+%s
+</style></head><body>
+<p style="padding:8px 16px;margin:0">Each pair: left, the 16 px drawing scaled to 32 px (today); right, the 32 px
+drawing. Icon in the theme's muted colour, one tone, 8 px above a 13 px title, as EmptyStateView draws them.</p>
+%s
+</body></html>
+""" % ("".join(css), "".join(blocks))
 
 
 def main():
@@ -75,6 +122,8 @@ def main():
     roles = [r for r in os.environ.get("HIKARI_ICON_SHEET_ROLES", "").split(",") if r]
     if roles:
         manifest["icons"] = [i for i in manifest["icons"] if i["role"] in roles]
+    if SHOW_32 or EMPTY_STATE:
+        manifest["icons"] = [i for i in manifest["icons"] if "size32" in i]
     by_role = {i["role"]: i for i in manifest["icons"]}
     sections_file = os.environ.get("HIKARI_ICON_SHEET_SECTIONS")
     if sections_file:
@@ -86,6 +135,9 @@ def main():
         sections = [{"title": None, "roles": [i["role"] for i in manifest["icons"]]}]
     before_dir = os.environ.get("HIKARI_ICON_SHEET_BEFORE")
     colours = theme_colours()
+    if EMPTY_STATE:
+        write(out, empty_state_page([by_role[r] for s in sections for r in s["roles"]], colours))
+        return
     css = []
     for aid, _ in APPEARANCES:
         c = colours[aid]
@@ -100,7 +152,8 @@ def main():
     count = 0
     for section in sections:
         if section["title"]:
-            rows.append('<tr class=section><th colspan=6>%s</th></tr>' % html.escape(section["title"]))
+            rows.append('<tr class=section><th colspan=%d>%s</th></tr>' % (
+                len(APPEARANCES) + 2, html.escape(section["title"])))
         for role in section["roles"]:
             rows.extend(rows_for(by_role[role], before_dir))
             count += 1
@@ -129,6 +182,7 @@ tr.section th{position:static;font-size:16px;padding-top:18px}
 tr.before td{opacity:.8;border-bottom:none}
 td.sw span{display:inline-flex;align-items:center;margin-right:10px}
 td.sw svg{display:block}
+td.sw span.d32{padding-left:10px;border-left:1px solid currentColor}
 .meta{color:var(--muted);font-size:12px}
 .chip{display:inline-flex;align-items:center;margin-right:12px;font-family:ui-monospace,monospace;font-size:12px}
 .chip i{display:inline-block;width:12px;height:12px;margin-right:4px;border:1px solid var(--line)}
@@ -138,17 +192,24 @@ td.sw svg{display:block}
 </style></head><body>
 <h1>HikariSub icon set (K1)</h1>
 <p>%d icons drawn in house on a 16-unit grid (docs/ux/icons.md). Each appearance column shows the icon
-at %s px, then disabled at 16 px, in the theme layer's colours (Light and Dark
+at %s px, then %s, in the theme layer's colours (Light and Dark
 with the default accent); the accent layer is the second colour. PNG sheets rendered by the
 application's Icon item: <span class=sheets>%s</span></p>
 %s
 <div class=wrap><table>
-<thead><tr><th>Role</th><th>Light</th><th>Dark</th><th>High contrast white</th><th>High contrast black</th><th>Surfaces</th></tr></thead>
+<thead><tr><th>Role</th>%s<th>Surfaces</th></tr></thead>
 <tbody>
 %s
 </tbody></table></div>
 </body></html>
-""" % ("".join(css), count, ", ".join(map(str, SIZES)), " ".join(sheets), "".join(swatches), "\n".join(rows))
+""" % ("".join(css), count, ", ".join(map(str, SIZES)),
+       "the 32 px drawing after the line, then it disabled" if SHOW_32 else "disabled at 16 px",
+       " ".join(sheets), "".join(swatches),
+       "".join("<th>%s</th>" % name for _, name in APPEARANCES), "\n".join(rows))
+    write(out, page)
+
+
+def write(out, page):
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(page)
