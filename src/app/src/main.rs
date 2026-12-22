@@ -1240,9 +1240,8 @@ impl ShellWindow {
                 cx,
             )
         });
-        let title = chrome.downgrade();
-        let top = move |cx: &App| title.upgrade().map_or(0.0, |c| c.read(cx).title_height());
-        let quick_input = cx.new(|cx| QuickInputHost::new(shell_window, top, window, cx));
+        let quick_input =
+            cx.new(|cx| QuickInputHost::new(shell_window, chrome::title_height, window, cx));
         Self {
             chrome,
             quick_input,

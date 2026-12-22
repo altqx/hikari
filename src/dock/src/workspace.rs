@@ -2279,7 +2279,11 @@ impl Render for DockWorkspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.dock_area.clone())
+                    .children(
+                        self.center_overlay
+                            .is_none()
+                            .then(|| self.dock_area.clone()),
+                    )
                     .child(self.middle_measurer(cx))
                     .children(
                         self.center_overlay
