@@ -173,7 +173,8 @@ fn stored_shortcuts_of_retired_commands_are_removed_and_reported(cx: &mut TestAp
     let seen = notices.clone();
     let left = cx.update(|cx| {
         install_shell_globals(cx);
-        cx.set_global(I18nHandle(cx.new(|_| I18nEntity::bundled())));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        cx.set_global(I18nHandle(i18n));
         set_app_log_sink(cx, move |post, _| {
             if let LogPost::Notice(notice) = post {
                 seen.borrow_mut().push((notice.severity, notice.text));
