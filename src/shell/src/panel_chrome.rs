@@ -106,6 +106,7 @@ impl RenderOnce for EmptyStateView {
             .justify_center()
             .text_center()
             .gap(px(ThemeMetrics::SPACING[1]))
+            .w_full()
             .max_w(px(360.0));
 
         if let Some(icon) = self.icon {
@@ -121,10 +122,10 @@ impl RenderOnce for EmptyStateView {
             }
         }
 
-        column = column.child(div().text_color(text).child(self.title));
+        column = column.child(div().max_w_full().text_color(text).child(self.title));
 
         if let Some(detail) = self.detail {
-            column = column.child(div().text_color(muted).child(detail));
+            column = column.child(div().max_w_full().text_color(muted).child(detail));
         }
 
         if let (Some(label), Some(callback)) = (self.action_label, self.action) {
