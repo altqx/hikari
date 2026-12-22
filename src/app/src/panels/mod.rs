@@ -465,6 +465,7 @@ pub(crate) fn build_dock(
     commands::register(cx);
     view_menu::register(cx);
     notices::register_layout_bar(cx);
+    notices::open_log_from_toasts(cx);
     side_bars::follow_setting(cx);
     if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
         follow_projects(shell, cx);

@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
@@ -20,7 +19,6 @@ use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
 pub const MAX_UNSHOWN_NOTICES: usize = 10;
-const INFO_NOTICE_FADES_AFTER: Duration = Duration::from_secs(5);
 
 pub use hikari_shell::LogSeverity;
 
@@ -449,15 +447,19 @@ pub fn app_log(cx: &mut App) -> AppLog {
                 sink.lock().log(text, severity, title);
             }
             LogPost::Notice(request) => {
-                pop_notice(&request, cx);
                 let window = request.window.map_or(0, |window| window.0 as i32);
-                sink.lock().notice(
-                    request.severity,
-                    request.title,
-                    request.text,
-                    request.details,
-                    window,
-                );
+                let entry = {
+                    let mut log = sink.lock();
+                    log.notice(
+                        request.severity,
+                        request.title.clone(),
+                        request.text.clone(),
+                        request.details.clone(),
+                        window,
+                    );
+                    log.entries.back().map(|entry| entry.id)
+                };
+                pop_notice(&request, entry, cx);
             }
         }
         cx.refresh_windows();
@@ -465,25 +467,26 @@ pub fn app_log(cx: &mut App) -> AppLog {
     log
 }
 
-fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
+fn pop_notice(request: &LogNoticeRequest, entry: Option<i32>, cx: &mut App) {
     let Some(toasts) = cx
         .try_global::<ToastHandle>()
         .map(|handle| handle.0.clone())
     else {
         return;
     };
-    let (level, fades_after) = match request.severity {
-        LogSeverity::Info => (ToastLevel::Info, Some(INFO_NOTICE_FADES_AFTER)),
-        LogSeverity::Warning => (ToastLevel::Warning, None),
-        LogSeverity::Error => (ToastLevel::Error, None),
+    let level = match request.severity {
+        LogSeverity::Info => ToastLevel::Info,
+        LogSeverity::Warning => ToastLevel::Warning,
+        LogSeverity::Error => ToastLevel::Error,
     };
-    let message = if request.title.is_empty() {
-        request.text.clone()
+    let (title, text) = if request.title.is_empty() {
+        (request.text.clone(), String::new())
     } else {
-        format!("{}: {}", request.title, request.text)
+        (request.title.clone(), request.text.clone())
     };
+    let details = entry.filter(|_| !request.details.is_empty());
     toasts.update(cx, |host, cx| {
-        host.push(level, message, fades_after, cx);
+        host.push_logged(level, title, text, details, cx);
     });
 }
 

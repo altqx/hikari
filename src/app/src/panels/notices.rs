@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
 use gpui::App;
+use hikari_panel_workspace::app_log;
 use hikari_shell::{
-    BarCommand, InlineBarAction, InlineBarSeverity, InlineBarSpec, PushButtonKind, ToastButton,
-    ToastHandle, ToastLevel, inline_bar_order, menu_ids::VIEW_LAYOUT_RESTORE_PREVIOUS,
-    register_inline_bar_source,
+    BarCommand, InlineBarAction, InlineBarSeverity, InlineBarSpec, PanelAction, PushButtonKind,
+    ToastButton, ToastHandle, ToastHostEvent, ToastLevel, inline_bar_order,
+    menu_ids::VIEW_LAYOUT_RESTORE_PREVIOUS, register_inline_bar_source, request_panel,
 };
 
 use super::commands::VIEW_LAYOUT_DISMISS_NOTICE;
-use super::{Panels, has_backup, in_main_window, is_locked, set_locked};
+use super::{Panels, has_backup, ids, in_main_window, is_locked, set_locked};
 
 pub(super) fn register_layout_bar(cx: &mut App) {
     register_inline_bar_source(
@@ -59,6 +60,22 @@ fn layout_bar(cx: &App) -> Option<InlineBarSpec> {
         actions: restore.into_iter().chain([dismiss]).collect(),
         close: None,
     })
+}
+
+pub(super) fn open_log_from_toasts(cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&toasts, |_, event: &ToastHostEvent, cx| {
+        if let ToastHostEvent::OpenLogRequested { entry } = event {
+            if let Some(entry) = *entry {
+                app_log(cx).lock().reveal(entry);
+            }
+            request_panel(ids::LOG, PanelAction::Show, cx);
+            cx.refresh_windows();
+        }
+    })
+    .detach();
 }
 
 pub(super) fn say_layout_is_locked(cx: &mut App) {
