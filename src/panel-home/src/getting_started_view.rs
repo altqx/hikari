@@ -6,12 +6,13 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
+use gpui::accesskit::{Role, Toggled};
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent, Context,
-    FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeystrokeEvent, MouseButton, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window,
-    canvas, div, img, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, ClickEvent, Context, ElementId,
+    Entity, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeystrokeEvent, MouseButton, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextRun,
+    UnderlineStyle, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::{FluentArgs, native_name};
 use hikari_onboarding::{
@@ -27,10 +28,8 @@ use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
     CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
-    LayoutDirection, LocaleDirectionExt as _, Modality, PopupDropdownOutcome, PopupDropdownSpec,
-    PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba, icon_text_button,
-    link_button, open_dialog_window, open_popup_dropdown, push_button, segmented_buttons,
-    set_active_theme, text_tooltip, type_role_size,
+    LayoutDirection, LocaleDirectionExt as _, Modality, SettingsHandle, active_theme,
+    colour_to_rgba, open_dialog_window, set_active_theme, text_tooltip, type_role_size,
 };
 use hikari_theme::{
     BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, UiFontStyled as _, accent_choice_for,
@@ -40,7 +39,11 @@ use hikari_theme::{
 mod bring_over;
 
 use bring_over::{BringOver, INTERPRETATION};
-use hikari_shell::controls::{Button, FooterRole, footer_order};
+use hikari_shell::controls::{
+    BODY_TEXT, Button, CheckBox, ComboBox, ControlColours, FieldLook, FooterRole, LinkButton,
+    Segment, SegmentedButtons, SpinBox, SpinBoxEvent, control_focus, field_frame, focus_outline,
+    footer_order, pressable, tab_focused,
+};
 
 use crate::home_view::direction;
 
@@ -61,11 +64,10 @@ fn padding_start<E: gpui::Styled>(e: E, amount: f32, cx: &App) -> E {
 const BODY_WIDTH: f32 = 860.0;
 const BODY_HEIGHT: f32 = 535.0;
 const STEPS_WIDTH: f32 = 210.0;
-const TITLE_BAR_CELL: f32 = 91.0;
 pub const SAMPLE_FRAME_WIDTH: f32 = 420.0;
 pub const SAMPLE_FRAME_HEIGHT: f32 = 118.0;
 const LABEL_COLUMN: f32 = 110.0;
-const FORM_LABEL_COLUMN: f32 = 125.0;
+const THEME_CARD_HEIGHT: f32 = 117.0;
 const VIDEO_BLOCK: gpui::Rgba = gpui::Rgba {
     r: 0x0B as f32 / 255.0,
     g: 0x0E as f32 / 255.0,
@@ -265,6 +267,8 @@ pub struct GettingStartedView {
     next_focus: FocusHandle,
     steps_focus: FocusHandle,
     languages_focus: FocusHandle,
+    languages_scroll: ScrollHandle,
+    autosave_files: Option<(Entity<SpinBox>, Subscription)>,
     _shortcuts: Subscription,
     pages: Vec<Page>,
     page: usize,
@@ -290,7 +294,6 @@ pub struct GettingStartedView {
     user_folder: PathBuf,
     finished: Option<GettingStartedOutcome>,
     due: bool,
-    anchors: Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>,
 }
 
 fn tr(id: &str, cx: &App) -> String {
@@ -370,6 +373,8 @@ impl GettingStartedView {
             next_focus: cx.focus_handle().tab_stop(true).tab_index(1),
             steps_focus: cx.focus_handle().tab_stop(true),
             languages_focus: cx.focus_handle().tab_stop(true),
+            languages_scroll: ScrollHandle::new(),
+            autosave_files: None,
             _shortcuts: cx.observe_keystrokes(Self::on_shortcut),
             pages,
             page: 0,
@@ -395,7 +400,6 @@ impl GettingStartedView {
             user_folder,
             finished: None,
             due: setup.due,
-            anchors: Rc::default(),
         }
     }
 
@@ -559,6 +563,7 @@ impl GettingStartedView {
         if index >= self.pages.len() || index == self.page {
             return;
         }
+        self.take_typed_number(cx);
         if self.page_id() == Page::Import {
             self.fill_from_import(cx);
         }
@@ -582,6 +587,7 @@ impl GettingStartedView {
     }
 
     fn finish(&mut self, setting_shown: Option<String>, cx: &mut Context<Self>) {
+        self.take_typed_number(cx);
         if self.page_id() == Page::Import {
             self.fill_from_import(cx);
         }
@@ -664,45 +670,33 @@ impl GettingStartedView {
         });
     }
 
-    fn open_choice(
-        &mut self,
-        setting: &'static str,
-        items: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(anchor) = self.anchors.borrow().get(setting).copied() else {
-            return;
-        };
-        let origin = window.bounds().origin;
-        let anchor_screen = Bounds {
-            origin: origin + anchor.origin,
-            size: anchor.size,
-        };
-        let screen = window.display(cx).map_or(window.bounds(), |d| d.bounds());
-        let selected = usize::try_from(self.int(setting)).ok();
-        let mut spec = PopupDropdownSpec::new(items, selected, anchor_screen, screen, setting);
-        spec.i18n = Some(cx.global::<I18nHandle>().0.clone());
-        let weak = cx.weak_entity();
-        let task = open_popup_dropdown(
-            spec,
-            move |outcome, cx| {
-                if let PopupDropdownOutcome::Selected(index) = outcome {
-                    let _ = weak.update(cx, |this, cx| {
-                        if setting == INTERPRETATION {
-                            if let Some(bring) = this.imported.as_mut() {
-                                bring.set_interpretation(index);
-                            }
-                            cx.notify();
-                        } else {
-                            this.put(setting, SettingValue::Int(index as i64), cx);
-                        }
-                    });
-                }
-            },
-            cx,
-        );
-        task.detach();
+    fn choose(&mut self, setting: &'static str, index: usize, cx: &mut Context<Self>) {
+        if setting != INTERPRETATION {
+            self.put(setting, SettingValue::Int(index as i64), cx);
+        } else if let Some(bring) = self.imported.as_mut() {
+            bring.set_interpretation(index);
+            cx.notify();
+        }
+    }
+
+    fn choose_language(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.languages_scroll.scroll_to_item(index);
+        if self.int("program.language") != index as i64 {
+            self.autosave_files = None;
+            self.put("program.language", SettingValue::Int(index as i64), cx);
+        }
+    }
+
+    /// Takes a number that is still being typed, as leaving the field would.
+    fn take_typed_number(&mut self, cx: &mut Context<Self>) {
+        let typed = self
+            .autosave_files
+            .as_ref()
+            .filter(|_| self.page_id() == Page::Editing)
+            .and_then(|(field, _)| field.read(cx).typed_value(cx));
+        if let Some(value) = typed.filter(|&value| value != self.int(AUTOSAVE_FILES)) {
+            self.put(AUTOSAVE_FILES, SettingValue::Int(value), cx);
+        }
     }
 
     fn on_shortcut(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,13 +730,16 @@ impl GettingStartedView {
         };
         let last = self.lists.language_names.len() as i64 - 1;
         let index = (self.int("program.language").max(0) + step).clamp(0, last);
-        if index != self.int("program.language") {
-            self.put("program.language", SettingValue::Int(index), cx);
-        }
+        self.choose_language(index as usize, cx);
         cx.stop_propagation();
     }
 }
 
+const AUTOSAVE_FILES: &str = "autosave.maxFiles";
+const FEWEST_AUTOSAVE_FILES: i64 = 2;
+const MOST_AUTOSAVE_FILES: i64 = 1_000_000;
+/// Space around a page's controls, so its scroll area doesn't cut their focus frames.
+const FOCUS_ROOM: f32 = 3.0;
 const AUDIO_OUTPUT_CHOICES: &str = "AUDIO_OUTPUT_CHOICES";
 const AUDIO_OUTPUTS_CHANGED: &str = "AUDIO_OUTPUTS_CHANGED";
 
@@ -798,26 +795,15 @@ fn preview_language(tag: &str, cx: &mut App) {
     }
 }
 
-fn anchor(
-    slot: &Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>,
-    key: &'static str,
-) -> impl IntoElement {
-    let slot = Rc::clone(slot);
-    canvas(
-        move |bounds, _, _| {
-            slot.borrow_mut().insert(key, bounds);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .inset_0()
-}
-
 fn muted_text(text: impl Into<gpui::SharedString>, reference: f32, cx: &App) -> gpui::Div {
     div()
         .text_size(type_role_size(reference))
         .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
         .child(text.into())
+}
+
+fn toggled(on: bool) -> Toggled {
+    if on { Toggled::True } else { Toggled::False }
 }
 
 impl GettingStartedView {
@@ -842,8 +828,20 @@ impl GettingStartedView {
                 name_args.set("arg1", (index + 1).to_string());
                 name_args.set("arg2", total.to_string());
                 name_args.set("arg3", tr(page.step(), cx));
+                let mut name = tr_with("getting-started-step-of-edee6b0e", &name_args, cx);
+                if current || done {
+                    let state = if current {
+                        "getting-started-current"
+                    } else {
+                        "getting-started-done"
+                    };
+                    name = format!("{name}, {}", tr(state, cx));
+                }
                 div()
                     .id(("getting-started-step", index))
+                    .role(Role::ListItem)
+                    .aria_label(name)
+                    .aria_selected(current)
                     .flex()
                     .flex_row_for(direction(cx))
                     .flex_none()
@@ -913,6 +911,8 @@ impl GettingStartedView {
             .child(
                 div()
                     .id("getting-started-steps")
+                    .role(Role::List)
+                    .aria_label(tr("getting-started-steps", cx))
                     .track_focus(&self.steps_focus)
                     .on_key_down(cx.listener(Self::on_steps_key))
                     .flex()
@@ -959,83 +959,53 @@ impl GettingStartedView {
         toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        check_box(id, label, checked, enabled, cx)
-            .when(enabled, |d| {
-                d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| toggle(this, cx)))
-            })
+        let view = cx.weak_entity();
+        div()
+            .flex()
+            .flex_none()
+            .flex_row_for(direction(cx))
+            .child(
+                CheckBox::new(id, label)
+                    .checked(checked)
+                    .disabled(!enabled)
+                    .on_toggle(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| toggle(this, cx));
+                    }),
+            )
             .into_any_element()
     }
 
     fn render_choice(
         &self,
         setting: &'static str,
+        name: String,
         items: Vec<String>,
         width: f32,
         enabled: bool,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let index = self.int(setting);
-        let shown = usize::try_from(index)
+        let current = usize::try_from(self.int(setting))
             .ok()
-            .and_then(|i| items.get(i).cloned())
-            .or_else(|| (!enabled && items.len() == 1).then(|| items[0].clone()))
-            .unwrap_or_default();
-        let ink = if enabled {
-            roles.text()
-        } else {
-            roles.disabled()
-        };
-        let chevron = if enabled {
-            roles.muted()
-        } else {
-            roles.disabled()
-        };
+            .filter(|&index| index < items.len());
+        let placeholder = (!enabled && items.len() == 1).then(|| items[0].clone());
+        let view = cx.weak_entity();
+        let choice = ComboBox::new(
+            setting,
+            items.into_iter().map(Into::into).collect(),
+            current,
+        )
+        .when_some(placeholder, ComboBox::display_text)
+        .aria_label(name)
+        .min_width(width)
+        .disabled(!enabled)
+        .on_select(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| this.choose(setting, index, cx));
+        });
         div()
-            .id(setting)
-            .relative()
-            .flex()
-            .flex_row_for(direction(cx))
             .flex_none()
-            .items_center()
             .w(px(width))
             .when(direction(cx).is_rtl(), |d| d.self_end())
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .map(|d| match direction(cx) {
-                LayoutDirection::Ltr => d.pl(px(8.0)).pr(px(26.0)),
-                LayoutDirection::Rtl => d.pr(px(8.0)).pl(px(26.0)),
-            })
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(if enabled {
-                roles.control()
-            } else {
-                roles.disabled()
-            }))
-            .text_color(colour_to_rgba(ink))
-            .child(anchor(&self.anchors, setting))
-            .child(div().flex_1().min_w_0().truncate().child(shown))
-            .child(
-                div()
-                    .absolute()
-                    .map(|d| match direction(cx) {
-                        LayoutDirection::Ltr => d.right(px(6.0)),
-                        LayoutDirection::Rtl => d.left(px(6.0)),
-                    })
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .children(icon("chevron-down", 12.0, chevron, chevron, window, cx)),
-            )
-            .when(enabled, |d| {
-                d.hover(|s| s.bg(colour_to_rgba(roles.raised())))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_choice(setting, items.clone(), window, cx);
-                    }))
-            })
+            .child(choice)
             .into_any_element()
     }
 }
@@ -1049,52 +1019,85 @@ struct OptionCard {
     chosen: bool,
 }
 
+/// How a [`GettingStartedView::card`] looks and is announced.
+struct Card {
+    id: ElementId,
+    name: String,
+    description: String,
+    chosen: bool,
+    padding: f32,
+}
+
 impl GettingStartedView {
-    fn card_frame(
+    fn card(
         &self,
-        id: impl Into<gpui::ElementId>,
-        chosen: bool,
-        padding: f32,
-        cx: &App,
+        card: Card,
+        on_pick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let roles = active_theme(cx).roles;
         let raised = colour_to_rgba(roles.raised());
-        div()
-            .id(id)
+        let border = if card.chosen { 2.0 } else { 1.0 };
+        let view = cx.weak_entity();
+        let frame = div()
+            .id(card.id.clone())
+            .role(Role::RadioButton)
+            .aria_label(card.name)
+            .aria_description(card.description)
+            .aria_toggled(toggled(card.chosen))
+            .relative()
             .flex()
             .flex_col()
+            .flex_1()
+            .flex_basis(px(0.0))
             .min_w_0()
+            .gap(px(8.0))
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .p(px(padding))
+            .p(px(card.padding - border))
             .cursor_pointer()
-            .bg(colour_to_rgba(if chosen {
+            .bg(colour_to_rgba(if card.chosen {
                 roles.select()
             } else {
                 roles.field()
             }))
-            .when(chosen, |d| {
+            .when(card.chosen, |d| {
                 d.border_2().border_color(colour_to_rgba(roles.accent()))
             })
-            .when(!chosen, |d| {
+            .when(!card.chosen, |d| {
                 d.border_1()
                     .border_color(colour_to_rgba(roles.line()))
                     .hover(move |s| s.bg(raised))
-            })
+            });
+        let on_press = move |_: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| on_pick(this, cx));
+        };
+        let (frame, ring) = pressable(&card.id, frame, on_press, window, cx);
+        frame.when(ring, |d| {
+            d.child(focus_outline(
+                ThemeMetrics::POPUP_RADIUS,
+                border,
+                &ControlColours::active(cx),
+            ))
+        })
     }
 
     fn render_option_card(
         &self,
         card: OptionCard,
         on_pick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
-        self.card_frame(card.id, card.chosen, 14.0, cx)
-            .flex_1()
-            .flex_basis(px(0.0))
-            .gap(px(8.0))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_pick(this, cx)))
+        let frame = Card {
+            id: card.id.into(),
+            name: card.title.clone(),
+            description: card.description.clone(),
+            chosen: card.chosen,
+            padding: 14.0,
+        };
+        self.card(frame, on_pick, window, cx)
             .child(
                 div()
                     .flex()
@@ -1133,8 +1136,12 @@ impl GettingStartedView {
             .into_any_element()
     }
 
-    fn render_theme_card(&self, theme: BuiltinTheme, cx: &mut Context<Self>) -> AnyElement {
-        let file = builtin_file(theme);
+    fn render_theme_card(
+        &self,
+        theme: BuiltinTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let picks = picks_from_settings(
             theme.id(),
             &self.list("appearance.accents"),
@@ -1142,7 +1149,6 @@ impl GettingStartedView {
         );
         let r = builtin_resolved(theme, &picks).roles;
         let chosen = self.staged_theme() == theme;
-        let _ = file;
         let rgba = colour_to_rgba;
         let preview = div()
             .relative()
@@ -1205,13 +1211,19 @@ impl GettingStartedView {
                     .p(px(3.0))
                     .child(div().w_full().h(px(6.0)).bg(rgba(r.select()))),
             );
-        self.card_frame(("theme", theme as usize), chosen, 6.0, cx)
-            .flex_1()
-            .flex_basis(px(0.0))
-            .gap(px(8.0))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_theme(theme, cx)))
+        let name = theme_name(theme, cx);
+        let card = Card {
+            id: ("theme", theme as usize).into(),
+            name: name.clone(),
+            description: String::new(),
+            chosen,
+            padding: 6.0,
+        };
+        let pick = move |this: &mut Self, cx: &mut Context<Self>| this.choose_theme(theme, cx);
+        self.card(card, pick, window, cx)
+            .min_h(px(THEME_CARD_HEIGHT))
             .child(preview)
-            .child(div().child(theme_name(theme, cx)))
+            .child(div().child(name))
             .into_any_element()
     }
 
@@ -1233,7 +1245,19 @@ impl GettingStartedView {
         }
     }
 
-    fn render_accents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn choose_accent(&mut self, key: &str, cx: &mut Context<Self>) {
+        let theme = self.staged_theme().id();
+        let prefix = format!("{theme}=");
+        let mut list: Vec<String> = self
+            .list("appearance.accents")
+            .into_iter()
+            .filter(|entry| !entry.starts_with(&prefix))
+            .collect();
+        list.push(format!("{prefix}{key}"));
+        self.put("appearance.accents", SettingValue::List(list), cx);
+    }
+
+    fn render_accents(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = self.staged_theme();
         let file = builtin_file(theme);
         if file.accents.is_empty() {
@@ -1253,10 +1277,16 @@ impl GettingStartedView {
             .map(|accent| {
                 let key = accent.id.clone();
                 let is_chosen = key == chosen;
-                div()
-                    .id(gpui::SharedString::from(format!("accent-{key}")))
+                let name = accent_name(&accent.title, cx);
+                let id = ElementId::from(SharedString::from(format!("accent-{key}")));
+                let view = cx.weak_entity();
+                let swatch = div()
+                    .id(id.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(name.clone())
+                    .aria_toggled(toggled(is_chosen))
+                    .relative()
                     .flex()
-                    .flex_row_for(direction(cx))
                     .items_center()
                     .justify_center()
                     .size(px(24.0))
@@ -1268,24 +1298,21 @@ impl GettingStartedView {
                         roles.text().with_alpha(0)
                     }))
                     .cursor_pointer()
-                    .tooltip(text_tooltip(accent_name(&accent.title, cx)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let theme_id = this.staged_theme().id();
-                        let prefix = format!("{theme_id}=");
-                        let mut list: Vec<String> = this
-                            .list("appearance.accents")
-                            .into_iter()
-                            .filter(|e| !e.starts_with(&prefix))
-                            .collect();
-                        list.push(format!("{theme_id}={key}"));
-                        this.put("appearance.accents", SettingValue::List(list), cx);
-                    }))
+                    .tooltip(text_tooltip(name))
                     .child(
                         div()
                             .size(px(18.0))
                             .rounded_full()
                             .bg(colour_to_rgba(accent.accent)),
-                    )
+                    );
+                let on_press = move |_: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |this, cx| this.choose_accent(&key, cx));
+                };
+                let (swatch, ring) = pressable(&id, swatch, on_press, window, cx);
+                swatch
+                    .when(ring, |d| {
+                        d.child(focus_outline(12.0, 2.0, &ControlColours::active(cx)))
+                    })
                     .into_any_element()
             })
             .collect::<Vec<_>>();
@@ -1314,32 +1341,31 @@ impl GettingStartedView {
         );
         let system_default = uses_system_title_bar("auto", self.desktop);
         let view = cx.weak_entity();
-        let segments = segmented_buttons(
+        let segments = SegmentedButtons::new(
             "title-bar-choice",
-            &[
-                tr("getting-started-hikarisub-s", cx),
-                tr("getting-started-system", cx),
+            vec![
+                Segment::new(tr("getting-started-hikarisub-s", cx)),
+                Segment::new(tr("getting-started-system", cx)),
             ],
             usize::from(system),
-            TITLE_BAR_CELL,
-            move |index, _, cx| {
-                let _ = view.update(cx, |this, cx| {
-                    let stored = if (index == 1) == system_default {
-                        "auto"
-                    } else if index == 1 {
-                        "system"
-                    } else {
-                        "custom"
-                    };
-                    this.put(
-                        "appearance.titleBar",
-                        SettingValue::Text(stored.to_owned()),
-                        cx,
-                    );
-                });
-            },
-            cx,
-        );
+        )
+        .aria_label(tr("getting-started-title-bar", cx))
+        .on_activate(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let stored = if (index == 1) == system_default {
+                    "auto"
+                } else if index == 1 {
+                    "system"
+                } else {
+                    "custom"
+                };
+                this.put(
+                    "appearance.titleBar",
+                    SettingValue::Text(stored.to_owned()),
+                    cx,
+                );
+            });
+        });
         div()
             .flex()
             .flex_row_for(direction(cx))
@@ -1350,7 +1376,7 @@ impl GettingStartedView {
                     .w(px(LABEL_COLUMN))
                     .child(tr("getting-started-title-bar", cx)),
             )
-            .child(segments)
+            .child(div().flex_none().child(segments))
             .child(
                 muted_text(
                     tr(
@@ -1369,72 +1395,56 @@ impl GettingStartedView {
             .into_any_element()
     }
 
-    fn render_layout_card(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_layout_card(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (name, description) = LAYOUT_TEXT[index];
-        self.card_frame(("layout", index), self.layout == index, 8.0, cx)
-            .flex_1()
-            .flex_basis(px(0.0))
-            .gap(px(8.0))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.layout = index;
-                cx.notify();
-            }))
+        let (name, description) = (tr(name, cx), tr(description, cx));
+        let card = Card {
+            id: ("layout", index).into(),
+            name: name.clone(),
+            description: description.clone(),
+            chosen: self.layout == index,
+            padding: 8.0,
+        };
+        let pick = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.layout = index;
+            cx.notify();
+        };
+        self.card(card, pick, window, cx)
             .child(layout_thumb(GETTING_STARTED_LAYOUTS[index], cx))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr(name, cx)))
-            .child(muted_text(tr(description, cx), 12.0, cx).min_h(px(44.0)))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+            .child(muted_text(description, 12.0, cx).min_h(px(44.0)))
             .into_any_element()
     }
 
-    fn render_number(
-        &self,
-        setting: &'static str,
-        from: i64,
-        to: i64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let value = self.int(setting).max(from);
-        let step = move |delta: i64| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let next = (this.int(setting).max(from) + delta).clamp(from, to);
-                this.put(setting, SettingValue::Int(next), cx);
-            }
-        };
-        let arrow = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row_for(direction(cx))
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .w(px(18.0))
-                .text_size(px(8.0))
-                .text_color(colour_to_rgba(roles.muted()))
-                .hover(|s| s.bg(colour_to_rgba(roles.hover())))
-                .child(label)
-        };
+    fn render_autosave_files(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let kept = self.int(AUTOSAVE_FILES).max(FEWEST_AUTOSAVE_FILES);
+        let name = tr("getting-started-autosave-files-kept", cx);
+        let (field, _) = self.autosave_files.get_or_insert_with(|| {
+            let field = cx.new(|cx| {
+                let mut field =
+                    SpinBox::new(kept, FEWEST_AUTOSAVE_FILES, MOST_AUTOSAVE_FILES, window, cx);
+                field.set_aria_label(name, cx);
+                field
+            });
+            let changes = cx.subscribe(&field, |this: &mut Self, _, event, cx| {
+                let SpinBoxEvent::Changed(value) = event;
+                this.put(AUTOSAVE_FILES, SettingValue::Int(*value), cx);
+            });
+            (field, changes)
+        });
+        if field.read(cx).value() != kept {
+            field.update(cx, |field, cx| field.set_value_quiet(kept, window, cx));
+        }
         div()
-            .flex()
-            .flex_row_for(direction(cx))
-            .items_center()
+            .flex_none()
             .w(px(110.0))
             .when(direction(cx).is_rtl(), |d| d.self_end())
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .map(|d| padding_start(d, 8.0, cx))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.field()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.control()))
-            .child(div().flex_1().child(value.to_string()))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .h_full()
-                    .child(arrow("number-up", "▲").on_click(cx.listener(step(1))))
-                    .child(arrow("number-down", "▼").on_click(cx.listener(step(-1)))),
-            )
+            .child(field.clone())
             .into_any_element()
     }
 
@@ -1450,6 +1460,9 @@ impl GettingStartedView {
                 let chosen = index == current;
                 div()
                     .id(("language", index))
+                    .role(Role::RadioButton)
+                    .aria_label(name.clone())
+                    .aria_toggled(toggled(chosen))
                     .flex()
                     .flex_row_for(LayoutDirection::from_rtl(reads_right_to_left(name)))
                     .items_center()
@@ -1462,9 +1475,7 @@ impl GettingStartedView {
                     })
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if this.int("program.language") != index as i64 {
-                            this.put("program.language", SettingValue::Int(index as i64), cx);
-                        }
+                        this.choose_language(index, cx);
                     }))
                     .child(name.clone())
             })
@@ -1473,7 +1484,10 @@ impl GettingStartedView {
         vec![
             div()
                 .id("languages")
+                .role(Role::List)
+                .aria_label(tr("getting-started-interface-language", cx))
                 .track_focus(&self.languages_focus)
+                .track_scroll(&self.languages_scroll)
                 .on_key_down(cx.listener(Self::on_languages_key))
                 .w(px(380.0))
                 .when(direction(cx).is_rtl(), |d| d.self_end())
@@ -1495,7 +1509,11 @@ impl GettingStartedView {
         ]
     }
 
-    fn render_import_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_import_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         vec![
             div()
                 .flex()
@@ -1540,7 +1558,7 @@ impl GettingStartedView {
         .collect()
     }
 
-    fn render_look_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_look_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let staged = self.staged_theme();
         let high_contrast = staged.theme_type().is_high_contrast();
         let dark = matches!(staged, BuiltinTheme::Dark | BuiltinTheme::HighContrastBlack);
@@ -1586,10 +1604,10 @@ impl GettingStartedView {
                 .flex()
                 .flex_row_for(direction(cx))
                 .gap(px(10.0))
-                .children(BUILT_IN_THEMES.map(|t| self.render_theme_card(t, cx)))
+                .children(BUILT_IN_THEMES.map(|t| self.render_theme_card(t, window, cx)))
                 .into_any_element(),
         ];
-        out.extend(self.render_accents(cx));
+        out.extend(self.render_accents(window, cx));
         if high_contrast {
             out.push(
                 muted_text(
@@ -1611,11 +1629,16 @@ impl GettingStartedView {
                         .w(px(LABEL_COLUMN))
                         .child(tr("getting-started-icons-3972097e", cx)),
                 )
-                .child(self.render_static_choice(
-                    tr("getting-started-hikarisub-built-in", cx),
-                    window,
-                    cx,
-                ))
+                .child(
+                    div().flex_none().w(px(300.0)).child(
+                        ComboBox::new(
+                            "icons",
+                            vec![tr("getting-started-hikarisub-built-in", cx).into()],
+                            Some(0),
+                        )
+                        .aria_label(tr("getting-started-icons-3972097e", cx)),
+                    ),
+                )
                 .into_any_element(),
         );
         if self.desktop != Desktop::Unsupported {
@@ -1624,43 +1647,13 @@ impl GettingStartedView {
         out
     }
 
-    fn render_static_choice(&self, text: String, window: &Window, cx: &App) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .flex()
-            .flex_row_for(direction(cx))
-            .items_center()
-            .w(px(300.0))
-            .when(direction(cx).is_rtl(), |d| d.self_end())
-            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-            .map(|d| padding_start(d, 8.0, cx))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.control()))
-            .map(|d| match direction(cx) {
-                LayoutDirection::Ltr => d.pr(px(6.0)),
-                LayoutDirection::Rtl => d.pl(px(6.0)),
-            })
-            .child(div().flex_1().min_w_0().truncate().child(text))
-            .children(icon(
-                "chevron-down",
-                12.0,
-                roles.muted(),
-                roles.muted(),
-                window,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    fn render_layout_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let row = |range: std::ops::Range<usize>, this: &Self, cx: &mut Context<Self>| {
+    fn render_layout_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut row = |range: Range<usize>| {
             div()
                 .flex()
                 .flex_row_for(direction(cx))
                 .gap(px(10.0))
-                .children(range.map(|i| this.render_layout_card(i, cx)))
+                .children(range.map(|i| self.render_layout_card(i, window, cx)))
                 .into_any_element()
         };
         vec![
@@ -1668,8 +1661,8 @@ impl GettingStartedView {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(row(0..3, self, cx))
-                .child(row(3..6, self, cx))
+                .child(row(0..3))
+                .child(row(3..6))
                 .into_any_element(),
         ]
     }
@@ -1678,10 +1671,10 @@ impl GettingStartedView {
         let renderer = if self.renderer_labels.len() > 1 {
             self.render_choice(
                 "video.subtitleProvider",
+                tr("getting-started-subtitles-drawn-by", cx),
                 self.renderer_labels.clone(),
                 300.0,
                 true,
-                window,
                 cx,
             )
         } else {
@@ -1717,20 +1710,14 @@ impl GettingStartedView {
                 .collect()
         };
         vec![form_grid(
-            direction(cx),
-            FORM_LABEL_COLUMN,
             vec![
                 (
-                    div()
-                        .child(tr("getting-started-subtitles-drawn-by", cx))
-                        .into_any_element(),
+                    FormLabel::Text(tr("getting-started-subtitles-drawn-by", cx)),
                     renderer,
                 ),
-                (div().into_any_element(), self.render_sample_frame(cx)),
+                (FormLabel::None, self.render_sample_frame(cx)),
                 (
-                    div()
-                        .child(tr("getting-started-sound-plays-on", cx))
-                        .into_any_element(),
+                    FormLabel::Text(tr("getting-started-sound-plays-on", cx)),
                     div()
                         .flex()
                         .flex_row_for(direction(cx))
@@ -1738,48 +1725,43 @@ impl GettingStartedView {
                         .gap(px(12.0))
                         .child(self.render_choice(
                             "audio.outputDevice",
+                            tr("getting-started-sound-plays-on", cx),
                             devices,
                             300.0,
                             !self.devices_looking,
-                            window,
                             cx,
                         ))
-                        .child(self.render_test_sound(window, cx))
+                        .child(self.render_test_sound(cx))
                         .into_any_element(),
                 ),
             ],
+            window,
+            cx,
         )]
     }
 
-    fn render_test_sound(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_test_sound(&self, cx: &App) -> AnyElement {
         let device = self.int("audio.outputDevice").max(0);
         let enabled = !self.devices_looking && !self.lists.output_devices.is_empty();
-        icon_text_button(
-            "test-sound",
-            "volume",
-            tr("getting-started-test-sound", cx),
-            PushButtonKind::Normal,
-            enabled,
-            window,
-            cx,
-        )
-        .on_click(move |_, window, cx| {
-            if !enabled {
-                return;
-            }
-            let args = serde_json::json!({ "device": device });
-            if let Err(err) =
-                CommandRegistry::dispatch_global("AUDIO_TEST_SOUND", &args, Some(window), cx)
-            {
-                eprintln!("AUDIO_TEST_SOUND: {err}");
-            }
-        })
-        .into_any_element()
+        Button::new("test-sound", tr("getting-started-test-sound", cx))
+            .icon("volume")
+            .disabled(!enabled)
+            .on_click(move |_, window, cx| {
+                let args = serde_json::json!({ "device": device });
+                if let Err(err) =
+                    CommandRegistry::dispatch_global("AUDIO_TEST_SOUND", &args, Some(window), cx)
+                {
+                    eprintln!("AUDIO_TEST_SOUND: {err}");
+                }
+            })
+            .into_any_element()
     }
 
     fn render_sample_frame(&self, cx: &App) -> AnyElement {
         div()
             .id("sample-frame")
+            .role(Role::Image)
+            .aria_label(tr("getting-started-a-sample-frame-with-a", cx))
             .w(px(SAMPLE_FRAME_WIDTH))
             .when(direction(cx).is_rtl(), |d| d.self_end())
             .h(px(SAMPLE_FRAME_HEIGHT))
@@ -1798,24 +1780,22 @@ impl GettingStartedView {
             .into_any_element()
     }
 
-    fn render_editing_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let roles = active_theme(cx).roles;
+    fn render_editing_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let spelling = self.flag("editor.spellchecker") == Some(true);
         let grammar: Vec<String> = GRAMMAR_CHOICES.iter().map(|id| tr(id, cx)).collect();
+        let autosave_files = self.render_autosave_files(window, cx);
         vec![form_grid(
-            direction(cx),
-            FORM_LABEL_COLUMN,
             vec![
                 (
-                    div()
-                        .child(tr("getting-started-autosave-files-kept", cx))
-                        .into_any_element(),
-                    self.render_number("autosave.maxFiles", 2, 1_000_000, cx),
+                    FormLabel::Text(tr("getting-started-autosave-files-kept", cx)),
+                    autosave_files,
                 ),
                 (
-                    div()
-                        .child(tr("getting-started-spelling", cx))
-                        .into_any_element(),
+                    FormLabel::Text(tr("getting-started-spelling", cx)),
                     div()
                         .flex()
                         .flex_row_for(direction(cx))
@@ -1831,38 +1811,65 @@ impl GettingStartedView {
                         ))
                         .child(self.render_choice(
                             "editor.dictionaryLanguage",
+                            tr("getting-started-primary-language", cx),
                             self.lists.dictionary_names.clone(),
                             240.0,
                             spelling,
-                            window,
                             cx,
                         ))
                         .into_any_element(),
                 ),
                 (
-                    div()
-                        .child(tr("getting-started-grammar", cx))
-                        .into_any_element(),
-                    self.render_choice("grammar.language", grammar, 240.0, true, window, cx),
+                    FormLabel::Text(tr("getting-started-grammar", cx)),
+                    self.render_choice(
+                        "grammar.language",
+                        tr("getting-started-grammar-check", cx),
+                        grammar,
+                        240.0,
+                        true,
+                        cx,
+                    ),
                 ),
                 (
-                    muted_text(tr("getting-started-example", cx), 12.0, cx).into_any_element(),
-                    div()
-                        .w_full()
-                        .px(px(6.0))
-                        .py(px(4.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.field()))
-                        .border_1()
-                        .border_color(colour_to_rgba(roles.control()))
-                        .child(self.render_spelling_sample(spelling, cx))
-                        .into_any_element(),
+                    FormLabel::Small(tr("getting-started-example", cx)),
+                    self.render_spelling_sample(spelling, window, cx),
                 ),
             ],
+            window,
+            cx,
         )]
     }
 
-    fn render_spelling_sample(&self, on: bool, cx: &mut Context<Self>) -> StyledText {
+    fn render_spelling_sample(
+        &self,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = "spelling-sample";
+        let focus = control_focus(&id.into(), None, true, window, cx);
+        let look = FieldLook {
+            editing: focus.is_focused(window),
+            keyboard_focus: tab_focused(&focus, window, cx),
+            ..FieldLook::default()
+        };
+        field_frame(look, &ControlColours::active(cx))
+            .id(id)
+            .role(Role::Label)
+            .aria_label(tr("getting-started-example", cx))
+            .aria_description(tr("getting-started-she-has-seen-teh-last", cx))
+            .track_focus(&focus)
+            .cursor_text()
+            .flex_row_for(direction(cx))
+            .w_full()
+            .h_auto()
+            .px(px(7.0))
+            .py(px(5.0))
+            .child(self.marked_spelling_sample(on, cx))
+            .into_any_element()
+    }
+
+    fn marked_spelling_sample(&self, on: bool, cx: &mut Context<Self>) -> StyledText {
         let text = tr("getting-started-she-has-seen-teh-last", cx);
         let symbol = usize::try_from(self.int("editor.dictionaryLanguage"))
             .ok()
@@ -1892,7 +1899,7 @@ impl GettingStartedView {
         StyledText::new(text).with_highlights(highlights)
     }
 
-    fn render_ai_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_ai_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.flag("ai.off") == Some(false);
         vec![
             div()
@@ -1929,7 +1936,7 @@ impl GettingStartedView {
         ]
     }
 
-    fn render_updates_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_updates_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let stable = self.flag("updater.checkForStable");
         let checked_row = |this: &Self,
                            id: &'static str,
@@ -2002,13 +2009,14 @@ impl GettingStartedView {
             )
             .child(
                 div()
+                    .flex()
+                    .flex_row_for(direction(cx))
                     .map(|d| margin_start(d, 24.0, cx))
                     .child(self.render_link(
                         "what-is-sent",
                         "help",
                         tr("getting-started-what-is-sent", cx),
                         |_, _, cx| cx.open_url(hikari_telemetry::WHAT_IS_SENT_URL),
-                        window,
                         cx,
                     )),
             )
@@ -2031,10 +2039,10 @@ impl GettingStartedView {
         role: &'static str,
         text: String,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        link_button(id, role, text, window, cx)
+        LinkButton::new(id, text)
+            .icon(role)
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| on_click(this, window, cx)),
             )
@@ -2047,13 +2055,18 @@ impl GettingStartedView {
         role: &'static str,
         name: String,
         value: String,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
         let target = self.pages.iter().position(|p| *p == step);
-        div()
-            .id(("summary", step as usize))
+        let id = ElementId::from(("summary", step as usize));
+        let view = cx.weak_entity();
+        let row = div()
+            .id(id.clone())
+            .role(Role::Button)
+            .aria_label(format!("{name}, {value}"))
+            .relative()
             .flex()
             .flex_row_for(direction(cx))
             .items_center()
@@ -2063,11 +2076,6 @@ impl GettingStartedView {
             .rounded(px(ThemeMetrics::RADIUS))
             .cursor_pointer()
             .hover(|s| s.bg(colour_to_rgba(roles.hover())))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(index) = target {
-                    this.go_to(index, cx);
-                }
-            }))
             .children(icon(role, 16.0, roles.muted(), roles.accent(), window, cx))
             .child(
                 div()
@@ -2076,11 +2084,24 @@ impl GettingStartedView {
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(name),
             )
-            .child(div().flex_1().min_w_0().truncate().child(value))
-            .into_any_element()
+            .child(div().flex_1().min_w_0().truncate().child(value));
+        let on_press = move |_: &mut Window, cx: &mut App| {
+            if let Some(index) = target {
+                let _ = view.update(cx, |this, cx| this.go_to(index, cx));
+            }
+        };
+        let (row, ring) = pressable(&id, row, on_press, window, cx);
+        row.when(ring, |d| {
+            d.child(focus_outline(
+                ThemeMetrics::RADIUS,
+                0.0,
+                &ControlColours::active(cx),
+            ))
+        })
+        .into_any_element()
     }
 
-    fn render_ready_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_ready_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let roles = active_theme(cx).roles;
         let language = self
             .lists
@@ -2158,14 +2179,9 @@ impl GettingStartedView {
                     .child(folder.clone()),
             )
             .child(
-                push_button(
-                    "open-folder",
-                    tr("getting-started-open-folder", cx),
-                    PushButtonKind::Flat,
-                    true,
-                    cx,
-                )
-                .on_click(move |_, _, cx| cx.open_url(&format!("file://{folder}"))),
+                Button::new("open-folder", tr("getting-started-open-folder", cx))
+                    .flat()
+                    .on_click(move |_, _, cx| cx.open_url(&format!("file://{folder}"))),
             );
         vec![
             div()
@@ -2339,11 +2355,49 @@ impl DialogContent for GettingStartedView {
     }
 }
 
-fn form_grid(
-    dir: LayoutDirection,
-    label_width: f32,
-    rows: Vec<(AnyElement, AnyElement)>,
-) -> AnyElement {
+enum FormLabel {
+    None,
+    Text(String),
+    Small(String),
+}
+
+impl FormLabel {
+    fn text(&self) -> (&str, f32) {
+        match self {
+            Self::None => ("", BODY_TEXT),
+            Self::Text(text) => (text, BODY_TEXT),
+            Self::Small(text) => (text, 12.0),
+        }
+    }
+
+    fn width(&self, window: &Window) -> f32 {
+        let (text, size) = self.text();
+        let run = TextRun {
+            len: text.len(),
+            font: window.text_style().font(),
+            ..TextRun::default()
+        };
+        let line = SharedString::from(text.to_owned());
+        let shaped = window
+            .text_system()
+            .shape_line(line, type_role_size(size), &[run], None);
+        f32::from(shaped.width).ceil()
+    }
+
+    fn element(self, cx: &App) -> gpui::Div {
+        match self {
+            Self::Small(text) => muted_text(text, 12.0, cx),
+            Self::Text(text) => div().child(text),
+            Self::None => div(),
+        }
+    }
+}
+
+fn form_grid(rows: Vec<(FormLabel, AnyElement)>, window: &Window, cx: &App) -> AnyElement {
+    let label_width = rows
+        .iter()
+        .map(|(label, _)| label.width(window))
+        .fold(0.0, f32::max);
     div()
         .flex()
         .flex_col()
@@ -2351,18 +2405,27 @@ fn form_grid(
         .children(rows.into_iter().map(|(label, control)| {
             div()
                 .flex()
-                .flex_row_for(dir)
+                .flex_row_for(direction(cx))
                 .items_center()
                 .gap(px(12.0))
-                .child(div().flex_none().w(px(label_width)).child(label))
+                .child(label.element(cx).flex_none().w(px(label_width)))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(control))
         }))
         .into_any_element()
 }
 
-fn know_row(role: &str, sentence: String, keys: String, window: &Window, cx: &App) -> AnyElement {
+fn know_row(
+    role: &'static str,
+    sentence: String,
+    keys: String,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     let roles = active_theme(cx).roles;
     div()
+        .id(role)
+        .role(Role::Label)
+        .aria_label(format!("{sentence}, {keys}"))
         .flex()
         .flex_row_for(direction(cx))
         .items_center()
@@ -2513,7 +2576,7 @@ impl Render for GettingStartedView {
             Page::Language => self.render_language_page(cx),
             Page::Import => self.render_import_page(window, cx),
             Page::Look => self.render_look_page(window, cx),
-            Page::Layout => self.render_layout_page(cx),
+            Page::Layout => self.render_layout_page(window, cx),
             Page::Media => self.render_media_page(window, cx),
             Page::Editing => self.render_editing_page(window, cx),
             Page::Ai => self.render_ai_page(window, cx),
@@ -2526,7 +2589,6 @@ impl Render for GettingStartedView {
                 "settings",
                 tr(text, cx),
                 move |this, _, cx| this.finish(Some(setting.to_owned()), cx),
-                window,
                 cx,
             ),
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
@@ -2557,6 +2619,9 @@ impl Render for GettingStartedView {
                     .pb(px(14.0))
                     .child(
                         div()
+                            .id("getting-started-heading")
+                            .role(Role::Heading)
+                            .aria_label(title.clone())
                             .text_size(type_role_size(19.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
@@ -2575,6 +2640,8 @@ impl Render for GettingStartedView {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
+                            .m(px(-FOCUS_ROOM))
+                            .p(px(FOCUS_ROOM))
                             .gap(px(14.0))
                             .overflow_y_scroll()
                             .children(body),

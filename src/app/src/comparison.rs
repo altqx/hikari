@@ -12,8 +12,8 @@ use hikari_panel_reference::{
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, I18nHandle, LiteralMenuItem, MenuItem, SettingsHandle, WorkspaceChanged,
-    WorkspaceEntity, WorkspaceHandle, update_context_menu,
+    DocumentSessionEntity, I18nHandle, LiteralMenuItem, MenuItem, SettingsHandle, TabId,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, update_context_menu,
 };
 use hikari_tools::subtitle_comparison::{
     ComparedDocument, SubtitleComparison, common_styles, compare_by,
@@ -22,6 +22,7 @@ use hikari_workspace::OpenEntryPoint;
 use serde_json::{Value, json};
 
 use crate::background_open::BackgroundOpenHandle;
+use crate::tab_menu::{tab_from, tab_json};
 
 pub(crate) const COMPARE_WITH_FILE_ON_DISK: &str = "comparison.compare_with_file_on_disk";
 const COMPARE_WITH_TAB: &str = "comparison.compare_with_tab";
@@ -346,10 +347,10 @@ fn menu_state(index: Option<usize>, cx: &mut App) -> ComparisonMenuState {
 /// The toggles rebuild that menu, so they carry its `first_visible` tab along.
 pub(crate) fn comparison_submenu(
     document: DocumentId,
-    first_visible: Option<DocumentId>,
+    first_visible: Option<TabId>,
     cx: &mut App,
 ) -> MenuItem {
-    let first_visible = first_visible.map(|first| first.0);
+    let first_visible = first_visible.map(tab_json);
     let tab = tabs(cx).iter().position(|&id| id == document);
     let state = menu_state(tab, cx);
     let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
@@ -424,13 +425,12 @@ pub(crate) fn comparison_submenu(
 
 /// Checkable rows keep the tab menu open, so it takes new rows once the toggle has run.
 fn refresh_tab_menu(args: &Value, window: Option<&mut Window>, cx: &mut App) {
-    let tab = |name: &str| args.get(name).and_then(Value::as_u64).map(DocumentId);
-    let (Some(document), Some(window)) = (tab("document"), window) else {
+    let (Some(tab), Some(window)) = (tab_from(args), window) else {
         return;
     };
-    let first_visible = tab("first_visible");
+    let first_visible = tab_from(&args["first_visible"]);
     window.defer(cx, move |window, cx| {
-        let rows = crate::tab_menu::tab_menu_items(Some(document), first_visible, cx);
+        let rows = crate::tab_menu::tab_menu_items(Some(tab), first_visible, cx);
         update_context_menu(window, cx, rows);
     });
 }

@@ -3,21 +3,23 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use gpui::accesskit::Role;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, ScrollStrategy, StatefulInteractiveElement as _,
-    Styled as _, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
 use hikari_settings::{MemoryStorage, SettingValue, Settings};
 use hikari_settings_import::{
     RowView, SettingsImportController, SettingsImportStore, SharedMacroProblemFn, program_folder,
 };
+use hikari_shell::controls::{CheckBox, Segment, SegmentedButtons, TextField};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
-    LocaleDirectionExt as _, SettingsHandle, active_theme, check_box, colour_to_rgba,
-    line_edit_key, line_field, segmented_buttons, type_role_size,
+    LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba, type_role_size,
 };
 
 use super::{GettingStartedView, tr};
@@ -38,8 +40,8 @@ pub(super) struct BringOver {
     pub(super) problem: String,
     conflicts_only: bool,
     search: String,
+    search_field: Option<(Entity<InputState>, Subscription)>,
     current: Option<usize>,
-    search_focus: FocusHandle,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
 }
@@ -91,9 +93,9 @@ impl BringOver {
             problem,
             conflicts_only: true,
             search: String::new(),
+            search_field: None,
             current: None,
-            search_focus: cx.focus_handle(),
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
         };
         bring.reset();
@@ -133,6 +135,7 @@ impl BringOver {
     fn reset(&mut self) {
         self.conflicts_only = true;
         self.search.clear();
+        self.search_field = None;
         self.current = (!self.shown_rows().is_empty()).then_some(0);
     }
 
@@ -243,10 +246,11 @@ impl GettingStartedView {
     }
 
     pub(super) fn render_import_extras(
-        &self,
-        window: &Window,
+        &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let search = self.render_search(window, cx);
         let Some(bring) = self.imported.as_ref().filter(|_| self.importing) else {
             return Vec::new();
         };
@@ -272,6 +276,9 @@ impl GettingStartedView {
                     )
                     .child(
                         div()
+                            .id("import-problem")
+                            .role(Role::Alert)
+                            .aria_label(bring.problem.clone())
                             .flex_1()
                             .min_w_0()
                             .text_color(colour_to_rgba(roles.danger()))
@@ -287,7 +294,6 @@ impl GettingStartedView {
                             }
                             cx.notify();
                         },
-                        window,
                         cx,
                     ))
                     .into_any_element(),
@@ -299,25 +305,26 @@ impl GettingStartedView {
                 tr("settings-import-latin-1-iso-8859-1", cx),
                 tr("settings-import-windows-1252", cx),
             ];
+            let name = tr("settings-import-files-that-are-not-utf", cx);
             out.push(
                 div()
                     .flex()
                     .flex_row_for(direction(cx))
                     .items_center()
                     .gap(px(8.0))
-                    .child(tr("settings-import-files-that-are-not-utf", cx))
-                    .child(self.render_choice(INTERPRETATION, items, 200.0, true, window, cx))
+                    .child(name.clone())
+                    .child(self.render_choice(INTERPRETATION, name, items, 200.0, true, cx))
                     .into_any_element(),
             );
         }
-        out.push(self.render_review(bring, window, cx));
+        out.push(self.render_review(bring, search, cx));
         out
     }
 
     fn render_review(
         &self,
         bring: &BringOver,
-        window: &Window,
+        search: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let roles = active_theme(cx).roles;
@@ -325,32 +332,32 @@ impl GettingStartedView {
         let all = bring.rows().len();
         let shown = bring.shown_rows();
         let current = bring.current.filter(|i| *i < shown.len());
-        let filter = segmented_buttons(
+        let view = cx.weak_entity();
+        let filter = SegmentedButtons::new(
             "settings-import-filter",
-            &[
-                tr_args(
+            vec![
+                Segment::new(tr_args(
                     "settings-import-conflicts",
                     &[("arg1", conflicts.to_string())],
                     cx,
-                ),
-                tr_args("settings-import-all", &[("arg1", all.to_string())], cx),
+                )),
+                Segment::new(tr_args(
+                    "settings-import-all",
+                    &[("arg1", all.to_string())],
+                    cx,
+                )),
             ],
             usize::from(!bring.conflicts_only),
-            110.0,
-            {
-                let view = cx.weak_entity();
-                move |index, _, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        if let Some(bring) = this.bring_over_mut() {
-                            bring.conflicts_only = index == 0;
-                            bring.current = (!bring.shown_rows().is_empty()).then_some(0);
-                        }
-                        cx.notify();
-                    });
+        )
+        .on_activate(move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                if let Some(bring) = this.bring_over_mut() {
+                    bring.conflicts_only = index == 0;
+                    bring.current = (!bring.shown_rows().is_empty()).then_some(0);
                 }
-            },
-            cx,
-        );
+                cx.notify();
+            });
+        });
         let summary = tr_args(
             "settings-import-of-chosen",
             &[
@@ -365,8 +372,8 @@ impl GettingStartedView {
             .items_center()
             .gap(px(10.0))
             .mt(px(6.0))
-            .child(filter)
-            .child(self.render_search(bring, window, cx))
+            .child(div().flex_none().child(filter))
+            .child(search)
             .child(div().flex_1())
             .child(
                 div()
@@ -437,6 +444,8 @@ impl GettingStartedView {
         };
         let frame = div()
             .id("settings-import-frame")
+            .role(Role::List)
+            .aria_label(tr("settings-import-settings-to-review", cx))
             .track_focus(&bring.list_focus)
             .on_key_down(cx.listener(Self::on_review_key))
             .flex()
@@ -477,7 +486,6 @@ impl GettingStartedView {
                     }
                     cx.notify();
                 },
-                window,
                 cx,
             ))
             .child(self.render_link(
@@ -490,7 +498,6 @@ impl GettingStartedView {
                     }
                     cx.notify();
                 },
-                window,
                 cx,
             ))
             .child(self.render_link(
@@ -503,7 +510,6 @@ impl GettingStartedView {
                     }
                     cx.notify();
                 },
-                window,
                 cx,
             ));
         div()
@@ -554,8 +560,26 @@ impl GettingStartedView {
                     row.destination.clone()
                 };
                 let toggled = row.clone();
+                let view = cx.weak_entity();
+                let choose = CheckBox::new(("settings-import-choose", index), "")
+                    .aria_label(name.clone())
+                    .checked(chosen.contains(&row.id))
+                    .disabled(!row.selectable)
+                    .no_focus()
+                    .on_toggle(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(bring) = this.bring_over_mut() {
+                                bring.toggle(&toggled);
+                            }
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                    });
                 div()
                     .id(("settings-import-row", index))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{name}, {}", status_of(&row, cx)))
+                    .aria_selected(highlighted)
                     .relative()
                     .w_full()
                     .flex()
@@ -591,25 +615,8 @@ impl GettingStartedView {
                             .w(px(22.0))
                             .flex_none()
                             .map(|d| super::margin_start(d, -6.0, cx))
-                            .child(
-                                check_box(
-                                    ("settings-import-choose", index),
-                                    "",
-                                    chosen.contains(&row.id),
-                                    row.selectable,
-                                    cx,
-                                )
-                                .when(!row.selectable, |d| d.opacity(0.4))
-                                .when(row.selectable, |d| {
-                                    d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        if let Some(bring) = this.bring_over_mut() {
-                                            bring.toggle(&toggled);
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }))
-                                }),
-                            ),
+                            .when(!row.selectable, |d| d.opacity(0.4))
+                            .child(choose),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
@@ -656,35 +663,31 @@ impl GettingStartedView {
             .collect()
     }
 
-    fn render_search(
-        &self,
-        bring: &BringOver,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        line_field(
-            "settings-import-search",
-            &bring.search_focus,
-            &bring.search,
-            tr("settings-import-search-settings", cx),
-            240.0,
-            window,
-            cx,
-        )
-        .on_key_down(cx.listener(Self::on_search_key))
-        .into_any_element()
-    }
-
-    fn on_search_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(bring) = self.bring_over_mut() else {
-            return;
+    fn render_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let label = tr("settings-import-search-settings", cx);
+        let Some(bring) = self.imported.as_mut() else {
+            return div().into_any_element();
         };
-        if !line_edit_key(&mut bring.search, event) {
-            return;
-        }
-        bring.current = (!bring.shown_rows().is_empty()).then_some(0);
-        cx.stop_propagation();
-        cx.notify();
+        let (field, _) = bring.search_field.get_or_insert_with(|| {
+            let field = cx.new(|cx| InputState::new(window, cx).placeholder(label.clone()));
+            let edits = cx.subscribe(&field, |this: &mut Self, field, event, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let typed = field.read(cx).value().to_string();
+                if let Some(bring) = this.bring_over_mut() {
+                    bring.search = typed;
+                    bring.current = (!bring.shown_rows().is_empty()).then_some(0);
+                }
+                cx.notify();
+            });
+            (field, edits)
+        });
+        div()
+            .flex_none()
+            .w(px(240.0))
+            .child(TextField::new("settings-import-search", field).aria_label(label))
+            .into_any_element()
     }
 
     fn on_review_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

@@ -1,6 +1,8 @@
 use hikari_plugin_protocol::WebViewPanelSpec;
 use raw_window_handle::RawWindowHandle;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use crate::limits::{LimitsProof, LimitsToken};
 
 pub const OFFSCREEN_PARK_COORD: f32 = -20_000.0;
 pub const MAX_SNAPSHOT_DIM: u32 = 8192;
@@ -95,6 +97,10 @@ pub trait WebViewHandle {
     fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String>;
     fn set_visible(&mut self, visible: bool) -> Result<(), String>;
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String>;
+    /// Leaves these places of the page to the window behind it. They start at the page's corner.
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String>;
+    /// The app's display scale. Applies to the page's text now and to its place from then on.
+    fn set_scale(&mut self, scale: f32) -> Result<(), String>;
     fn evaluate_script(&self, js: &str) -> Result<(), String>;
     fn load_url(&self, url: &str) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
@@ -103,22 +109,36 @@ pub trait WebViewHandle {
     fn close(&mut self);
 }
 
+/// A web view engine on its way up. The engine closes again when this is dropped before a web view uses it.
+pub trait WebViewStart {
+    /// Whether the engine runs now, so that a web view opens without a long wait.
+    fn poll(&mut self) -> Result<bool, String>;
+}
+
 /// L0 factory trait implemented by `hikari-webview-wry` (L1) and injected by `hikari-app` (L4).
 pub trait WebViewBackend: Send + Sync {
     fn name(&self) -> &'static str;
     fn uses_https_scheme(&self) -> bool;
+    /// Starts the engine in the background, if it is slow to start.
+    fn begin_start(&self) -> Option<Box<dyn WebViewStart>> {
+        None
+    }
     fn create_child(
         &self,
         parent: RawWindowHandle,
         config: WebViewCreateConfig,
         callbacks: WebViewCallbacks,
     ) -> Result<Box<dyn WebViewHandle>, String>;
+    /// Where this backend remembers that its web views apply their limits.
+    fn limits_proof(&self) -> &LimitsProof;
     fn pump_events(&self) {}
 }
 
 /// Stub backend used when the `webview-panel` Cargo feature is disabled (AlmaLinux 9).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DisabledWebViewBackend;
+
+static DISABLED_LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 
 impl WebViewBackend for DisabledWebViewBackend {
     fn name(&self) -> &'static str {
@@ -137,6 +157,10 @@ impl WebViewBackend for DisabledWebViewBackend {
     ) -> Result<Box<dyn WebViewHandle>, String> {
         Err("Web view panels are disabled in this build.".to_string())
     }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &DISABLED_LIMITS
+    }
 }
 
 #[derive(Debug, Default)]
@@ -146,6 +170,8 @@ pub struct FakeWebViewRecord {
     pub bounds_history: Vec<LogicalRect>,
     pub visible: bool,
     pub parked: bool,
+    pub cut_out: Vec<LogicalRect>,
+    pub scale: f32,
     pub scripts: Vec<String>,
     pub loaded_urls: Vec<String>,
     pub focus_calls: u32,
@@ -155,8 +181,9 @@ pub struct FakeWebViewRecord {
 }
 
 /// In-memory `WebViewBackend` test double for L0 unit tests and L3 headless GPUI tests.
-#[derive(Default)]
 pub struct FakeWebViewBackend {
+    limits: LimitsProof,
+    _proven: Option<LimitsToken>,
     https_scheme: bool,
     fail_create: Mutex<Option<String>>,
     next_snapshot: Mutex<Option<WebViewSnapshot>>,
@@ -164,11 +191,29 @@ pub struct FakeWebViewBackend {
     ipc_emitters: Mutex<Vec<IpcCallback>>,
 }
 
+impl Default for FakeWebViewBackend {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
 impl FakeWebViewBackend {
     pub fn new(https_scheme: bool) -> Self {
+        let mut backend = Self::with_unchecked_limits(https_scheme);
+        backend._proven = Some(backend.limits.prove());
+        backend
+    }
+
+    /// A backend whose first panel has to pass the limits check.
+    pub fn with_unchecked_limits(https_scheme: bool) -> Self {
         Self {
+            limits: LimitsProof::default(),
+            _proven: None,
             https_scheme,
-            ..Default::default()
+            fail_create: Mutex::default(),
+            next_snapshot: Mutex::default(),
+            records: Mutex::default(),
+            ipc_emitters: Mutex::default(),
         }
     }
 
@@ -214,6 +259,16 @@ impl WebViewHandle for FakeWebViewHandle {
         let mut r = self.record.lock().expect("lock");
         r.parked = true;
         r.bounds_history.push(rect.parked_offscreen());
+        Ok(())
+    }
+
+    fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        self.record.lock().expect("lock").scale = scale;
+        Ok(())
+    }
+
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+        self.record.lock().expect("lock").cut_out = places.to_vec();
         Ok(())
     }
 
@@ -293,5 +348,9 @@ impl WebViewBackend for FakeWebViewBackend {
             .push(callbacks.on_ipc);
         let snapshot = self.next_snapshot.lock().expect("lock").clone();
         Ok(Box::new(FakeWebViewHandle { record, snapshot }))
+    }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &self.limits
     }
 }
