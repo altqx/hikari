@@ -19,7 +19,7 @@ use hikari_shell::{
     I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
     WorkspaceHandle,
 };
-use hikari_subtitle::{DocumentTime, LineId};
+use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -548,6 +548,50 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
 
     cx.read(|cx| {
         assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
+    });
+}
+
+#[gpui::test]
+fn hidden_lines_leave_the_grid_and_what_commands_act_on(cx: &mut TestAppContext) {
+    let mut document = many_lines_doc(3);
+    let second = document.lines().nth(1).unwrap().id;
+    let mut hidden = (**document.line(second).unwrap()).clone();
+    hidden.visibility = LineVisibility::Hidden;
+    document.replace_line(SharedLine::new(hidden));
+    let grid = cx.update(|cx| {
+        cx.new(|cx| {
+            let mut view = GridView::new(cx);
+            view.set_document(document, None, cx);
+            view
+        })
+    });
+    cx.update(|cx| {
+        let grid = grid.read(cx);
+        assert_eq!(grid.filter.row_count(), 2);
+        assert!(!grid.action_lines().contains(&second));
+    });
+}
+
+#[gpui::test]
+fn turning_translation_mode_off_hides_the_original_column_after_a_paste(cx: &mut TestAppContext) {
+    let after_paste = "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Showtl: Yes\n";
+    let turned_off = load_doc(&after_paste.replace("TLMode: Yes\n", ""));
+    cx.update(|cx| {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.new(|cx| {
+            let mut view = GridView::new(cx);
+            view.bind_settings(settings, WindowId(0), cx);
+            view.set_document(load_doc(after_paste), None, cx);
+            assert!(view.model.show_original());
+            view.update_original_columns(
+                &turned_off,
+                |columns, document, _| columns.turned_off(document),
+                cx,
+            );
+            view.set_document(turned_off, None, cx);
+            assert!(!view.model.show_original());
+            view
+        })
     });
 }
 
