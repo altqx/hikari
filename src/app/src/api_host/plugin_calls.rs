@@ -7,8 +7,11 @@ use hikari_api::{
     Api, ApiHost, Caller, DocumentHost, EventCallback, Problems, ProgramHost, ProjectHost,
     ProjectState, Registry,
 };
+use hikari_document::DocumentId;
 use hikari_plugin_runtime::api_hosts::ProgramsPort;
 use hikari_plugin_runtime::programs::PluginPrograms;
+use hikari_plugins_ui::PluginMarks;
+use hikari_shell::WorkspaceHandle;
 use hikari_vcs::GitEngine;
 use serde_json::Value;
 
@@ -118,6 +121,35 @@ pub(crate) fn subscribe_caller(
         callback,
     );
     true
+}
+
+pub(crate) fn marks_of_caller(caller: &str, cx: &App) -> Vec<PluginMarks> {
+    let marks = cx
+        .try_global::<AppApi>()
+        .and_then(|app_api| app_api.state.as_ref())
+        .map(|state| &state.marks);
+    marks
+        .into_iter()
+        .flat_map(|marks| marks.documents_of(caller))
+        .map(|(document, first, lines)| PluginMarks {
+            document,
+            file: cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).tab_text(document, cx))
+                .map(|text| text.name)
+                .unwrap_or_default(),
+            colour: first.colour,
+            lines,
+        })
+        .collect()
+}
+
+pub(crate) fn clear_marks_of_caller(caller: &str, document: DocumentId, cx: &mut App) {
+    with_api_host(cx, |_, host| {
+        if let Some(marks) = host.marks.as_deref_mut() {
+            marks.clear(caller, document, &[]);
+        }
+    });
 }
 
 /// Folds the steps `caller` left in an open group.

@@ -5,12 +5,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
+use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::InstallReview;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
+use hikari_seams::MarkColour;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
     FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, MenuContributions, MenuItem,
@@ -52,6 +54,15 @@ pub struct PluginsUnsandboxed(pub bool);
 
 impl Global for PluginsUnsandboxed {}
 
+/// A plugin's row marks in one open file's Grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginMarks {
+    pub document: DocumentId,
+    pub file: String,
+    pub colour: MarkColour,
+    pub lines: usize,
+}
+
 /// The app's side of a running plugin.
 pub trait PluginApi {
     /// Answers an API, files or setting call that the plugins UI doesn't serve itself. Returns
@@ -61,6 +72,10 @@ pub trait PluginApi {
 
     /// Has the app announce `event` to the plugin with [`crate::emit_plugin_event`].
     fn subscribe(&self, plugin: &str, event: &str, cx: &mut App) -> Result<(), PluginRpcError>;
+
+    fn marks(&self, plugin: &str, cx: &App) -> Vec<PluginMarks>;
+
+    fn clear_marks(&self, plugin: &str, document: DocumentId, cx: &mut App);
 
     /// The plugin finished a command, an event or a timer.
     fn unit_ended(&self, plugin: &str, cx: &mut App);
@@ -91,6 +106,17 @@ impl PluginApiFallback {
                 "HikariSub offers no API here",
             ))),
         }
+    }
+}
+
+/// The files whose Grid rows `plugin` marks now.
+pub fn plugin_marks(plugin: &str, cx: &App) -> Vec<PluginMarks> {
+    PluginApiFallback::of(cx).map_or_else(Vec::new, |api| api.marks(plugin, cx))
+}
+
+pub fn clear_plugin_marks(plugin: &str, document: DocumentId, cx: &mut App) {
+    if let Some(api) = PluginApiFallback::of(cx) {
+        api.clear_marks(plugin, document, cx);
     }
 }
 

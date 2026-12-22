@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     AppApi, PluginAnswer, call_for_plugin, end_open_group, forget_caller, install_api_host,
-    with_api_host,
+    marks_of_caller, with_api_host,
 };
 
 const SAMPLE_ASS: &[u8] = concat!(
@@ -766,9 +766,21 @@ fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
     cx.update(|cx| end_open_group(&caller.id, cx));
     assert_eq!(steps(cx), before + 1);
 
+    let listed = call("lines.list", json!({}), cx).unwrap();
+    let mark = json!({ "line": listed["lines"][0]["id"], "colour": "warning", "tooltip": "New" });
+    call("marks.set", json!({ "marks": [mark] }), cx).unwrap();
+    let marked = |cx: &mut TestAppContext| {
+        cx.read(|cx| marks_of_caller(&caller.id, cx))
+            .iter()
+            .map(|marks| (marks.document, marks.lines))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marked(cx), [(open, 1)]);
+
     let handle =
         cx.update(|cx| with_api_host(cx, |api, _| api.grant_file(&caller.id, "/subs/a.txt", true)));
     cx.update(|cx| forget_caller(&caller.id, cx));
+    assert_eq!(marked(cx), []);
     let refused = call("files.read", json!({ "file": handle }), cx).unwrap_err();
     assert_eq!(refused.code, errors::NOT_GRANTED);
 }

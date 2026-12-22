@@ -12,17 +12,19 @@ use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
     LanguageProblemsSink as _, ProblemEdit,
 };
+use hikari_document::DocumentId;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::api_hosts::{file_in_place, plugin_caller};
 use hikari_plugin_runtime::programs::PluginPrograms;
-use hikari_plugins_ui::{PluginApi, PluginCall, answer_plugin};
+use hikari_plugins_ui::{PluginApi, PluginCall, PluginMarks, answer_plugin};
 use hikari_shell::WorkspaceHandle;
 use serde_json::{Value, json};
 
 use super::{PluginEntry, PluginNews, SETTINGS_CHANGED, Shared, lock};
 use crate::api_host::{
-    PluginAnswer, call_for_plugin, end_open_group, forget_caller, subscribe_caller, with_api_host,
+    PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
+    marks_of_caller, subscribe_caller, with_api_host,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -114,6 +116,14 @@ impl PluginApi for AppPluginApi {
             let message = format!("there is no event “{event}”");
             Err(PluginRpcError::refused("not_found", message))
         }
+    }
+
+    fn marks(&self, plugin: &str, cx: &App) -> Vec<PluginMarks> {
+        marks_of_caller(&caller_id(plugin), cx)
+    }
+
+    fn clear_marks(&self, plugin: &str, document: DocumentId, cx: &mut App) {
+        clear_marks_of_caller(&caller_id(plugin), document, cx);
     }
 
     fn unit_ended(&self, plugin: &str, cx: &mut App) {

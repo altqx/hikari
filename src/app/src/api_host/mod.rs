@@ -38,7 +38,8 @@ use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
 pub(crate) use plugin_calls::{
-    PluginAnswer, call_for_plugin, end_open_group, forget_caller, subscribe_caller,
+    PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
+    marks_of_caller, subscribe_caller,
 };
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
 

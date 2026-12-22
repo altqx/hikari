@@ -4849,6 +4849,7 @@ dependencies = [
  "gpui-component",
  "hikari-base64",
  "hikari-dock",
+ "hikari-document",
  "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",

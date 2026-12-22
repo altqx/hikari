@@ -3,10 +3,10 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use hikari_api::AppPlaces;
 use hikari_api::folder::path_inside;
 use hikari_api::host::{ApiHost, FileHost, ProgramCall, ProgramHost};
 use hikari_api::registry::{Api, ApiResult, Caller, fail, fail_with};
-use hikari_api::AppPlaces;
 use hikari_plugin_protocol::manifest::Manifest;
 use serde_json::{Value, json};
 

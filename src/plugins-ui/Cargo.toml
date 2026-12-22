@@ -15,6 +15,7 @@ futures = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
 hikari-dock = { workspace = true }
+hikari-document = { workspace = true }
 hikari-hotkeys = { workspace = true }
 hikari-i18n = { workspace = true }
 hikari-minisign = { workspace = true }
