@@ -434,6 +434,7 @@ pub struct ToolButton {
     id: ElementId,
     icon: SharedString,
     label: SharedString,
+    tooltip: Option<SharedString>,
     icon_size: f32,
     checked: bool,
     disabled: bool,
@@ -452,6 +453,7 @@ impl ToolButton {
             id: id.into(),
             icon: icon.into(),
             label: label.into(),
+            tooltip: None,
             icon_size: ICON,
             checked: false,
             disabled: false,
@@ -459,6 +461,12 @@ impl ToolButton {
             focusable: true,
             on_click: None,
         }
+    }
+
+    /// Replaces the label as the tooltip; the label stays the accessible name.
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tip.into());
+        self
     }
 
     /// Qt's `focusPolicy: Qt.NoFocus`: clickable, never focused.
@@ -570,7 +578,7 @@ impl RenderOnce for ToolButton {
                 }
             });
         }
-        with_tooltip(button, Some(self.label))
+        with_tooltip(button, Some(self.tooltip.unwrap_or(self.label)))
     }
 }
 
