@@ -67,6 +67,10 @@ pub struct ViewTabState {
 ///
 /// The tab can move to another window, so the view must not keep a `Window` or a subscription
 /// bound to one.
+///
+/// [`may_close`](Self::may_close) and [`run_command`](Self::run_command) update the view, which
+/// panics while it is already being updated. A listener of the view that dispatches a command the
+/// tab may handle, such as a Save button, must do so in `window.defer`.
 pub trait TabView: Render + Focusable {
     /// Opening a second view with the same key selects the open tab.
     fn tab_key(&self) -> SharedString;
