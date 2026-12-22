@@ -396,6 +396,7 @@ impl PlayerState {
             channels: audio.channels(),
         };
         let status = self.output_mut().status();
+        self.rescan |= !self.device_name.is_empty() && self.chosen_device != ChosenDevice::Open;
         if status.open && !status.device_lost && want == self.src_format && !self.rescan {
             return true;
         }
@@ -1334,7 +1335,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_chosen_device_only_when_it_goes_away_after_playing() {
+    fn a_chosen_device_that_goes_away_is_reported_and_used_again_when_it_is_back() {
         let device = |name: &str, is_default| OutputDevice {
             id: format!("Test/0/{name}"),
             name: name.to_owned(),
@@ -1354,10 +1355,14 @@ mod tests {
         f.player.switch_output();
         assert!(!f.player.chosen_device_lost());
 
-        f.device.lock().unwrap().list.pop();
+        let headset = f.device.lock().unwrap().list.pop().unwrap();
         f.player.switch_output();
         assert!(f.player.chosen_device_lost());
         assert!(f.player.playing());
+
+        f.device.lock().unwrap().list.push(headset);
+        f.player.play(0, 48_000);
+        assert!(!f.player.chosen_device_lost());
     }
 
     #[test]
