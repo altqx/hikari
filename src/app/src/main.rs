@@ -689,10 +689,15 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    let index_file = user_folder.map(|_| {
+        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        audio_wiring::index_files_in(folders.cache())
+    });
+    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::install_video_wiring(cx, decoders, subtitle_factory);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);

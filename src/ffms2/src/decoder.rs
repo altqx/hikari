@@ -1,3 +1,5 @@
+use crate::IndexFileOf;
+use crate::index_file::{first_audio_track, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
@@ -70,10 +72,23 @@ impl Ffms2VideoDecoder {
     /// Opens `path` using FFMS2 with `threads` decoder threads (0 = half the cores, 1 to 2, as qt-final),
     /// preferring zero-swscale planar frames.
     pub fn open(path: &Path, threads: i32) -> Result<Self, VideoDecodeError> {
+        Self::open_indexed(path, threads, None)
+    }
+
+    /// As [`Self::open`], reusing the file `index_file` names when it still fits the video. The
+    /// index holds the first audio track too, so opening the video's audio reads it back.
+    pub fn open_indexed(
+        path: &Path,
+        threads: i32,
+        index_file: Option<&IndexFileOf>,
+    ) -> Result<Self, VideoDecodeError> {
         init();
         let path_bytes = path.as_os_str().as_encoded_bytes();
         let indexer = Indexer::open(path_bytes).map_err(media_err)?;
-        let index = indexer.index(false, |_, _| true).map_err(media_err)?;
+        let audio = index_file.and_then(|_| first_audio_track(&indexer));
+        let file = index_file.map(|name| name(path, audio.unwrap_or(-1)));
+        let index =
+            read_or_index(path, indexer, audio, file.as_deref(), false).map_err(media_err)?;
         Self::open_with_index(path_bytes, &index, threads)
     }
 
@@ -370,19 +385,27 @@ impl VideoDecoder for Ffms2VideoDecoder {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Ffms2DecoderFactory {
-    pub threads: i32,
+    threads: i32,
+    index_file: Option<IndexFileOf>,
 }
 
 impl Ffms2DecoderFactory {
-    pub const fn new(threads: i32) -> Self {
-        Self { threads }
+    pub fn new(threads: i32, index_file: Option<IndexFileOf>) -> Self {
+        Self {
+            threads,
+            index_file,
+        }
     }
 }
 
 impl VideoDecoderFactory for Ffms2DecoderFactory {
     fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        Ok(Box::new(Ffms2VideoDecoder::open(path, self.threads)?))
+        Ok(Box::new(Ffms2VideoDecoder::open_indexed(
+            path,
+            self.threads,
+            self.index_file.as_ref(),
+        )?))
     }
 }
