@@ -2597,6 +2597,8 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
         };
         let (mut first, mut second) = (open(), open());
         let mut ctrl = shown_for(&mut first);
+        ctrl.trust_document(&first);
+        ctrl.trust_document(&second);
         ctrl.set_templater(Some(Rc::new(RefCell::new(CountingTemplater::default()))));
         ctrl.refresh(&mut first);
         ctrl.flush_preview_timer(&first);
