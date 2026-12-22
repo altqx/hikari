@@ -206,6 +206,19 @@ fn new_graph_node(id: String, node_type: String, at: Option<(f64, f64)>) -> Grap
     }
 }
 
+fn lua_of_graphs(graphs: &[DocumentGraph]) -> BTreeSet<String> {
+    graphs
+        .iter()
+        .filter_map(|g| flatten_graph(g.graph.as_ref().ok()?).ok())
+        .flat_map(|flat| flat.nodes)
+        .filter(is_lua_node)
+        .map(|n| {
+            let fields = ["code", "inputs", "outputs", "path_expression"];
+            format!("{}{:?}", n.node_type, fields.map(|f| node_field(&n, f)))
+        })
+        .collect()
+}
+
 fn run_has_errors(run: &NodeEffectRun) -> bool {
     run.problems
         .iter()
@@ -605,7 +618,8 @@ pub struct NodeEffectsController {
     editable: bool,
     shown: bool,
     preview_on_video: bool,
-    trusted_lua: bool,
+    trusted_lua: BTreeMap<SessionSerial, Vec<BTreeSet<String>>>,
+    document_lua: BTreeSet<String>,
     library_folder: Option<PathBuf>,
     project_folder: Option<PathBuf>,
     plugin_graphs: Vec<PluginContentGraph>,
@@ -690,7 +704,8 @@ impl NodeEffectsController {
             editable: false,
             shown: false,
             preview_on_video: true,
-            trusted_lua: false,
+            trusted_lua: BTreeMap::new(),
+            document_lua: BTreeSet::new(),
             library_folder: None,
             project_folder: None,
             plugin_graphs: Vec::new(),
@@ -891,6 +906,7 @@ impl NodeEffectsController {
     pub fn document_closed(&mut self) {
         self.start_over(None);
         self.graphs.clear();
+        self.document_lua.clear();
         self.unreadable.clear();
         self.newer_format = false;
         self.sources.clear();
@@ -1045,6 +1061,7 @@ impl NodeEffectsController {
     fn reload(&mut self, session: &DocumentSession) {
         let doc = session.document();
         self.graphs = document_graphs(doc);
+        self.document_lua = lua_of_graphs(&self.graphs);
         if self.current_graph().is_none() {
             self.current = self.graphs.first().map(|g| g.line);
         }
@@ -1451,20 +1468,42 @@ impl NodeEffectsController {
     }
 
     pub fn trusted(&self) -> bool {
-        !self.has_lua() || self.trusted_lua
+        !self.has_lua() || self.document_trusted()
     }
 
-    pub fn trust_document(&mut self, session: Option<&DocumentSession>) {
-        self.trusted_lua = true;
-        if let Some(s) = session
-            && self.shown
-        {
-            self.run_preview_sync(s);
+    fn document_trusted(&self) -> bool {
+        self.seen_serial
+            .is_some_and(|serial| self.trusts(serial, &self.document_lua))
+    }
+
+    fn trusted_in(&self, session: &DocumentSession) -> bool {
+        let lua = lua_of_graphs(&document_graphs(session.document()));
+        self.trusts(session.serial(), &lua)
+    }
+
+    fn trusts(&self, serial: SessionSerial, lua: &BTreeSet<String>) -> bool {
+        self.trusted_lua
+            .get(&serial)
+            .is_some_and(|approved| approved.iter().any(|set| lua.is_subset(set)))
+    }
+
+    fn trust_lua_of(&mut self, session: &DocumentSession) {
+        let lua = lua_of_graphs(&document_graphs(session.document()));
+        if !self.trusts(session.serial(), &lua) {
+            self.trusted_lua
+                .entry(session.serial())
+                .or_default()
+                .push(lua);
         }
     }
 
-    pub fn set_trusted_lua(&mut self, trusted: bool) {
-        self.trusted_lua = trusted;
+    /// Lets the Lua that the document's graphs hold now run. Lua that gets in by anything but an
+    /// edit made here asks again.
+    pub fn trust_document(&mut self, session: &DocumentSession) {
+        self.trust_lua_of(session);
+        if self.shown {
+            self.run_preview_sync(session);
+        }
     }
 
     pub fn has_run_errors(&self) -> bool {
@@ -2002,7 +2041,11 @@ impl NodeEffectsController {
             return;
         };
         let with_ch = self.with_choice(graph, session.document());
+        let trusted = self.trusted_in(session);
         if edit_graph(session, cur, &with_ch).is_ok() {
+            if trusted {
+                self.trust_lua_of(session);
+            }
             let text = self.graph_line_text(session.document());
             self.choices.entry(cur).or_default().graph_text = text;
         }
@@ -2018,8 +2061,12 @@ impl NodeEffectsController {
         if !self.editable {
             return false;
         }
+        let trusted = self.trusted_in(session);
         if !cmd(session) {
             return false;
+        }
+        if trusted {
+            self.trust_lua_of(session);
         }
         self.seen_revision = 0;
         self.refresh(session);
@@ -4501,4 +4548,60 @@ fn default_style(doc: &SubtitleDocument, source: Option<LineId>) -> String {
         }
     }
     "Default".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_seams::NoopLuaNodeExecutor;
+
+    use super::*;
+
+    fn runs_lua(c: &mut NodeEffectsController) -> bool {
+        assert!(c.has_lua());
+        c.ensure_lua_port().is_some()
+    }
+
+    #[test]
+    fn lua_trust_covers_one_document_and_only_the_code_seen_or_written_here() {
+        let mut c = NodeEffectsController::new();
+        c.set_editable(true);
+        c.set_lua_factory(Some(Box::new(|| Arc::new(NoopLuaNodeExecutor))));
+        let mut mine = DocumentSession::new_empty_ass();
+        c.refresh(&mine);
+        assert!(c.new_graph(&mut mine));
+        let lua = c
+            .add_node("lua.code", 0.0, 0.0, None, None, &mine)
+            .expect("adds");
+        c.commit(&mut mine);
+        assert!(!runs_lua(&mut c));
+
+        c.trust_document(&mine);
+        c.set_field(&lua, "code", &Value::from("return 1"), &mine);
+        c.commit(&mut mine);
+        assert!(runs_lua(&mut c));
+
+        let entry = document_graphs(mine.document()).remove(0);
+        let graph = entry.graph.expect("readable");
+        let mut other = DocumentSession::new_empty_ass();
+        add_graph(&mut other, "copy", "Default", &graph, None).expect("adds");
+        c.refresh(&other);
+        assert!(!runs_lua(&mut c));
+
+        let mut changed = graph.clone();
+        let node = changed
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == lua)
+            .expect("kept");
+        node.fields["code"] = Value::from("os.remove('x')");
+        edit_graph(&mut mine, entry.line, &changed).expect("edits");
+        c.refresh(&mine);
+        assert!(!runs_lua(&mut c));
+        assert!(c.rename_graph("renamed", &mut mine));
+        assert!(!runs_lua(&mut c));
+
+        edit_graph(&mut mine, entry.line, &graph).expect("edits");
+        c.refresh(&mine);
+        assert!(runs_lua(&mut c));
+    }
 }
