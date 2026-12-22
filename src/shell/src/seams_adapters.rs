@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -347,10 +348,18 @@ pub struct ProblemsChanged {
     pub row_marks_changed: bool,
 }
 
+/// The shown QC notes of the active Document, for the Grid's flags.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QcMarks {
+    pub notes: HashMap<LineId, Vec<String>>,
+    pub current: Option<LineId>,
+}
+
 /// Thin GPUI [`Entity`] adapter over [`ProblemMarkersStore`] and [`RowMarksStore`].
 pub struct ProblemsEntity {
     problems: ProblemMarkersStore,
     row_marks: RowMarksStore,
+    qc_marks: QcMarks,
 }
 
 impl EventEmitter<ProblemsChanged> for ProblemsEntity {}
@@ -366,6 +375,7 @@ impl ProblemsEntity {
         Self {
             problems: ProblemMarkersStore::new(),
             row_marks: RowMarksStore::new(),
+            qc_marks: QcMarks::default(),
         }
     }
 
@@ -375,6 +385,24 @@ impl ProblemsEntity {
 
     pub fn row_marks(&self) -> &RowMarksSnapshot {
         self.row_marks.snapshot()
+    }
+
+    pub fn qc_marks(&self) -> &QcMarks {
+        &self.qc_marks
+    }
+
+    pub fn set_qc_marks(&mut self, marks: QcMarks, cx: &mut Context<Self>) {
+        if marks == self.qc_marks {
+            return;
+        }
+        self.qc_marks = marks;
+        cx.emit(ProblemsChanged {
+            problems_generation: self.problems.snapshot().generation(),
+            row_marks_generation: self.row_marks.snapshot().generation(),
+            problems_changed: false,
+            row_marks_changed: true,
+        });
+        cx.notify();
     }
 
     #[inline]

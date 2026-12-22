@@ -1,10 +1,14 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use std::time::Instant;
+
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
+    Entity, EventEmitter, FocusHandle, Focusable, Global, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
@@ -19,32 +23,150 @@ use hikari_seams::{
     EditorField, ProblemMarker, ProblemSeverity as SeamProblemSeverity, TextOffsetSpace,
 };
 use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{
+    Button, CONTROL_HEIGHT, CheckBox, ControlColours, INDICATOR, RADIUS, ScrollBar, ToolButton,
+    label_height, rgba,
+};
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, EmptyStateView, I18nEntity, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, ProblemsEntity, ProblemsHandle,
-    SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
-    active_theme, colour_to_rgba, panel_padding_px,
+    CommandAvailability, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity,
+    EditorFocusEntity, I18nEntity, I18nHandle, LocaleChanged, LocaleDirectionExt as _,
+    LogNoticeRequest, LogSeverity, MediaSessionHandle, MenuItem, MessageBoxSpec, MessageChoice,
+    MessageChoiceRole, MessageHost, NoticeSeverity, PanelDescriptor, PanelHost, PanelRegistration,
+    ProblemsEntity, ProblemsHandle, SettingsChanged, SettingsEntity, SettingsHandle,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, panel_statuses, post_notice,
+    show_context_menu, show_panel,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
-use hikari_theme::{Colour, Roles};
+use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled as _};
 use hikari_tools::problems::{
     HeldProblem, MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemFix, ProblemSeverity,
     Problems, QC_SOURCE, problem_field_text,
 };
 use hikari_tools::qc_notes::{
-    QcNote, document_qc_notes, normalised_qc_note, parse_qc_note_text, qc_note_line,
-    set_document_qc_notes,
+    QC_GENERAL_SECTION, QcNote, document_qc_notes, format_qc_note_text, import_qc_notes,
+    normalised_qc_note, parse_qc_note_text, set_document_qc_notes,
 };
 use hikari_tools::reading_limits::{ReadingLimits, reading_limits};
 use serde_json::json;
 
+use crate::qc_notes_panel::{
+    QcEditing, QcEditorEvent, QcEditorText, QcModel, QcNoteEditor, choose_notes_file, filter_chip,
+    save_notes_file, tnum, toggle_listener,
+};
+
 pub const PROBLEMS_PANEL_NAME: &str = "qc_notes";
+const PROBLEMS_DOCK_NAME: &str = "QcNotes";
 pub const QC_NOTES_COMMAND_ID: &str = "GLOBAL_SHOW_QC_NOTES";
+pub const NEXT_QC_NOTE_COMMAND_ID: &str = "GLOBAL_NEXT_QC_NOTE";
+pub const PREVIOUS_QC_NOTE_COMMAND_ID: &str = "GLOBAL_PREVIOUS_QC_NOTE";
 pub const ADD_QC_NOTE_COMMAND_ID: &str = "GLOBAL_ADD_QC_NOTE";
+pub const QUICK_FIX_COMMAND_ID: &str = "GLOBAL_QUICK_FIX";
+pub const QC_IMPORT_COMMAND_ID: &str = "qc_notes.import";
+pub const QC_IMPORT_CLIPBOARD_COMMAND_ID: &str = "qc_notes.import_clipboard";
+pub const QC_EXPORT_COMMAND_ID: &str = "qc_notes.export";
+pub const QC_MARK_ALL_NOT_DONE_COMMAND_ID: &str = "qc_notes.mark_all_not_done";
+pub const QC_DELETE_ALL_COMMAND_ID: &str = "qc_notes.delete_all";
+const FIX_MENU_ROW: &str = "problems.fix";
 pub const READING_SOURCE: &str = "reading";
 pub const EFFECTS_SOURCE: &str = "effects";
 pub const QC_UNSUPPORTED_REASON: &str =
     "Only ASS and SSA files can keep QC notes. Save this file as ASS to add notes.";
+
+/// qt-final's `QcNotesController::editable`: the editing document is ASS and is not the
+/// protected reference, so a note can be written into it.
+pub fn add_qc_note_availability(cx: &App) -> CommandAvailability {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
+        return CommandAvailability::Disabled(Some("no-open-document"));
+    };
+    let ws = ws.0.read(cx);
+    let Some(entity) = ws.active_document().and_then(|id| ws.session_entity(id)) else {
+        return CommandAvailability::Disabled(Some("no-open-document"));
+    };
+    let session = entity.read(cx);
+    if session.document().parts().format != SubtitleFormat::Ass {
+        CommandAvailability::Disabled(Some("qc-notes-only-ass-and-ssa-files"))
+    } else if session.session().is_protected() {
+        CommandAvailability::Disabled(Some("protected-reference"))
+    } else {
+        CommandAvailability::Enabled
+    }
+}
+
+fn active_qc_notes(cx: &App) -> Vec<QcNote> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>() else {
+        return Vec::new();
+    };
+    let ws = ws.0.read(cx);
+    let Some(entity) = ws.active_document().and_then(|id| ws.session_entity(id)) else {
+        return Vec::new();
+    };
+    document_qc_notes(entity.read(cx).document())
+}
+
+pub(crate) fn qc_import_clipboard_availability(cx: &App) -> CommandAvailability {
+    let editable = add_qc_note_availability(cx);
+    if editable != CommandAvailability::Enabled {
+        return editable;
+    }
+    if ProblemsPanelView::clipboard_has_notes(cx) {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+pub(crate) fn qc_export_availability(cx: &App) -> CommandAvailability {
+    if active_qc_notes(cx).is_empty() {
+        CommandAvailability::Disabled(None)
+    } else {
+        CommandAvailability::Enabled
+    }
+}
+
+pub(crate) fn qc_mark_all_not_done_availability(cx: &App) -> CommandAvailability {
+    let editable = add_qc_note_availability(cx);
+    if editable != CommandAvailability::Enabled {
+        return editable;
+    }
+    if active_qc_notes(cx).iter().any(|note| note.done) {
+        CommandAvailability::Enabled
+    } else {
+        CommandAvailability::Disabled(None)
+    }
+}
+
+pub(crate) fn qc_delete_all_availability(cx: &App) -> CommandAvailability {
+    let editable = add_qc_note_availability(cx);
+    if editable != CommandAvailability::Enabled {
+        return editable;
+    }
+    if active_qc_notes(cx).is_empty() {
+        CommandAvailability::Disabled(None)
+    } else {
+        CommandAvailability::Enabled
+    }
+}
+
+/// Menu rows for the QC notes panel's ⋯ menu.
+pub fn qc_notes_menu_rows() -> Vec<MenuItem> {
+    vec![
+        MenuItem::command(QC_IMPORT_COMMAND_ID, "qc-notes-import-notes-file-8c5135f4"),
+        MenuItem::command(
+            QC_IMPORT_CLIPBOARD_COMMAND_ID,
+            "qc-notes-import-notes-from-the-clipboard",
+        ),
+        MenuItem::command(QC_EXPORT_COMMAND_ID, "qc-notes-export-notes"),
+        MenuItem::command(
+            QC_MARK_ALL_NOT_DONE_COMMAND_ID,
+            "qc-notes-mark-all-as-not-done",
+        ),
+        MenuItem::Separator,
+        MenuItem::command(
+            QC_DELETE_ALL_COMMAND_ID,
+            "qc-notes-delete-all-notes-969363af",
+        ),
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadingProblemsSettings {
@@ -495,15 +617,12 @@ fn utf16_range_to_byte_range(
     (end > start).then_some(start..end)
 }
 
-/// Projects non-reading problems for `document_id` into `ProblemsEntity` (grid row marks).
-pub fn project_problems_to_entity(
+/// The Grid's markers for `document_id`'s problems that still match `doc`.
+pub fn problem_markers(
     problems: &Problems,
     document_id: DocumentId,
     doc: &SubtitleDocument,
-    rev: u64,
-    entity: &Entity<ProblemsEntity>,
-    cx: &mut App,
-) {
+) -> Vec<ProblemMarker> {
     let mut markers: Vec<ProblemMarker> = Vec::new();
     problems.for_each(document_id.0, |held, _| {
         if held.source == READING_SOURCE || held.source == QC_SOURCE {
@@ -532,10 +651,7 @@ pub fn project_problems_to_entity(
             fixes: Vec::new(),
         });
     });
-
-    entity.update(cx, |store, cx| {
-        store.replace_source("problems", markers, rev, cx);
-    });
+    markers
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -826,6 +942,11 @@ pub struct ProblemListEntry {
     pub text: String,
     pub section: String,
     pub fixes: Vec<String>,
+    pub row: usize,
+    pub note_index: Option<usize>,
+    pub ms: i64,
+    pub time_text: String,
+    pub done: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -841,38 +962,11 @@ pub struct SeverityCountChip {
     pub count: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct QcAddEditorState {
-    pub visible: bool,
-    pub ms: i64,
-    pub time_text: String,
-    pub section: String,
-    pub text: String,
-    pub cancel_tooltip: String,
-    pub save_tooltip: String,
-    pub focused: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QcDeleteAllPrompt {
-    pub title: String,
-    pub message: String,
-    pub confirm_label: String,
-}
-
-fn format_ass_centiseconds(ms: i64) -> String {
-    let cs = (ms.max(0) + 5) / 10;
-    let h = cs / 360_000;
-    let m = (cs / 6_000) % 60;
-    let s = (cs / 100) % 60;
-    let frac = cs % 100;
-    format!("{h}:{m:02}:{s:02}.{frac:02}")
-}
-
 /// Unified L3 GPUI Problems & QC Notes panel backed by [`Problems`], [`ReadingProblemsSource`],
 /// [`EffectsProblemsSource`], and [`ProblemsEntity`].
 pub struct ProblemsPanelView {
     focus_handle: FocusHandle,
+    shown_in: Option<AnyWindowHandle>,
     workspace: Entity<WorkspaceEntity>,
     settings: Entity<SettingsEntity>,
     i18n: Entity<I18nEntity>,
@@ -885,11 +979,26 @@ pub struct ProblemsPanelView {
     severity_filter: Option<ProblemSeverity>,
     source_filter: Option<String>,
     chosen_key: Option<String>,
-    clipboard_text: String,
-    add_editor: QcAddEditorState,
-    delete_all_prompt: Option<QcDeleteAllPrompt>,
+    qc: QcModel,
+    qc_editing: QcEditing,
+    qc_exporting: bool,
+    qc_export_done: bool,
+    qc_export_section: bool,
+    qc_message: Option<SharedString>,
+    qc_message_task: Option<Task<()>>,
+    qc_add_editor: Option<Entity<QcNoteEditor>>,
+    qc_row_editor: Option<Entity<QcNoteEditor>>,
+    qc_editor_subs: Vec<Subscription>,
+    qc_messages: Entity<MessageHost>,
+    synced_documents: (Option<DocumentId>, Vec<(DocumentId, u64)>),
+    shown_markers: Vec<ProblemMarker>,
+    follow_queued: bool,
+    session_subs: HashMap<DocumentId, Subscription>,
+    list_scroll: ScrollHandle,
+    scroll_to_chosen: bool,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _workspace_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for ProblemsPanelView {}
@@ -922,9 +1031,15 @@ impl ProblemsPanelView {
             if affects_reading_problems(event) {
                 this.sync_sources(cx);
             }
+            this.publish_qc_marks(cx);
         });
-        Self {
+        let _workspace_sub = cx.subscribe(&workspace, |this, _, _: &WorkspaceChanged, cx| {
+            this.queue_follow(cx);
+        });
+        let qc_messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
+        let mut panel = Self {
             focus_handle: cx.focus_handle(),
+            shown_in: None,
             workspace,
             settings,
             i18n,
@@ -936,12 +1051,94 @@ impl ProblemsPanelView {
             severity_filter: None,
             source_filter: None,
             chosen_key: None,
-            clipboard_text: String::new(),
-            add_editor: QcAddEditorState::default(),
-            delete_all_prompt: None,
+            qc: QcModel::default(),
+            qc_editing: QcEditing::None,
+            qc_exporting: false,
+            qc_export_done: false,
+            qc_export_section: false,
+            qc_message: None,
+            qc_message_task: None,
+            qc_add_editor: None,
+            qc_row_editor: None,
+            qc_editor_subs: Vec::new(),
+            qc_messages,
+            synced_documents: (None, Vec::new()),
+            shown_markers: Vec::new(),
+            follow_queued: false,
+            session_subs: HashMap::new(),
+            list_scroll: ScrollHandle::new(),
+            scroll_to_chosen: false,
             _i18n_sub,
             _settings_sub,
+            _workspace_sub,
+        };
+        panel.queue_follow(cx);
+        panel
+    }
+
+    fn queue_follow(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.follow_queued, true) {
+            return;
         }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.follow_queued = false;
+                this.follow_documents(cx);
+            });
+        });
+    }
+
+    /// Keeps the Grid's problem and QC marks current whether or not the panel is shown.
+    fn follow_documents(&mut self, cx: &mut Context<Self>) {
+        let sessions = self.open_sessions(cx);
+        self.session_subs
+            .retain(|id, _| sessions.iter().any(|(open, _)| open == id));
+        for (id, session) in &sessions {
+            self.session_subs.entry(*id).or_insert_with(|| {
+                cx.subscribe(session, |this, _, event: &DocumentSessionChanged, cx| {
+                    if event.diff.document {
+                        this.queue_follow(cx);
+                    }
+                })
+            });
+        }
+        self.sync_effects(&sessions, cx);
+        self.project_active(cx);
+        self.refresh_qc(cx);
+        self.publish_qc_marks(cx);
+        cx.notify();
+    }
+
+    fn open_sessions(&self, cx: &App) -> Vec<(DocumentId, Entity<DocumentSessionEntity>)> {
+        let ws = self.workspace.read(cx);
+        ws.open_documents()
+            .iter()
+            .filter_map(|id| ws.session_entity(*id).map(|session| (*id, session)))
+            .collect()
+    }
+
+    fn sync_effects(&mut self, sessions: &[(DocumentId, Entity<DocumentSessionEntity>)], cx: &App) {
+        let open: Vec<(DocumentId, &DocumentSession)> = sessions
+            .iter()
+            .map(|(id, session)| (*id, session.read(cx).session()))
+            .collect();
+        self.effects
+            .sync_with(&open, &mut self.store, self.i18n.read(cx).runtime());
+    }
+
+    fn publish_qc_marks(&self, cx: &mut App) {
+        let hide_done = self.hide_done(cx);
+        let i18n = self.i18n.read(cx);
+        let marks = self.qc.marks(hide_done, |time, section, text| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", time);
+            args.set("arg2", section);
+            args.set("arg3", text);
+            i18n.format("qc-notes-text-826d23c5", &args)
+        });
+        self.problems_entity
+            .update(cx, |entity, cx| entity.set_qc_marks(marks, cx));
     }
 
     pub fn problems(&self) -> &Problems {
@@ -983,39 +1180,60 @@ impl ProblemsPanelView {
     }
 
     pub fn sync_sources(&mut self, cx: &mut Context<Self>) {
+        self.sync_sources_quietly(cx);
+        cx.notify();
+    }
+
+    fn sync_when_documents_change(&mut self, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let open: Vec<(DocumentId, u64)> = ws
+            .open_documents()
+            .iter()
+            .filter_map(|id| {
+                ws.session_entity(*id)
+                    .map(|s| (*id, s.read(cx).session().revision()))
+            })
+            .collect();
+        let now = (ws.active_document(), open);
+        if now != self.synced_documents {
+            self.synced_documents = now;
+            self.sync_sources_quietly(cx);
+        }
+    }
+
+    fn sync_sources_quietly(&mut self, cx: &mut Context<Self>) {
         let reading_settings = ReadingProblemsSettings::from_settings(self.settings.read(cx));
         self.reading.set_settings(reading_settings, &mut self.store);
 
-        let ws = self.workspace.read(cx);
-        let open_ids: Vec<DocumentId> = ws.open_documents().to_vec();
-        let sessions: Vec<(DocumentId, Entity<DocumentSessionEntity>)> = open_ids
-            .into_iter()
-            .filter_map(|id| ws.session_entity(id).map(|s| (id, s)))
-            .collect();
+        let sessions = self.open_sessions(cx);
         let refs: Vec<(DocumentId, &DocumentSession)> = sessions
             .iter()
             .map(|(id, ent)| (*id, ent.read(cx).session()))
             .collect();
         let i18n = self.i18n.read(cx).runtime();
         self.reading.sync_with(&refs, &mut self.store, i18n);
-        self.effects.sync_with(&refs, &mut self.store, i18n);
+        self.sync_effects(&sessions, cx);
         self.project_active(cx);
-        cx.notify();
     }
 
-    fn project_active(&self, cx: &mut App) {
-        let ws = self.workspace.read(cx);
-        let Some(doc_id) = ws.active_document() else {
+    fn project_active(&mut self, cx: &mut App) {
+        let (markers, revision) = self
+            .active_document(cx)
+            .map(|(id, session)| {
+                let session = session.read(cx).session();
+                (
+                    problem_markers(&self.store, id, session.document()),
+                    session.revision(),
+                )
+            })
+            .unwrap_or_default();
+        if markers == self.shown_markers {
             return;
-        };
-        let Some(session_entity) = ws.active_session_entity() else {
-            return;
-        };
-        let (doc, rev) = {
-            let sess = session_entity.read(cx).session();
-            (sess.document().clone(), sess.revision())
-        };
-        project_problems_to_entity(&self.store, doc_id, &doc, rev, &self.problems_entity, cx);
+        }
+        self.shown_markers.clone_from(&markers);
+        self.problems_entity.update(cx, |entity, cx| {
+            entity.replace_source("problems", markers, revision, cx);
+        });
     }
 
     pub fn active_document(&self, cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
@@ -1069,83 +1287,36 @@ impl ProblemsPanelView {
         self.chosen_key.as_deref()
     }
 
-    fn unfiltered_entries(&self, cx: &App) -> Vec<ProblemListEntry> {
+    fn group_of(&self, row: usize, lines: &[&Line], cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        match row.checked_sub(1).and_then(|i| lines.get(i)) {
+            Some(line) => {
+                let text = String::from_utf8_lossy(&line.text);
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(row as i64));
+                args.set("arg2", FluentValue::from(text.as_ref()));
+                i18n.format("qc-notes-line-26667938", &args)
+            }
+            None => i18n.get("qc-notes-no-line-cd85d67e").into_owned(),
+        }
+    }
+
+    fn held_problems(&self, cx: &App) -> Vec<(usize, ProblemListEntry)> {
         let Some((doc_id, session_entity)) = self.active_document(cx) else {
             return Vec::new();
         };
         let doc = session_entity.read(cx).document();
         let lines: Vec<&Line> = doc.lines().map(|l| &**l).collect();
-        let mut line_index_map = BTreeMap::new();
-        for (idx, line) in lines.iter().enumerate() {
-            line_index_map.insert(line.id, idx);
-        }
-
-        let i18n = self.i18n.read(cx);
-        let group_for = |line_id: Option<LineId>| -> (Option<usize>, String) {
-            if let Some(lid) = line_id
-                && let Some(&idx) = line_index_map.get(&lid)
-            {
-                let text = String::from_utf8_lossy(&lines[idx].text);
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from((idx + 1) as i64));
-                args.set("arg2", FluentValue::from(text.as_ref()));
-                return (Some(idx), i18n.format("qc-notes-line-26667938", &args));
-            }
-            (None, i18n.get("qc-notes-no-line-cd85d67e").into_owned())
-        };
-
-        #[derive(Clone)]
-        struct SortableEntry {
-            line_order: usize,
-            from_order: usize,
-            kind_order: usize,
-            seq: usize,
-            entry: ProblemListEntry,
-        }
-
-        let mut items = Vec::new();
-        let mut seq = 0usize;
-
-        for (idx, note) in document_qc_notes(doc).into_iter().enumerate() {
-            if note.done {
-                continue;
-            }
-            let matched = qc_note_line(lines.iter().copied(), note.ms);
-            let (line_index, group) = group_for(matched);
-            let text = String::from_utf8_lossy(&note.text).into_owned();
-            let section = String::from_utf8_lossy(&note.section).into_owned();
-            let id = format!("qc:{idx}");
-            items.push(SortableEntry {
-                line_order: line_index.unwrap_or(usize::MAX),
-                from_order: 0,
-                kind_order: 1,
-                seq,
-                entry: ProblemListEntry {
-                    key: id.clone(),
-                    id,
-                    kind: ProblemEntryKind::Note,
-                    group,
-                    line_id: matched,
-                    line_index,
-                    severity: ProblemSeverity::Info,
-                    source: QC_SOURCE.to_owned(),
-                    source_name: i18n.get("qc-notes-qc-notes").into_owned(),
-                    message: text.clone(),
-                    text,
-                    section,
-                    fixes: Vec::new(),
-                },
-            });
-            seq += 1;
-        }
-
+        let rows: BTreeMap<LineId, usize> =
+            lines.iter().enumerate().map(|(i, l)| (l.id, i)).collect();
+        let mut out = Vec::new();
         self.store
             .for_each(doc_id.0, |held: &HeldProblem, source_name| {
                 if held.source == QC_SOURCE {
                     return;
                 }
                 let p = &held.problem;
-                let Some(&idx) = line_index_map.get(&p.line) else {
+                let Some(&idx) = rows.get(&p.line) else {
                     return;
                 };
                 if !p.against.is_empty()
@@ -1153,106 +1324,152 @@ impl ProblemsPanelView {
                 {
                     return;
                 }
-                let (line_index, group) = group_for(Some(p.line));
-                let from_order = p.from.map_or(0, |f| f + 1);
-                items.push(SortableEntry {
-                    line_order: line_index.unwrap_or(usize::MAX),
-                    from_order,
-                    kind_order: 0,
-                    seq,
-                    entry: ProblemListEntry {
+                out.push((
+                    p.from.unwrap_or(0),
+                    ProblemListEntry {
                         key: held.id.clone(),
                         id: held.id.clone(),
                         kind: ProblemEntryKind::Problem,
-                        group,
+                        group: self.group_of(idx + 1, &lines, cx),
                         line_id: Some(p.line),
-                        line_index,
+                        line_index: Some(idx),
+                        row: idx + 1,
                         severity: p.severity,
                         source: held.source.clone(),
                         source_name: source_name.to_owned(),
                         message: p.message.clone(),
                         text: String::new(),
                         section: String::new(),
+                        note_index: None,
+                        ms: 0,
+                        time_text: String::new(),
+                        done: false,
                         fixes: p.fixes.iter().map(|f| f.title.clone()).collect(),
                     },
-                });
-                seq += 1;
+                ));
             });
-
-        items.sort_by(|a, b| {
-            a.line_order
-                .cmp(&b.line_order)
-                .then_with(|| a.from_order.cmp(&b.from_order))
-                .then_with(|| a.kind_order.cmp(&b.kind_order))
-                .then_with(|| a.seq.cmp(&b.seq))
-        });
-        items.into_iter().map(|s| s.entry).collect()
+        out
     }
 
-    pub fn entries(&self, cx: &App) -> Vec<ProblemListEntry> {
-        self.unfiltered_entries(cx)
+    fn note_entries(&self, cx: &App) -> Vec<ProblemListEntry> {
+        let Some((_, session_entity)) = self.active_document(cx) else {
+            return Vec::new();
+        };
+        let doc = session_entity.read(cx).document();
+        let lines: Vec<&Line> = doc.lines().map(|l| &**l).collect();
+        let source_name = self.i18n.read(cx).get("qc-notes-qc-notes").into_owned();
+        self.qc
+            .rows(self.hide_done(cx))
             .into_iter()
-            .filter(|e| {
-                self.severity_filter.is_none_or(|sev| e.severity == sev)
-                    && self
-                        .source_filter
-                        .as_deref()
-                        .is_none_or(|src| e.source == src)
+            .map(|row| ProblemListEntry {
+                key: format!("note:{}", row.index),
+                id: format!("note:{}", row.index),
+                kind: ProblemEntryKind::Note,
+                group: self.group_of(row.row, &lines, cx),
+                line_id: row.row.checked_sub(1).map(|i| lines[i].id),
+                line_index: row.row.checked_sub(1),
+                row: row.row,
+                severity: ProblemSeverity::Info,
+                source: QC_SOURCE.to_owned(),
+                source_name: source_name.clone(),
+                message: row.text.clone(),
+                text: row.text,
+                section: row.section,
+                note_index: Some(row.index),
+                ms: row.ms,
+                time_text: row.time_text,
+                done: row.done,
+                fixes: Vec::new(),
             })
             .collect()
     }
 
-    pub fn sources(&self, cx: &App) -> Vec<SourceCountChip> {
-        let all = self.unfiltered_entries(cx);
-        let mut qc_count = 0usize;
-        let mut others: BTreeMap<String, (String, usize)> = BTreeMap::new();
-        for entry in &all {
-            if entry.source == QC_SOURCE {
-                qc_count += 1;
-            } else {
-                let slot = others
-                    .entry(entry.source.clone())
-                    .or_insert_with(|| (entry.source_name.clone(), 0));
-                slot.1 += 1;
+    /// qt-final's `ProblemsController::rebuild`: the shown notes and the held problems, ordered by
+    /// row (no line last), notes before problems, then time or column.
+    pub fn entries(&self, cx: &App) -> Vec<ProblemListEntry> {
+        let source = self.source_filter.as_deref();
+        let severity = self.severity_filter;
+        let mut keyed: Vec<((usize, u8, i64), ProblemListEntry)> = Vec::new();
+        if source.is_none_or(|s| s == QC_SOURCE)
+            && severity.is_none_or(|s| s == ProblemSeverity::Info)
+        {
+            for note in self.note_entries(cx) {
+                let row = if note.row == 0 { usize::MAX } else { note.row };
+                keyed.push(((row, 0, note.ms), note));
             }
         }
+        for (at, problem) in self.held_problems(cx) {
+            if source.is_some_and(|s| s != problem.source)
+                || severity.is_some_and(|s| s != problem.severity)
+            {
+                continue;
+            }
+            keyed.push(((problem.row, 1, at as i64), problem));
+        }
+        keyed.sort_by_key(|a| a.0);
+        keyed.into_iter().map(|(_, e)| e).collect()
+    }
+
+    pub fn sources(&self, cx: &App) -> Vec<SourceCountChip> {
+        let notes = self.qc.rows(self.hide_done(cx)).len();
         let mut out = Vec::new();
-        if qc_count > 0 {
+        if notes > 0 {
             out.push(SourceCountChip {
                 id: QC_SOURCE.to_owned(),
                 name: self.i18n.read(cx).get("qc-notes-qc-notes").into_owned(),
-                count: qc_count,
+                count: notes,
             });
         }
-        for (id, (name, count)) in others {
-            out.push(SourceCountChip { id, name, count });
+        for (_, problem) in self.held_problems(cx) {
+            match out.iter_mut().find(|s| s.id == problem.source) {
+                Some(chip) => chip.count += 1,
+                None => out.push(SourceCountChip {
+                    id: problem.source.clone(),
+                    name: problem.source_name.clone(),
+                    count: 1,
+                }),
+            }
         }
         out
     }
 
     pub fn severities(&self, cx: &App) -> Vec<SeverityCountChip> {
-        let all = self.unfiltered_entries(cx);
         let mut counts = [0usize; 4];
-        for entry in &all {
-            let idx = match entry.severity {
+        counts[2] = self.qc.rows(self.hide_done(cx)).len();
+        for (_, problem) in self.held_problems(cx) {
+            counts[match problem.severity {
                 ProblemSeverity::Error => 0,
                 ProblemSeverity::Warning => 1,
                 ProblemSeverity::Info => 2,
                 ProblemSeverity::Hint => 3,
-            };
-            counts[idx] += 1;
+            }] += 1;
         }
-        let ids = ["error", "warning", "info", "hint"];
-        ids.into_iter()
+        ["error", "warning", "info", "hint"]
+            .into_iter()
             .zip(counts)
             .filter(|&(_, count)| count > 0)
             .map(|(id, count)| SeverityCountChip { id, count })
             .collect()
     }
 
+    fn drop_stale_filters(&mut self, cx: &App) {
+        if let Some(source) = self.source_filter.clone()
+            && !self.sources(cx).iter().any(|s| s.id == source)
+        {
+            self.source_filter = None;
+        }
+        if let Some(severity) = self.severity_filter
+            && !self
+                .severities(cx)
+                .iter()
+                .any(|s| s.id == severity_id(severity))
+        {
+            self.severity_filter = None;
+        }
+    }
+
     pub fn go_to(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        let entries = self.unfiltered_entries(cx);
-        let Some(entry) = entries.into_iter().find(|e| e.id == id) else {
+        let Some((_, entry)) = self.held_problems(cx).into_iter().find(|(_, e)| e.id == id) else {
             return false;
         };
         let Some(line_id) = entry.line_id else {
@@ -1319,22 +1536,159 @@ impl ProblemsPanelView {
         self.apply_quick_fix(&key, 0, cx)
     }
 
-    pub fn can_keep_qc_notes(&self, cx: &App) -> bool {
-        self.active_document(cx)
-            .is_some_and(|(_, ent)| ent.read(cx).document().parts().format == SubtitleFormat::Ass)
+    fn row_bounds(&self, entries: &[ProblemListEntry], row: usize) -> Option<Bounds<Pixels>> {
+        let headings = entries[..=row].chunk_by(|a, b| a.group == b.group).count();
+        let bounds = self.list_scroll.bounds_for_item(row + headings)?;
+        Some(Bounds::new(
+            bounds.origin + self.list_scroll.offset(),
+            bounds.size,
+        ))
     }
 
-    pub fn qc_empty_reason(&self, cx: &App) -> Option<String> {
-        if self.can_keep_qc_notes(cx) {
-            None
-        } else {
-            Some(
-                self.i18n
-                    .read(cx)
-                    .get("qc-notes-only-ass-and-ssa-files")
-                    .into_owned(),
-            )
+    fn open_fix_menu(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        let Some(row) = entries.iter().position(|e| e.key == key) else {
+            return;
+        };
+        let entry = &entries[row];
+        if entry.note_index.is_some() {
+            return;
         }
+        self.chosen_key = Some(entry.key.clone());
+        cx.notify();
+        let Some(bounds) = self.row_bounds(&entries, row) else {
+            return;
+        };
+        let mut items: Vec<MenuItem> = entry
+            .fixes
+            .iter()
+            .enumerate()
+            .map(|(fix, title)| {
+                MenuItem::literal(FIX_MENU_ROW, title.clone())
+                    .icon("edit")
+                    .detail(entry.source_name.clone())
+                    .args(json!({ "fix": fix }))
+                    .enabled(true)
+                    .into()
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(
+                MenuItem::literal(FIX_MENU_ROW, self.tr("qc-notes-no-quick-fixes", cx))
+                    .icon("edit")
+                    .enabled(false)
+                    .into(),
+            );
+        }
+        let panel = cx.entity().downgrade();
+        let problem = entry.key.clone();
+        let spec = ContextMenuSpec::new(bounds.bottom_left(), items)
+            .below(bounds)
+            .on_activate(move |_, args, _, cx| {
+                let Some(fix) = args.get("fix").and_then(|fix| fix.as_u64()) else {
+                    return false;
+                };
+                panel
+                    .update(cx, |this, cx| {
+                        if !this.apply_quick_fix(&problem, fix as usize, cx) {
+                            let said = this.tr("qc-notes-the-fix-could-not-be", cx);
+                            this.say(said, cx);
+                        }
+                    })
+                    .is_ok()
+            });
+        show_context_menu(window, cx, spec);
+    }
+
+    fn quick_fix_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.entries(cx);
+        let chosen = self
+            .chosen_key
+            .as_deref()
+            .and_then(|key| entries.iter().find(|e| e.key == key));
+        match chosen.map_or(0, |entry| entry.fixes.len()) {
+            0 => {
+                let notice = LogNoticeRequest::new(
+                    LogSeverity::Info,
+                    self.tr("qc-notes-quick-fix", cx).to_string(),
+                    self.tr("qc-notes-the-chosen-row-has-no", cx).to_string(),
+                );
+                post_notice(cx, notice);
+            }
+            1 => {
+                self.apply_alt_enter_on_chosen(cx);
+            }
+            _ => {
+                if let Some(entry) = chosen {
+                    self.open_fix_menu(&entry.key, window, cx);
+                }
+            }
+        }
+    }
+
+    fn refresh_qc(&mut self, cx: &App) {
+        let target = self.active_document(cx);
+        let session = target
+            .as_ref()
+            .map(|(id, ent)| (*id, ent.read(cx).session()));
+        self.qc
+            .read(session.map(|(id, s)| (id, s.revision(), s.document())));
+        if let QcEditing::Note(index) = self.qc_editing
+            && index >= self.qc.total()
+        {
+            self.qc_editing = QcEditing::None;
+        }
+    }
+
+    pub fn qc_editable(&self, cx: &App) -> bool {
+        add_qc_note_availability(cx) == CommandAvailability::Enabled
+    }
+
+    pub fn hide_done(&self, cx: &App) -> bool {
+        self.settings
+            .read(cx)
+            .boolean(ids::QC_NOTES_HIDE_DONE, WindowId(0))
+    }
+
+    fn set_hide_done(&mut self, hide: bool, cx: &mut Context<Self>) {
+        self.settings.update(cx, |s, cx| {
+            let _ = s.set(ids::QC_NOTES_HIDE_DONE, hide, cx);
+        });
+        cx.notify();
+    }
+
+    fn last_section(&self, cx: &App) -> String {
+        let section = self
+            .settings
+            .read(cx)
+            .text(ids::QC_NOTES_LAST_SECTION, WindowId(0));
+        if section.is_empty() {
+            String::from_utf8_lossy(QC_GENERAL_SECTION).into_owned()
+        } else {
+            section
+        }
+    }
+
+    fn line_start(&self, cx: &App) -> Option<i64> {
+        let (_, entity) = self.active_document(cx)?;
+        let session = entity.read(cx).session();
+        let active = session.selection().active?;
+        let line = session.document().line(active)?;
+        Some(line.start.value.microseconds() / 1000)
+    }
+
+    fn video_ms(&self, cx: &App) -> Option<i64> {
+        let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+        media.timeline().video_path()?;
+        Some(match media.current_frame() {
+            Some(frame) => media.timeline().ms_at_frame(frame)?,
+            None => media.position_ms(Instant::now()),
+        })
+    }
+
+    fn add_time(&self, cx: &App) -> i64 {
+        self.video_ms(cx)
+            .unwrap_or_else(|| self.line_start(cx).unwrap_or(0).max(0))
     }
 
     pub fn qc_notes_total(&self, cx: &App) -> usize {
@@ -1343,89 +1697,53 @@ impl ProblemsPanelView {
         })
     }
 
-    pub fn qc_add_editor(&self) -> &QcAddEditorState {
-        &self.add_editor
-    }
-
-    pub fn open_add_qc_note_editor(&mut self, ms: i64, cx: &mut Context<Self>) -> bool {
-        if !self.can_keep_qc_notes(cx) {
-            self.add_editor.visible = false;
-            cx.notify();
-            return false;
-        }
-        let (cancel_tooltip, save_tooltip) = {
-            let i18n = self.i18n.read(cx);
-            (
-                i18n.get("qc-notes-cancel-esc").into_owned(),
-                i18n.get("qc-notes-add-note-ctrl-enter").into_owned(),
-            )
-        };
-        self.add_editor = QcAddEditorState {
-            visible: true,
-            ms,
-            time_text: format_ass_centiseconds(ms),
-            section: "General".to_owned(),
-            text: String::new(),
-            cancel_tooltip,
-            save_tooltip,
-            focused: true,
-        };
-        cx.notify();
-        true
-    }
-
-    pub fn set_add_editor_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.add_editor.text = text.into();
+    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.qc_message = Some(text.into());
+        self.qc_message_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(8000))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.qc_message = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
-    pub fn commit_add_qc_note_editor(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.add_editor.visible {
-            return false;
-        }
-        let ms = self.add_editor.ms;
-        let section = self.add_editor.section.clone();
-        let text = self.add_editor.text.clone();
-        let added = self.add_qc_note(ms, &section, &text, cx);
-        if added {
-            self.add_editor.visible = false;
-            self.add_editor.focused = false;
-            cx.notify();
-        }
-        added
-    }
-
-    pub fn add_qc_note(
+    /// qt-final's `QcNotesController::write`: normalises, sorts by time and stores the notes as
+    /// one undo step, keeping `current` as the note to come back to.
+    fn write_qc_notes(
         &mut self,
-        ms: i64,
-        section: &str,
-        text: &str,
+        notes: Vec<QcNote>,
+        step: &str,
+        current: Option<QcNote>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.can_keep_qc_notes(cx) {
+        if !self.qc_editable(cx) {
             return false;
         }
         let Some((doc_id, session_entity)) = self.active_document(cx) else {
             return false;
         };
-        let note = normalised_qc_note(QcNote {
-            ms,
-            section: section.as_bytes().to_vec(),
-            done: false,
-            text: text.as_bytes().to_vec(),
-        });
-        if note.text.is_empty() {
-            return false;
+        let mut notes: Vec<QcNote> = notes.into_iter().map(normalised_qc_note).collect();
+        notes.sort_by_key(|n| n.ms);
+        let current = current.map(normalised_qc_note);
+        if notes == self.qc.notes() {
+            if current.is_some() {
+                self.qc.set_current(current);
+                self.publish_qc_marks(cx);
+            }
+            cx.notify();
+            return true;
         }
-        let step_name = self.i18n.read(cx).get("qc-notes-add-note").into_owned();
+        let step = step.to_owned();
         let ok = session_entity.update(cx, |entity, cx| {
             entity.update_session(cx, |session| {
-                let mut notes = document_qc_notes(session.document());
-                notes.push(note);
                 let rev = session.revision();
                 session
                     .run(Command::new(
-                        step_name.as_bytes(),
+                        step.as_bytes(),
                         rev,
                         BTreeSet::new(),
                         false,
@@ -1435,115 +1753,372 @@ impl ProblemsPanelView {
             })
         });
         if ok {
+            if current.is_some() {
+                self.qc.set_current(current);
+            }
             let doc = session_entity.read(cx).document().clone();
             self.store.refresh(doc_id.0, &doc);
+            self.refresh_qc(cx);
+            self.publish_qc_marks(cx);
             cx.notify();
         }
         ok
     }
 
-    pub fn set_clipboard_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.clipboard_text = text.into();
-        cx.notify();
-    }
-
-    pub fn clipboard_has_notes(&self) -> bool {
-        !parse_qc_note_text(self.clipboard_text.as_bytes()).is_empty()
-    }
-
-    pub fn qc_panel_menu_items(&self, cx: &App) -> Vec<String> {
-        let i18n = self.i18n.read(cx);
-        let format_disabled = |label: &str| {
-            let mut args = FluentArgs::new();
-            args.set("arg1", FluentValue::from(label));
-            i18n.format("qc-notes-menu-item-disabled", &args)
-        };
-        let clip_base = i18n.get("qc-notes-import-notes-from-the-clipboard");
-        let clip_label = if self.clipboard_has_notes() {
-            clip_base.into_owned()
-        } else {
-            format_disabled(&clip_base)
-        };
-        let any_done = self.active_document(cx).is_some_and(|(_, ent)| {
-            document_qc_notes(ent.read(cx).document())
-                .iter()
-                .any(|n| n.done)
+    fn remember_section(&mut self, section: &[u8], cx: &mut Context<Self>) {
+        let section = String::from_utf8_lossy(section).into_owned();
+        self.settings.update(cx, |s, cx| {
+            let _ = s.set(ids::QC_NOTES_LAST_SECTION, section, cx);
         });
-        let mark_base = i18n.get("qc-notes-mark-all-as-not-done");
-        let mark_label = if any_done {
-            mark_base.into_owned()
-        } else {
-            format_disabled(&mark_base)
-        };
-        vec![
-            i18n.get("qc-notes-import-notes-file-8c5135f4").into_owned(),
-            clip_label,
-            i18n.get("qc-notes-export-notes").into_owned(),
-            mark_label,
-            "|".to_owned(),
-            i18n.get("qc-notes-delete-all-notes-969363af").into_owned(),
-            "|".to_owned(),
-            i18n.get("workspace-move-panel-0ae16530").into_owned(),
-        ]
     }
 
-    pub fn request_delete_all_qc_notes(&mut self, cx: &mut Context<Self>) -> bool {
-        let count = self.qc_notes_total(cx);
-        if count == 0 {
+    pub fn add_qc_note(
+        &mut self,
+        ms: i64,
+        section: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let note = normalised_qc_note(QcNote {
+            ms: ms.max(0),
+            section: section.as_bytes().to_vec(),
+            done: false,
+            text: text.as_bytes().to_vec(),
+        });
+        if note.text.is_empty() {
             return false;
         }
-        let mut args = FluentArgs::new();
-        args.set("count", FluentValue::from(count as i64));
-        let i18n = self.i18n.read(cx);
-        self.delete_all_prompt = Some(QcDeleteAllPrompt {
-            title: i18n.get("qc-notes-delete-all-notes-72d7184f").into_owned(),
-            message: i18n.format("qc-notes-delete-all-qc-note-s", &args),
-            confirm_label: i18n.get("qc-notes-delete-all").into_owned(),
+        let mut notes = self.qc.notes().to_vec();
+        notes.push(note.clone());
+        if !self.write_qc_notes(notes, "Add QC note", Some(note.clone()), cx) {
+            return false;
+        }
+        self.remember_section(&note.section, cx);
+        true
+    }
+
+    fn edit_qc_note(
+        &mut self,
+        index: usize,
+        ms: i64,
+        section: &str,
+        text: &str,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if index >= self.qc.total() {
+            return false;
+        }
+        let note = normalised_qc_note(QcNote {
+            ms: ms.max(0),
+            section: section.as_bytes().to_vec(),
+            done,
+            text: text.as_bytes().to_vec(),
         });
+        if note.text.is_empty() {
+            return false;
+        }
+        let mut notes = self.qc.notes().to_vec();
+        notes[index] = note.clone();
+        if !self.write_qc_notes(notes, "Edit QC note", Some(note.clone()), cx) {
+            return false;
+        }
+        self.remember_section(&note.section, cx);
+        true
+    }
+
+    fn set_qc_done(&mut self, index: usize, done: bool, cx: &mut Context<Self>) -> bool {
+        let mut notes = self.qc.notes().to_vec();
+        let Some(note) = notes.get_mut(index) else {
+            return false;
+        };
+        note.done = done;
+        let current = note.clone();
+        self.write_qc_notes(notes, "Mark QC note done", Some(current), cx)
+    }
+
+    fn remove_qc_note(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let mut notes = self.qc.notes().to_vec();
+        if index >= notes.len() {
+            return false;
+        }
+        notes.remove(index);
+        let ok = self.write_qc_notes(notes, "Delete QC note", None, cx);
+        if ok && self.qc_editing == QcEditing::Note(index) {
+            self.qc_editing = QcEditing::None;
+        }
+        ok
+    }
+
+    pub fn remove_all_qc_notes(&mut self, cx: &mut Context<Self>) -> bool {
+        self.write_qc_notes(Vec::new(), "Delete QC notes", None, cx)
+    }
+
+    /// qt-final's `QcNotesPanel.deleteAll`: asks first, with Cancel as the default.
+    pub(crate) fn delete_all_qc_notes(&mut self, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        let spec = MessageBoxSpec {
+            title: self
+                .tr("qc-notes-delete-all-notes-72d7184f", cx)
+                .to_string(),
+            text: self.tr_count("qc-notes-delete-all-qc-note-s", self.qc.total(), cx),
+            detail: Some(self.tr("qc-notes-undo-brings-them-back", cx).to_string()),
+            severity: NoticeSeverity::Warning,
+            choices: vec![
+                MessageChoice::new(
+                    "delete",
+                    self.tr("qc-notes-delete-all", cx).to_string(),
+                    MessageChoiceRole::Destructive,
+                    false,
+                ),
+                MessageChoice::new(
+                    "cancel",
+                    self.tr("qc-notes-cancel", cx).to_string(),
+                    MessageChoiceRole::Reject,
+                    true,
+                ),
+            ],
+            ..Default::default()
+        };
+        let panel = cx.entity().downgrade();
+        self.qc_messages.update(cx, |host, cx| {
+            host.ask(
+                spec,
+                Some(Box::new(move |outcome, _, cx| {
+                    if outcome.choice_id == "delete" {
+                        let _ = panel.update(cx, |p, cx| p.remove_all_qc_notes(cx));
+                    }
+                })),
+                cx,
+            )
+        });
+    }
+
+    pub fn mark_all_qc_notes_not_done(&mut self, cx: &mut Context<Self>) -> bool {
+        self.refresh_qc(cx);
+        let notes = self
+            .qc
+            .notes()
+            .iter()
+            .cloned()
+            .map(|mut n| {
+                n.done = false;
+                n
+            })
+            .collect();
+        self.write_qc_notes(notes, "Mark QC notes not done", None, cx)
+    }
+
+    fn select_line(&self, line: LineId, cx: &mut Context<Self>) {
+        let Some((_, session_entity)) = self.active_document(cx) else {
+            return;
+        };
+        session_entity.update(cx, |doc, cx| {
+            doc.set_selection(
+                Selection {
+                    active: Some(line),
+                    selected: BTreeSet::from([line]),
+                    anchor: Some(line),
+                    extent: Some(line),
+                },
+                cx,
+            );
+        });
+    }
+
+    fn go_to_note(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
+        let Some((line, seek)) = self.qc.target_of(index) else {
+            return false;
+        };
+        self.publish_qc_marks(cx);
+        if let Some(line) = line {
+            self.select_line(line, cx);
+        }
+        if self.video_ms(cx).is_some()
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            media.update(cx, |m, cx| {
+                m.seek_ms(seek, Instant::now(), cx);
+            });
+        }
         cx.notify();
         true
     }
 
-    pub fn delete_all_prompt(&self) -> Option<&QcDeleteAllPrompt> {
-        self.delete_all_prompt.as_ref()
+    pub fn go_to_entry(&mut self, entry: &ProblemListEntry, cx: &mut Context<Self>) {
+        self.chosen_key = Some(entry.key.clone());
+        match entry.note_index {
+            Some(index) => {
+                self.go_to_note(index, cx);
+            }
+            None => {
+                self.go_to(&entry.id, cx);
+            }
+        }
+        cx.notify();
     }
 
-    pub fn answer_delete_all_prompt(&mut self, answer: &str, cx: &mut Context<Self>) -> bool {
-        if self.delete_all_prompt.take().is_none() {
-            return false;
+    /// qt-final's `step`: Previous and Next walk the shown notes from the current one.
+    pub fn step_qc_note(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        self.refresh_qc(cx);
+        let hide_done = self.hide_done(cx);
+        let from = self.add_time(cx);
+        if let Some(index) = self.qc.step(forward, from, hide_done)
+            && self.go_to_note(index, cx)
+        {
+            self.chosen_key = Some(format!("note:{index}"));
+            return true;
         }
-        if answer != "delete" {
-            cx.notify();
-            return false;
-        }
-        let Some((doc_id, session_entity)) = self.active_document(cx) else {
-            return false;
-        };
-        let step_name = self
+        let text = self
             .i18n
             .read(cx)
-            .get("qc-notes-delete-all-notes-72d7184f")
+            .get("qc-notes-no-more-notes")
             .into_owned();
-        let ok = session_entity.update(cx, |entity, cx| {
-            entity.update_session(cx, |session| {
-                let rev = session.revision();
-                session
-                    .run(Command::new(
-                        step_name.as_bytes(),
-                        rev,
-                        BTreeSet::new(),
-                        false,
-                        |doc| set_document_qc_notes(doc, Vec::new()),
-                    ))
-                    .is_ok()
-            })
-        });
-        if ok {
-            let doc = session_entity.read(cx).document().clone();
-            self.store.refresh(doc_id.0, &doc);
-            cx.notify();
+        self.say(text, cx);
+        false
+    }
+
+    fn editor_text(&self, cx: &App) -> QcEditorText {
+        let i18n = self.i18n.read(cx);
+        let t = |id: &str| SharedString::from(i18n.get(id).into_owned());
+        QcEditorText {
+            time: t("qc-notes-time"),
+            video_time: t("qc-notes-video-time"),
+            line_start: t("qc-notes-line-start"),
+            section: t("qc-notes-section"),
+            note: t("qc-notes-note"),
+            done: t("qc-notes-done-a7936be8"),
+            delete: t("qc-notes-delete"),
+            hint: t("qc-notes-ctrl-enter-saves-esc-cancels"),
+            cancel: t("qc-notes-cancel"),
+            add_note: t("qc-notes-add-note"),
+            save: t("qc-notes-save"),
+            cancel_tip: t("qc-notes-cancel-esc"),
+            add_tip: t("qc-notes-add-note-ctrl-enter"),
+            save_tip: t("qc-notes-save-ctrl-enter"),
         }
-        ok
+    }
+
+    fn ensure_editor(
+        &mut self,
+        adding: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<QcNoteEditor> {
+        let slot = if adding {
+            &self.qc_add_editor
+        } else {
+            &self.qc_row_editor
+        };
+        if let Some(editor) = slot {
+            return editor.clone();
+        }
+        let tr = self.editor_text(cx);
+        let placeholder = SharedString::from(
+            self.i18n
+                .read(cx)
+                .get("qc-notes-what-needs-fixing")
+                .into_owned(),
+        );
+        let editor = cx.new(|cx| QcNoteEditor::new(adding, tr, placeholder, window, cx));
+        let sub = cx.subscribe(&editor, move |this, _, event: &QcEditorEvent, cx| {
+            this.on_editor_event(adding, event, cx);
+        });
+        self.qc_editor_subs.push(sub);
+        if adding {
+            self.qc_add_editor = Some(editor.clone());
+        } else {
+            self.qc_row_editor = Some(editor.clone());
+        }
+        editor
+    }
+
+    fn on_editor_event(&mut self, adding: bool, event: &QcEditorEvent, cx: &mut Context<Self>) {
+        match event {
+            QcEditorEvent::Save {
+                ms,
+                section,
+                text,
+                done,
+            } => {
+                let saved = match (adding, self.qc_editing) {
+                    (true, _) => self.add_qc_note(*ms, section, text, cx),
+                    (false, QcEditing::Note(index)) => {
+                        self.edit_qc_note(index, *ms, section, text, *done, cx)
+                    }
+                    _ => false,
+                };
+                if saved {
+                    if let Some(index) = self.qc.current(self.hide_done(cx)) {
+                        self.chosen_key = Some(format!("note:{index}"));
+                    }
+                    self.stop_editing(cx);
+                }
+            }
+            QcEditorEvent::Cancel => self.stop_editing(cx),
+            QcEditorEvent::Remove => {
+                if let QcEditing::Note(index) = self.qc_editing {
+                    self.remove_qc_note(index, cx);
+                }
+            }
+        }
+    }
+
+    fn sections_for_editor(&self) -> Vec<String> {
+        self.qc.sections().into_iter().map(|s| s.name).collect()
+    }
+
+    /// qt-final's `QcNotesPanel.startAdding`: opens the add editor at `ms`, or at the add time.
+    pub fn start_adding(&mut self, ms: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        if !self.qc_editable(cx) {
+            return;
+        }
+        self.qc_exporting = false;
+        self.qc_editing = QcEditing::New;
+        let ms = ms
+            .filter(|ms| *ms >= 0)
+            .unwrap_or_else(|| self.add_time(cx));
+        let section = self.last_section(cx);
+        let sections = self.sections_for_editor();
+        let line_ms = self.line_start(cx);
+        let video_ms = self.video_ms(cx);
+        let editor = self.ensure_editor(true, window, cx);
+        editor.update(cx, |e, cx| {
+            e.load(
+                ms, &section, "", false, sections, line_ms, video_ms, window, cx,
+            )
+        });
+        cx.notify();
+    }
+
+    fn start_editing(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.qc_editable(cx) {
+            return;
+        }
+        let Some(note) = self.qc.notes().get(index).cloned() else {
+            return;
+        };
+        self.qc_exporting = false;
+        self.chosen_key = Some(format!("note:{index}"));
+        self.qc_editing = QcEditing::Note(index);
+        let sections = self.sections_for_editor();
+        let line_ms = self.line_start(cx);
+        let video_ms = self.video_ms(cx);
+        let editor = self.ensure_editor(false, window, cx);
+        let section = String::from_utf8_lossy(&note.section).into_owned();
+        let text = String::from_utf8_lossy(&note.text).replace("\\N", "\n");
+        editor.update(cx, |e, cx| {
+            e.load(
+                note.ms, &section, &text, note.done, sections, line_ms, video_ms, window, cx,
+            )
+        });
+        cx.notify();
+    }
+
+    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        self.qc_editing = QcEditing::None;
+        cx.notify();
     }
 }
 
@@ -1569,46 +2144,1018 @@ impl Panel for ProblemsPanelView {
     }
 }
 
-impl Render for ProblemsPanelView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let dir = self.i18n.read(cx).direction();
+impl ProblemsPanelView {
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+    }
+
+    fn tr_with(&self, id: &str, cx: &App, set: impl FnOnce(&mut FluentArgs)) -> String {
+        let mut args = FluentArgs::new();
+        set(&mut args);
+        self.i18n.read(cx).format(id, &args)
+    }
+
+    fn tr_count(&self, id: &str, count: usize, cx: &App) -> String {
+        self.tr_with(id, cx, |a| a.set("count", FluentValue::from(count as i64)))
+    }
+
+    fn clipboard_has_notes(cx: &App) -> bool {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| !parse_qc_note_text(text.as_bytes()).is_empty())
+    }
+
+    /// qt-final's `QcNotesPanel.importText`: asks Add or Replace when the file already has notes.
+    fn import_qc_text(&mut self, text: &[u8], name: &str, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        let incoming = parse_qc_note_text(text);
+        if incoming.is_empty() {
+            let said = if name.is_empty() {
+                self.tr("qc-notes-the-clipboard-has-no-notes", cx)
+                    .to_string()
+            } else {
+                let name = name.to_owned();
+                self.tr_with("qc-notes-has-no-notes-a-note", cx, |a| {
+                    a.set("arg1", FluentValue::from(name))
+                })
+            };
+            self.say(said, cx);
+            return;
+        }
+        let existing = self.qc.total();
+        if existing == 0 {
+            self.finish_qc_import(&incoming, false, cx);
+            return;
+        }
+        let mut sections: Vec<&[u8]> = Vec::new();
+        for note in &incoming {
+            if !sections.contains(&note.section.as_slice()) {
+                sections.push(&note.section);
+            }
+        }
+        let sections = sections.len();
+        let duplicates = import_qc_notes(self.qc.notes().to_vec(), &incoming, false).skipped;
+        let count = incoming.len();
+        let source = if name.is_empty() {
+            self.tr("qc-notes-the-clipboard", cx).to_string()
+        } else {
+            name.to_owned()
+        };
+        let text = [
+            self.tr_with("qc-notes-has-note-s", cx, |a| {
+                a.set("arg1", FluentValue::from(source));
+                a.set("count", FluentValue::from(count as i64));
+            }),
+            self.tr_count("qc-notes-in-section-s", sections, cx),
+            self.tr_count("qc-notes-this-file-already-has-note", existing, cx),
+        ]
+        .join(" ");
+        let spec = MessageBoxSpec {
+            title: self.tr("qc-notes-import-qc-notes", cx).to_string(),
+            text,
+            detail: (duplicates > 0)
+                .then(|| self.tr_count("qc-notes-adding-skips-note-s-that", duplicates, cx)),
+            choices: vec![
+                MessageChoice::new(
+                    "add",
+                    self.tr_count("qc-notes-add-note-s", count - duplicates, cx),
+                    MessageChoiceRole::Accept,
+                    true,
+                ),
+                MessageChoice::new(
+                    "replace",
+                    self.tr("qc-notes-replace-the-notes-in-this", cx)
+                        .to_string(),
+                    MessageChoiceRole::Destructive,
+                    false,
+                ),
+                MessageChoice::new(
+                    "cancel",
+                    self.tr("qc-notes-cancel", cx).to_string(),
+                    MessageChoiceRole::Reject,
+                    false,
+                ),
+            ],
+            ..Default::default()
+        };
+        let panel = cx.entity().downgrade();
+        self.qc_messages.update(cx, |host, cx| {
+            host.ask(
+                spec,
+                Some(Box::new(move |outcome, _, cx| {
+                    let replace = match outcome.choice_id.as_str() {
+                        "add" => false,
+                        "replace" => true,
+                        _ => return,
+                    };
+                    let _ = panel.update(cx, |p, cx| p.finish_qc_import(&incoming, replace, cx));
+                })),
+                cx,
+            )
+        });
+    }
+
+    fn finish_qc_import(&mut self, incoming: &[QcNote], replace: bool, cx: &mut Context<Self>) {
+        let result = import_qc_notes(self.qc.notes().to_vec(), incoming, replace);
+        if !self.write_qc_notes(result.notes, "Import QC notes", None, cx) {
+            return;
+        }
+        let mut said = self.tr_count("qc-notes-imported-note-s", result.added, cx);
+        if result.skipped > 0 {
+            said.push(' ');
+            said.push_str(&self.tr_count("qc-notes-were-already-in-the-file", result.skipped, cx));
+        }
+        let lineless = self
+            .qc
+            .rows(self.hide_done(cx))
+            .iter()
+            .filter(|r| r.row == 0)
+            .count();
+        if lineless > 0 {
+            said.push(' ');
+            said.push_str(&self.tr_count("qc-notes-note-s-have-no-line", lineless, cx));
+        }
+        self.say(said, cx);
+    }
+
+    fn import_qc_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+                self.import_qc_text(text, &name, cx)
+            }
+            Err(error) => {
+                let said = self.tr_with("qc-notes-could-not-be-read", cx, |a| {
+                    a.set("arg1", FluentValue::from(name));
+                    a.set("arg2", FluentValue::from(error.to_string()));
+                });
+                self.say(said, cx);
+            }
+        }
+    }
+
+    pub(crate) fn open_qc_import(&mut self, cx: &mut Context<Self>) {
+        let prompt = self
+            .tr("qc-notes-import-notes-file-f0b2023f", cx)
+            .to_string();
+        choose_notes_file(prompt, cx, |path, cx| {
+            if let Some(panel) = qc_notes_panel(cx) {
+                panel.update(cx, |p, cx| p.import_qc_file(&path, cx));
+            }
+        });
+    }
+
+    pub(crate) fn import_qc_clipboard(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.import_qc_text(text.as_bytes(), "", cx);
+    }
+
+    pub(crate) fn open_qc_export(&mut self, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        self.qc_editing = QcEditing::None;
+        self.qc_exporting = true;
+        self.qc_export_done = false;
+        self.qc_export_section = !self.qc.section.is_empty();
+        cx.notify();
+    }
+
+    fn qc_export_only_section(&self) -> bool {
+        !self.qc.section.is_empty() && self.qc_export_section
+    }
+
+    fn qc_export_count(&self) -> usize {
+        let only_section = self.qc_export_only_section();
+        self.qc
+            .sections()
+            .into_iter()
+            .filter(|s| !only_section || s.name == self.qc.section)
+            .map(|s| if self.qc_export_done { s.count } else { s.open })
+            .sum()
+    }
+
+    fn start_qc_export(&mut self, cx: &mut Context<Self>) {
+        let prompt = self.tr("qc-notes-export-qc-notes", cx).to_string();
+        save_notes_file(prompt, cx, |path, cx| {
+            if let Some(panel) = qc_notes_panel(cx) {
+                panel.update(cx, |p, cx| p.export_qc_to(&path, cx));
+            }
+        });
+    }
+
+    fn export_qc_to(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        let include_done = self.qc_export_done;
+        let only_section = self.qc_export_only_section();
+        let chosen: Vec<QcNote> = self
+            .qc
+            .notes()
+            .iter()
+            .filter(|note| {
+                (include_done || !note.done)
+                    && (!only_section || String::from_utf8_lossy(&note.section) == self.qc.section)
+            })
+            .cloned()
+            .collect();
+        let count = chosen.len();
+        let text = format_qc_note_text(&chosen);
+        match std::fs::write(path, text) {
+            Ok(()) => {
+                self.qc_exporting = false;
+                let said = self.tr_count("qc-notes-exported-note-s", count, cx);
+                self.say(said, cx);
+            }
+            Err(_) => {
+                let said = self.tr("qc-notes-the-notes-could-not-be", cx);
+                self.say(said, cx);
+            }
+        }
+    }
+
+    fn choose_entry(&mut self, key: String, cx: &mut Context<Self>) {
+        self.chosen_key = Some(key);
+        self.scroll_to_chosen = true;
+        cx.notify();
+    }
+
+    fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let entries = self.entries(cx);
-        let mut root = div()
-            .id("problems-panel-list")
+        if entries.is_empty() {
+            return;
+        }
+        let row = self
+            .chosen_key
+            .as_deref()
+            .and_then(|k| entries.iter().position(|e| e.key == k));
+        let chosen = row.map(|r| entries[r].clone());
+        let note = chosen.as_ref().and_then(|e| e.note_index);
+        let at = |r: isize| {
+            entries[r.clamp(0, entries.len() as isize - 1) as usize]
+                .key
+                .clone()
+        };
+        let ks = &event.keystroke;
+        match ks.key.as_str() {
+            "down" | "up" => {
+                let step = if ks.key == "down" { 1 } else { -1 };
+                let key = at(row.map_or(0, |r| r as isize + step));
+                self.choose_entry(key, cx);
+            }
+            "menu" if chosen.as_ref().is_some_and(|e| e.note_index.is_none()) => {
+                if let Some(entry) = chosen {
+                    self.open_fix_menu(&entry.key, window, cx);
+                }
+            }
+            "enter" if chosen.is_some() && !ks.modifiers.alt => {
+                if let Some(entry) = chosen {
+                    self.go_to_entry(&entry, cx);
+                }
+            }
+            "space" if note.is_some() => {
+                if let Some(index) = note {
+                    let done = self.qc.notes().get(index).is_some_and(|n| n.done);
+                    self.set_qc_done(index, !done, cx);
+                }
+            }
+            "f2" if note.is_some() => {
+                if let Some(index) = note {
+                    self.start_editing(index, window, cx);
+                }
+            }
+            "delete" if note.is_some() => {
+                if let Some(index) = note {
+                    self.remove_qc_note(index, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn chip_row(&self, cx: &App) -> Div {
+        let dir = self.i18n.read(cx).direction();
+        div().flex().flex_row_for(dir).flex_wrap().gap(px(4.0))
+    }
+
+    fn severity_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+        let mut row = self.chip_row(cx).child(filter_chip(
+            "problemsSeverityAll",
+            self.tr("qc-notes-all", cx),
+            self.severity_filter.is_none(),
+            c,
+            None,
+            cx.listener(|this, _, _, cx| this.set_severity_filter(None, cx)),
+        ));
+        for chip in self.severities(cx) {
+            let name = self.tr(
+                match chip.id {
+                    "error" => "qc-notes-errors",
+                    "warning" => "qc-notes-warnings",
+                    "info" => "qc-notes-info-df9ad8d6",
+                    _ => "qc-notes-hints",
+                },
+                cx,
+            );
+            let on = self.severity_filter.map(severity_id) == Some(chip.id);
+            let id = chip.id;
+            row = row.child(filter_chip(
+                ElementId::from((ElementId::from("problemsSeverity"), id)),
+                format!("{name}  {}", chip.count).into(),
+                on,
+                c,
+                Some(severity_ink(id, c)),
+                cx.listener(move |this, _, _, cx| {
+                    this.set_severity_filter((!on).then_some(id), cx)
+                }),
+            ));
+        }
+        row
+    }
+
+    fn source_chips(&self, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+        let mut row = self.chip_row(cx).child(filter_chip(
+            "problemsSourceAll",
+            self.tr("qc-notes-all-sources", cx),
+            self.source_filter.is_none(),
+            c,
+            None,
+            cx.listener(|this, _, _, cx| this.set_source_filter(None, cx)),
+        ));
+        for chip in self.sources(cx) {
+            let on = self.source_filter.as_deref() == Some(chip.id.as_str());
+            let id = chip.id.clone();
+            row = row.child(filter_chip(
+                ElementId::from((ElementId::from("problemsSource"), chip.id.clone())),
+                format!("{}  {}", chip.name, chip.count).into(),
+                on,
+                c,
+                None,
+                cx.listener(move |this, _, _, cx| {
+                    this.set_source_filter((!on).then_some(id.as_str()), cx)
+                }),
+            ));
+        }
+        row
+    }
+
+    fn section_chips(&self, hide_done: bool, c: &ControlColours, cx: &mut Context<Self>) -> Div {
+        let all = format!("{}  {}", self.tr("qc-notes-all", cx), self.qc.total());
+        let mut row = self.chip_row(cx).child(filter_chip(
+            "qcNotesSectionAll",
+            all.into(),
+            self.qc.section.is_empty(),
+            c,
+            None,
+            cx.listener(|this, _, _, cx| {
+                this.qc.section.clear();
+                this.publish_qc_marks(cx);
+                cx.notify();
+            }),
+        ));
+        for section in self.qc.sections() {
+            let count = if hide_done && section.open != section.count {
+                let (open, count) = (section.open as i64, section.count as i64);
+                self.tr_with("qc-notes-of", cx, |a| {
+                    a.set("arg1", FluentValue::from(open));
+                    a.set("arg2", FluentValue::from(count));
+                })
+            } else {
+                section.count.to_string()
+            };
+            let on = self.qc.section == section.name;
+            let name = section.name.clone();
+            row = row.child(filter_chip(
+                ElementId::from((ElementId::from("qcNotesSection"), section.name.clone())),
+                format!("{}  {count}", section.name).into(),
+                on,
+                c,
+                None,
+                cx.listener(move |this, _, _, cx| {
+                    this.qc.section = if on { String::new() } else { name.clone() };
+                    this.publish_qc_marks(cx);
+                    cx.notify();
+                }),
+            ));
+        }
+        row
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn entry_row(
+        &mut self,
+        at: usize,
+        entry: &ProblemListEntry,
+        chosen: bool,
+        current: bool,
+        editable: bool,
+        inset: f32,
+        c: &ControlColours,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let (Some(index), QcEditing::Note(editing)) = (entry.note_index, self.qc_editing)
+            && index == editing
+        {
+            let editor = self.ensure_editor(false, window, cx);
+            return div().flex_none().child(editor).into_any_element();
+        }
+        let hover = c.hover;
+        let dir = self.i18n.read(cx).direction();
+        let clicked = entry.clone();
+        let menu_key = entry.key.clone();
+        let mut row = div()
+            .id(("qcNotesRow", at))
+            .flex_none()
+            .flex()
+            .flex_row_for(dir)
+            .items_start()
+            .gap(px(8.0))
+            .px(px(4.0))
+            .min_h(px(CONTROL_HEIGHT))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(if current {
+                rgba(c.accent).into()
+            } else {
+                gpui::transparent_black()
+            })
+            .when(chosen, |d| d.bg(rgba(c.select)))
+            .when(!chosen, |d| d.hover(move |s| s.bg(rgba(hover))))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.focus_handle.focus(window, cx);
+                match clicked.note_index {
+                    Some(index) if event.click_count() >= 2 => {
+                        this.start_editing(index, window, cx)
+                    }
+                    _ => this.go_to_entry(&clicked, cx),
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    this.focus_handle.focus(window, cx);
+                    this.open_fix_menu(&menu_key, window, cx);
+                }),
+            );
+        let label = |text: String, cx: &App| {
+            div()
+                .pt(px(inset + 1.0))
+                .type_role(TypeRole::SMALL, cx)
+                .text_color(rgba(c.muted))
+                .whitespace_nowrap()
+                .child(text)
+        };
+        match entry.note_index {
+            Some(index) => {
+                let done = entry.done;
+                row = row
+                    .when(done, |d| d.opacity(0.55))
+                    .child(
+                        div()
+                            .pt(px(((CONTROL_HEIGHT - INDICATOR) / 2.0).floor()))
+                            .child(
+                                CheckBox::new(("qcNoteDone", index), "")
+                                    .checked(done)
+                                    .disabled(!editable)
+                                    .on_toggle(toggle_listener(cx, move |this, on, _, cx| {
+                                        this.set_qc_done(index, on, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .py(px(inset))
+                            .font_features(tnum())
+                            .whitespace_nowrap()
+                            .child(entry.time_text.clone()),
+                    )
+                    .when(self.qc.section.is_empty(), |d| {
+                        d.child(label(entry.section.clone(), cx))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(inset))
+                            .when(done, |d| d.line_through())
+                            .child(entry.text.clone()),
+                    );
+            }
+            None => {
+                let source = if entry.fixes.is_empty() {
+                    entry.source_name.clone()
+                } else {
+                    let (count, name) = (entry.fixes.len() as i64, entry.source_name.clone());
+                    self.tr_with("qc-notes-fix-es", cx, |a| {
+                        a.set("count", FluentValue::from(count));
+                        a.set("arg1", FluentValue::from(name));
+                    })
+                };
+                row = row
+                    .child(
+                        div()
+                            .mt(px((CONTROL_HEIGHT - 8.0) / 2.0))
+                            .size(px(8.0))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(rgba(severity_ink(severity_id(entry.severity), c))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(inset))
+                            .child(entry.message.clone()),
+                    )
+                    .child(label(source, cx));
+            }
+        }
+        row.into_any_element()
+    }
+
+    fn empty_state(
+        &self,
+        has_document: bool,
+        can_keep: bool,
+        editable: bool,
+        c: &ControlColours,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ready = has_document && can_keep;
+        let dir = self.i18n.read(cx).direction();
+        div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .size_full()
-            .overflow_y_scroll()
-            .p(panel_padding_px())
-            .gap(px(4.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir);
-        if let Some(reason) = self.qc_empty_reason(cx) {
-            return root.child(EmptyStateView::new(reason).with_icon("qc-notes"));
-        }
-        if entries.is_empty() {
-            let empty_title = self
-                .i18n
-                .read(cx)
-                .get("qc-notes-no-more-notes")
-                .into_owned();
-            return root.child(EmptyStateView::new(empty_title).with_icon("qc-notes"));
-        }
-        for entry in entries {
-            root = root.child(div().child(format!(
-                "{} | {}",
-                entry.group,
-                if entry.kind == ProblemEntryKind::Note {
-                    entry.text
-                } else {
-                    entry.message
-                }
-            )));
-        }
-        root
+            .justify_center()
+            .items_center()
+            .gap(px(8.0))
+            .when(!has_document || can_keep, |d| {
+                d.child(div().type_role(TypeRole::BODY_STRONG, cx).child(self.tr(
+                    if has_document {
+                        "qc-notes-drop-a-notes-file-here"
+                    } else {
+                        "qc-notes-open-a-subtitle-file-to"
+                    },
+                    cx,
+                )))
+            })
+            .when(has_document && !can_keep, |d| {
+                d.child(
+                    div()
+                        .id("qcNotesEmptyReason")
+                        .w_full()
+                        .text_center()
+                        .child(self.tr("qc-notes-only-ass-and-ssa-files", cx)),
+                )
+            })
+            .when(ready, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_row_for(dir)
+                        .gap(px(8.0))
+                        .child(
+                            Button::new(
+                                "qcNotesEmptyImport",
+                                self.tr("qc-notes-import-notes-file-8c5135f4", cx),
+                            )
+                            .disabled(!editable)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_qc_import(cx))),
+                        )
+                        .child(
+                            Button::new(
+                                "qcNotesEmptyPaste",
+                                self.tr("qc-notes-import-from-the-clipboard", cx),
+                            )
+                            .disabled(!editable || !Self::clipboard_has_notes(cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.import_qc_clipboard(cx))),
+                        ),
+                )
+                .child(
+                    div()
+                        .type_role(TypeRole::SMALL, cx)
+                        .text_color(rgba(c.muted))
+                        .text_center()
+                        .child(self.tr("qc-notes-notes-start-with-a-time", cx)),
+                )
+            })
     }
+
+    fn export_bar(&self, c: &ControlColours, cx: &mut Context<Self>) -> impl IntoElement {
+        let dir = self.i18n.read(cx).direction();
+        let has_section = !self.qc.section.is_empty();
+        let only_section = self.qc_export_only_section();
+        let section_label: SharedString = if has_section {
+            let section = self.qc.section.clone();
+            self.tr_with("qc-notes-only-the-chosen-section-3343c57b", cx, |a| {
+                a.set("arg1", FluentValue::from(section));
+            })
+            .into()
+        } else {
+            self.tr("qc-notes-only-the-chosen-section-87d9c455", cx)
+        };
+        let count = self.qc_export_count();
+        div()
+            .id("qcNotesExportBar")
+            .flex()
+            .flex_col()
+            .p(px(8.0))
+            .gap(px(4.0))
+            .bg(rgba(c.raised))
+            .border_1()
+            .border_color(rgba(c.line))
+            .rounded(px(RADIUS))
+            .child(
+                div()
+                    .type_role(TypeRole::BODY_STRONG, cx)
+                    .child(self.tr("qc-notes-export-qc-notes", cx)),
+            )
+            .child(
+                CheckBox::new(
+                    "qcNotesExportDone",
+                    self.tr("qc-notes-include-done-notes", cx),
+                )
+                .checked(self.qc_export_done)
+                .on_toggle(toggle_listener(cx, |this, on, _, cx| {
+                    this.qc_export_done = on;
+                    cx.notify();
+                })),
+            )
+            .child(
+                CheckBox::new("qcNotesExportSection", section_label)
+                    .checked(only_section)
+                    .disabled(!has_section)
+                    .on_toggle(toggle_listener(cx, |this, on, _, cx| {
+                        this.qc_export_section = on;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .justify_end()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        Button::new("qcNotesExportCancel", self.tr("qc-notes-cancel", cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.qc_exporting = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(
+                            "qcNotesExportRun",
+                            self.tr_count("qc-notes-export-note-s", count, cx),
+                        )
+                        .primary()
+                        .disabled(count == 0)
+                        .on_click(cx.listener(|this, _, _, cx| this.start_qc_export(cx))),
+                    ),
+            )
+    }
+}
+
+fn severity_ink(id: &str, c: &ControlColours) -> Colour {
+    match id {
+        "error" => c.danger,
+        "warning" => c.warning,
+        "info" => c.accent,
+        _ => c.muted,
+    }
+}
+
+impl Render for ProblemsPanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.shown_in = Some(window.window_handle());
+        self.sync_when_documents_change(cx);
+        self.refresh_qc(cx);
+        self.drop_stale_filters(cx);
+        let c = ControlColours::active(cx);
+        let dir = self.i18n.read(cx).direction();
+        let document = self.active_document(cx);
+        let has_document = document.is_some();
+        let can_keep = document
+            .as_ref()
+            .is_some_and(|(_, e)| e.read(cx).document().parts().format == SubtitleFormat::Ass);
+        let editable = self.qc_editable(cx);
+        let hide_done = self.hide_done(cx);
+        let total = self.qc.total();
+        let problem_count = self.problem_count(cx);
+        let listed = total > 0 || problem_count > 0;
+        let entries = self.entries(cx);
+        let chosen_row = self
+            .chosen_key
+            .as_deref()
+            .and_then(|k| entries.iter().position(|e| e.key == k));
+        let current_note = self.qc.current(hide_done);
+        let inset = ((CONTROL_HEIGHT - label_height(window, cx)) / 2.0)
+            .floor()
+            .max(0.0);
+
+        let mut root = div()
+            .id("qcNotesTool")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .p(px(8.0))
+            .gap(px(8.0))
+            .bg(rgba(c.panel))
+            .text_color(rgba(c.text))
+            .text_align_for(dir);
+
+        if has_document {
+            let mut count = format!(
+                "{} · {}",
+                self.tr("qc-notes-in-this-file", cx),
+                self.tr_count("qc-notes-note-s", total, cx)
+            );
+            if problem_count > 0 {
+                count.push_str(" · ");
+                count.push_str(&self.tr_count("qc-notes-problem-s", problem_count, cx));
+            }
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("qcNotesCount")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .type_role(TypeRole::SMALL, cx)
+                            .font_features(tnum())
+                            .text_color(rgba(c.muted))
+                            .child(count),
+                    )
+                    .child(
+                        Button::new("qcNotesAdd", self.tr("qc-notes-add-note", cx))
+                            .icon("add")
+                            .disabled(!editable || self.qc_editing == QcEditing::New)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_adding(None, window, cx)
+                            })),
+                    ),
+            );
+        }
+
+        if self.qc_exporting {
+            root = root.child(self.export_bar(&c, cx));
+        }
+
+        if self.qc_editing == QcEditing::New {
+            let editor = self.ensure_editor(true, window, cx);
+            root = root.child(editor);
+        }
+
+        if problem_count > 0 {
+            root = root
+                .child(self.severity_chips(&c, cx))
+                .child(self.source_chips(&c, cx));
+        }
+        if total > 0 && self.qc_sections_visible() {
+            root = root.child(self.section_chips(hide_done, &c, cx));
+        }
+
+        if listed {
+            let mut list = div()
+                .id("qcNotesList")
+                .track_focus(&self.focus_handle)
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
+                .on_key_down(cx.listener(Self::on_list_key));
+            let mut group: Option<&str> = None;
+            let mut child = 0usize;
+            let mut chosen_child = None;
+            for (at, entry) in entries.iter().enumerate() {
+                if group != Some(entry.group.as_str()) {
+                    group = Some(entry.group.as_str());
+                    list = list.child(
+                        div()
+                            .flex_none()
+                            .pt(px(8.0))
+                            .pb(px(4.0))
+                            .pl(px(4.0))
+                            .type_role(TypeRole::SMALL_STRONG, cx)
+                            .text_color(rgba(c.muted))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(entry.group.clone()),
+                    );
+                    child += 1;
+                }
+                if chosen_row == Some(at) {
+                    chosen_child = Some(child);
+                }
+                let current = entry.note_index.is_some() && entry.note_index == current_note;
+                let row = self.entry_row(
+                    at,
+                    entry,
+                    chosen_row == Some(at),
+                    current,
+                    editable,
+                    inset,
+                    &c,
+                    window,
+                    cx,
+                );
+                list = list.child(row);
+                child += 1;
+            }
+            if std::mem::take(&mut self.scroll_to_chosen)
+                && let Some(child) = chosen_child
+            {
+                self.list_scroll.scroll_to_item(child);
+            }
+            root = root.child(
+                div().relative().flex_1().min_h_0().child(list).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .child(ScrollBar::vertical("qcNotesListBar", &self.list_scroll)),
+                ),
+            );
+        } else if self.qc_editing != QcEditing::New {
+            root = root.child(self.empty_state(has_document, can_keep, editable, &c, cx));
+        }
+
+        if let Some(message) = self.qc_message.clone() {
+            root = root.child(div().id("qcNotesMessage").w_full().child(message));
+        }
+
+        if total > 0 {
+            let position = match chosen_row {
+                Some(row) => {
+                    let (row, len) = (row as i64 + 1, entries.len() as i64);
+                    self.tr_with("qc-notes-of", cx, |a| {
+                        a.set("arg1", FluentValue::from(row));
+                        a.set("arg2", FluentValue::from(len));
+                    })
+                }
+                None => self.tr_count("qc-notes-note-s", self.qc.rows(hide_done).len(), cx),
+            };
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        ToolButton::new(
+                            "qcNotesPrevious",
+                            "chevron-left",
+                            self.tr("qc-notes-previous", cx),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.step_qc_note(false, cx);
+                        })),
+                    )
+                    .child(
+                        ToolButton::new(
+                            "qcNotesNext",
+                            "chevron-right",
+                            self.tr("qc-notes-next", cx),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.step_qc_note(true, cx);
+                        })),
+                    )
+                    .child(
+                        div().ml(px(4.0)).child(
+                            CheckBox::new("qcNotesHideDone", self.tr("qc-notes-hide-done", cx))
+                                .checked(hide_done)
+                                .on_toggle(toggle_listener(cx, |this, on, _, cx| {
+                                    this.set_hide_done(on, cx)
+                                })),
+                        ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("qcNotesPosition")
+                            .type_role(TypeRole::SMALL, cx)
+                            .font_features(tnum())
+                            .text_color(rgba(c.muted))
+                            .whitespace_nowrap()
+                            .child(position),
+                    ),
+            );
+        }
+        root.child(self.qc_messages.read(cx).box_view().clone())
+    }
+}
+
+/// The one Problems panel, alive from startup so its commands and the Grid's marks don't depend
+/// on the panel being open.
+struct QcNotesPanelHandle(Entity<ProblemsPanelView>);
+
+impl Global for QcNotesPanelHandle {}
+
+pub fn qc_notes_panel(cx: &App) -> Option<Entity<ProblemsPanelView>> {
+    cx.try_global::<QcNotesPanelHandle>()
+        .map(|handle| handle.0.clone())
+}
+
+/// The Problems panel, created once the globals it reads are installed.
+pub(crate) fn ensure_qc_notes_panel(cx: &mut App) -> Option<Entity<ProblemsPanelView>> {
+    if let Some(panel) = qc_notes_panel(cx) {
+        return Some(panel);
+    }
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let settings = cx.try_global::<SettingsHandle>()?.0.clone();
+    let i18n = cx.try_global::<I18nHandle>()?.0.clone();
+    let problems = cx.try_global::<ProblemsHandle>()?.0.clone();
+    let editor_focus = cx
+        .try_global::<hikari_shell::EditorFocusHandle>()
+        .map(|h| h.0.clone())
+        .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
+    let panel =
+        cx.new(|cx| ProblemsPanelView::new(workspace, settings, i18n, problems, editor_focus, cx));
+    cx.set_global(QcNotesPanelHandle(panel.clone()));
+    Some(panel)
+}
+
+/// Moves to the next or previous shown note, with a notice at the end while the panel is closed.
+pub(crate) fn step_qc_note(forward: bool, cx: &mut App) -> bool {
+    let Some(panel) = qc_notes_panel(cx) else {
+        return false;
+    };
+    let moved = panel.update(cx, |panel, cx| panel.step_qc_note(forward, cx));
+    let open = panel_statuses(cx)
+        .iter()
+        .any(|status| status.panel == PROBLEMS_DOCK_NAME && status.open);
+    if !moved && !open {
+        let i18n = panel.read(cx).i18n.read(cx);
+        let notice = LogNoticeRequest::new(
+            LogSeverity::Info,
+            i18n.get("qc-notes-qc-notes").into_owned(),
+            i18n.get("qc-notes-no-more-notes").into_owned(),
+        );
+        post_notice(cx, notice);
+    }
+    moved
+}
+
+/// Shows the panel, building it on first use, then runs `action` in the window it is in.
+pub(crate) fn in_shown_qc_notes_panel(
+    cx: &mut App,
+    action: impl FnOnce(&mut ProblemsPanelView, &mut Window, &mut Context<ProblemsPanelView>) + 'static,
+) {
+    if !show_panel(PROBLEMS_PANEL_NAME, cx) {
+        return;
+    }
+    cx.defer(move |cx| {
+        let Some(panel) = qc_notes_panel(cx) else {
+            return;
+        };
+        let shown_in = panel
+            .read(cx)
+            .shown_in
+            .filter(|window| cx.windows().contains(window))
+            .or_else(|| cx.try_global::<PanelHost>().map(PanelHost::window));
+        if let Some(shown_in) = shown_in {
+            let _ = shown_in.update(cx, |_, window, cx| {
+                panel.update(cx, |panel, cx| action(panel, window, cx));
+            });
+        }
+    });
+}
+
+/// Runs Quick fix on the panel's chosen row; `false` when keyboard focus is outside the panel.
+pub(crate) fn quick_fix_in_panel(window: &mut Window, cx: &mut App) -> bool {
+    let Some(panel) = qc_notes_panel(cx) else {
+        return false;
+    };
+    let focused = panel
+        .read(cx)
+        .focus_handle
+        .clone()
+        .contains_focused(window, cx);
+    if focused {
+        panel.update(cx, |panel, cx| panel.quick_fix_chosen(window, cx));
+    }
+    focused
 }
 
 pub struct ProblemsPanelRegistration;
@@ -1616,7 +3163,7 @@ pub struct ProblemsPanelRegistration;
 impl PanelRegistration for ProblemsPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
         PanelDescriptor {
-            icon: Some("problems".into()),
+            icon: Some("qc-notes".into()),
             preferred_placement: DockPlacement::Right,
             minimum_body_hint: size(px(300.0), px(220.0)),
             toggle_command: Some(QC_NOTES_COMMAND_ID.into()),
@@ -1630,24 +3177,9 @@ impl PanelRegistration for ProblemsPanelRegistration {
         _window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
-        let workspace = cx.global::<WorkspaceHandle>().0.clone();
-        let settings = cx.global::<SettingsHandle>().0.clone();
-        let problems = cx.global::<ProblemsHandle>().0.clone();
-        let editor_focus = cx
-            .try_global::<hikari_shell::EditorFocusHandle>()
-            .map(|h| h.0.clone())
-            .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(|cx| {
-            ProblemsPanelView::new(
-                workspace,
-                settings,
-                i18n.clone(),
-                problems,
-                editor_focus,
-                cx,
-            )
-        });
+        let entity = ensure_qc_notes_panel(cx)
+            .expect("the app installs its workspace, settings, locale and problems before panels");
         DockPanelEntry::new(meta, entity)
     }
 }
