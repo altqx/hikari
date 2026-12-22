@@ -120,7 +120,7 @@ impl MuxWindow {
             resizable: true,
             activate: true,
         };
-        open_dialog(spec, cx, move |window, cx| {
+        open_dialog(spec, cx, move |window, cx: &mut Context<Self>| {
             let weak = cx.entity().downgrade();
             window.on_window_should_close(cx, move |_, cx| {
                 weak.update(cx, |this, cx| this.may_close(cx))
