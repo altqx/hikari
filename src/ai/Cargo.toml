@@ -16,6 +16,7 @@ getrandom.workspace = true
 hikari-agent-catalog.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
+hikari-hotkeys.workspace = true
 hikari-line-measures.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-seams.workspace = true

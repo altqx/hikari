@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
 use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
+use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 
@@ -37,11 +38,11 @@ pub(super) struct Flow {
 
 impl Flow {
     fn in_current(
-        source_control: &Entity<SourceControl>,
+        (source_control, shell): (&Entity<SourceControl>, WindowId),
         action: Action,
         cx: &App,
     ) -> Option<Self> {
-        let current = source_control.read(cx).current()?;
+        let current = source_control.read(cx).current(shell)?;
         (!current.is_busy).then(|| Self {
             source_control: source_control.clone(),
             root: current.root.clone(),
@@ -51,16 +52,17 @@ impl Flow {
 
     /// Starts `work`, and nothing else in the repository until it ends.
     pub fn start(
-        source_control: &Entity<SourceControl>,
+        within: (&Entity<SourceControl>, WindowId),
         action: Action,
         window: &Window,
         cx: &mut App,
         work: impl AsyncFnOnce(&Flow, &mut AsyncWindowContext) -> Result<(), Stop> + 'static,
     ) {
-        let Some(flow) = Self::in_current(source_control, action, cx) else {
+        let Some(flow) = Self::in_current(within, action, cx) else {
             return;
         };
-        source_control.update(cx, |it, cx| it.set_busy(&flow.root, true, cx));
+        flow.source_control
+            .update(cx, |it, cx| it.set_busy(&flow.root, true, cx));
         window
             .spawn(cx, async move |cx| {
                 let result = work(&flow, cx).await;
@@ -75,13 +77,13 @@ impl Flow {
 
     /// Queues one quick `job`. More of them can follow before it ends.
     pub fn queue(
-        source_control: &Entity<SourceControl>,
+        within: (&Entity<SourceControl>, WindowId),
         action: Action,
         window: &Window,
         cx: &mut App,
         job: impl FnOnce(&GitEngine, &Path) -> Result<(), VcsFailure> + Send + 'static,
     ) {
-        let Some(flow) = Self::in_current(source_control, action, cx) else {
+        let Some(flow) = Self::in_current(within, action, cx) else {
             return;
         };
         window

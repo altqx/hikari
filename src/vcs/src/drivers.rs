@@ -9,7 +9,7 @@ use crate::attributes::LineEndsKept;
 use crate::engine::{GitEngine, check_output};
 use crate::error::{VcsFailure, VcsProblem};
 
-const ATTRIBUTES_FILE: &str = ".gitattributes";
+pub(crate) const ATTRIBUTES_FILE: &str = ".gitattributes";
 
 const HSS_START: &[u8] = b"HikariSub Source ";
 const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";

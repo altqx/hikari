@@ -15,13 +15,14 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
+use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, ScrollBar, TextArea,
     ToolButton, icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, active_theme, panel_padding_px,
+    PanelDescriptor, PanelRegistration, active_theme, panel_padding_px, shell_window_of,
 };
 use hikari_theme::{Colour, ThemeMetrics};
 use hikari_vcs::{
@@ -61,6 +62,7 @@ const INSTALL_GIT_PAGE: &str = if cfg!(windows) {
 /// The Source control side bar (docs/ux/source-control.md).
 pub struct SourceControlPanelView {
     source_control: Entity<SourceControl>,
+    shell: WindowId,
     message: Entity<TextareaState>,
     message_of: Option<PathBuf>,
     focus: FocusHandle,
@@ -79,6 +81,7 @@ impl SourceControlPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let shell = shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
         let message = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx);
             state.set_auto_grow(MESSAGE_LINES.0, MESSAGE_LINES.1, cx);
@@ -101,7 +104,7 @@ impl SourceControlPanelView {
                     }
                     InputEvent::PressEnter {
                         secondary: true, ..
-                    } => Actions::new(&this.source_control).commit(window, cx),
+                    } => this.actions().commit(window, cx),
                     _ => {}
                 },
             ),
@@ -115,6 +118,7 @@ impl SourceControlPanelView {
         }
         let mut this = Self {
             source_control,
+            shell,
             message,
             message_of: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -131,7 +135,7 @@ impl SourceControlPanelView {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.source_control.read(cx).current();
+        let current = self.source_control.read(cx).current(self.shell);
         self.rows = current.map_or_else(Vec::new, |repo| rows(repo, &self.folded));
         let root = current.map(|repo| repo.root.clone());
         let text = current.map(|repo| repo.message.clone()).unwrap_or_default();
@@ -152,7 +156,7 @@ impl SourceControlPanelView {
     }
 
     fn actions(&self) -> Actions<'_> {
-        Actions::new(&self.source_control)
+        Actions::new(&self.source_control, self.shell)
     }
 
     fn row_of(&self, key: &RowKey) -> Option<usize> {
@@ -177,7 +181,7 @@ impl SourceControlPanelView {
         } else {
             self.folded.remove(&section);
         }
-        if let Some(repo) = self.source_control.read(cx).current() {
+        if let Some(repo) = self.source_control.read(cx).current(self.shell) {
             self.rows = rows(repo, &self.folded);
         }
         cx.notify();
@@ -203,7 +207,7 @@ impl SourceControlPanelView {
 
     fn open_file(&self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let source_control = self.source_control.read(cx);
-        if let Some(repo) = source_control.current() {
+        if let Some(repo) = source_control.current(self.shell) {
             let (app, path) = (source_control.app(), repo.root.join(path));
             app.open_file(&path, window, cx);
         }
@@ -233,7 +237,7 @@ impl SourceControlPanelView {
     ) {
         self.select(index, cx);
         if let Some(row) = self.rows.get(index).cloned() {
-            show_row_menu(&self.source_control, &row, at, window, cx);
+            show_row_menu((&self.source_control, self.shell), &row, at, window, cx);
         }
     }
 
@@ -365,6 +369,10 @@ fn measured(bounds: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement + use<> {
 
 impl Render for SourceControlPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.source_control.read(cx).was_shown() {
+            let source_control = self.source_control.clone();
+            cx.defer(move |cx| source_control.update(cx, |it, cx| it.note_shown(cx)));
+        }
         let c = ControlColours::active(cx);
         let panel = column()
             .id("source-control")
@@ -383,7 +391,7 @@ impl Render for SourceControlPanelView {
             }
             GitState::Ready(_) => {}
         }
-        let Some(repo) = source_control.current() else {
+        let Some(repo) = source_control.current(self.shell) else {
             return panel.child(self.without_repository(cx));
         };
         if repo.snapshot.is_none() {
@@ -449,7 +457,14 @@ impl SourceControlPanelView {
     }
 
     fn without_repository(&self, cx: &mut Context<Self>) -> Div {
-        if self.source_control.read(cx).folder().is_none() {
+        if self.source_control.read(cx).is_searching(self.shell) {
+            return div();
+        }
+        let offer = self.offer_card(cx);
+        if !self.source_control.read(cx).has_project(self.shell) {
+            if let Some(offer) = offer {
+                return offer;
+            }
             let open = Button::new("open-folder", tr(cx, "source-control-open-folder")).on_click(
                 cx.listener(|this, _, window, cx| {
                     let app = this.source_control.read(cx).app();
@@ -460,7 +475,10 @@ impl SourceControlPanelView {
                 .card(tr(cx, "source-control-no-repository"), None, cx)
                 .child(buttons(cx).child(open));
         }
-        let can_start = self.source_control.read(cx).can_start_repository(cx);
+        let can_start = self
+            .source_control
+            .read(cx)
+            .can_start_repository(self.shell, cx);
         let start = Button::new(
             "start-repository",
             tr(cx, "source-control-start-repository"),
@@ -474,7 +492,28 @@ impl SourceControlPanelView {
             this.actions().start_repository(window, cx);
         }));
         let title = tr(cx, "source-control-folder-has-no-repository");
-        self.card(title, None, cx).child(buttons(cx).child(start))
+        let start = self.card(title, None, cx).child(buttons(cx).child(start));
+        column().child(start).children(offer)
+    }
+
+    /// Offers the repository around the home folder or a drive, which never opens on its own.
+    fn offer_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let source_control = self.source_control.read(cx);
+        let root = source_control.offered(self.shell)?.to_path_buf();
+        let title = tr_name(
+            cx,
+            "source-control-wide-repository",
+            &root.to_string_lossy(),
+        );
+        let detail = tr(cx, "source-control-wide-repository-detail");
+        let open = Button::new("open-offered", tr(cx, "source-control-open-repository")).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.source_control
+                    .update(cx, |it, cx| it.open_offered(root.clone(), cx));
+            }),
+        );
+        let card = self.card(title, Some(detail), cx);
+        Some(card.child(buttons(cx).child(open)))
     }
 
     fn cannot_read_card(&self, reason: String, cx: &mut Context<Self>) -> Div {
@@ -491,12 +530,13 @@ impl SourceControlPanelView {
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let source_control = self.source_control.read(cx);
-        let Some(current) = source_control.current() else {
+        let Some(current) = source_control.current(self.shell) else {
             return div().into_any_element();
         };
         let c = ControlColours::active(cx);
         let head = current.head().unwrap_or_default();
-        if source_control.repositories().len() < 2 {
+        let repositories: Vec<&Repository> = source_control.repositories_in(self.shell).collect();
+        if repositories.len() < 2 {
             return div()
                 .flex()
                 .flex_row_for(direction(cx))
@@ -507,13 +547,8 @@ impl SourceControlPanelView {
                 .child(one_line(head).flex_1().text_color(rgba(c.muted)))
                 .into_any_element();
         }
-        let roots: Vec<PathBuf> = source_control
-            .repositories()
-            .iter()
-            .map(|repo| repo.root.clone())
-            .collect();
-        let names = source_control
-            .repositories()
+        let roots: Vec<PathBuf> = repositories.iter().map(|repo| repo.root.clone()).collect();
+        let names = repositories
             .iter()
             .map(|repo| match repo.head() {
                 Some(head) => format!("{} · {head}", repo.name()).into(),
@@ -521,17 +556,17 @@ impl SourceControlPanelView {
             })
             .collect();
         let at = roots.iter().position(|root| *root == current.root);
-        let picker = self.source_control.clone();
+        let (picker, shell) = (self.source_control.clone(), self.shell);
         ComboBox::new("source-control-repository", names, at)
             .aria_label(tr(cx, "source-control-repository"))
             .on_select(move |index, _, cx| {
-                picker.update(cx, |it, cx| it.pick(&roots[index], cx));
+                picker.update(cx, |it, cx| it.pick(shell, &roots[index], cx));
             })
             .into_any_element()
     }
 
     fn notice_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let repo = self.source_control.read(cx).current()?;
+        let repo = self.source_control.read(cx).current(self.shell)?;
         let notice = repo.side_bar()?.notice()?;
         let is_busy = repo.is_busy;
         let root = repo.root.clone();
@@ -542,9 +577,9 @@ impl SourceControlPanelView {
                 "untrusted",
                 tr(cx, "source-control-untrusted-banner"),
                 Button::new("trust-folder", tr(cx, "source-control-trust-folder")).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         this.source_control
-                            .update(cx, |it, cx| it.trust_folder(&root, cx));
+                            .update(cx, |it, cx| it.trust_folder(&root, window, cx));
                     }),
                 ),
             ),
@@ -596,7 +631,7 @@ impl SourceControlPanelView {
     }
 
     fn commit_box(&self, cx: &mut Context<Self>) -> Div {
-        let Some(repo) = self.source_control.read(cx).current() else {
+        let Some(repo) = self.source_control.read(cx).current(self.shell) else {
             return div();
         };
         let Some(bar) = repo.side_bar() else {
@@ -636,7 +671,7 @@ impl SourceControlPanelView {
             .tooltip(tr(cx, "source-control-more-ways-to-commit"))
             .on_click(cx.listener(|this, _, window, cx| {
                 let below = this.commit_menu_below.get();
-                show_commit_menu(&this.source_control, below, window, cx);
+                show_commit_menu((&this.source_control, this.shell), below, window, cx);
             }));
         let split = div()
             .relative()
@@ -657,7 +692,7 @@ impl SourceControlPanelView {
     }
 
     fn job_row(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let repo = self.source_control.read(cx).current()?;
+        let repo = self.source_control.read(cx).current(self.shell)?;
         let job = repo.slow_job()?;
         let root = repo.root.clone();
         let mut text = tr(cx, job.doing).to_string();
@@ -797,7 +832,7 @@ impl SourceControlPanelView {
         let can_change = self
             .source_control
             .read(cx)
-            .current()
+            .current(self.shell)
             .is_some_and(can_change);
         let actions = row_buttons(index, cx).when(can_change, |actions| match section {
             Section::Staged => actions.child(
@@ -866,7 +901,7 @@ impl SourceControlPanelView {
         let can_change = self
             .source_control
             .read(cx)
-            .current()
+            .current(self.shell)
             .is_some_and(can_change);
         let opened = file.path.clone();
         let open = ToolButton::new(

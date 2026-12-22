@@ -7,6 +7,7 @@ pub mod document_files;
 mod draft;
 mod groups;
 mod loader;
+mod reload_selection;
 mod save_queue;
 mod session;
 mod state;

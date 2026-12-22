@@ -26,9 +26,10 @@ pub use ids::{
     GLOBAL_QUIT_ID, GRID_FILTER_IGNORE_IN_ACTIONS_ID, GRID_FIRST_ID, HOTKEY_WINDOWS, HotkeyBinding,
     HotkeyKey, HotkeyWindow, LEGACY_HOTKEY_ACTIONS, NODE_GRAPH_FIRST_ID, NODE_GRAPH_LAST_ID,
     PLUGIN_COMMAND_PREFIX, VIDEO_5_SECONDS_BACKWARD_ID, VIDEO_PLAY_PAUSE_ID, audio_default_hotkeys,
-    hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_name, hotkey_names, hotkey_order,
-    hotkey_symbol, hotkey_window_name, hotkey_window_of, is_ai_command, is_ai_command_id,
-    is_plugin_command, is_retired_hotkey, main_default_hotkeys, retired_hotkey_reason,
+    changes_repository, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_name, hotkey_names,
+    hotkey_order, hotkey_symbol, hotkey_window_name, hotkey_window_of, is_ai_command,
+    is_ai_command_id, is_plugin_command, is_retired_hotkey, main_default_hotkeys,
+    retired_hotkey_reason,
 };
 pub use legacy_import::{
     HOTKEY_ALIASES, HotkeyFile, HotkeyImportDisposition, HotkeyImportPlan, HotkeyImportRow,

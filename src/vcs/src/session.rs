@@ -9,6 +9,7 @@ use crate::engine::GitEngine;
 use crate::error::{VcsFailure, VcsProblem};
 use crate::progress::GitProgress;
 use crate::snapshot::RepoSnapshot;
+use crate::watch::Stale;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JobId(u64);
@@ -33,6 +34,8 @@ struct Shared {
     engine: Mutex<GitEngine>,
     cancels: Mutex<BTreeMap<JobId, Arc<AtomicBool>>>,
     closed: AtomicBool,
+    all_is_stale: AtomicBool,
+    refresh: SyncSender<()>,
     on_event: OnEvent,
 }
 
@@ -43,7 +46,6 @@ struct Shared {
 pub struct RepoSession {
     shared: Arc<Shared>,
     jobs: Sender<(JobId, Job)>,
-    refresh: SyncSender<()>,
     next_job: AtomicU64,
 }
 
@@ -54,38 +56,37 @@ impl RepoSession {
         repo: &Path,
         on_event: impl Fn(RepoEvent) + Send + Sync + 'static,
     ) -> Self {
+        let (refresh, refreshes) = sync_channel::<()>(1);
         let shared = Arc::new(Shared {
             repo: repo.to_path_buf(),
             engine: Mutex::new(engine),
             cancels: Mutex::default(),
             closed: AtomicBool::new(false),
+            all_is_stale: AtomicBool::new(true),
+            refresh,
             on_event: Arc::new(on_event),
         });
-        let (refresh, refreshes) = sync_channel::<()>(1);
         let (jobs, waiting) = channel::<(JobId, Job)>();
 
         let reader = Arc::clone(&shared);
-        let on_change = refresh.clone();
-        thread::spawn(move || reader.report_changes(&refreshes, on_change));
+        thread::spawn(move || reader.report_changes(&refreshes));
         let runner = Arc::clone(&shared);
-        let after_job = refresh.clone();
         thread::spawn(move || {
             for (id, job) in waiting {
                 runner.run(id, job);
-                let _ = after_job.try_send(());
+                runner.refresh(Stale::Everything);
             }
         });
 
         Self {
             shared,
             jobs,
-            refresh,
             next_job: AtomicU64::new(0),
         }
     }
 
     pub fn refresh(&self) {
-        let _ = self.refresh.try_send(());
+        self.shared.refresh(Stale::Everything);
     }
 
     /// Uses `engine` for the next reads and jobs, after the folder's trust or the Git path changed.
@@ -132,18 +133,34 @@ impl Shared {
         self.closed.load(Ordering::Acquire)
     }
 
-    fn report_changes(&self, refreshes: &Receiver<()>, on_change: SyncSender<()>) {
+    fn refresh(&self, stale: Stale) {
+        if stale == Stale::Everything {
+            self.all_is_stale.store(true, Ordering::Release);
+        }
+        let _ = self.refresh.try_send(());
+    }
+
+    fn report_changes(self: &Arc<Self>, refreshes: &Receiver<()>) {
         let engine = self.engine().clone();
-        let watcher = engine.watch(&self.repo, move || {
-            let _ = on_change.try_send(());
+        let watching = Arc::downgrade(self);
+        let watcher = engine.watch(&self.repo, move |stale| {
+            if let Some(shared) = watching.upgrade() {
+                shared.refresh(stale);
+            }
         });
         if let Err(failure) = &watcher {
             (self.on_event)(RepoEvent::CannotWatch(failure.clone()));
         }
-        let mut last = None;
+        let mut last: Option<Result<RepoSnapshot, VcsFailure>> = None;
         while !self.is_closed() {
             let engine = self.engine().clone();
-            let seen = engine.snapshot(&self.repo);
+            let all_is_stale = self.all_is_stale.swap(false, Ordering::AcqRel);
+            let seen = match &last {
+                Some(Ok(last)) if !all_is_stale => {
+                    engine.snapshot_with_new_status(&self.repo, last)
+                }
+                _ => engine.snapshot(&self.repo),
+            };
             if last.as_ref() != Some(&seen) {
                 (self.on_event)(match &seen {
                     Ok(snapshot) => RepoEvent::Changed(Box::new(snapshot.clone())),

@@ -82,6 +82,12 @@ fn a_change_made_outside_shows_and_closing_skips_what_waits() {
     events.until_seen(|s| s.status.entries.is_empty());
     repo.write("new.ass", "new");
     events.until_seen(|s| s.status.entries.len() == 1);
+    repo.git(&[
+        "config",
+        "remote.origin.url",
+        "https://example.com/subs.git",
+    ]);
+    events.until_seen(|s| s.remotes.len() == 1);
 
     let (started, has_started) = channel::<()>();
     let (release, held) = channel::<()>();

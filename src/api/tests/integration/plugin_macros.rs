@@ -520,6 +520,24 @@ fn run_macro_is_for_plugins_only() {
 }
 
 #[test]
+fn only_a_plugin_with_vcs_write_runs_a_command_that_changes_the_repository() {
+    let mut f = Fixture::new();
+    let mut run = |vcs_write, command: &str| {
+        let caller = Caller {
+            vcs_write,
+            ..chains()
+        };
+        let res = f.call(&caller, "commands.run", json!({ "command": command }));
+        err_code(&res) == errors::NOT_GRANTED
+    };
+    for command in ["source_control.stash", "source_control.discard_all"] {
+        assert!(run(false, command), "{command}");
+        assert!(!run(true, command), "{command}");
+    }
+    assert!(!run(false, "source_control.show_in_folder"));
+}
+
+#[test]
 fn no_caller_runs_the_templater_on_lua_the_user_has_not_trusted() {
     let mut f = Fixture::new();
     f.automation.list = vec![MacroInfo {

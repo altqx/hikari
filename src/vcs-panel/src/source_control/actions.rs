@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
+use hikari_settings::WindowId;
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{
     CommitAction, GitEngine, LARGE_FILE_BYTES, LargeFile, RefName, StashEntry, StashedWork,
@@ -107,40 +108,44 @@ fn borrowed(paths: &[String]) -> Vec<&str> {
     paths.iter().map(String::as_str).collect()
 }
 
-/// A repository's actions, on the current one unless they name another.
+/// Actions on the current repository of the shell window `shell`.
 pub(super) struct Actions<'a> {
     source_control: &'a Entity<SourceControl>,
+    shell: WindowId,
 }
 
 impl<'a> Actions<'a> {
-    pub fn new(source_control: &'a Entity<SourceControl>) -> Self {
-        Self { source_control }
+    pub fn new(source_control: &'a Entity<SourceControl>, shell: WindowId) -> Self {
+        Self {
+            source_control,
+            shell,
+        }
+    }
+
+    fn within(&self) -> (&'a Entity<SourceControl>, WindowId) {
+        (self.source_control, self.shell)
     }
 
     fn current<'b>(&self, cx: &'b App) -> Option<&'b Repository> {
-        self.source_control.read(cx).current()
+        self.source_control.read(cx).current(self.shell)
     }
 
     pub fn stage(&self, paths: Vec<String>, window: &Window, cx: &mut App) {
-        Flow::queue(self.source_control, STAGE, window, cx, move |git, root| {
+        Flow::queue(self.within(), STAGE, window, cx, move |git, root| {
             git.stage_files(root, &borrowed(&paths))
         });
     }
 
     pub fn stage_all(&self, window: &Window, cx: &mut App) {
-        Flow::start(self.source_control, STAGE, window, cx, async |flow, cx| {
+        Flow::start(self.within(), STAGE, window, cx, async |flow, cx| {
             stage_all(flow, cx).await
         });
     }
 
     pub fn unstage(&self, paths: Vec<String>, window: &Window, cx: &mut App) {
-        Flow::queue(
-            self.source_control,
-            UNSTAGE,
-            window,
-            cx,
-            move |git, root| git.unstage_files(root, &borrowed(&paths)),
-        );
+        Flow::queue(self.within(), UNSTAGE, window, cx, move |git, root| {
+            git.unstage_files(root, &borrowed(&paths))
+        });
     }
 
     pub fn unstage_all(&self, window: &Window, cx: &mut App) {
@@ -152,7 +157,7 @@ impl<'a> Actions<'a> {
     }
 
     pub fn add_to_gitignore(&self, path: String, window: &Window, cx: &mut App) {
-        Flow::queue(self.source_control, IGNORE, window, cx, move |git, root| {
+        Flow::queue(self.within(), IGNORE, window, cx, move |git, root| {
             git.add_to_gitignore(root, &[&path])
         });
     }
@@ -169,7 +174,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, DISCARD, window, cx, work);
+        Flow::start(self.within(), DISCARD, window, cx, work);
     }
 
     pub fn discard_all(&self, window: &Window, cx: &mut App) {
@@ -192,7 +197,7 @@ impl<'a> Actions<'a> {
         }
         let message = repo.message.clone();
         if button.action == CommitAction::ContinueRebase {
-            Flow::start(self.source_control, REBASE, window, cx, async |flow, cx| {
+            Flow::start(self.within(), REBASE, window, cx, async |flow, cx| {
                 flow.job(cx, GitEngine::continue_rebase).await
             });
             return;
@@ -204,7 +209,7 @@ impl<'a> Actions<'a> {
             }
             commit_staged(flow, cx, message, false).await
         };
-        Flow::start(self.source_control, COMMIT, window, cx, work);
+        Flow::start(self.within(), COMMIT, window, cx, work);
     }
 
     pub fn amend(&self, window: &Window, cx: &mut App) {
@@ -224,7 +229,7 @@ impl<'a> Actions<'a> {
             }
             commit_staged(flow, cx, message, true).await
         };
-        Flow::start(self.source_control, COMMIT, window, cx, work);
+        Flow::start(self.within(), COMMIT, window, cx, work);
     }
 
     pub fn undo_last_commit(&self, window: &Window, cx: &mut App) {
@@ -240,7 +245,7 @@ impl<'a> Actions<'a> {
             .await?;
             flow.job(cx, GitEngine::undo_last_commit).await
         };
-        Flow::start(self.source_control, UNDO_COMMIT, window, cx, work);
+        Flow::start(self.within(), UNDO_COMMIT, window, cx, work);
     }
 
     pub fn abort(&self, is_merge: bool, window: &Window, cx: &mut App) {
@@ -249,7 +254,7 @@ impl<'a> Actions<'a> {
             save_unsaved(flow, cx, false).await?;
             flow.job(cx, GitEngine::abort_operation).await
         };
-        Flow::start(self.source_control, ABORT, window, cx, work);
+        Flow::start(self.within(), ABORT, window, cx, work);
     }
 
     pub fn switch_to(&self, target: PickedRef, window: &Window, cx: &mut App) {
@@ -259,7 +264,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, SWITCH, window, cx, work);
+        Flow::start(self.within(), SWITCH, window, cx, work);
     }
 
     /// Asks for a name, creates the branch at `from` or the current commit, and switches to it.
@@ -274,7 +279,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, CREATE_BRANCH, window, cx, work);
+        Flow::start(self.within(), CREATE_BRANCH, window, cx, work);
     }
 
     pub fn rename_branch(&self, name: String, window: &Window, cx: &mut App) {
@@ -287,7 +292,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, RENAME_BRANCH, window, cx, work);
+        Flow::start(self.within(), RENAME_BRANCH, window, cx, work);
     }
 
     pub fn delete_branch(&self, name: String, window: &Window, cx: &mut App) {
@@ -310,7 +315,7 @@ impl<'a> Actions<'a> {
                 result => result,
             }
         };
-        Flow::start(self.source_control, DELETE_BRANCH, window, cx, work);
+        Flow::start(self.within(), DELETE_BRANCH, window, cx, work);
     }
 
     pub fn merge(&self, from: PickedRef, window: &Window, cx: &mut App) {
@@ -322,7 +327,7 @@ impl<'a> Actions<'a> {
                 .await?;
             change_files(flow, cx, move |git, root| git.merge(root, from.for_git())).await
         };
-        Flow::start(self.source_control, MERGE, window, cx, work);
+        Flow::start(self.within(), MERGE, window, cx, work);
     }
 
     pub fn stash(&self, staged_only: bool, window: &Window, cx: &mut App) {
@@ -331,7 +336,7 @@ impl<'a> Actions<'a> {
             flow.job(cx, move |git, root| git.stash_push(root, None, staged_only))
                 .await
         };
-        Flow::start(self.source_control, STASH, window, cx, work);
+        Flow::start(self.within(), STASH, window, cx, work);
     }
 
     pub fn apply_stash(&self, stash: &StashEntry, pop: bool, window: &Window, cx: &mut App) {
@@ -343,7 +348,7 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, APPLY_STASH, window, cx, work);
+        Flow::start(self.within(), APPLY_STASH, window, cx, work);
     }
 
     pub fn apply_latest_stash(&self, pop: bool, window: &Window, cx: &mut App) {
@@ -370,12 +375,17 @@ impl<'a> Actions<'a> {
             })
             .await
         };
-        Flow::start(self.source_control, DROP_STASH, window, cx, work);
+        Flow::start(self.within(), DROP_STASH, window, cx, work);
     }
 
     /// Asks about the `.gitignore`, then makes the project folder a repository.
     pub fn start_repository(&self, window: &mut Window, cx: &mut App) {
-        let Some(folder) = self.source_control.read(cx).folder().map(Path::to_path_buf) else {
+        let Some(folder) = self
+            .source_control
+            .read(cx)
+            .folder(self.shell)
+            .map(Path::to_path_buf)
+        else {
             return;
         };
         let gitignore = starter_gitignore();
@@ -528,7 +538,12 @@ async fn save_unsaved(
         .source_control
         .read_with(cx, |source_control, _| source_control.app());
     let unsaved = cx
-        .update(|_, cx| app.unsaved_documents(&flow.root, cx))
+        .update(|_, cx| {
+            app.finish_edits(cx);
+            flow.source_control
+                .read(cx)
+                .unsaved_documents(&flow.root, cx)
+        })
         .map_err(|_| Stop::ByUser)?;
     if unsaved.is_empty() {
         return Ok(false);

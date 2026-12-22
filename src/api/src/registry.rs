@@ -123,6 +123,7 @@ pub struct Caller {
     pub script_approved: bool,
     pub programs: bool,
     pub vcs_read: bool,
+    pub vcs_write: bool,
     pub presence: bool,
     pub approved_package: String,
 }

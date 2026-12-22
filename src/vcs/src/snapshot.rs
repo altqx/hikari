@@ -96,6 +96,18 @@ impl GitEngine {
         })
     }
 
+    /// Reads [`RepoSnapshot`] again after files changed, with everything else as it was in `last`.
+    pub fn snapshot_with_new_status(
+        &self,
+        repo: &Path,
+        last: &RepoSnapshot,
+    ) -> Result<RepoSnapshot, VcsFailure> {
+        Ok(RepoSnapshot {
+            status: self.status(repo)?,
+            ..last.clone()
+        })
+    }
+
     fn local_branches(&self, repo: &Path) -> Result<Vec<LocalBranch>, VcsFailure> {
         let args = list_refs_args(
             "refs/heads",
@@ -141,18 +153,23 @@ impl GitEngine {
         Ok(out.stdout)
     }
 
+    /// The commit that an open merge brings in.
+    pub(crate) fn merge_head(&self, repo: &Path) -> Result<Option<String>, VcsFailure> {
+        let args = svec(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
+        let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        Ok((!commit.is_empty()).then_some(commit))
+    }
+
     fn merged_branch(
         &self,
         repo: &Path,
         branches: &[LocalBranch],
         remote_branches: &[VcsRef],
     ) -> Result<Option<String>, VcsFailure> {
-        let args = svec(&["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
-        let out = self.run_untrusted(repo, &args, self.list_bytes(), b"")?;
-        let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if commit.is_empty() {
+        let Some(commit) = self.merge_head(repo)? else {
             return Ok(None);
-        }
+        };
         let local = branches.iter().map(|b| (&b.name, &b.commit));
         let remote = remote_branches.iter().map(|b| (&b.name, &b.commit));
         let named = local.chain(remote).find(|(_, at)| **at == commit);
