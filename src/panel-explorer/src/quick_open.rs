@@ -11,7 +11,7 @@ use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SharedLine, SubtitleDocument};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
-use hikari_shell::controls::TextField;
+use hikari_shell::controls::{TextField, replace_open};
 use hikari_shell::keymap_data::HOTKEY_ACTIONS;
 use hikari_shell::{
     HotkeyWindow, I18nHandle, Keymap, KeymapHandle, LayoutDirection, LocaleChanged,
@@ -1000,6 +1000,7 @@ impl QuickOpenPopupView {
         cx: &mut Context<Self>,
     ) {
         if !self.controller.visible() {
+            replace_open(&cx.entity(), Self::cancel, window, cx);
             self.return_focus = window.focused(cx);
         }
         self.controller.open(shortcut);
@@ -1072,6 +1073,12 @@ impl QuickOpenPopupView {
         match self.return_focus.take() {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
+        }
+    }
+
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controller.visible() {
+            self.press(QuickOpenKey::Escape, window, cx);
         }
     }
 
@@ -1328,6 +1335,7 @@ fn home_short(folder: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
+    use hikari_shell::controls::{QuickPick, QuickPickOptions};
     use hikari_shell::{I18nEntity, ensure_theme_initialized, route_shell_keys};
 
     use super::*;
@@ -1467,5 +1475,18 @@ mod tests {
                 ),
             ]
         );
+
+        show(cx);
+        let other = cx.update(|window, cx| cx.new(|cx| QuickPick::new(window, cx)));
+        cx.update(|window, cx| {
+            other.update(cx, |pick, cx| {
+                pick.show(QuickPickOptions::default(), "", window, cx);
+            });
+        });
+        assert!(!palette.read_with(cx, |palette, _| palette.controller().visible()));
+        show(cx);
+        assert!(!other.read_with(cx, |pick, _| pick.is_open()));
+        cx.simulate_keystrokes("escape");
+        assert!(cx.update(|window, _| editor.is_focused(window)));
     }
 }
