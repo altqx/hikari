@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_matroska::mux::runner::{GuiMessage, MuxJobState, MuxRunOutcome, run_mkvmerge};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MkvToolNixTools, MuxError, MuxPlan, MuxProblem, MuxTrackPlan, TrackFlags,
-    TrackType,
+    ChapterSourceChoice, MkvToolNixTools, MkvToolNixVersion, MuxError, MuxPlan, MuxTrackPlan,
+    TrackFlags, TrackType,
 };
 
 const FAKE_MKVMERGE: &str = r##"#!/bin/sh
@@ -22,7 +22,7 @@ echo "#GUI#warning small gap"
 echo "#GUI#progress 100%"
 exit 1
 "##;
-const FAKE_MKVEXTRACT: &str = "#!/bin/sh\nexec cat \"$(dirname \"$0\")/chapters.xml\"\n";
+const FAKE_MKVEXTRACT: &str = "#!/bin/sh\nexec cat \"$(dirname \"$0\")/$2.xml\"\n";
 
 const IDENTIFY: &str = r#"{
   "container": { "type": "Matroska", "supported": true, "properties": { "title": "Episode 1" } },
@@ -37,6 +37,13 @@ fn chapters(start: &str) -> String {
         "<Chapters><EditionEntry><ChapterAtom><ChapterTimeStart>{start}</ChapterTimeStart>\
          <ChapterDisplay><ChapterString>Intro</ChapterString></ChapterDisplay>\
          </ChapterAtom></EditionEntry></Chapters>"
+    )
+}
+
+fn tags(hash: &str) -> String {
+    format!(
+        "<Tags><Tag><Targets></Targets>\n  <Simple>\n    <Name>HIKARISUB_MUX_INPUT</Name>\
+         \n    <String>{hash}</String>\n  </Simple></Tag></Tags>"
     )
 }
 
@@ -58,6 +65,7 @@ impl Bench {
         }
         fs::write(dir.join("identify.json"), IDENTIFY).unwrap();
         fs::write(dir.join("chapters.xml"), chapters("00:00:01.000000000")).unwrap();
+        fs::write(dir.join("tags.xml"), tags("abc123")).unwrap();
         fs::write(dir.join("planned.xml"), chapters("00:00:01.000000000")).unwrap();
         fs::write(dir.join("source.mkv"), "SOURCE").unwrap();
         fs::write(dir.join("out.mkv"), "OLD").unwrap();
@@ -67,13 +75,14 @@ impl Bench {
             tracks: vec![video_track(dir.join("source.mkv"))],
             chapters_choice: ChapterSourceChoice::Hss,
             chapters_file: Some(dir.join("planned.xml")),
+            input_hash: Some("abc123".to_owned()),
             ..MuxPlan::default()
         };
         let tools = MkvToolNixTools {
             mkvmerge: dir.join("mkvmerge"),
             mkvextract: dir.join("mkvextract"),
-            mkvpropedit: dir.join("mkvpropedit"),
-            version: None,
+            mkvpropedit: None,
+            version: MkvToolNixVersion::new(104, 0),
             bundled: false,
         };
         Self { dir, tools, plan }
@@ -96,11 +105,6 @@ impl Drop for Bench {
 
 fn video_track(source_file: PathBuf) -> MuxTrackPlan {
     MuxTrackPlan {
-        source_file,
-        source_track_id: 0,
-        track_type: TrackType::Video,
-        codec: "HEVC".to_owned(),
-        keep: true,
         from_source: true,
         name: Some(String::new()),
         language: Some("jpn".to_owned()),
@@ -109,14 +113,7 @@ fn video_track(source_file: PathBuf) -> MuxTrackPlan {
             forced: Some(false),
             ..TrackFlags::default()
         },
-        delay_ms: None,
-        stretch_by: None,
-        default_duration: None,
-        timestamps_file: None,
-        charset: None,
-        cues: None,
-        compression: None,
-        additional_options: Vec::new(),
+        ..MuxTrackPlan::new(source_file, 0, TrackType::Video, "HEVC")
     }
 }
 
@@ -131,8 +128,8 @@ fn an_output_that_is_an_input_is_refused_whatever_its_path_says() {
 
     let refused = |bench: &Bench| {
         assert_eq!(
-            bench.run().unwrap_err().problem,
-            MuxProblem::OutputReplacesInput,
+            bench.run().unwrap_err(),
+            MuxError::OutputReplacesInput,
             "{}",
             bench.plan.output_path.display()
         );
@@ -179,6 +176,7 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
         ),
         ("identify.json", "not json".to_owned()),
         ("chapters.xml", chapters("00:00:02.000000000")),
+        ("tags.xml", tags("another")),
     ];
     for (file, wrong) in failing_checks {
         let right = bench.read(file).unwrap();
@@ -196,7 +194,7 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     }
 
     let refused = run_mkvmerge(&bench.tools, &bench.plan, false, None, |_| {});
-    assert_eq!(refused.unwrap_err().problem, MuxProblem::OutputExists);
+    assert!(matches!(refused, Err(MuxError::OutputExists { .. })));
 
     let outcome = bench.run().unwrap();
     assert_eq!(outcome.state(), MuxJobState::DoneWithWarnings);
@@ -208,6 +206,26 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
     let outcome = bench.run().unwrap();
     assert_eq!(outcome.crc32.as_deref(), Some("FD4406CF"));
     assert_eq!(bench.read("out [FD4406CF].mkv").unwrap(), "NEW");
+}
+
+#[test]
+fn a_mux_that_cannot_fit_is_refused_before_it_starts() {
+    const HUGE: u64 = 1 << 43;
+    let mut bench = Bench::new();
+    let huge = fs::File::create(bench.dir.join("source.mkv")).unwrap();
+    std::io::Write::write_all(&mut &huge, &[0x1A, 0x45, 0xDF, 0xA3]).unwrap();
+    huge.set_len(HUGE).unwrap();
+    assert!(matches!(
+        bench.run(),
+        Err(MuxError::NotEnoughSpace { needed, free }) if needed == HUGE && free < needed
+    ));
+    assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
+
+    let mut left_out = video_track(bench.dir.join("source.mkv"));
+    left_out.keep = false;
+    left_out.source_bytes = Some(HUGE);
+    bench.plan.tracks.push(left_out);
+    assert_eq!(bench.run().unwrap().state(), MuxJobState::DoneWithWarnings);
 }
 
 #[test]
@@ -238,7 +256,7 @@ done
             cancel.store(true, Ordering::SeqCst);
         }
     });
-    assert_eq!(result.unwrap_err().problem, MuxProblem::Cancelled);
+    assert_eq!(result.unwrap_err(), MuxError::Cancelled);
     assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
     assert_eq!(bench.read("out.partial.mkv"), None);
     assert!(!is_running(bench.read("helper").unwrap().trim()));
