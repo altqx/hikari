@@ -1313,21 +1313,26 @@ fn render_row<V: MenuPopupHost>(
 
     if let Some(reason) = content.reason.clone() {
         let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
-        let mut under = div()
+        let trail = if is_submenu {
+            ITEM_PADDING + ITEM_SPACING + ARROW_SLOT
+        } else {
+            ITEM_PADDING
+        };
+        let under = div()
+            .w(px(0.0))
+            .min_w_full()
             .type_role(TypeRole::NOTE, cx)
             .text_color(if lit {
                 on_accent
             } else {
                 painter.colour(|r| r.muted())
             })
-            .whitespace_nowrap()
             .child(reason);
-        under = if rtl {
-            under.pr(px(lead))
+        row = row.child(if rtl {
+            under.text_right().pl(px(trail)).pr(px(lead))
         } else {
-            under.pl(px(lead))
-        };
-        row = row.child(under);
+            under.pl(px(lead)).pr(px(trail))
+        });
     }
 
     let captured = geometry.clone();
