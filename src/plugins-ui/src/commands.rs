@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use crate::processes::{plugin_load_error, queue_plugin_command};
 use crate::runtime::{ManagedPluginSnapshot, PluginRuntimeGlobal};
-use crate::status_items::refresh_status_items;
 use crate::wiring::{notice, tr};
 
 const COMMAND_PREFIX: &str = "plugin.";
@@ -72,7 +71,7 @@ fn unmet(command: &Command, facts: &ConditionFacts) -> Option<&'static str> {
     failing_condition(&command.when, facts).map(reason)
 }
 
-fn command_id(plugin: &str, command: &str) -> String {
+pub(crate) fn command_id(plugin: &str, command: &str) -> String {
     format!("{COMMAND_PREFIX}{plugin}.{command}")
 }
 
@@ -259,7 +258,6 @@ pub(crate) fn refresh_plugin_commands(cx: &mut App) {
         }
         MenuContributions::set(cx, menu, MENU_SECTION, rows);
     }
-    refresh_status_items(cx);
 }
 
 fn register(registry: &mut CommandRegistry, plugin: &str, command: &str) {

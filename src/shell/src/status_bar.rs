@@ -4,18 +4,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
+    App, Context, ElementId, Entity, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Render,
     SharedString, Subscription, Task, Window, accesskit, div, prelude::*, px, svg,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{Roles, ThemeMetrics};
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
-use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::controls::{control_focus, icon_element, with_tooltip};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_bar::MenuItem;
 use crate::menu_hosts::show_context_menu;
 use crate::overlays::ContextMenuSpec;
@@ -474,6 +475,8 @@ pub struct PluginStatusItem {
     pub icon: Option<SharedString>,
     pub tooltip: SharedString,
     pub tone: PluginStatusTone,
+    /// Whether the plugin shows the item; the right-click menu lists it either way.
+    pub visible: bool,
     /// Command run when the item is clicked; `None` draws plain text.
     pub command: Option<String>,
 }
@@ -620,6 +623,7 @@ impl StatusBarHost {
             .map(|item| {
                 MenuItem::literal(STATUS_BAR_TOGGLE_ITEM, item.title.clone())
                     .args(serde_json::json!({ "key": item.key }))
+                    .help(item.plugin_name.clone())
                     .checked(!self.hidden_items.contains(&item.key))
                     .into()
             })
@@ -1096,6 +1100,55 @@ fn review_field(
     )
 }
 
+fn plugin_field(
+    ix: usize,
+    item: &PluginStatusItem,
+    roles: Roles,
+    dir: LayoutDirection,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    let ink = match item.tone {
+        PluginStatusTone::Normal => roles.text(),
+        PluginStatusTone::Warning => roles.warning(),
+        PluginStatusTone::Danger => roles.danger(),
+    };
+    let name = if item.text.is_empty() {
+        item.title.clone()
+    } else {
+        SharedString::from(format!("{}: {}", item.title, item.text))
+    };
+    let tooltip = (!item.tooltip.is_empty())
+        .then(|| SharedString::from(format!("{}: {}", item.plugin_name, item.tooltip)));
+    let icon = item
+        .icon
+        .as_ref()
+        .and_then(|icon| icon_element(icon, 14.0, ink, false, window, cx));
+    let id = ElementId::from(("hikari-status-plugin", ix));
+    let field = div()
+        .id(id.clone())
+        .aria_description(item.tooltip.clone())
+        .flex()
+        .flex_row_for(dir)
+        .items_center()
+        .gap(px(4.0))
+        .text_color(colour_to_rgba(ink))
+        .children(icon)
+        .when(!item.text.is_empty(), |d| d.child(item.text.clone()));
+    let field = match item.command.clone() {
+        None => field.a11y_static_text(name),
+        Some(command) => field
+            .a11y_button(name)
+            .track_focus(&control_focus(&id, None, true, window, cx))
+            .cursor_pointer()
+            .on_click(move |_, window, cx| {
+                let started_by = serde_json::json!({"via": "status"});
+                let _ = CommandRegistry::dispatch_global(&command, &started_by, Some(window), cx);
+            }),
+    };
+    with_tooltip(field, tooltip)
+}
+
 fn label_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "video_zoom" => "status-bar-zoom",
@@ -1125,7 +1178,7 @@ fn labelled_parts(i18n: &I18n, id: &str, text: &str) -> Option<(String, String, 
 }
 
 impl Render for StatusBarHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_i18n_sub(cx);
         self.refresh_i18n(cx);
         let dir = self.i18n.read(cx).direction();
@@ -1249,55 +1302,15 @@ impl Render for StatusBarHost {
             };
             right = right.child(item);
         }
-        let danger = colour_to_rgba(roles.danger());
         let visible_plugins: Vec<&PluginStatusItem> = self
             .plugin_items
             .iter()
-            .filter(|item| !self.hidden_items.contains(&item.key))
+            .filter(|item| item.visible && !self.hidden_items.contains(&item.key))
             .collect();
         if !visible_plugins.is_empty() {
             let mut row = div().flex().flex_row_for(dir).items_center().gap(px(14.0));
             for (ix, item) in visible_plugins.into_iter().enumerate() {
-                let tone = match item.tone {
-                    PluginStatusTone::Normal => text,
-                    PluginStatusTone::Warning => warning,
-                    PluginStatusTone::Danger => danger,
-                };
-                let name = if item.text.is_empty() {
-                    item.title.clone()
-                } else {
-                    SharedString::from(format!("{}: {}", item.title, item.text))
-                };
-                let command = item.command.clone();
-                row = row.child(
-                    div()
-                        .id(("hikari-status-plugin", ix))
-                        .a11y_static_text(name)
-                        .flex()
-                        .flex_row_for(dir)
-                        .items_center()
-                        .gap(px(4.0))
-                        .text_color(tone)
-                        .when_some(item.icon.clone(), |d, icon| {
-                            d.child(
-                                svg()
-                                    .path(format!("hikari/icons/{icon}.svg"))
-                                    .size(px(14.0))
-                                    .text_color(tone),
-                            )
-                        })
-                        .when(!item.text.is_empty(), |d| d.child(item.text.clone()))
-                        .when_some(command, |d, command| {
-                            d.cursor_pointer().on_click(move |_, window, cx| {
-                                let _ = CommandRegistry::dispatch_global(
-                                    &command,
-                                    &serde_json::Value::Null,
-                                    Some(window),
-                                    cx,
-                                );
-                            })
-                        }),
-                );
+                row = row.child(plugin_field(ix, item, roles, dir, window, cx));
             }
             right = right.child(row);
         }

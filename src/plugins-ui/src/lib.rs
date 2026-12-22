@@ -47,9 +47,6 @@ pub use settings_page::{
     PluginsSettingsPageRegistration, PluginsSettingsPageView, ProjectPluginSettings,
     ProjectPluginSettingsGlobal, plugin_secrets, set_plugin_setting,
 };
-pub use status_items::{
-    PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,
-};
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginMarks,

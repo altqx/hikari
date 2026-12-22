@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
 use crate::runtime::PluginRuntimeGlobal;
+use crate::status_items::{hide_status_items, show_status_items};
 use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
 
 const LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -171,6 +172,7 @@ fn forget_running(plugin: &str, cx: &mut App) {
     if let Some(api) = PluginApiFallback::of(cx) {
         api.stopped(plugin, cx);
     }
+    hide_status_items(plugin, cx);
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));
     }
@@ -372,6 +374,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
             serve(call, request, cx);
         }
         Notice::Loaded => {
+            show_status_items(plugin, cx);
             set_run_state(plugin, None, cx);
         }
         Notice::LoadFailed(message) => {

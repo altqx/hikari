@@ -31,7 +31,7 @@ use crate::processes::{
 };
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
-use crate::status_items::{StatusItemOutcome, StatusItemsTable, publish_status_items};
+use crate::status_items::{self, StatusItemOutcome};
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
@@ -412,14 +412,10 @@ pub fn install_dev_folder(folder: &Path, cx: &mut App) {
 }
 
 fn set_status_item(plugin: &str, params: &Value, cx: &mut App) -> ServiceReply {
-    let outcome = cx.default_global::<StatusItemsTable>().set(plugin, params);
     let refused =
         |kind: &str, message: &str| ServiceReply::refused(PluginRpcError::refused(kind, message));
-    match outcome {
-        StatusItemOutcome::Set => {
-            publish_status_items(cx);
-            ServiceReply::value(&json!({ "item": params.get("item") }))
-        }
+    match status_items::set_status_item(plugin, params, cx) {
+        StatusItemOutcome::Set => ServiceReply::value(&json!({ "item": params.get("item") })),
         StatusItemOutcome::NotRunning => refused("unavailable", "Plugin is not running."),
         StatusItemOutcome::UnknownItem => refused("not_found", "Unknown status item."),
         StatusItemOutcome::Empty => refused("invalid_params", "Status item change is empty."),
@@ -572,7 +568,6 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
     cx.set_global(PluginsUiHooks { ask });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-        cx.set_global(StatusItemsTable::default());
         if let Some(sandbox) = rt.sandbox() {
             install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
         }
