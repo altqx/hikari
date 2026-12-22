@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{App, Global};
@@ -8,6 +8,7 @@ use hikari_plugin_runtime::process::ProcessState;
 use hikari_shell::MenuItem;
 use serde_json::{Map, Value, json};
 
+use crate::files::grant_dropped;
 use crate::processes::{deliver_to_plugin, plugin_process_state};
 use crate::runtime::PluginRuntimeGlobal;
 use crate::surface::values::{flag, items, take_event, text};
@@ -208,21 +209,10 @@ pub(crate) fn choose_panel_menu(args: &Value, cx: &mut App) {
     }
 }
 
-pub type GrantDroppedFile = Rc<dyn Fn(&str, &Path, &mut App) -> Option<Value>>;
-
-/// Gives a plugin read access to a file dropped on its panel; returns the handle it gets.
-#[derive(Clone)]
-pub struct DroppedFileGrants(pub GrantDroppedFile);
-
-impl Global for DroppedFileGrants {}
-
-pub(crate) fn drop_files(dock: &str, plugin: &str, paths: &[std::path::PathBuf], cx: &mut App) {
-    let Some(grants) = cx.try_global::<DroppedFileGrants>().cloned() else {
-        return;
-    };
+pub(crate) fn drop_files(dock: &str, plugin: &str, paths: &[PathBuf], cx: &mut App) {
     let files: Vec<Value> = paths
         .iter()
-        .filter_map(|path| (grants.0)(plugin, path, cx))
+        .filter_map(|path| grant_dropped(plugin, path, cx))
         .collect();
     if files.is_empty() {
         return;

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::commands::refresh_plugin_commands;
 use crate::dialogs::serve_dialog;
 use crate::events::PluginEvents;
+use crate::files::serve_files;
 use crate::manager::PluginManagerController;
 use crate::manifest_text::refusal_text;
 use crate::panel::PANEL_PLUGINS;
@@ -140,7 +141,7 @@ fn host_binary() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn manager_for(rt: &PluginRuntimeGlobal) -> PluginManagerController {
+pub(crate) fn manager_for(rt: &PluginRuntimeGlobal) -> PluginManagerController {
     let user_dir = rt.with_state(|st| st.user_dir.clone());
     PluginManagerController::new(user_dir, PLUGIN_API_VERSION)
 }
@@ -475,6 +476,10 @@ pub const PLUGIN_SERVICES: &[&str] = &[
     "input_box.open",
     "input_box.update",
     "input_box.close",
+    "files.pick",
+    "files.folder",
+    "files.open",
+    "files.entries",
     "net.fetch",
 ];
 
@@ -501,6 +506,10 @@ fn plugin_service(
             cx,
         )),
         "panels.show" => Some(show_own_panel(call.plugin(), panel, cx)),
+        "files.pick" | "files.folder" | "files.open" | "files.entries" => {
+            serve_files(call, service, &params, cx);
+            None
+        }
         "net.fetch" => {
             let request = ServiceCall::NetCall {
                 operation: service.to_owned(),
@@ -700,12 +709,19 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
         ServiceCall::SettingSet { id, value_json } => {
             save_own_setting(&plugin, &id, &value_json, cx)
         }
-        request @ (ServiceCall::FilesCall { .. }
-        | ServiceCall::NetCall { .. }
-        | ServiceCall::SettingGet { .. }) => match PluginApiFallback::answer(cx, &call, request) {
+        ServiceCall::FilesCall {
+            operation,
+            params_json,
+        } if operation.starts_with("files.") => match api_call(&call, operation, params_json, cx) {
             Some(reply) => reply,
             None => return,
         },
+        request @ (ServiceCall::NetCall { .. } | ServiceCall::SettingGet { .. }) => {
+            match PluginApiFallback::answer(cx, &call, request) {
+                Some(reply) => reply,
+                None => return,
+            }
+        }
         _ => ServiceReply::refused(PluginRpcError::unknown_operation("host service")),
     };
     answer_plugin(&call, &reply, cx);

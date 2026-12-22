@@ -633,6 +633,11 @@ impl PluginProcess {
         self.state = ProcessState::Stopped;
     }
 
+    /// Whether the process that made `call` still runs.
+    pub fn is_waiting(&self, call: PendingCall) -> bool {
+        call.start == self.starts && self.link.is_some()
+    }
+
     pub fn answer(&mut self, call: PendingCall, reply: &ServiceReply, now: Instant) {
         if call.start != self.starts {
             return;

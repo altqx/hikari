@@ -16,13 +16,17 @@ use hikari_shell::controls::{
     InputBox, InputBoxEvent, InputBoxOptions, QuickPick, QuickPickEvent, QuickPickOptions,
     QuickPlace,
 };
-use hikari_shell::{NoticeSeverity, command_window};
+use hikari_shell::{
+    I18nEntity, I18nHandle, MessageBoxEvent, MessageBoxSpec, MessageBoxView, NoticeSeverity,
+    command_window,
+};
 use hikari_theme::plugin_icon_role;
 use hikari_workspace::quick_pick::{
     QuickPickButton, QuickPickItem, QuickPickItemKind, QuickPickMatchField, QuickPickModel,
 };
 use serde_json::{Value, json};
 
+use crate::files::folder_question_answered;
 use crate::processes::{PluginCall, answer_plugin, deliver_to_plugin, plugin_answers_user};
 use crate::runtime::PluginRuntimeGlobal;
 
@@ -188,6 +192,32 @@ pub(crate) fn main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     active_host(cx).map(|(window, _)| window)
 }
 
+/// Asks over the window the user works in; false when there is none.
+pub(crate) fn ask_in_main_window(id: u64, spec: MessageBoxSpec, cx: &mut App) -> bool {
+    let Some((_, host)) = active_host(cx) else {
+        return false;
+    };
+    host.update(cx, |host, cx| {
+        host.asking = Some(id);
+        host.question
+            .update(cx, |question, cx| question.ask(spec, None, cx));
+        cx.notify();
+    });
+    true
+}
+
+/// Takes the question `id` off the screen unanswered.
+pub(crate) fn withdraw_question(id: u64, cx: &mut App) {
+    for (_, host) in hosts(cx) {
+        host.update(cx, |host, cx| {
+            if host.asking.take_if(|asking| *asking == id).is_some() {
+                host.question
+                    .update(cx, |question, cx| question.press_escape(cx));
+            }
+        });
+    }
+}
+
 fn show_opened(cx: &mut App) {
     cx.defer(|cx| {
         let Some(popup) = shown(cx) else {
@@ -302,6 +332,8 @@ pub struct PluginQuickInput {
     pick: Entity<QuickPick>,
     input: Entity<InputBox>,
     showing: Option<String>,
+    pub(crate) question: Entity<MessageBoxView>,
+    asking: Option<u64>,
     top: Rc<dyn Fn(&App) -> f32>,
 }
 
@@ -319,9 +351,30 @@ impl PluginQuickInput {
             .detach();
         cx.subscribe(&input, |host, _, event, cx| host.on_input(event, cx))
             .detach();
+        let i18n = cx
+            .try_global::<I18nHandle>()
+            .map(|handle| handle.0.clone())
+            .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+        let question = cx.new(|cx| MessageBoxView::new(i18n, cx));
+        cx.subscribe(
+            &question,
+            |host, _, MessageBoxEvent::Finished(outcome), cx| {
+                if let Some(id) = host.asking.take() {
+                    let outcome = outcome.clone();
+                    cx.defer(move |cx| {
+                        let remember = outcome.dont_ask_again;
+                        folder_question_answered(id, &outcome.choice_id, remember, cx);
+                    });
+                }
+            },
+        )
+        .detach();
         cx.on_release(|host, cx| {
             if let Some(id) = host.showing.take() {
                 cx.defer(move |cx| tell(&id, PopupController::dismiss, cx));
+            }
+            if let Some(id) = host.asking.take() {
+                cx.defer(move |cx| folder_question_answered(id, "", false, cx));
             }
         })
         .detach();
@@ -333,6 +386,8 @@ impl PluginQuickInput {
             pick,
             input,
             showing: None,
+            question,
+            asking: None,
             top: Rc::new(top),
         }
     }
@@ -527,6 +582,9 @@ fn tell(id: &str, f: impl FnOnce(&mut PopupController), cx: &mut App) {
 
 impl Render for PluginQuickInput {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(self.pick.clone()).child(self.input.clone())
+        div()
+            .child(self.pick.clone())
+            .child(self.input.clone())
+            .child(self.question.clone())
     }
 }

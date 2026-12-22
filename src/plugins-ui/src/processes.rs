@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::dialogs::close_dialogs_of;
 use crate::events::PluginEvents;
+use crate::files::forget_files;
 use crate::panels::announce_shown_panels;
 use crate::quick_input::forget_popups;
 use crate::runtime::PluginRuntimeGlobal;
@@ -194,6 +195,7 @@ fn forget_running(plugin: &str, cx: &mut App) {
     }
     forget_popups(plugin, cx);
     close_dialogs_of(plugin, cx);
+    forget_files(plugin, cx);
     hide_status_items(plugin, cx);
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));
@@ -313,6 +315,11 @@ pub fn answer_plugin(call: &PluginCall, reply: &ServiceReply, cx: &mut App) {
     with_process(&call.plugin, cx, |process, now| {
         process.answer(call.call, reply, now);
     });
+}
+
+/// Whether the plugin that made `call` still runs and can take its answer.
+pub(crate) fn is_waiting(call: &PluginCall, cx: &App) -> bool {
+    read_process(&call.plugin, cx, |process| process.is_waiting(call.call)).unwrap_or(false)
 }
 
 pub fn force_stop_plugin(plugin: &str, cx: &mut App) {
@@ -539,16 +546,22 @@ pub(crate) fn release_edit_turn(plugin: &str, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{SharedString, TestAppContext};
     use hikari_helper_framing::{Decoder, Header, kind};
-    use hikari_plugin_protocol::manifest::Manifest;
+    use hikari_plugin_protocol::manifest::{FileGrantRequest, Manifest};
     use hikari_plugin_protocol::wire::{HostReply, ServiceCall};
     use hikari_plugin_runtime::process::{HostLink, HostMessageBody};
+    use hikari_shell::{
+        FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogService,
+        OpenFileRequest, OpenFolderRequest, SaveFileRequest,
+    };
     use serde_json::json;
     use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::Mutex;
 
+    use crate::files::{PluginFileAccess, PluginFileAccessHandle};
     use crate::runtime::PluginRuntimeState;
     use crate::wiring::plugins_changed;
 
@@ -626,7 +639,7 @@ mod tests {
         fn call(&self, plugin: &str, call: &ServiceCall, cx: &mut App) {
             let header = Header {
                 kind: kind::REQUEST,
-                session: 1,
+                session: self.last(plugin).0.session,
                 request: 99,
                 ..Header::default()
             };
@@ -815,5 +828,178 @@ mod tests {
             rt.with_state(|st| st.popups.shown().is_some())
         });
         assert!(!open);
+    }
+
+    struct ChooseFolder(PathBuf);
+
+    impl FileDialogBackend for ChooseFolder {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            done(FileDialogOutcome::Cancelled, cx);
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            done(FileDialogOutcome::Selected(vec![self.0.clone()]), cx);
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            done(FileDialogOutcome::Cancelled, cx);
+        }
+    }
+
+    type Granted = Rc<RefCell<Vec<(PathBuf, bool)>>>;
+
+    /// Refuses writes to anything named `kept`.
+    struct KeptFiles(Granted);
+
+    impl PluginFileAccess for KeptFiles {
+        fn grant(&self, _: &str, path: &Path, writable: bool, _: &mut App) -> Option<String> {
+            let mut granted = self.0.borrow_mut();
+            granted.push((path.to_owned(), writable));
+            Some(format!("f{}", granted.len()))
+        }
+
+        fn check_write(
+            &self,
+            _: &str,
+            path: &Path,
+            _: &str,
+            _: &mut App,
+        ) -> Result<(), PluginRpcError> {
+            if path.components().any(|part| part.as_os_str() == "kept") {
+                let refused = PluginRpcError::refused("refused", "only the user");
+                return Err(refused.with_reason("user_only"));
+            }
+            Ok(())
+        }
+
+        fn project_folder(&self, _: &App) -> Option<PathBuf> {
+            None
+        }
+
+        fn revoke(&self, _: &str, _: &mut App) {
+            self.0.borrow_mut().clear();
+        }
+    }
+
+    #[gpui::test]
+    fn a_plugin_reaches_only_the_folder_the_user_chose(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("hikari-plugin-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let chosen = dir.join("chosen");
+        std::fs::create_dir_all(chosen.join("sub")).unwrap();
+        std::fs::write(chosen.join("kept"), "x").unwrap();
+        std::fs::write(dir.join("secret.txt"), "x").unwrap();
+        let chosen = std::fs::canonicalize(chosen).unwrap();
+        let granted = Granted::default();
+
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+            let dialogs = ChooseFolder(chosen.clone());
+            cx.set_global(FileDialogService::new(Arc::new(dialogs)));
+            let access = KeptFiles(Rc::clone(&granted));
+            cx.set_global(PluginFileAccessHandle(Rc::new(access)));
+        });
+        let window = cx.add_window(|window, cx| {
+            let shell = hikari_shell::register_shell_window(window, cx);
+            crate::PluginQuickInput::new(shell, |_| 0.0, window, cx)
+        });
+        let host = window.root(cx).unwrap();
+        let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        let hosts = cx.update(|_, cx| {
+            let hosts = with_plugins(&["p"], cx);
+            let rt = cx.global::<PluginRuntimeGlobal>().clone();
+            rt.with_state_mut(|st, _| {
+                let known = st.plugins.get_mut("p").unwrap();
+                known.manifest.permissions.files = vec![FileGrantRequest {
+                    id: "fonts".to_owned(),
+                    title: "Fonts".to_owned(),
+                    writable: true,
+                    reason: String::new(),
+                }];
+            });
+            hosts
+        });
+        let mut call = |operation: &str, params: Value, choice: Option<&str>| {
+            cx.update(|_, cx| {
+                run("p", &Ended::default(), cx);
+                hosts.call("p", &ask(operation, params), cx);
+            });
+            cx.run_until_parked();
+            let question = host.read_with(cx, |host, _| host.question.clone());
+            let asked = question.read_with(cx, |question, _| question.spec().is_some());
+            assert_eq!(asked, choice.is_some(), "{operation}");
+            if let Some(choice) = choice {
+                question.update(cx, |question, cx| question.choose(choice, cx));
+                cx.run_until_parked();
+            }
+            answered(&hosts, "p")
+        };
+        let at = |path: &str| json!({ "place": "fonts", "path": path });
+
+        let other = json!({ "folder": "other" });
+        assert_eq!(call("files.folder", other, None)["kind"], "not_granted");
+        let declined = call("files.open", at("a.txt"), Some("cancel"));
+        assert_eq!(declined["data"]["reason"], "declined");
+        let opened = call("files.open", at("new/a.txt"), Some("choose"));
+        assert_eq!(
+            opened,
+            json!({ "file": "f1", "name": "new/a.txt", "access": "write" })
+        );
+        assert_eq!(*granted.borrow(), [(chosen.join("new/a.txt"), true)]);
+        assert!(chosen.join("new").is_dir());
+
+        let outside = call("files.open", at("../secret.txt"), None);
+        assert_eq!(outside["kind"], "not_granted");
+        let kept = call("files.open", at("kept"), None);
+        assert_eq!(kept["access"], "read");
+        let listed = call("files.entries", at(""), None);
+        assert_eq!(
+            listed["entries"],
+            json!([
+                { "name": "kept", "folder": false },
+                { "name": "new", "folder": true },
+                { "name": "sub", "folder": true },
+            ])
+        );
+        std::fs::remove_file(chosen.join("kept")).unwrap();
+        let guarded = call("files.open", at("kept/b.txt"), None);
+        assert_eq!(guarded["data"]["reason"], "user_only");
+        assert!(!chosen.join("kept").exists());
+
+        cx.update(|_, cx| force_stop_plugin("p", cx));
+        cx.run_until_parked();
+        assert!(granted.borrow().is_empty());
+        cx.update(|_, cx| {
+            start_plugin("p", cx);
+            hosts.finish("p", cx);
+            run("p", &Ended::default(), cx);
+            hosts.call("p", &ask("files.folder", json!({ "folder": "fonts" })), cx);
+        });
+        cx.run_until_parked();
+        let again = host.read_with(cx, |host, _| host.question.clone());
+        assert!(again.read_with(cx, |question, _| question.spec().is_some()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

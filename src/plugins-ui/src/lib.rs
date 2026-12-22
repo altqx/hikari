@@ -5,6 +5,7 @@ pub mod controller;
 pub mod coordination;
 mod dialogs;
 pub mod events;
+pub mod files;
 pub mod installing;
 pub mod manager;
 mod manifest_text;
@@ -32,14 +33,15 @@ pub use controller::{
     SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
+pub use files::{PluginFileAccess, PluginFileAccessHandle};
 pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
 pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };
 pub use panels::{
-    COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, PluginPanel, plugin_panel_about,
-    plugin_panel_menu, plugin_panel_missing, plugin_panels,
+    COMMAND_PANEL_MENU, PluginPanel, plugin_panel_about, plugin_panel_menu, plugin_panel_missing,
+    plugin_panels,
 };
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
