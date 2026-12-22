@@ -37,6 +37,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod shell_messages;
 #[cfg(windows)]
 mod system_appearance;
 mod tab_media;
@@ -46,6 +47,7 @@ mod update_transport;
 mod video_dialogs;
 mod video_follow;
 mod video_open;
+mod video_questions;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -1295,6 +1297,7 @@ impl Render for ShellWindow {
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
+        .children(shell_messages::message_layer(window, cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }

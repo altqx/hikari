@@ -52,9 +52,10 @@ use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
-    FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
-    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
-    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
+    CapturedRgbaSnapshot, FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR,
+    FULLSCREEN_SETTINGS, VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry,
+    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
+    capture_video_snapshot, video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
@@ -1180,15 +1181,24 @@ impl VideoPanelView {
         })
     }
 
-    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
-    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+    /// The shown frame in `mode`.
+    pub fn capture_snapshot(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<CapturedRgbaSnapshot, String> {
         let source = self
             .active_source(cx)
             .ok_or_else(|| "no active video source".to_owned())?;
         let vf = source.current_video_frame();
         let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
+            .ok_or_else(|| "no video frame available for snapshot".to_owned())
+    }
+
+    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
+    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+        let snap = self.capture_snapshot(mode, cx)?;
         let dims = (snap.width, snap.height);
         if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
             cb.0.write_snapshot(&snap)?;
@@ -1203,13 +1213,7 @@ impl VideoPanelView {
         path: &Path,
         cx: &App,
     ) -> Result<(u32, u32), String> {
-        let source = self
-            .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        let snap = self.capture_snapshot(mode, cx)?;
         snap.save_png_atomic(path)?;
         Ok((snap.width, snap.height))
     }
