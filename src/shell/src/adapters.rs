@@ -1298,6 +1298,7 @@ pub struct WindowDocumentChanged {
 
 struct DocumentMeta {
     destination: Option<PathBuf>,
+    imported_from: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
     generation: u64,
     last_save: Option<SaveStatus>,
@@ -1448,6 +1449,14 @@ impl WorkspaceEntity {
             .and_then(|entry| entry.destination.as_deref())
     }
 
+    /// The file `id` was opened from: its own, or the one a format that can't be saved was read from.
+    pub fn source_file(&self, id: DocumentId) -> Option<&Path> {
+        let meta = self.meta.get(&id)?;
+        meta.destination
+            .as_deref()
+            .or(meta.imported_from.as_deref())
+    }
+
     pub fn set_destination(
         &mut self,
         id: DocumentId,
@@ -1536,6 +1545,7 @@ impl WorkspaceEntity {
             id,
             DocumentMeta {
                 destination,
+                imported_from: None,
                 known_bytes,
                 generation: 1,
                 last_save: None,
@@ -1592,6 +1602,21 @@ impl WorkspaceEntity {
             }
             cx.notify();
             return Ok(target.document);
+        }
+
+        if staged.is_import() {
+            let mut session = opened_session(staged.loaded);
+            session.mark_unsaved();
+            let entity = cx.new(|_| DocumentSessionEntity::new(session));
+            let title = staged.path.with_extension("ass");
+            let id = self.open_tab(window, entity, None, None, cx);
+            if let Some(name) = title.file_name() {
+                self.set_title(id, name.to_string_lossy(), cx);
+            }
+            if let Some(meta) = self.meta.get_mut(&id) {
+                meta.imported_from = Some(staged.path);
+            }
+            return Ok(id);
         }
 
         let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
