@@ -689,6 +689,7 @@ impl TimingPostprocessorPanel {
             .child(self.change_count(cx))
             .children(self.first_changes(cx));
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
@@ -702,10 +703,17 @@ impl TimingPostprocessorPanel {
                     .track_scroll(&self.form_scroll)
                     .child(content),
             )
-            .child(ScrollBar::vertical(
-                "postprocessor-form-bar",
-                &self.form_scroll,
-            ))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .child(ScrollBar::vertical(
+                        "postprocessor-form-bar",
+                        &self.form_scroll,
+                    )),
+            )
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
