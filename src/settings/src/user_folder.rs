@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::owned_file::write_file_atomically;
 
-pub const MANIFEST_NAME: &str = "bundled-files.txt";
+pub const MANIFEST_NAME: &str = "bundled-files.sha256";
 const SEED_RECORD: &str = ".bundled-files";
 const MOVE_RECORD: &str = ".old-folders";
 const LEFT_BEHIND: &str = "old-HikariSub";
@@ -277,106 +277,78 @@ impl UserFolder {
         None
     }
 
-    /// Seeds bundled scripts and dictionaries listed in `<program_folder>/bundled-files.txt`.
-    pub fn seed(&self, program_folder: &Path) -> SeedReport {
+    /// Copies the bundled scripts listed in `<program_folder>/bundled-files.sha256` into this folder.
+    /// Never run it together with [`UserFolder::seed_dictionaries`]: both write the same record.
+    pub fn seed_automation(&self, program_folder: &Path) -> SeedReport {
+        self.seed(program_folder, "automation")
+    }
+
+    /// The same for the bundled spelling dictionaries.
+    pub fn seed_dictionaries(&self, program_folder: &Path) -> SeedReport {
+        self.seed(program_folder, "dictionaries")
+    }
+
+    fn seed(&self, program_folder: &Path, part: &str) -> SeedReport {
         let mut report = SeedReport::default();
-        let Some(listing) =
-            read_bounded_bytes(&program_folder.join(MANIFEST_NAME), MAX_SEED_RECORD_BYTES)
-        else {
+        let bundled_files = bundled_files_of(program_folder, part);
+        if bundled_files.is_empty() {
             return report;
-        };
-        let listing_digest = sha256_hex_bytes(&listing);
+        }
+        let listing_digest = listing_digest(&bundled_files);
         let record_file = self.root.join(SEED_RECORD);
         let mut record = read_seed_record(&record_file);
-        let same_bundle = record.manifest == listing_digest;
+        let same_bundle = record.listings.get(part) == Some(&listing_digest);
         let mut changed = !same_bundle;
-        let mut listed = BTreeSet::new();
 
-        for raw in listing.split(|&b| b == b'\n') {
-            let line = trim_ascii_bytes(raw);
-            let Some(space) = line.iter().position(|&b| b == b' ') else {
+        for (user, file) in &bundled_files {
+            let target = join_rel(&self.root, user);
+            let recorded = record.version.get(user);
+            let into = if !target.exists() {
+                &mut report.copied
+            } else if same_bundle || recorded == Some(&file.digest) {
                 continue;
-            };
-            if space == 0 {
-                continue;
-            }
-            let Ok(bundled_hash) = std::str::from_utf8(&line[..space]) else {
-                continue;
-            };
-            let bundled = bundled_hash.to_ascii_lowercase();
-            let Ok(bundled_path) = std::str::from_utf8(&line[space + 1..]) else {
-                continue;
-            };
-            let Some(user) = Self::seeded_path(bundled_path) else {
-                continue;
-            };
-            listed.insert(user.clone());
-            let source = join_rel(program_folder, bundled_path);
-            let target = join_rel(&self.root, &user);
-
-            if !target.exists() {
-                if copy_over(&source, &target) {
-                    report.copied.push(user.clone());
-                    record.version.insert(user, bundled);
-                    changed = true;
-                } else {
-                    report.failed.push(user);
-                }
-                continue;
-            }
-            if same_bundle || record.version.get(&user).map(String::as_str) == Some(&bundled) {
-                continue;
-            }
-            let have = sha256_hex_file(&target);
-            if have.as_deref() == Some(bundled.as_str()) {
-                record.version.insert(user, bundled);
-                changed = true;
-            } else if record
-                .version
-                .get(&user)
-                .is_some_and(|recorded| have.as_deref() == Some(recorded.as_str()))
-            {
-                if copy_over(&source, &target) {
-                    report.updated.push(user.clone());
-                    record.version.insert(user, bundled);
-                    changed = true;
-                } else {
-                    report.failed.push(user);
-                }
             } else {
-                report.kept.push(user);
+                let have = sha256_hex_file(&target);
+                if have.as_ref() == Some(&file.digest) {
+                    record.version.insert(user.clone(), file.digest.clone());
+                    continue;
+                }
+                if have.is_none() || have.as_ref() != recorded {
+                    report.kept.push(user.clone());
+                    continue;
+                }
+                &mut report.updated
+            };
+            if copy_over(&file.source, &target) {
+                into.push(user.clone());
+                record.version.insert(user.clone(), file.digest.clone());
+                changed = true;
+            } else {
+                report.failed.push(user.clone());
             }
         }
 
         if !same_bundle {
-            let recorded: Vec<String> = record.version.keys().cloned().collect();
-            for user in recorded {
-                if listed.contains(&user) {
-                    continue;
+            let folder = format!("{part}/");
+            record.version.retain(|user, recorded| {
+                if !user.starts_with(&folder) || bundled_files.contains_key(user) {
+                    return true;
                 }
-                if !is_safe_relative_path(&user) {
-                    record.version.remove(&user);
-                    changed = true;
-                    continue;
+                let target = join_rel(&self.root, user);
+                if sha256_hex_file(&target).as_ref() != Some(recorded) {
+                    return false;
                 }
-                let target = join_rel(&self.root, &user);
-                if target.exists()
-                    && sha256_hex_file(&target).as_deref()
-                        == record.version.get(&user).map(String::as_str)
-                {
-                    if fs::remove_file(&target).is_err() {
-                        report.failed.push(user);
-                        continue;
-                    }
-                    report.removed.push(user.clone());
+                if fs::remove_file(&target).is_err() {
+                    report.failed.push(user.clone());
+                    return true;
                 }
-                record.version.remove(&user);
-                changed = true;
-            }
+                report.removed.push(user.clone());
+                false
+            });
         }
 
         if report.failed.is_empty() {
-            record.manifest = listing_digest;
+            record.listings.insert(part.to_owned(), listing_digest);
         }
         if changed {
             let _ = fs::create_dir_all(&self.root);
@@ -472,7 +444,7 @@ impl UserFolder {
     }
 }
 
-/// Summary returned by [`UserFolder::seed`].
+/// Summary returned by [`UserFolder::seed_automation`] and [`UserFolder::seed_dictionaries`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeedReport {
     pub copied: Vec<String>,
@@ -480,6 +452,17 @@ pub struct SeedReport {
     pub kept: Vec<String>,
     pub removed: Vec<String>,
     pub failed: Vec<String>,
+}
+
+impl SeedReport {
+    pub fn and(mut self, other: SeedReport) -> Self {
+        self.copied.extend(other.copied);
+        self.updated.extend(other.updated);
+        self.kept.extend(other.kept);
+        self.removed.extend(other.removed);
+        self.failed.extend(other.failed);
+        self
+    }
 }
 
 /// Pre-user-folder `HikariSub/HikariSub` config and data folders moved by [`UserFolder::move_in`].
@@ -522,9 +505,40 @@ pub struct MoveReport {
     pub earlier_settings: Option<PathBuf>,
 }
 
+struct BundledFile {
+    digest: String,
+    source: PathBuf,
+}
+
+fn bundled_files_of(program_folder: &Path, part: &str) -> BTreeMap<String, BundledFile> {
+    let listing = read_bounded_bytes(&program_folder.join(MANIFEST_NAME), MAX_SEED_RECORD_BYTES);
+    let listing = String::from_utf8(listing.unwrap_or_default()).unwrap_or_default();
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (digest, bundled_path) = line.trim().split_once(' ')?;
+            let user = UserFolder::seeded_path(bundled_path)?;
+            let in_part = user.split('/').next() == Some(part);
+            (in_part && !digest.is_empty()).then(|| {
+                let digest = digest.to_ascii_lowercase();
+                let source = join_rel(program_folder, bundled_path);
+                (user, BundledFile { digest, source })
+            })
+        })
+        .collect()
+}
+
+fn listing_digest(files: &BTreeMap<String, BundledFile>) -> String {
+    let lines: String = files
+        .iter()
+        .map(|(user, file)| format!("{} {user}\n", file.digest))
+        .collect();
+    sha256_hex_bytes(lines.as_bytes())
+}
+
 #[derive(Default)]
 struct SeedRecord {
-    manifest: String,
+    listings: BTreeMap<String, String>,
     version: BTreeMap<String, String>,
 }
 
@@ -578,8 +592,10 @@ fn read_seed_record(path: &Path) -> SeedRecord {
         let Some((digest, rel)) = line.split_once(' ') else {
             continue;
         };
-        if rel == "*" {
-            record.manifest = digest.to_owned();
+        if let Some(part) = rel.strip_prefix('*') {
+            if !part.is_empty() {
+                record.listings.insert(part.to_owned(), digest.to_owned());
+            }
         } else if is_safe_relative_path(rel) {
             record.version.insert(rel.to_owned(), digest.to_owned());
         }
@@ -589,8 +605,9 @@ fn read_seed_record(path: &Path) -> SeedRecord {
 
 fn write_seed_record(path: &Path, record: &SeedRecord) -> bool {
     let mut out = String::new();
-    out.push_str(&record.manifest);
-    out.push_str(" *\n");
+    for (part, digest) in &record.listings {
+        out.push_str(&format!("{digest} *{part}\n"));
+    }
     for (rel, digest) in &record.version {
         out.push_str(digest);
         out.push(' ');
@@ -608,24 +625,6 @@ fn join_rel(base: &Path, rel: &str) -> PathBuf {
         }
     }
     out
-}
-
-fn trim_ascii_bytes(mut s: &[u8]) -> &[u8] {
-    while let Some(&first) = s.first() {
-        if first.is_ascii_whitespace() {
-            s = &s[1..];
-        } else {
-            break;
-        }
-    }
-    while let Some(&last) = s.last() {
-        if last.is_ascii_whitespace() {
-            s = &s[..s.len() - 1];
-        } else {
-            break;
-        }
-    }
-    s
 }
 
 fn sha256_hex_bytes(bytes: &[u8]) -> String {
