@@ -4865,6 +4865,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
@@ -4884,6 +4885,7 @@ dependencies = [
 name = "hikari-spelling-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-ass",

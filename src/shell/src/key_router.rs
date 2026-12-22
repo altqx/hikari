@@ -5,7 +5,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
@@ -15,6 +15,8 @@ pub const AUDIO_KEY_CONTEXT: &str = "HikariAudio";
 pub const NODE_GRAPH_KEY_CONTEXT: &str = "HikariNodeGraph";
 /// Added to the key context of every element that takes typed text.
 pub const TEXT_INPUT_KEY_CONTEXT: &str = "TextInput";
+/// The key context `gpui-component` gives its text inputs.
+const COMPONENT_INPUT_KEY_CONTEXT: &str = "Input";
 /// Added to the key context of an element while it records keys. While it has focus, shortcuts,
 /// F6 panel cycling and the menu bar's keys stand aside.
 pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
@@ -39,7 +41,9 @@ pub fn key_dispatch_context(stack: &[KeyContext], cx: &App) -> KeyDispatchContex
                 .map(|(_, scope)| *scope)
         })
         .unwrap_or(HotkeyWindow::Global);
-    let in_text_field = stack.iter().any(|ctx| ctx.contains(TEXT_INPUT_KEY_CONTEXT));
+    let in_text_field = stack.iter().any(|ctx| {
+        ctx.contains(TEXT_INPUT_KEY_CONTEXT) || ctx.contains(COMPONENT_INPUT_KEY_CONTEXT)
+    });
     KeyDispatchContext::from_preferences(scope, in_text_field, cx)
 }
 
@@ -62,8 +66,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     }
     let subscription = cx.intercept_keystrokes(|event, window, cx| {
         if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
-            let shift = window.modifiers().shift;
-            keymap.update(cx, |keymap, _| keymap.set_shift_held(shift));
+            let details = PressDetails::of(event, window);
+            keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
