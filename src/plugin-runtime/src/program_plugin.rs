@@ -628,7 +628,8 @@ impl ProgramPluginLink {
         }
 
         let mut cmd = Command::new(&prepared.executable);
-        cmd.args(&prepared.args)
+        hikari_tool_process::without_console(&mut cmd)
+            .args(&prepared.args)
             .current_dir(&prepared.cwd)
             .env_clear()
             .envs(&prepared.env)

@@ -21,6 +21,7 @@ hikari-helper-framing.workspace = true
 hikari-minisign.workspace = true
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
+hikari-tool-process.workspace = true
 regex.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true
