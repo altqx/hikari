@@ -6,12 +6,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use hikari_api::FileHost;
+use hikari_api::{
+    AiReviewHost, AppPlaces, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
+};
 use hikari_api::{
     Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile, PluginHost,
-    PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, SkillTiers,
-    StatusItemChange, StatusItemSet, errors, is_skill_name,
+    PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, StatusItemChange,
+    StatusItemSet, errors, is_skill_name,
 };
+#[cfg(unix)]
+use serde_json::Value;
 use serde_json::json;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -63,13 +67,38 @@ impl FileHost for DiskFiles {
         }
         fs::write(path, bytes).is_ok()
     }
+
+    fn app_places(&self) -> AppPlaces {
+        AppPlaces::default()
+    }
+}
+
+#[cfg(unix)]
+struct ExcludeSetting(Value);
+
+#[cfg(unix)]
+impl SettingsHost for ExcludeSetting {
+    fn list(&self) -> Vec<SettingInfo> {
+        vec![SettingInfo {
+            key: "ai.exclude".to_owned(),
+            value: self.0.clone(),
+            ..Default::default()
+        }]
+    }
+
+    fn set(&mut self, _key: &str, _value: &Value) -> Result<(), SettingRefusal> {
+        Err(SettingRefusal::Refused)
+    }
+
+    fn open(&mut self, _setting: &str, _project: bool) {}
 }
 
 struct FakePlugins {
     list: Vec<PluginState>,
     formats: Vec<FormatInfo>,
     manifests: HashMap<String, String>,
-    scaffolded: HashMap<String, String>,
+    scaffolded: HashMap<String, Vec<PluginFile>>,
+    reviewed: Vec<String>,
     run_outcome: PluginRun,
 }
 
@@ -87,7 +116,7 @@ impl PluginHost for FakePlugins {
     }
 
     fn run(&mut self, _plugin: &str, _command: &str, _via: &str) -> PluginRun {
-        self.run_outcome.clone()
+        self.run_outcome
     }
 
     fn set_status_item(&mut self, _plugin: &str, change: &StatusItemChange) -> StatusItemSet {
@@ -99,29 +128,21 @@ impl PluginHost for FakePlugins {
     }
 
     fn scaffold(&mut self, plugin: &str, files: &[PluginFile]) -> Result<ScaffoldedPlugin, String> {
-        let mut seen = std::collections::HashSet::new();
-        for f in files {
-            if !seen.insert(&f.path) {
-                return Err("duplicate file".to_owned());
-            }
-            if f.path.contains("..") || f.path.starts_with('/') {
-                return Err("path outside plugin".to_owned());
-            }
-        }
-        let pkg = format!("/tmp/{plugin}.hikari-plugin");
-        self.scaffolded.insert(plugin.to_owned(), pkg.clone());
+        self.scaffolded.insert(plugin.to_owned(), files.to_vec());
         Ok(ScaffoldedPlugin {
-            id: plugin.to_owned(),
-            package: pkg,
-            digest: "deadbeef".to_owned(),
+            folder: format!("/ai/plugins/{plugin}"),
+            package: format!("/ai/plugins/{plugin}.hikariplugin"),
         })
     }
 
     fn scaffolded_package(&self, plugin: &str) -> Option<String> {
-        self.scaffolded.get(plugin).cloned()
+        self.scaffolded
+            .contains_key(plugin)
+            .then(|| format!("/ai/plugins/{plugin}.hikariplugin"))
     }
 
     fn review(&mut self, package: &str) -> Result<PluginReview, String> {
+        self.reviewed.push(package.to_owned());
         Ok(PluginReview {
             id: "com.example.test".to_owned(),
             name: "Test".to_owned(),
@@ -152,7 +173,7 @@ impl PluginHost for FakePlugins {
 }
 
 #[test]
-fn ai_folder_link_to_excluded_file_refused() {
+fn ai_folder_links_count_as_the_file_behind_them() {
     let dir = TempDir::new("ai-link");
     let secret = dir.write(".env", "SECRET=3");
     #[cfg(unix)]
@@ -166,21 +187,68 @@ fn ai_folder_link_to_excluded_file_refused() {
             ..Default::default()
         };
         let mut files = DiskFiles;
+        let mut settings = ExcludeSetting(json!(["drafts/"]));
+        let mut review = NamedInReview::default();
         let mut host = ApiHost {
             files: Some(&mut files),
+            settings: Some(&mut settings),
+            review: Some(&mut review),
             ..Default::default()
         };
-        let err = api
+        dir.write("drafts/ep1.txt", "unfinished");
+        for path in ["readme.txt", "drafts/ep1.txt"] {
+            let err = api
+                .call(
+                    &mut host,
+                    &caller,
+                    "files.read",
+                    &json!({ "folder": "project", "path": path }),
+                )
+                .unwrap_err();
+            assert_eq!(err.code, errors::REFUSED, "{path}");
+            assert_eq!(err.data["reason"], "excluded", "{path}");
+        }
+        let listed = api
             .call(
                 &mut host,
                 &caller,
-                "files.read",
-                &json!({ "folder": "project", "path": "readme.txt" }),
+                "files.list",
+                &json!({ "folder": "project" }),
             )
-            .unwrap_err();
-        assert_eq!(err.code, errors::REFUSED);
+            .unwrap();
+        assert_eq!(listed["entries"], json!([]));
+
+        let project = dir.write(".hikari/project.toml", "kept");
+        std::os::unix::fs::symlink(&project, dir.path.join("notes.txt")).unwrap();
+        api.call(
+            &mut host,
+            &caller,
+            "files.write",
+            &json!({ "folder": "project", "path": "notes.txt", "data": "changed" }),
+        )
+        .unwrap();
+        assert_eq!(
+            review.0,
+            [fs::canonicalize(&project).unwrap().to_string_lossy()]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "kept");
     }
     let _ = secret;
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct NamedInReview(Vec<String>);
+
+#[cfg(unix)]
+impl AiReviewHost for NamedInReview {
+    fn stage_file(&mut self, file: StagedFile<'_>) {
+        self.0.push(file.name.to_owned());
+    }
+
+    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 #[test]
@@ -192,18 +260,20 @@ fn vcs_unwired_is_unavailable() {
         vcs_read: true,
         ..Default::default()
     };
-    assert_eq!(
-        api.call(&mut host, &caller, "vcs.refs", &json!({}))
-            .unwrap_err()
-            .code,
-        errors::UNAVAILABLE
-    );
-    assert_eq!(
-        api.call(&mut host, &caller, "vcs.show", &json!({ "ref": "HEAD" }))
-            .unwrap_err()
-            .code,
-        errors::UNAVAILABLE
-    );
+    let not_a_plugin = Caller {
+        id: "mcp:vcs".to_owned(),
+        ..caller.clone()
+    };
+    for (op, params) in [
+        ("vcs.refs", json!({})),
+        ("vcs.show", json!({ "ref": "HEAD" })),
+    ] {
+        let unwired = api.call(&mut host, &caller, op, &params).unwrap_err();
+        assert_eq!(unwired.code, errors::UNAVAILABLE);
+        assert_eq!(unwired.message, "Git isn't available here.");
+        let refused = api.call(&mut host, &not_a_plugin, op, &params).unwrap_err();
+        assert_eq!(refused.code, errors::NOT_GRANTED);
+    }
 }
 
 fn sample_plugins() -> FakePlugins {
@@ -217,15 +287,15 @@ fn sample_plugins() -> FakePlugins {
             id: "com.example.test".to_owned(),
             name: "Test".to_owned(),
             version: "1.0.0".to_owned(),
-            tier: "restricted".to_owned(),
+            source: "file".to_owned(),
             enabled: true,
-            running: true,
             commands: vec![PluginCommandInfo {
                 id: "run".to_owned(),
                 title: "Run".to_owned(),
                 enabled: true,
                 ..Default::default()
             }],
+            ..Default::default()
         }],
         formats: vec![FormatInfo {
             id: "stl".to_owned(),
@@ -237,11 +307,8 @@ fn sample_plugins() -> FakePlugins {
         }],
         manifests,
         scaffolded: HashMap::new(),
-        run_outcome: PluginRun {
-            ok: true,
-            reason: None,
-            message: "done".to_owned(),
-        },
+        reviewed: Vec::new(),
+        run_outcome: PluginRun::Ran,
     }
 }
 
@@ -264,36 +331,71 @@ fn plugins_list_gives_tier_and_commands() {
 }
 
 #[test]
-fn skills_script_list_and_read() {
-    let dir = TempDir::new("skills-script");
-    dir.write(
-        "mine/timing-tips/SKILL.md",
-        "---\ndescription: Timing tips.\n---\nBody.\n",
-    );
-    let tiers = SkillTiers::new(dir.path.join("mine"));
+fn a_scaffolded_or_granted_package_installs_only_with_the_digest_the_user_approved() {
     let mut api = Api::new();
-    let mut host = ApiHost {
-        skills: Some(&tiers),
+    let mut plugins = sample_plugins();
+    let mut caller = Caller {
+        id: "ai:agent".to_owned(),
+        label: "Hikari AI".to_owned(),
         ..Default::default()
     };
-    let caller = Caller {
-        id: "ai".to_owned(),
-        skills: true,
-        ..Default::default()
+    let granted = api.grant_file(&caller.id, "/downloads/test.hikariplugin", false);
+    let mut call = |caller: &Caller, op: &str, params: serde_json::Value| {
+        let mut host = ApiHost {
+            plugins: Some(&mut plugins),
+            ..Default::default()
+        };
+        api.call(&mut host, caller, op, &params)
     };
-    let list = api
-        .call(&mut host, &caller, "skills.list", &json!({}))
-        .unwrap();
-    assert_eq!(list["skills"][0]["name"], "timing-tips");
-    let read = api
-        .call(
-            &mut host,
-            &caller,
-            "skills.read",
-            &json!({ "skill": "timing-tips", "file": "SKILL.md" }),
+
+    let plugin = json!({ "plugin": "com.example.test" });
+    let nothing = call(&caller, "plugins.review", plugin.clone()).unwrap_err();
+    assert_eq!(nothing.code, errors::NOT_FOUND);
+    let made = call(
+        &caller,
+        "plugins.scaffold",
+        json!({
+            "plugin": "com.example.test",
+            "name": "Test",
+            "commands": [{ "id": "count", "title": "Count \"words\"" }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(made["files"], json!(["hikari-plugin.json", "main.lua"]));
+    assert_eq!(made["manifest"]["authors"], json!(["Hikari AI"]));
+
+    call(&caller, "plugins.review", json!({ "file": granted })).unwrap();
+    let path = call(
+        &caller,
+        "plugins.review",
+        json!({ "file": "/downloads/test.hikariplugin" }),
+    )
+    .unwrap_err();
+    assert_eq!(path.code, errors::NOT_GRANTED);
+    let unasked = call(&caller, "plugins.install", plugin.clone()).unwrap_err();
+    assert_eq!(unasked.code, errors::NOT_GRANTED);
+    caller.approved_package = "changed-digest".to_owned();
+    let changed = call(&caller, "plugins.install", plugin.clone()).unwrap_err();
+    assert_eq!(changed.data, json!({ "reason": "not_installed" }));
+    caller.approved_package = "deadbeef".to_owned();
+    let installed = call(&caller, "plugins.install", plugin).unwrap();
+    assert_eq!(installed["installed"], json!(true));
+    assert_eq!(installed["tier"], "restricted");
+
+    assert_eq!(plugins.reviewed, ["/downloads/test.hikariplugin"]);
+    let files = &plugins.scaffolded["com.example.test"];
+    assert!(files[0].content.starts_with(
+        "{\n  \"id\": \"com.example.test\",\n  \"name\": \"Test\",\n  \"version\": \"0.1.0\",\n  \"api\": 1,"
+    ));
+    assert_eq!(
+        files[1].content,
+        concat!(
+            "hikari.commands.register(\"count\", function()\n",
+            "    local info = hikari.call(\"documents.get\", {})\n",
+            "    hikari.notify(\"Count \\\"words\\\": \" .. info.title .. \" has \" .. info.lineCount .. \" lines.\")\n",
+            "end)\n",
         )
-        .unwrap();
-    assert!(read["text"].as_str().unwrap().contains("Timing tips."));
+    );
 }
 
 #[test]
@@ -329,7 +431,7 @@ fn skills_reads_only_listed_files_and_stops_at_limit() {
     dir.write("s/ref.md", "abcdef");
     dir.write("s/.hidden", "secret");
     let folder = FolderSkills::new(dir.path.clone(), SkillOrigin::Mine);
-    assert_eq!(folder.read("s", "ref.md", 4).as_deref(), Some("abcd"));
+    assert_eq!(folder.read("s", "ref.md", 4).as_deref(), Some(&b"abcd"[..]));
     assert!(folder.read("s", ".hidden", 100).is_none());
     assert!(folder.read("s", "../other", 100).is_none());
 }

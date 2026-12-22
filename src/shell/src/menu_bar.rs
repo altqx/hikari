@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size, StyledText,
-    Subscription, TextRun, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
-    px,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
+    StyledText, Subscription, TextRun, UnderlineStyle, Window, WindowId, accesskit, canvas, div,
+    prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -475,6 +475,7 @@ pub struct MenuBarHost {
     unfolded: usize,
     trailing_stops: usize,
     show_mnemonics: bool,
+    alt_used_with_mouse: bool,
     cached_i18n_gen: u64,
     cached_top_labels: Vec<SharedString>,
     cached_top_mnemonics: Vec<Option<std::ops::Range<usize>>>,
@@ -502,6 +503,7 @@ impl MenuBarHost {
             unfolded,
             trailing_stops: 0,
             show_mnemonics: false,
+            alt_used_with_mouse: false,
             cached_i18n_gen: 0,
             cached_top_labels: Vec::new(),
             cached_top_mnemonics: Vec::new(),
@@ -672,6 +674,17 @@ impl MenuBarHost {
             self.show_mnemonics = true;
             cx.notify();
         }
+    }
+
+    pub(crate) fn alt_tapped(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.alt_used_with_mouse) {
+            self.toggle_keyboard_focus(cx);
+        }
+    }
+
+    pub(crate) fn alt_changed(&mut self, only_alt: bool, cx: &mut Context<Self>) {
+        self.alt_used_with_mouse &= !only_alt;
+        self.set_show_mnemonics(only_alt, cx);
     }
 
     pub fn set_show_mnemonics(&mut self, show: bool, cx: &mut Context<Self>) {
@@ -1151,6 +1164,28 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
+fn watch_mouse_during_alt(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<> {
+    let bar = bar.downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let wheel_bar = bar.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, _, window, cx| {
+                let _ = bar.update(cx, |bar, _| {
+                    bar.alt_used_with_mouse |= window.modifiers().alt
+                });
+            });
+            window.on_mouse_event(move |_: &ScrollEvent, _, window, cx| {
+                let _ = wheel_bar.update(cx, |bar, _| {
+                    bar.alt_used_with_mouse |= window.modifiers().alt
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for MenuBarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let win_id = window.window_handle().window_id();
@@ -1188,6 +1223,8 @@ impl Render for MenuBarHost {
             .w_full()
             .type_role(TypeRole::BODY, cx)
             .text_color(text);
+
+        bar = bar.child(watch_mouse_during_alt(&cx.entity()));
 
         {
             let mut bounds = self.title_bounds.borrow_mut();

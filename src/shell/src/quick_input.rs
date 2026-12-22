@@ -173,14 +173,14 @@ pub struct QuickInputHost {
     pick: Entity<QuickPick>,
     input: Entity<InputBox>,
     question: Option<Question>,
-    top: Rc<dyn Fn(&App) -> f32>,
+    top: fn(&Window, &App) -> f32,
 }
 
 impl QuickInputHost {
     /// `top` is where the window's title bar ends.
     pub fn new(
         shell: WindowId,
-        top: impl Fn(&App) -> f32 + 'static,
+        top: fn(&Window, &App) -> f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -224,12 +224,12 @@ impl QuickInputHost {
             pick,
             input,
             question: None,
-            top: Rc::new(top),
+            top,
         }
     }
 
     fn show(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        let hang_from = (self.top)(cx) + 8.0;
+        let hang_from = (self.top)(window, cx) + 8.0;
         match request {
             Request::Pick(request) => self.pick.update(cx, |pick, cx| {
                 pick.change(
@@ -349,7 +349,7 @@ mod tests {
 
         let window = cx.add_window(|window, cx| {
             let shell = register_shell_window(window, cx);
-            QuickInputHost::new(shell, |_| 0.0, window, cx)
+            QuickInputHost::new(shell, |_, _| 0.0, window, cx)
         });
         let cx = &mut VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
