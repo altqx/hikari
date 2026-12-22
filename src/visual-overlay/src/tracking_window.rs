@@ -12,9 +12,11 @@ use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
+use crate::host::commit_typed_text;
+use crate::motion_window::{Kind, status_row};
 use crate::tracking_file::choose_tracking_file;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu};
+use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, popup_menu};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 fn format1(cx: &App, id: &'static str, args: &[(&'static str, String)]) -> String {
@@ -106,29 +108,11 @@ impl Render for PerspectiveTrackingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let t = |id: &'static str| translate(cx, id);
-        let (kind, status) = if !self.load_error.is_empty() {
-            ("error", self.load_error.clone())
-        } else if self.state.data.trim().is_empty() {
-            ("idle", t("tracking-paste-the-power-pin-data").to_string())
-        } else if self.state.apply_enabled {
-            ("ok", self.state.status_text.clone())
+        let status = self.state.status();
+        let (kind, status) = if self.load_error.is_empty() {
+            (status.kind, status.text.clone())
         } else {
-            ("error", self.state.status_text.clone())
-        };
-        let tint = match kind {
-            "error" => p.danger,
-            "idle" => p.muted,
-            _ => p.text,
-        };
-        let status_icon = match kind {
-            "ok" => "run-applied",
-            "error" => "notice-error",
-            _ => "notice-info",
-        };
-        let tint_colour = match kind {
-            "error" => p.roles.danger(),
-            "idle" => p.roles.muted(),
-            _ => p.roles.text(),
+            (Kind::Error, self.load_error.clone())
         };
 
         let data_field = div()
@@ -185,22 +169,7 @@ impl Render for PerspectiveTrackingWindow {
                     .text_size(px(12.0))
                     .child(SharedString::from(self.state.data.clone())),
             )
-            .child(
-                div()
-                    .min_h(px(34.0))
-                    .flex()
-                    .flex_row()
-                    .gap(px(6.0))
-                    .children(icon(status_icon, 14.0, tint_colour, window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .text_color(tint)
-                            .child(SharedString::from(status)),
-                    ),
-            );
+            .child(status_row(kind, status, window, cx));
 
         let frames = self.state.frame_count.max(1);
         let origin_names = [
@@ -428,11 +397,11 @@ impl DialogContent for PerspectiveTrackingWindow {
             "perspective-tracking-apply",
             translate(cx, "tracking-apply"),
             true,
-            self.state.apply_enabled,
+            self.state.status().can_apply,
             &p,
         )
         .track_focus(&self.apply_focus);
-        let apply = if self.state.apply_enabled {
+        let apply = if self.state.status().can_apply {
             apply.on_click(cx.listener(|this, _, _, cx| this.apply(cx)))
         } else {
             apply
@@ -458,11 +427,11 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(shell, cx);
     let mut state = PerspectiveTrackingDialogState::new(shell);
     if !state.open_from_clipboard(cx) {
         return false;
     }
-    state.org_mode = OrgMode::Keep;
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| PerspectiveTrackingWindow {
         focus: cx.focus_handle(),

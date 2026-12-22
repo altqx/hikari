@@ -3,17 +3,18 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, EntityId, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Stateful,
-    Subscription, Task, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, MouseButton, Pixels, Render, Rgba, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, PreviewSource,
-    SettingsHandle, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba,
-    hide_from_video, open_dialog_window, show_on_video,
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, CommandRegistry, DialogContent,
+    DialogWindowSpec, I18nHandle, Modality, PreviewSource, SettingsHandle, TagColour, ToastHandle,
+    ToastLevel, VideoChange, WorkspaceHandle, colour_to_rgba, hide_from_video, open_dialog_window,
+    show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -25,33 +26,14 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::shell_for;
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
-use crate::host::editable_session_entity;
-use crate::typeset_commands::hidden_lines;
+use crate::grid_lines::ShownLines;
+use crate::host::{commit_typed_text, editable_session_entity};
 use crate::views::translate;
-use crate::widgets::{Palette, icon, tip_builder, tool_button};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, icon, tip_builder, tool_button};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 const FIELD_WIDTH: f32 = 56.0;
 const SHORT_FIELD_WIDTH: f32 = 48.0;
-
-const PALETTE: [((u8, u8, u8), &str); 16] = [
-    ((255, 255, 255), "colours-white"),
-    ((192, 192, 192), "colours-light-grey"),
-    ((128, 128, 128), "colours-grey"),
-    ((64, 64, 64), "colours-dark-grey"),
-    ((0, 0, 0), "colours-black"),
-    ((255, 0, 0), "colours-red"),
-    ((0, 255, 0), "colours-green"),
-    ((0, 0, 255), "colours-blue"),
-    ((255, 255, 0), "colours-yellow"),
-    ((0, 255, 255), "colours-cyan"),
-    ((255, 0, 255), "colours-magenta"),
-    ((255, 128, 0), "colours-orange"),
-    ((128, 255, 0), "colours-lime"),
-    ((0, 255, 128), "colours-spring-green"),
-    ((0, 128, 255), "colours-azure"),
-    ((128, 0, 255), "colours-violet"),
-];
 
 fn format(cx: &App, id: &str, count: Option<i64>, args: &[(&'static str, String)]) -> String {
     let mut fa = FluentArgs::new();
@@ -113,20 +95,6 @@ fn rgb_of(ass: &str) -> Option<(u8, u8, u8)> {
 
 fn ass_text((r, g, b): (u8, u8, u8)) -> String {
     format!("&H{b:02X}{g:02X}{r:02X}&")
-}
-
-fn html_text((r, g, b): (u8, u8, u8)) -> String {
-    format!("#{r:02X}{g:02X}{b:02X}")
-}
-
-fn parse_html(text: &str) -> Option<(u8, u8, u8)> {
-    let t = text.trim();
-    let t = t.strip_prefix('#').unwrap_or(t);
-    if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let v = u32::from_str_radix(t, 16).ok()?;
-    Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
 fn rgba_of((r, g, b): (u8, u8, u8)) -> Rgba {
@@ -410,8 +378,8 @@ fn check_layers(shell: WindowId, o: &LayerOptions, cx: &App) -> Status {
     let Some(entity) = editable_session_entity(shell, cx) else {
         return Status::new(StatusKind::Idle, String::new(), false);
     };
-    let hidden = hidden_lines(shell, cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+    let filter = ShownLines::now(shell, cx);
+    let shown = |id| filter.contains(id);
     let session = entity.read(cx).session();
     match plan_layers(
         session.document(),
@@ -446,8 +414,8 @@ fn check_layers(shell: WindowId, o: &LayerOptions, cx: &App) -> Status {
 fn preview_change(shell: WindowId, o: LayerOptions, session: &DocumentSession) -> VideoChange {
     let selected = session.selection().selected.clone();
     Rc::new(move |document, cx| {
-        let hidden = hidden_lines(shell, cx);
-        let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+        let filter = ShownLines::now(shell, cx);
+        let shown = |id| filter.contains(id);
         let mut changed = document.clone();
         if let Ok(plan) = plan_layers(document, &selected, &o, Some(&shown)) {
             let _ = apply_layer_plan(&mut changed, &plan);
@@ -466,10 +434,10 @@ fn build_layers_now(shell: WindowId, o: &LayerOptions, cx: &mut App) -> Result<u
     let Some(entity) = editable_session_entity(shell, cx) else {
         return Err(translate(cx, "layers-the-layers-can-t-be").to_string());
     };
-    let hidden = hidden_lines(shell, cx);
+    let filter = ShownLines::now(shell, cx);
     let result = entity.update(cx, |doc, dcx| {
         doc.update_session(dcx, |session| -> Result<usize, BuildFailure> {
-            let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+            let shown = |id| filter.contains(id);
             let plan = plan_layers(
                 session.document(),
                 &session.selection().selected,
@@ -554,7 +522,6 @@ enum FieldId {
     NearAlpha,
     FarAlpha,
     DefaultBlur,
-    Hex,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,8 +542,7 @@ struct Spec {
 struct ColourEdit {
     target: ColourTarget,
     before: String,
-    hex: String,
-    at: Point<Pixels>,
+    ended: bool,
 }
 
 type StatusKey = (String, u64, BTreeSet<LineId>);
@@ -595,6 +561,7 @@ pub struct BlurGlowWindow {
     closing: bool,
     editing: Option<(FieldId, usize)>,
     colour: Option<ColourEdit>,
+    picker: Option<Entity<ColourPopover>>,
     status: Option<(StatusKey, Status)>,
     preview_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -643,6 +610,7 @@ impl BlurGlowWindow {
             closing: false,
             editing: None,
             colour: None,
+            picker: None,
             status: None,
             preview_task: None,
             _subscriptions: subscriptions,
@@ -769,7 +737,6 @@ impl BlurGlowWindow {
             FieldId::NearAlpha => &f.near_alpha,
             FieldId::FarAlpha => &f.far_alpha,
             FieldId::DefaultBlur => &f.default_blur,
-            FieldId::Hex => &self.colour.as_ref()?.hex,
         })
     }
 
@@ -786,7 +753,6 @@ impl BlurGlowWindow {
             FieldId::NearAlpha => &mut f.near_alpha,
             FieldId::FarAlpha => &mut f.far_alpha,
             FieldId::DefaultBlur => &mut f.default_blur,
-            FieldId::Hex => &mut self.colour.as_mut()?.hex,
         })
     }
 
@@ -825,50 +791,107 @@ impl BlurGlowWindow {
         self.changed(cx);
     }
 
-    fn open_colour(&mut self, target: ColourTarget, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn colour_title(target: ColourTarget, cx: &App) -> SharedString {
+        match target {
+            ColourTarget::Glow(row) => format(
+                cx,
+                "layers-glow-colour",
+                None,
+                &[("arg1", (row + 1).to_string())],
+            )
+            .into(),
+            ColourTarget::Second => translate(cx, "layers-second-border-colour"),
+            ColourTarget::Near => translate(cx, "layers-nearest-copy-colour"),
+            ColourTarget::Far => translate(cx, "layers-farthest-copy-colour"),
+        }
+    }
+
+    fn picker(&mut self, cx: &mut Context<Self>) -> Option<Entity<ColourPopover>> {
+        if self.picker.is_none() {
+            let i18n = cx.try_global::<I18nHandle>()?.0.clone();
+            let settings = cx.try_global::<SettingsHandle>()?.0.clone();
+            let picker = cx.new(|cx| ColourPopover::installed(i18n, settings, WindowId(0), cx));
+            self._subscriptions
+                .push(cx.subscribe(&picker, |this, _, event, cx| this.picked(event, cx)));
+            self.picker = Some(picker);
+        }
+        self.picker.clone()
+    }
+
+    fn open_colour(
+        &mut self,
+        target: ColourTarget,
+        anchor: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(picker) = self.picker(cx) else {
+            return;
+        };
+        self.keep_open_colour(&picker, cx);
         let before = self.colour_text(target);
-        let hex = html_text(rgb_of(&before).unwrap_or((255, 255, 255)));
+        let (r, g, b) = rgb_of(&before).unwrap_or((255, 255, 255));
         self.editing = None;
         self.colour = Some(ColourEdit {
             target,
             before,
-            hex,
-            at: point(at.x - px(12.0), at.y + px(16.0)),
+            ended: false,
+        });
+        let options = ColourPickerOptions {
+            title: Self::colour_title(target, cx),
+            has_alpha: false,
+            can_clear: true,
+            anchor: Some(anchor),
+            ..Default::default()
+        };
+        picker.update(cx, |picker, cx| {
+            picker.open_with(TagColour::rgb(r, g, b), options, cx);
         });
         cx.notify();
     }
 
-    fn pick_colour(&mut self, rgb: (u8, u8, u8), cx: &mut Context<Self>) {
+    fn keep_open_colour(&mut self, picker: &Entity<ColourPopover>, cx: &mut Context<Self>) {
+        let unreported = picker.update(cx, |picker, cx| picker.accept_for_reopen(cx));
+        if let Some((edit, c)) = self.colour.take().zip(unreported) {
+            self.set_colour(edit.target, ass_text((c.r, c.g, c.b)), cx);
+        }
+    }
+
+    fn picked(&mut self, event: &ColourPopoverEvent, cx: &mut Context<Self>) {
         let Some(edit) = self.colour.as_mut() else {
             return;
         };
-        edit.hex = html_text(rgb);
         let target = edit.target;
-        self.set_colour(target, ass_text(rgb), cx);
+        match event {
+            ColourPopoverEvent::Preview(c) => {
+                self.set_colour(target, ass_text((c.r, c.g, c.b)), cx);
+            }
+            ColourPopoverEvent::Accept(_) => {
+                edit.ended = true;
+                cx.notify();
+            }
+            ColourPopoverEvent::Clear => {
+                self.colour = None;
+                self.set_colour(target, String::new(), cx);
+            }
+            ColourPopoverEvent::Cancel => {
+                let before = std::mem::take(&mut edit.before);
+                self.colour = None;
+                self.set_colour(target, before, cx);
+            }
+            ColourPopoverEvent::StartScreenSample => {}
+        }
     }
 
-    fn end_colour(&mut self, accepted: bool, cx: &mut Context<Self>) {
-        let Some(edit) = self.colour.take() else {
-            return;
-        };
-        if matches!(self.editing, Some((FieldId::Hex, _))) {
-            self.editing = None;
-        }
-        if !accepted {
-            self.set_colour(edit.target, edit.before, cx);
-        }
-        cx.notify();
+    fn colouring(&self, target: ColourTarget) -> bool {
+        self.colour
+            .as_ref()
+            .is_some_and(|c| c.target == target && !c.ended)
     }
 
-    fn commit_hex(&mut self, cx: &mut Context<Self>) {
-        let parsed = self.colour.as_ref().and_then(|e| parse_html(&e.hex));
-        if let Some(rgb) = parsed {
-            self.pick_colour(rgb, cx);
-            self.end_colour(true, cx);
-        } else if let Some(edit) = self.colour.as_mut() {
-            let current = rgb_of(&edit.before).unwrap_or((255, 255, 255));
-            edit.hex = html_text(current);
-            cx.notify();
+    fn drop_colour_edit(&mut self, cx: &mut Context<Self>) {
+        self.colour = None;
+        if let Some(picker) = &self.picker {
+            picker.update(cx, |picker, cx| picker.accept(cx));
         }
     }
 
@@ -899,11 +922,7 @@ impl BlurGlowWindow {
             "home" => at = 0,
             "end" => at = chars.len(),
             "enter" => {
-                if field == FieldId::Hex {
-                    self.commit_hex(cx);
-                } else {
-                    self.build(cx);
-                }
+                self.build(cx);
                 return true;
             }
             "escape" | "tab" => return false,
@@ -926,11 +945,7 @@ impl BlurGlowWindow {
             if let Some(slot) = self.field_mut(field) {
                 *slot = next.into_iter().collect();
             }
-            if field == FieldId::Hex {
-                cx.notify();
-            } else {
-                self.edited(cx);
-            }
+            self.edited(cx);
         } else {
             cx.notify();
         }
@@ -939,11 +954,6 @@ impl BlurGlowWindow {
 
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if self.edit_key(ev, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if ev.keystroke.key.as_str() == "escape" && self.colour.is_some() {
-            self.end_colour(false, cx);
             cx.stop_propagation();
         }
     }
@@ -1049,7 +1059,8 @@ impl BlurGlowWindow {
                 .text_color(p.muted)
                 .child(translate(cx, "layers-line")),
         };
-        let open = self.colour.as_ref().is_some_and(|c| c.target == target);
+        let open = self.colouring(target);
+        let bounds = BoundsCell::default();
         let mut el = div()
             .id(id)
             .w(px(34.0))
@@ -1065,19 +1076,22 @@ impl BlurGlowWindow {
                 p.line
             })
             .bg(p.raised)
+            .relative()
             .tooltip(tip_builder(tip))
-            .child(inner.border_1().border_color(p.line));
+            .child(inner.border_1().border_color(p.line))
+            .child(bounds_probe(bounds.clone(), None));
         if !enabled {
             el = el.opacity(0.5);
         } else {
             el = el.cursor_pointer().on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    if this.colour.as_ref().is_some_and(|c| c.target == target) {
-                        this.end_colour(true, cx);
-                    } else {
-                        this.end_colour(true, cx);
-                        this.open_colour(target, ev.position, cx);
+                cx.listener(move |this, _, window, cx| {
+                    if !this.colouring(target) {
+                        let anchor = bounds.get();
+                        // MUST KILL: opening at once would hand the last swatch's queued Preview to this one
+                        cx.defer_in(window, move |this, _, cx| {
+                            this.open_colour(target, anchor, cx);
+                        });
                     }
                     cx.stop_propagation();
                 }),
@@ -1152,104 +1166,6 @@ impl BlurGlowWindow {
                     .child(summary)
             })
             .child(Self::switch(id, on, p, cx, toggle))
-    }
-
-    fn colour_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let edit = self.colour.as_ref()?;
-        let p = Palette::of(cx);
-        let mut grid = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .w(px(8.0 * 26.0))
-            .gap(px(4.0));
-        for (ix, (rgb, name)) in PALETTE.iter().enumerate() {
-            let rgb = *rgb;
-            grid = grid.child(
-                div()
-                    .id(("layers-palette", ix))
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(p.line)
-                    .bg(rgba_of(rgb))
-                    .cursor_pointer()
-                    .tooltip(tip_builder(translate(cx, name)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_colour(rgb, cx))),
-            );
-        }
-        let hex = self.field(
-            FieldId::Hex,
-            "layers-colour-hex",
-            Spec {
-                width: 96.0,
-                placeholder: None,
-                enabled: true,
-                name: translate(cx, "colours-hex"),
-            },
-            &p,
-            cx,
-        );
-        let none = push_button(
-            "layers-colour-none",
-            translate(cx, "colours-no-colour"),
-            false,
-            true,
-            &p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Some(target) = this.colour.as_ref().map(|c| c.target) {
-                this.set_colour(target, String::new(), cx);
-                this.end_colour(true, cx);
-            }
-        }));
-        let card = div()
-            .id("layers-colour-popover")
-            .occlude()
-            .p(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .rounded(px(6.0))
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.line)
-            .text_color(p.text)
-            .text_size(px(13.0))
-            .shadow_md()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.end_colour(true, cx)))
-            .child(grid)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_color(p.muted)
-                                    .child(translate(cx, "colours-hex")),
-                            )
-                            .child(hex),
-                    )
-                    .child(none),
-            );
-        Some(
-            deferred(
-                anchored()
-                    .position(edit.at)
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(card),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
     }
 }
 
@@ -1333,7 +1249,7 @@ impl Render for BlurGlowWindow {
                         if this.form.glows.len() > 1 && row < this.form.glows.len() {
                             this.form.glows.remove(row);
                             this.editing = None;
-                            this.end_colour(true, cx);
+                            this.drop_colour_edit(cx);
                             this.edited(cx);
                         }
                     }))
@@ -1792,7 +1708,7 @@ impl Render for BlurGlowWindow {
                 ),
         );
 
-        let mut root = div()
+        let root = div()
             .id("blur-and-glow-layers")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
@@ -1806,10 +1722,7 @@ impl Render for BlurGlowWindow {
                 }),
             )
             .child(body);
-        if let Some(popover) = self.colour_popover(cx) {
-            root = root.child(popover);
-        }
-        root
+        root.children(self.picker.clone())
     }
 }
 
@@ -1867,6 +1780,7 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
         return true;
     }
     let handle: DialogHandle = Rc::default();
+    commit_typed_text(shell, cx);
     let view = cx.new(|cx| BlurGlowWindow::new(shell, handle.clone(), cx));
     let enter = view.downgrade();
     let mut spec = DialogWindowSpec::new(

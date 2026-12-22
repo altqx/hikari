@@ -1,24 +1,26 @@
 use gpui::{
     App, CursorStyle, Entity, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window,
-    WindowId as GpuiWindowId,
+    WindowId as GpuiWindowId, point, px,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
-    Keymap, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, VisualTool as ShellVisualTool,
+    ContextMenuSpec, Keymap, MenuItem, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, VisualTool as ShellVisualTool, show_context_menu,
 };
-use hikari_visual_tools::Family;
+use hikari_visual_tools::{Family, SegmentEdit};
 
 use crate::controller::{
     VisualKeyContext, VisualKeyOutcome, VisualToolsController, dispatch_visual_key_press,
     dispatch_visual_key_release,
 };
+use crate::views::translate;
 use crate::window_tools::tools_of;
 
 /// Hands a video stage's pointer, keys and painting to the visual tools of the stage's own window.
 #[derive(Default)]
 pub struct VisualToolAdapter {
     middle_held_in: Option<GpuiWindowId>,
+    segment_press_in: Option<GpuiWindowId>,
 }
 
 impl VisualToolAdapter {
@@ -37,6 +39,72 @@ impl VisualToolAdapter {
 fn point_pick_active(cx: &App) -> bool {
     cx.try_global::<VideoOverlayRegistry>()
         .is_some_and(VideoOverlayRegistry::is_point_pick_active)
+}
+
+const SEGMENT_MENU: [(&str, SegmentEdit, &str, &str); 4] = [
+    (
+        "segment.make_curve",
+        SegmentEdit::MakeCurve,
+        "vector-bezier",
+        "visual-tools-make-curve",
+    ),
+    (
+        "segment.make_straight",
+        SegmentEdit::MakeStraight,
+        "vector-line",
+        "visual-tools-make-straight",
+    ),
+    (
+        "segment.insert_point",
+        SegmentEdit::InsertPoint,
+        "add",
+        "visual-tools-insert-point-here",
+    ),
+    (
+        "segment.delete",
+        SegmentEdit::Delete,
+        "delete",
+        "visual-tools-delete-segment",
+    ),
+];
+
+fn open_segment_menu(
+    event: &VideoPointerEvent,
+    viewport: &VideoViewport,
+    tools: &Entity<VisualToolsController>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let at = event.position;
+    let Some(segment) = tools.update(cx, |tools, cx| tools.segment_at(at, viewport, cx)) else {
+        return false;
+    };
+    let items = SEGMENT_MENU
+        .iter()
+        .map(|&(id, edit, icon, text)| {
+            let enabled = match edit {
+                SegmentEdit::MakeCurve => !segment.curve,
+                SegmentEdit::MakeStraight => segment.curve,
+                SegmentEdit::InsertPoint | SegmentEdit::Delete => true,
+            };
+            MenuItem::literal(id, translate(cx, text))
+                .icon(icon)
+                .enabled(enabled)
+                .into()
+        })
+        .collect();
+    let (tools, viewport) = (tools.clone(), *viewport);
+    let spec = ContextMenuSpec::new(point(px(at.x as f32), px(at.y as f32)), items).on_activate(
+        move |id, _args, _window, cx| {
+            let Some(&(_, edit, ..)) = SEGMENT_MENU.iter().find(|row| row.0 == id) else {
+                return false;
+            };
+            tools.update(cx, |tools, cx| {
+                tools.edit_segment(segment, edit, at, &viewport, cx)
+            })
+        },
+    );
+    show_context_menu(window, cx, spec)
 }
 
 impl VideoOverlay for VisualToolAdapter {
@@ -87,6 +155,21 @@ impl VideoOverlay for VisualToolAdapter {
             return VideoOverlayOutcome::Ignored;
         };
         let stage = window.window_handle().window_id();
+        if event.button == Some(MouseButton::Right) {
+            match event.kind {
+                VideoPointerKind::Down => {
+                    let opened = open_segment_menu(event, viewport, &tools, window, cx);
+                    self.segment_press_in = opened.then_some(stage);
+                    if opened {
+                        return VideoOverlayOutcome::Consumed;
+                    }
+                }
+                VideoPointerKind::Up if self.segment_press_in.take() == Some(stage) => {
+                    return VideoOverlayOutcome::Consumed;
+                }
+                _ => {}
+            }
+        }
         tools.update(cx, |tools, cx| {
             if event.button == Some(MouseButton::Middle) && !tools.takes_middle_button() {
                 match event.kind {

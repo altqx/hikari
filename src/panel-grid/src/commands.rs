@@ -137,6 +137,13 @@ pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
     Some(grid.read(cx).action_lines())
 }
 
+/// "Ignore filtering in actions", qt-final's `ignoreInActions()`.
+pub fn grid_ignores_filter_in_actions(cx: &App) -> bool {
+    cx.try_global::<GridMenuGrid>()
+        .and_then(|grid| grid.0.upgrade())
+        .is_some_and(|grid| grid.read(cx).ignore_filtering())
+}
+
 pub fn update_grid_original_columns(
     change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
     cx: &mut App,

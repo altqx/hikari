@@ -85,6 +85,17 @@ pub fn translate_count(cx: &App, ftl_id: &'static str, count: usize) -> String {
     }
 }
 
+fn translate_texts(cx: &App, ftl_id: &'static str, texts: &[(&'static str, &str)]) -> String {
+    let Some(i18n) = cx.try_global::<I18nHandle>() else {
+        return ftl_id.to_owned();
+    };
+    let mut args = FluentArgs::new();
+    for &(name, text) in texts {
+        args.set(name, text);
+    }
+    i18n.0.read(cx).format(ftl_id, &args)
+}
+
 /// Formats the rail tooltip for `family`, appending the active video-scope hotkey when bound.
 pub fn family_tooltip(family: Family, keymap: &Keymap, cx: &App) -> String {
     let name = translate(cx, family_tooltip_ftl(family));
@@ -258,13 +269,19 @@ pub fn notice_text(notice: &ToolNotice, cx: &App) -> String {
             translate(cx, "visual-tools-nothing-would-be-left-of").to_string()
         }
         ToolNotice::CannotReadClipRectangle => {
-            translate(cx, "visual-tools-clip-rectangle-with-t-animation").to_string()
+            translate(cx, "visual-tools-cannot-read-clip-rectangle-values").to_string()
         }
-        ToolNotice::CannotMeasureText(_) => {
-            translate(cx, "visual-tools-text-can-t-be-measured").to_string()
-        }
-        ToolNotice::CannotAssignStyleTag { tag, .. } => tag.clone(),
-        ToolNotice::BadRange => translate(cx, "visual-tools-edit-range").to_string(),
+        ToolNotice::CannotMeasureText(text) => translate_texts(
+            cx,
+            "visual-tools-cannot-measure-text",
+            &[("text", text.as_str())],
+        ),
+        ToolNotice::CannotAssignStyleTag { tag, value } => translate_texts(
+            cx,
+            "visual-tools-cannot-assign-style-to-tag",
+            &[("tag", tag.as_str()), ("value", value.as_str())],
+        ),
+        ToolNotice::BadRange => translate(cx, "visual-tools-bad-range").to_string(),
         ToolNotice::GradientProblem(p) => {
             let id = match p {
                 hikari_visual_tools::GradientProblem::NoTags => "visual-tools-choose-a-tag-for-the",

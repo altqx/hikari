@@ -25,7 +25,7 @@ use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 
 use crate::dialog_kit::{DialogHandle, push_button, spin_box};
 use crate::host::editable_session_entity;
-use crate::motion_window::AnalysisDecoders;
+use crate::video_analysis::AnalysisDecoders;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, tip_builder};
 use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
