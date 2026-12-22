@@ -117,7 +117,8 @@ pub fn app_key_store(user_folder: Option<&Path>) -> Arc<dyn CredentialStore> {
 }
 
 /// A folder of keys kept for the user alone, one file each, sealed with DPAPI on Windows.
-/// An entry in an earlier store moves here when it is first read.
+/// An entry in an earlier store moves here once, when its key is first read, and never after its
+/// key was saved or removed here.
 pub struct FileKeyStore {
     folder: PathBuf,
     newer: Option<Arc<dyn CredentialStore>>,
@@ -135,7 +136,7 @@ impl FileKeyStore {
         }
     }
 
-    /// Moves entries from `store`, which win over a file of the same key.
+    /// Moves entries from `store`, which win once over a file HikariSub's Qt builds wrote.
     pub fn with_newer_entries(mut self, store: Arc<dyn CredentialStore>) -> Self {
         self.newer = Some(store);
         self
@@ -168,18 +169,30 @@ impl FileKeyStore {
             .join(format!("{}.key", hex_encode(key_id.as_bytes())))
     }
 
-    fn save_file(&self, service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+    fn write_file(
+        &self,
+        service: &str,
+        account: &str,
+        sealed: &[u8],
+    ) -> Result<(), CredentialError> {
         fs::create_dir_all(&self.folder).map_err(|e| CredentialError::Other(e.to_string()))?;
         if !keep_for_user_alone(&self.folder) {
             return Err(CredentialError::NotPrivate);
         }
-        let sealed = seal_bytes(secret.as_bytes())?;
         let dest = self.key_path(service, account);
         let tmp = dest.with_extension("key.tmp");
-        write_private_file(&tmp, &sealed).map_err(|e| CredentialError::Other(e.to_string()))?;
-        if !keep_for_user_alone(&tmp) {
+        let contents = [SETTLED, sealed].concat();
+        let written = match write_private_file(&tmp, &contents).and_then(|()| fs::read(&tmp)) {
+            Ok(read_back) if read_back != contents => Err(CredentialError::Other(
+                "the saved key reads back differently".to_owned(),
+            )),
+            Ok(_) if !keep_for_user_alone(&tmp) => Err(CredentialError::NotPrivate),
+            Ok(_) => Ok(()),
+            Err(err) => Err(CredentialError::Other(err.to_string())),
+        };
+        if written.is_err() {
             let _ = fs::remove_file(&tmp);
-            return Err(CredentialError::NotPrivate);
+            return written;
         }
         if let Err(err) = fs::rename(&tmp, &dest) {
             let _ = fs::remove_file(&tmp);
@@ -188,52 +201,63 @@ impl FileKeyStore {
         Ok(())
     }
 
-    fn read_file(&self, service: &str, account: &str) -> Result<String, CredentialError> {
-        let sealed = fs::read(self.key_path(service, account)).map_err(|err| file_error(&err))?;
-        String::from_utf8(unseal_bytes(&sealed)?)
-            .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
+    fn read_file(&self, service: &str, account: &str) -> Result<KeyFile, CredentialError> {
+        let bytes = fs::read(self.key_path(service, account)).map_err(|err| file_error(&err))?;
+        Ok(match bytes.strip_prefix(SETTLED) {
+            Some([]) => KeyFile::Removed,
+            Some(sealed) => KeyFile::Settled(sealed.to_vec()),
+            None => KeyFile::FromQt(bytes),
+        })
     }
 
-    fn move_from(
-        &self,
-        earlier: Option<&Arc<dyn CredentialStore>>,
-        service: &str,
-        account: &str,
-    ) -> Option<String> {
-        let earlier = earlier?;
-        let secret = earlier.read(service, account).ok().flatten()?;
-        let saved = self.save_file(service, account, &secret).is_ok()
-            && self.read_file(service, account).as_ref() == Ok(&secret);
-        if saved {
-            let _ = earlier.remove(service, account);
+    /// Deletes the earlier entries only after `secret` is on disk and can be read again.
+    fn settle(&self, service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+        let sealed = seal_bytes(secret.as_bytes())?;
+        if unseal_text(&sealed)? != secret {
+            return Err(CredentialError::Other("the key can't be sealed".to_owned()));
         }
-        Some(secret)
+        self.write_file(service, account, &sealed)?;
+        let _ = self.remove_earlier(service, account);
+        Ok(())
     }
 
     fn remove_earlier(&self, service: &str, account: &str) -> Result<bool, CredentialError> {
-        let mut removed = false;
-        for earlier in [&self.newer, &self.older].into_iter().flatten() {
-            removed |= earlier
-                .remove(service, account)
-                .map_err(|err| CredentialError::Other(err.to_string()))?;
-        }
-        Ok(removed)
+        let [newer, older] = [&self.newer, &self.older].map(|earlier| {
+            earlier
+                .as_ref()
+                .map_or(Ok(false), |earlier| earlier.remove(service, account))
+                .map_err(|err| CredentialError::Other(err.to_string()))
+        });
+        Ok(newer? | older?)
     }
 
     pub fn read_secret(&self, service: &str, account: &str) -> Result<String, CredentialError> {
         let _turn = self.take_turn()?;
-        if let Some(secret) = self.move_from(self.newer.as_ref(), service, account) {
-            return Ok(secret);
-        }
-        match self.read_file(service, account) {
-            Err(CredentialError::NotFound) => self
-                .move_from(self.older.as_ref(), service, account)
-                .ok_or(CredentialError::NotFound),
-            read => read,
-        }
+        let from_qt = match self.read_file(service, account) {
+            Ok(KeyFile::Settled(sealed)) => return unseal_text(&sealed),
+            Ok(KeyFile::Removed) => return Err(CredentialError::NotFound),
+            Ok(KeyFile::FromQt(sealed)) => Some(sealed),
+            Err(CredentialError::NotFound) => None,
+            Err(err) => return Err(err),
+        };
+        let entry = |earlier: &Option<Arc<dyn CredentialStore>>| match earlier {
+            Some(earlier) => earlier.read(service, account),
+            None => Ok(None),
+        };
+        let secret = match (entry(&self.newer), from_qt) {
+            (Ok(Some(secret)), _) => secret,
+            (Ok(None), Some(sealed)) => unseal_text(&sealed)?,
+            (Ok(None), None) => entry(&self.older)
+                .ok()
+                .flatten()
+                .ok_or(CredentialError::NotFound)?,
+            (Err(_), Some(sealed)) => return unseal_text(&sealed),
+            (Err(_), None) => return Err(CredentialError::NotFound),
+        };
+        let _ = self.settle(service, account, &secret);
+        Ok(secret)
     }
 
-    /// Fails too when an earlier store keeps its entry, which the next read could return.
     pub fn write_secret(
         &self,
         service: &str,
@@ -241,18 +265,39 @@ impl FileKeyStore {
         secret: &str,
     ) -> Result<(), CredentialError> {
         let _turn = self.take_turn()?;
-        self.save_file(service, account, secret)?;
-        self.remove_earlier(service, account).map(|_| ())
+        self.settle(service, account, secret)
     }
 
     pub fn remove_secret(&self, service: &str, account: &str) -> Result<(), CredentialError> {
         let _turn = self.take_turn()?;
-        let removed_earlier = self.remove_earlier(service, account)?;
-        match fs::remove_file(self.key_path(service, account)).map_err(|err| file_error(&err)) {
-            Err(CredentialError::NotFound) if removed_earlier => Ok(()),
-            removed => removed,
+        let had_file = !matches!(
+            self.read_file(service, account),
+            Ok(KeyFile::Removed) | Err(CredentialError::NotFound)
+        );
+        let removed_earlier = self.remove_earlier(service, account);
+        if !had_file && removed_earlier == Ok(false) {
+            return Err(CredentialError::NotFound);
         }
+        if self.write_file(service, account, &[]).is_err() && had_file {
+            fs::remove_file(self.key_path(service, account)).map_err(|err| file_error(&err))?;
+        }
+        removed_earlier.map(|_| ())
     }
+}
+
+/// Starts a file whose key has moved, been saved or been removed here: its earlier entries no
+/// longer count. A removed key's file holds nothing else.
+const SETTLED: &[u8] = b"HKR1";
+
+enum KeyFile {
+    Settled(Vec<u8>),
+    Removed,
+    FromQt(Vec<u8>),
+}
+
+fn unseal_text(sealed: &[u8]) -> Result<String, CredentialError> {
+    String::from_utf8(unseal_bytes(sealed)?)
+        .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
 }
 
 fn file_error(err: &io::Error) -> CredentialError {

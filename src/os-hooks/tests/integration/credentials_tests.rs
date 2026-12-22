@@ -145,26 +145,44 @@ fn file_key_store_moves_earlier_entries_once_and_keeps_the_latest_key() {
         .with_newer_entries(newer.clone())
         .with_older_entries(older.clone());
     let read = |account| store.read_secret(APP_KEY_SERVICE, account);
+    let plant = |secret| {
+        for earlier in [&newer, &older] {
+            earlier.write(APP_KEY_SERVICE, "openai", secret).unwrap();
+        }
+    };
+    let left_in_newer = || newer.read(APP_KEY_SERVICE, "openai").unwrap();
+    let file = folder.join("6f70656e6169.key");
 
     older.write(APP_KEY_SERVICE, "openai", "older").unwrap();
     assert_eq!(read("openai").as_deref(), Ok("older"));
+    assert_eq!(older.read(APP_KEY_SERVICE, "openai"), Ok(None));
     assert!(is_for_user_alone(&folder));
-    assert!(folder.join("6f70656e6169.key").exists());
-    older.write(APP_KEY_SERVICE, "openai", "stale").unwrap();
+    plant("planted");
     assert_eq!(read("openai").as_deref(), Ok("older"));
-    newer.write(APP_KEY_SERVICE, "openai", "newer").unwrap();
-    for _ in 0..2 {
-        assert_eq!(read("openai").as_deref(), Ok("newer"));
-    }
-    assert_eq!(newer.read(APP_KEY_SERVICE, "openai"), Ok(None));
 
-    newer.write(APP_KEY_SERVICE, "openai", "newer").unwrap();
+    let as_qt_wrote_it = fs::read(&file).unwrap()["HKR1".len()..].to_vec();
+    fs::write(&file, &as_qt_wrote_it).unwrap();
+    plant("beta.7");
+    assert_eq!(read("openai").as_deref(), Ok("beta.7"));
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("beta.7"));
+
+    newer.remove(APP_KEY_SERVICE, "openai").unwrap();
+    fs::write(&file, &as_qt_wrote_it).unwrap();
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+
     store
         .write_secret(APP_KEY_SERVICE, "openai", "typed")
         .unwrap();
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
     assert_eq!(read("openai").as_deref(), Ok("typed"));
-    older.write(APP_KEY_SERVICE, "openai", "stale").unwrap();
     store.remove_secret(APP_KEY_SERVICE, "openai").unwrap();
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
     assert_eq!(read("openai"), Err(CredentialError::NotFound));
 }
 
@@ -172,7 +190,7 @@ fn file_key_store_moves_earlier_entries_once_and_keeps_the_latest_key() {
 fn file_key_store_keeps_the_earlier_entry_when_the_move_fails() {
     let dir = TempDir::new("file-store-blocked");
     let blocked = dir.path().join("secrets");
-    fs::write(&blocked, b"a file where the folder goes").unwrap();
+    fs::create_dir_all(blocked.join("6f70656e6169.key.tmp")).unwrap();
     let earlier = Arc::new(MemoryCredentialStore::default());
     earlier.write(APP_KEY_SERVICE, "openai", "kept").unwrap();
     let store = FileKeyStore::new(&blocked).with_newer_entries(earlier.clone());
