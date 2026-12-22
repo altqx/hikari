@@ -147,13 +147,21 @@ pub struct PluginProgramsGlobal {
 
 impl Global for PluginProgramsGlobal {}
 
-/// The settings of a plugin that is on, as its own code reads them.
-pub(super) fn plugin_settings(plugin: &str, cx: &App) -> Value {
+/// A plugin's settings for its web pages, which get a secret only when the plugin's code sends it.
+pub(super) fn page_settings(plugin: &str, cx: &App) -> Value {
     let settings = cx.try_global::<PluginProgramsGlobal>().and_then(|global| {
         let plugins = lock(&global.shared.plugins);
-        plugins.get(plugin).map(|entry| entry.settings.clone())
+        let entry = plugins.get(plugin)?;
+        Some(without_secrets(&entry.manifest, entry.settings.clone()))
     });
     Value::Object(settings.unwrap_or_default())
+}
+
+fn without_secrets(manifest: &Manifest, mut settings: Map<String, Value>) -> Map<String, Value> {
+    for secret in manifest.settings.iter().filter(|setting| setting.secret()) {
+        settings.remove(&secret.id);
+    }
+    settings
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -939,4 +947,34 @@ fn list_problems(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut 
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use hikari_plugin_protocol::manifest::{Setting, SettingType};
+
+    use super::*;
+
+    #[test]
+    fn a_web_page_gets_the_settings_without_the_secrets() {
+        let setting = |id: &str, setting_type| Setting {
+            id: id.to_owned(),
+            title: String::new(),
+            definition: Value::Null,
+            setting_type,
+        };
+        let manifest = Manifest {
+            settings: vec![
+                setting("server", SettingType::String),
+                setting("token", SettingType::Secret),
+            ],
+            ..Manifest::default()
+        };
+        let filled = Map::from_iter([
+            ("server".to_owned(), Value::from("local")),
+            ("token".to_owned(), Value::from("from the keychain")),
+        ]);
+        let seen = without_secrets(&manifest, filled);
+        assert_eq!(Value::Object(seen), json!({ "server": "local" }));
+    }
 }
