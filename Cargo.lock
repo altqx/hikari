@@ -4539,6 +4539,7 @@ dependencies = [
  "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
+ "hikari-video",
  "hikari-workspace",
  "serde_json",
 ]
