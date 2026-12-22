@@ -4,11 +4,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, ElementId, FocusHandle, Font,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TextRun, Window, WindowControlArea, accesskit, canvas, div, font,
-    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Empty,
+    FocusHandle, Font, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TextRun, Window, WindowControlArea, accesskit,
+    canvas, div, font, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    size,
 };
 use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
 use hikari_theme::{HikariTheme, IconBridge};
@@ -30,6 +31,24 @@ const MENU_ICON: f32 = 16.0;
 
 pub(crate) type MenuRequester =
     Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
+pub(crate) type LockedDragHandler = Rc<dyn Fn(&str, &mut App)>;
+
+/// Dragged instead of a panel while the layout is locked; nothing accepts it.
+struct LockedDrag;
+
+fn refuse_drag(
+    element: Stateful<Div>,
+    panel: &str,
+    on_locked_drag: Option<LockedDragHandler>,
+) -> Stateful<Div> {
+    let panel = panel.to_owned();
+    element.on_drag(LockedDrag, move |_, _, _, cx| {
+        if let Some(refused) = &on_locked_drag {
+            refused(&panel, cx);
+        }
+        cx.new(|_| Empty)
+    })
+}
 
 /// Floats or docks a panel whose header was double-clicked.
 pub(crate) type FloatToggler = Rc<dyn Fn(String, &mut App)>;
@@ -38,6 +57,7 @@ pub(crate) type FloatToggler = Rc<dyn Fn(String, &mut App)>;
 pub(crate) struct HeaderState {
     pub(crate) menu_requester: RefCell<Option<MenuRequester>>,
     pub(crate) float_toggler: RefCell<Option<FloatToggler>>,
+    pub(crate) on_locked_drag: RefCell<Option<LockedDragHandler>>,
     pub(crate) descriptors: RefCell<HashMap<String, PanelHeaderDescriptor>>,
     pub(crate) rtl: Cell<bool>,
     /// Whether the header moves its window, as the only header of a floating window does.
@@ -456,6 +476,8 @@ pub(crate) fn render_group_header(
 
     let alone_in_window = state.moves_window.get() && tabs.len() == 1;
     let draggable = group.is_draggable() && !alone_in_window;
+    let locked = group.is_locked() && !group.is_zoomed();
+    let on_locked_drag = state.on_locked_drag.borrow().clone();
     let droppable = group.is_droppable();
     let mut header = div()
         .id(("hikari-dock-group-header", node))
@@ -658,6 +680,8 @@ pub(crate) fn render_group_header(
                     let title = title.clone();
                     cx.new(|_| DragTitle { title })
                 });
+            } else if locked {
+                title_el = refuse_drag(title_el, &active_name, on_locked_drag);
             }
             header = header.child(title_el);
         }
@@ -787,6 +811,8 @@ pub(crate) fn render_group_header(
                         let title = title.clone();
                         cx.new(|_| DragTitle { title })
                     });
+                } else if locked {
+                    tab_el = refuse_drag(tab_el, &tab.panel_name, on_locked_drag.clone());
                 }
                 if droppable {
                     let group_for_drop = group.clone();

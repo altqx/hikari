@@ -38,6 +38,8 @@ workspace-unlock-it-to-move-panels = Unlock it to move panels. Resizing still wo
 
 workspace-unlock = Unlock
 
+workspace-the-layout-is-locked = The layout is locked
+
 workspace-move-to-the-left-side = Move to the left side bar
 
 workspace-move-to-the-right-side = Move to the right side bar

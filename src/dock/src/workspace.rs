@@ -26,7 +26,7 @@ use crate::focus::{
     panel_initial_focus, register_workspace,
 };
 use crate::geometry::{DropZone, ScreenRect, drop_keeps_its_group};
-use crate::group_header::{FloatToggler, MenuRequester};
+use crate::group_header::{FloatToggler, LockedDragHandler, MenuRequester};
 use crate::header::{
     DOCK_HEADER_HEIGHT, GroupHeaderLayout, MenuTrigger, PanelHeaderDescriptor, TabMeasurement,
     compute_group_header_layout,
@@ -162,6 +162,13 @@ impl DockWorkspace {
             },
         );
         *a11y.header.menu_requester.borrow_mut() = Some(requester.clone());
+        let weak = cx.entity().downgrade();
+        let on_locked_drag: LockedDragHandler = Rc::new(move |panel: &str, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| {
+                let _ = this.refuse_drag_if_locked(Some(panel), cx);
+            });
+        });
+        *a11y.header.on_locked_drag.borrow_mut() = Some(on_locked_drag);
         a11y.header.rtl.set(sidebars.rtl);
         let weak = cx.entity().downgrade();
         let dock_home: DockHome = Rc::new(move |entry, window, cx| {
@@ -2172,20 +2179,6 @@ impl Render for DockWorkspace {
         let (left_w, _, right_w) = self
             .sidebars
             .resolved_widths(window_width, self.middle_least_width(cx));
-        let left_toolbar = self
-            .sidebars
-            .slot(left_edge)
-            .active
-            .as_deref()
-            .and_then(|name| self.panel_headers.get(name))
-            .and_then(|desc| desc.toolbar.as_ref());
-        let right_toolbar = self
-            .sidebars
-            .slot(right_edge)
-            .active
-            .as_deref()
-            .and_then(|name| self.panel_headers.get(name))
-            .and_then(|desc| desc.toolbar.as_ref());
         let meta_of = |name: &str| self.panel_meta(name);
         let resizing = self.sidebar_resize.map(|(edge, _)| edge);
         let open_menu = self.open_menu_panel();
@@ -2197,7 +2190,6 @@ impl Render for DockWorkspace {
             &self.catalog,
             &self.labels,
             &self.a11y.header,
-            left_toolbar,
             callbacks.clone(),
             resizing == Some(left_edge),
             open_menu.as_deref(),
@@ -2212,7 +2204,6 @@ impl Render for DockWorkspace {
             &self.catalog,
             &self.labels,
             &self.a11y.header,
-            right_toolbar,
             callbacks,
             resizing == Some(right_edge),
             open_menu.as_deref(),
