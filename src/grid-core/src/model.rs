@@ -198,32 +198,6 @@ impl Rgb {
     }
 }
 
-pub const DEFAULT_COMPARISON_COLOURS: [Rgb; 5] = [
-    Rgb::new(0x27, 0x00, 0xFF),
-    Rgb::new(0x27, 0x2B, 0x32),
-    Rgb::new(0x3A, 0x3E, 0x45),
-    Rgb::new(0x00, 0x31, 0x76),
-    Rgb::new(0x36, 0x62, 0xA1),
-];
-
-pub fn theme_label_colours(dark: bool) -> [Rgb; 4] {
-    if dark {
-        [
-            Rgb::new(0x2F, 0x31, 0x36),
-            Rgb::new(0x32, 0x2F, 0x4E),
-            Rgb::new(0x20, 0x22, 0x25),
-            Rgb::new(0x92, 0x5B, 0x1F),
-        ]
-    } else {
-        [
-            Rgb::new(0xE8, 0xEA, 0xED),
-            Rgb::new(0xB0, 0xAD, 0xD8),
-            Rgb::new(0xF5, 0xF6, 0xF8),
-            Rgb::new(0xF5, 0xC9, 0x7A),
-        ]
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineComparison {
     pub matched_row: Option<usize>,
@@ -536,8 +510,6 @@ pub struct LineTableModel {
     frames: Option<LegacyTimebase>,
     tags_mode: GridTagsMode,
     tag_swap: String,
-    comparison_colours: [Rgb; 5],
-    label_colours: [Rgb; 4],
     change_state: Option<ChangeStateFn>,
     spelling: Option<SpellMarksFn>,
     has_comparison: bool,
@@ -595,8 +567,6 @@ impl LineTableModel {
             frames: None,
             tags_mode: GridTagsMode::Show,
             tag_swap: String::new(),
-            comparison_colours: DEFAULT_COMPARISON_COLOURS,
-            label_colours: theme_label_colours(true),
             change_state: None,
             spelling: None,
             has_comparison: false,
@@ -665,8 +635,6 @@ impl LineTableModel {
     pub fn clear_document(&mut self) {
         *self = Self {
             spelling: self.spelling.take(),
-            comparison_colours: self.comparison_colours,
-            label_colours: self.label_colours,
             ..Self::new()
         };
     }
@@ -690,30 +658,6 @@ impl LineTableModel {
 
     pub fn tags_mode(&self) -> GridTagsMode {
         self.tags_mode
-    }
-
-    pub fn comparison_colours(&self) -> [Rgb; 5] {
-        self.comparison_colours
-    }
-
-    pub fn set_comparison_colours(&mut self, colours: [Rgb; 5]) -> bool {
-        if self.comparison_colours == colours {
-            return false;
-        }
-        self.comparison_colours = colours;
-        true
-    }
-
-    pub fn label_colours(&self) -> [Rgb; 4] {
-        self.label_colours
-    }
-
-    pub fn set_label_colours(&mut self, colours: [Rgb; 4]) -> bool {
-        if self.label_colours == colours {
-            return false;
-        }
-        self.label_colours = colours;
-        true
     }
 
     pub fn header_text(&self, col: GridColumn) -> &'static str {

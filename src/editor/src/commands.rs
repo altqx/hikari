@@ -1,8 +1,11 @@
+use std::rc::Rc;
+
 use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, MediaSessionHandle, SettingsHandle,
+    CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
+    EditedCaretSource, LineSelectionPort, MediaSessionHandle, SettingsHandle,
 };
 use serde_json::{Value, json};
 
@@ -42,6 +45,43 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
         return;
     }
 
+    let source = panel.downgrade();
+    cx.set_global(EditboxSelectionSource(Rc::new(move |cx: &App| {
+        let panel = source.upgrade()?;
+        let panel = panel.read(cx);
+        if !panel.state().has_line() {
+            return None;
+        }
+        let (start_utf16, end_utf16) = panel.edited_selection_utf16(cx);
+        Some(EditboxSelection {
+            start_utf16,
+            end_utf16,
+            tags_hidden: !panel.show_tags(),
+        })
+    })));
+
+    let caret_panel = panel.downgrade();
+    cx.set_global(EditedCaretSource(Rc::new(
+        move |window: &Window, cx: &App| caret_panel.upgrade()?.read(cx).edited_caret(window, cx),
+    )));
+
+    let (read_panel, select_panel) = (panel.downgrade(), panel.downgrade());
+    cx.set_global(LineSelectionPort {
+        read: Rc::new(move |window, text, cx| {
+            let panel = read_panel.upgrade()?;
+            let panel = panel.read(cx);
+            (panel.settings_window() == window).then(|| panel.line_selection(text, cx))?
+        }),
+        select: Rc::new(move |window, text, span, cx| {
+            if let Some(panel) = select_panel
+                .upgrade()
+                .filter(|panel| panel.read(cx).settings_window() == window)
+            {
+                panel.update(cx, |panel, cx| panel.select_in_line(text, span, cx));
+            }
+        }),
+    });
+
     cx.update_global::<CommandRegistry, _>(|reg, _cx| {
         let hide_panel = panel.clone();
         reg.register_handler("GLOBAL_EDITOR_HIDE_TAGS", move |_args, _window, cx| {
@@ -61,6 +101,12 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
                 .boolean(ids::EDITOR_HIDE_TAGS, WindowId(0))
         });
 
+        register_panel_action(reg, &panel, "EDITBOX_START_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(false, w, cx))
+        });
+        register_panel_action(reg, &panel, "EDITBOX_END_DIFFERENCE", |p, w, cx| {
+            json!(p.insert_time_difference(true, w, cx))
+        });
         register_panel_action(reg, &panel, "EDITBOX_INSERT_BOLD", |p, w, cx| {
             json!(p.toggle_format_tag('b', w.as_deref(), cx))
         });
@@ -103,9 +149,7 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             json!(next)
         });
         register_panel_action(reg, &panel, "EDITBOX_HIDE_ORIGINAL", |p, _, cx| {
-            let next = !p.hide_original();
-            p.set_hide_original(next, cx);
-            json!(next)
+            json!(p.comment_out_original(cx))
         });
         register_panel_action(
             reg,

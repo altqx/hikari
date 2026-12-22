@@ -4,6 +4,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod agent_host;
 mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
@@ -23,17 +24,21 @@ mod lifecycle;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
+mod motion_wiring;
 mod node_mode;
 mod panels;
 mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod secondary_panels;
 #[cfg(windows)]
 mod system_appearance;
 mod tab_media;
 mod tab_menu;
+mod typeset_wiring;
 mod update_transport;
+mod video_dialogs;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -55,7 +60,7 @@ use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
-use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
@@ -409,10 +414,6 @@ impl KeyStore for SeamKeyStore {
     }
 }
 
-struct AppAgentWorkspaceHost;
-
-impl AgentWorkspaceHost for AppAgentWorkspaceHost {}
-
 fn install_ai_runtime(
     cx: &mut App,
     user_folder: Option<&Path>,
@@ -445,12 +446,15 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
-        Arc::new(AppAgentWorkspaceHost),
+        agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
+    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -742,6 +746,9 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    video_dialogs::install(cx);
+    motion_wiring::install(cx);
+    typeset_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
@@ -840,6 +847,7 @@ fn install_standard_globals(
         store.register(LogPanelRegistration);
     });
     hikari_panel_workspace::app_log(cx);
+    secondary_panels::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();
@@ -1168,6 +1176,7 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         #[cfg(windows)]

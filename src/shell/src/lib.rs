@@ -18,6 +18,7 @@ pub mod dialog_frame;
 pub mod dialog_open;
 pub mod dynamic_menu;
 pub mod editbox_selection;
+pub mod edited_caret;
 pub mod file_dialog;
 pub mod focus;
 pub mod font_catalog_bar;
@@ -50,6 +51,7 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
+pub mod qt_controls;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -97,6 +99,10 @@ pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_
 pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
+};
+pub use edited_caret::{
+    EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection, LineSelectionPort, LineSpan,
+    LineText, ReadLineSelectionFn, SelectInLineFn, edited_caret, line_selection, select_in_line,
 };
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
@@ -146,7 +152,7 @@ pub use inline_overlay::{
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
     RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, keep_shell_keys_reachable,
-    key_dispatch_context, route_shell_keys,
+    key_dispatch_context, menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -264,8 +270,10 @@ pub use unapplied_work::{
     register_unapplied_work,
 };
 pub use video_overlay::{
-    PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VisualTool,
+    FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, VisualTool,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
