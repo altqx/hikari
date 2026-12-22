@@ -1775,7 +1775,9 @@ impl Render for AudioPanelView {
                     cursor_ms.max(0).saturating_mul(i64::from(a.sample_rate())) / 1000;
                 let _ = follow_cursor(&mut self.view, cursor_sample, SCROLLBAR_THICKNESS);
             }
-            self.show_video_at(cursor_ms, cx);
+            if self.output_end_ms.is_none_or(|end| cursor_ms < end) {
+                self.show_video_at(cursor_ms, cx);
+            }
             window.request_animation_frame();
         }
 
