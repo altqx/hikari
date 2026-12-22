@@ -4,7 +4,8 @@ use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
     PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
     SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
-    append_to_word_list, available_dictionaries, line_words, read_user_dictionary, read_word_list,
+    append_to_project_words, append_to_word_list, available_dictionaries, line_words,
+    merge_dictionary_folder, read_user_dictionary, read_word_list, user_dictionary_entries,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_task_pool::TaskPool;
@@ -201,6 +202,56 @@ fn user_words_persist() {
 }
 
 #[test]
+fn merging_an_old_dictionary_folder_keeps_every_word_and_file() {
+    let dir = TempDir::new("merge-folder");
+    let old = dir.path.join("Dictionary");
+    let current = dir.path.join("dictionaries");
+    let words = |folder: &Path| {
+        user_dictionary_entries(&read_user_dictionary(&folder.join("UserDic.udic")).unwrap())
+    };
+
+    write_file(&old.join("UserDic.udic"), b"\xEF\xBB\xBFshared\nnew");
+    write_file(&current.join("UserDic.udic"), b"Gda\xF1sk\r\nshared\r\n");
+    for (file, content) in [
+        ("th_TH.aff", "old"),
+        ("th_TH.dic", "old"),
+        ("en_US.aff", "same"),
+        ("en_US.dic", "old"),
+        ("pl_PL.aff", "same"),
+        ("pl_PL.dic", "old"),
+    ] {
+        write_file(&old.join(file), content.as_bytes());
+    }
+    write_file(&current.join("en_US.aff"), b"same");
+    write_file(&current.join("en_US.dic"), b"current");
+    write_file(&current.join("pl_PL.aff"), b"same");
+
+    merge_dictionary_folder(&old, &current).unwrap();
+    assert_eq!(words(&current), ["Gda\u{f1}sk", "shared", "new"]);
+    assert_eq!(read_bytes(&current.join("th_TH.aff")), b"old");
+    assert_eq!(read_bytes(&current.join("th_TH.dic")), b"old");
+    assert_eq!(read_bytes(&current.join("pl_PL.dic")), b"old");
+    assert_eq!(read_bytes(&current.join("en_US.dic")), b"current");
+    let kept = dir.path.join("Dictionary-merged");
+    assert_eq!(read_bytes(&kept.join("en_US.dic")), b"old");
+    assert!(!old.exists());
+
+    write_file(&old.join("UserDic.udic"), b"later");
+    merge_dictionary_folder(&old, &current).unwrap();
+    assert_eq!(words(&current), ["Gda\u{f1}sk", "shared", "new", "later"]);
+    assert_eq!(words(&kept), ["shared", "new"]);
+    assert_eq!(words(&dir.path.join("Dictionary-merged-2")), ["later"]);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&current, &old).unwrap();
+        merge_dictionary_folder(&old, &current).unwrap();
+        assert!(old.exists());
+        assert_eq!(words(&current).len(), 4);
+    }
+}
+
+#[test]
 fn a_project_word_list_is_made_on_the_first_add() {
     let f = Fixture::new("proj-first");
     let list = f
@@ -215,6 +266,65 @@ fn a_project_word_list_is_made_on_the_first_add() {
     assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
 }
 
+#[cfg(unix)]
+fn link_folder(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn link_folder(target: &Path, link: &Path) {
+    let junction = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(junction.status.success(), "{junction:?}");
+}
+
+/// `false` where Windows allows file links only to administrators.
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(target, link);
+    linked.is_ok()
+}
+
+fn remove_link(link: &Path) {
+    fs::remove_file(link)
+        .or_else(|_| fs::remove_dir(link))
+        .unwrap();
+}
+
+#[test]
+fn a_projects_words_stay_in_the_project() {
+    let dir = TempDir::new("project-links");
+    let (project, elsewhere) = (dir.path.join("show"), dir.path.join("elsewhere"));
+    let folder = project.join(".hikari");
+    let list = folder.join("dictionary.txt");
+    let theirs = elsewhere.join("dictionary.txt");
+    write_file(&theirs, b"theirs\n");
+    fs::create_dir(&project).unwrap();
+
+    link_folder(&elsewhere, &folder);
+    assert_eq!(read_bytes(&list), b"theirs\n");
+    assert!(!append_to_project_words(&list, "Hikaru"));
+    remove_link(&folder);
+
+    fs::create_dir(&folder).unwrap();
+    let linked = link_file(&theirs, &list);
+    assert!(linked || cfg!(windows));
+    if linked {
+        assert!(!append_to_project_words(&list, "Hikaru"));
+        remove_link(&list);
+    }
+    assert_eq!(read_bytes(&theirs), b"theirs\n");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
+
+    assert!(append_to_project_words(&list, "Hikaru"));
+    assert_eq!(read_bytes(&list), b"Hikaru\n");
+}
+
 #[test]
 fn the_walk_adds_to_the_chosen_tier() {
     let mut f = Fixture::new("walk-tier");
@@ -224,6 +334,7 @@ fn the_walk_adds_to_the_chosen_tier() {
         .join("show")
         .join(".hikari")
         .join("dictionary.txt");
+    fs::create_dir(f.dir.path.join("show")).unwrap();
     f.checker.set_project_words(project.clone());
     assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
     let mut session = load_session(&format!(

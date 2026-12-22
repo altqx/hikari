@@ -8,8 +8,8 @@ use std::thread;
 #[cfg(target_os = "linux")]
 use hikari_os_hooks::OsCredentialStore;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, CredentialError, FileKeyStore, PrivatePipeServer, channel_problem,
-    is_for_user_alone,
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, PrivatePipeServer,
+    channel_problem, is_for_user_alone,
 };
 use hikari_seams::{CredentialStore, ServiceError};
 
@@ -184,6 +184,49 @@ fn file_key_store_moves_earlier_entries_once_and_keeps_the_latest_key() {
     assert_eq!(left_in_newer(), None);
     plant("planted");
     assert_eq!(read("openai"), Err(CredentialError::NotFound));
+}
+
+#[test]
+fn moving_key_store_moves_each_key_once_and_only_after_it_reads_back() {
+    #[derive(Default)]
+    struct Forgetful(MemoryCredentialStore);
+    impl CredentialStore for Forgetful {
+        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+            self.0.read(service, account)
+        }
+        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), ServiceError> {
+            Ok(())
+        }
+        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+            self.0.remove(service, account)
+        }
+    }
+
+    let earlier = Arc::new(MemoryCredentialStore::default());
+    let plant = |secret| earlier.write(APP_KEY_SERVICE, "openai", secret).unwrap();
+    let left = || earlier.read(APP_KEY_SERVICE, "openai").unwrap();
+    let kept = MovingKeyStore::new(Arc::new(Forgetful::default()), earlier.clone());
+    plant("qt");
+    for _ in 0..2 {
+        let read = kept.read(APP_KEY_SERVICE, "openai").unwrap();
+        assert_eq!(read.as_deref(), Some("qt"));
+    }
+    assert_eq!(left().as_deref(), Some("qt"));
+
+    let store = MovingKeyStore::new(Arc::new(MemoryCredentialStore::default()), earlier.clone());
+    let read = || store.read(APP_KEY_SERVICE, "openai").unwrap();
+    assert_eq!(read().as_deref(), Some("qt"));
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read().as_deref(), Some("qt"));
+    store.write(APP_KEY_SERVICE, "openai", "typed").unwrap();
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read().as_deref(), Some("typed"));
+    assert_eq!(store.remove(APP_KEY_SERVICE, "openai"), Ok(true));
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read(), None);
 }
 
 #[test]

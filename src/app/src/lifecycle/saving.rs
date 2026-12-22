@@ -1,6 +1,7 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -14,16 +15,18 @@ use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
     FileDialogRole, FileDialogService, LastDirMemory, Modality, SaveFileRequest, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceHandle, document_settings_window, subtitles_filters,
+    ToastHandle, ToastLevel, WorkspaceHandle, document_settings_window,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
 use serde_json::{Value, json};
 
+use super::ass_conversion::{self, format_of, own_extension, save_target};
 use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
 };
 use super::file_menu::{Unsaved, document_title, edited_documents, is_untitled, save_failed};
+use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
@@ -327,16 +330,20 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         done(None, cx);
         return;
     };
-    let destination = cx
+    let Some(format) = format_of(id, cx) else {
+        done(None, cx);
+        return;
+    };
+    let extension = own_extension(format);
+    let base = cx
         .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).destination(id).map(PathBuf::from));
-    let label = document_title(destination.as_deref(), cx);
-    let suggested = destination
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{label}.ass"));
-    let folder = destination
+        .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from));
+    let label = tab_title(id, cx);
+    let suggested = base
+        .as_deref()
+        .and_then(Path::file_stem)
+        .map_or_else(|| label.clone(), |n| n.to_string_lossy().into_owned());
+    let folder = base
         .as_ref()
         .and_then(|p| p.parent().map(PathBuf::from))
         .or_else(|| {
@@ -349,9 +356,9 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let request = SaveFileRequest {
         role: FileDialogRole::Subtitles,
         prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: subtitles_filters(),
-        suggested_name: Some(suggested),
-        default_extension: Some("ass".to_owned()),
+        filters: Vec::new(),
+        suggested_name: Some(format!("{suggested}.{extension}")),
+        default_extension: None,
         initial_dir: None,
     };
     backend.save_file(
@@ -364,15 +371,83 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
                 FileDialogOutcome::Selected(paths) => paths.into_iter().next(),
                 FileDialogOutcome::Cancelled | FileDialogOutcome::Error(_) => None,
             };
-            if let Some(path) = &path
-                && cx.has_global::<LastDirMemory>()
-            {
+            let Some(path) = path else {
+                done(None, cx);
+                return;
+            };
+            if cx.has_global::<LastDirMemory>() {
                 cx.update_global::<LastDirMemory, _>(|m, _| {
-                    m.remember_chosen(FileDialogRole::Subtitles, path, false)
+                    m.remember_chosen(FileDialogRole::Subtitles, &path, false)
                 });
             }
-            done(path, cx);
+            let target = save_target(format, path.clone());
+            confirm_replacing(
+                target != path && target.exists(),
+                target,
+                Box::new(move |target, cx| confirm_conversion(id, target, done, cx)),
+                cx,
+            );
         }),
+    );
+}
+
+/// The chooser asked about the name it saw, so a file under the completed name needs its own question.
+fn confirm_replacing(asks: bool, target: PathBuf, done: Picked, cx: &mut App) {
+    if !asks {
+        done(Some(target), cx);
+        return;
+    }
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let message = Message {
+        id: "replaceFileQuestion",
+        severity: Severity::Warning,
+        title: tr(cx, "documents-save-b54d7141"),
+        text: tr_args(
+            cx,
+            "attachments-already-exists-replace-it",
+            &[("arg1", name)],
+        ),
+        detail: Vec::new(),
+        accept: tr(cx, "attachments-replace"),
+        reject: Some(tr(cx, "documents-cancel")),
+        default: DefaultButton::Reject,
+    };
+    ask(
+        message,
+        Box::new(move |replace, cx| done(replace.then_some(target), cx)),
+        cx,
+    );
+}
+
+fn confirm_conversion(id: DocumentId, target: Option<PathBuf>, done: Picked, cx: &mut App) {
+    let Some(target) = target else {
+        done(None, cx);
+        return;
+    };
+    if read_only(&target) {
+        done(Some(target), cx);
+        return;
+    }
+    let done = Rc::new(Cell::new(Some(done)));
+    let cancelled = Rc::clone(&done);
+    let path = target.clone();
+    ass_conversion::confirm(
+        id,
+        &path,
+        Box::new(move |cx| {
+            if let Some(done) = done.take() {
+                done(Some(target), cx);
+            }
+        }),
+        Box::new(move |cx| {
+            if let Some(done) = cancelled.take() {
+                done(None, cx);
+            }
+        }),
+        cx,
     );
 }
 
@@ -803,5 +878,86 @@ impl DialogContent for ScriptInfoQuestion {
                 .into_any_element(),
             ),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_settings::Defaults;
+    use hikari_shell::{
+        FileDialogBackend, FileDialogCallback, OpenFileRequest, OpenFolderRequest, SettingsEntity,
+        WorkspaceEntity, install_shell_globals,
+    };
+
+    use super::*;
+
+    struct TypedName(PathBuf);
+
+    impl FileDialogBackend for TypedName {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            on_done: FileDialogCallback,
+        ) {
+            on_done(FileDialogOutcome::Selected(vec![self.0.clone()]), cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_typed_name_without_extension_never_replaces_a_file_unasked(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("hikari-typed-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let existing = dir.join("name.ass");
+        fs::write(&existing, "KEEP").expect("existing file");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(FileDialogService::new(Arc::new(TypedName(
+                dir.join("name"),
+            ))));
+            let document = SubtitleDocument::new(load_ass(b"[Script Info]\n\n[Events]\n").document);
+            let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+
+            save_as(id, Box::new(|_| {}), cx);
+            assert_eq!(fs::read(&existing).expect("kept"), b"KEEP");
+            assert_eq!(workspace.read(cx).destination(id), None);
+
+            fs::remove_file(&existing).expect("remove");
+            save_as(id, Box::new(|_| {}), cx);
+            assert_eq!(workspace.read(cx).destination(id), Some(&*existing));
+            assert!(existing.is_file() && !dir.join("name").exists());
+        });
+        let _ = fs::remove_dir_all(&dir);
     }
 }

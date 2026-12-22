@@ -516,6 +516,34 @@ fn list_waiting_for_the_lock_is_read() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_project_list_stays_inside_the_project() {
+    let dir = TempDir::new("project_list");
+    let (root, outside) = (dir.at("project"), dir.at("outside"));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(outside.join("catalogs")).unwrap();
+    fs::write(outside.join("catalogs/fonts.toml"), "not toml [").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join(".hikari")).unwrap();
+    let path = root.join(".hikari/catalogs/fonts.toml");
+    let list = ListFile::in_project(&root, &path, &FONT_CATALOGS_FORMAT, ListReport::default());
+    let items = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("Anime"),
+        fonts: vec![String::from("Arial")],
+    }]);
+    assert_eq!(list.read(), None);
+    assert_eq!(list.write(items.clone()), ListWrite::Failed);
+    let left: Vec<_> = fs::read_dir(outside.join("catalogs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["fonts.toml"]);
+
+    fs::remove_file(root.join(".hikari")).unwrap();
+    assert_eq!(list.write(items.clone()), ListWrite::Written);
+    assert_eq!(list.read(), Some(items));
+}
+
 #[test]
 fn fields_are_named() {
     let shapes = spec_of(Kind::Shapes);

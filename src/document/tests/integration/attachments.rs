@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
-use hikari_ass::load_srt;
+use hikari_ass::{load_ass, load_srt};
 use hikari_document::{
     AttachmentWarning, AttachmentWindowModel, Document, DocumentSession, DocumentStore,
     ExtractOutcome, LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, attach_files, attachment_file_path,
-    attachment_rows, attachment_warnings, can_attach, extract_attachment, load_ass_file_sync,
-    remove_attachments,
+    attachment_rows, can_attach, extract_attachment, load_ass_file_sync, load_attachment_files,
+    remove_attachments, safe_attachment_name,
 };
+use hikari_subtitle::encode_ass_attachment;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,6 +76,27 @@ fn restricted_font_bytes() -> Vec<u8> {
     put(&mut font, 5, 2);
     put(&mut font, 0x0002, 2);
     font
+}
+
+fn attachment_warnings(
+    session: &DocumentSession,
+    fonts: bool,
+    paths: &[PathBuf],
+) -> Vec<AttachmentWarning> {
+    let files = load_attachment_files(paths).unwrap();
+    hikari_document::attachment_warnings(session, fonts, &files)
+}
+
+fn session_with_graphics(files: &[(&str, &[u8])]) -> DocumentSession {
+    let mut script = b"[Script Info]\nScriptType: v4.00+\n\n[Graphics]\n".to_vec();
+    for (name, bytes) in files {
+        script.extend(format!("filename: {name}\n").bytes());
+        for line in encode_ass_attachment(bytes) {
+            script.extend(line);
+            script.push(b'\n');
+        }
+    }
+    DocumentSession::new(Document::new(load_ass(&script).document), false)
 }
 
 fn row_names(session: &DocumentSession) -> Vec<String> {
@@ -252,7 +274,7 @@ fn the_window_lists_removes_and_follows_undo() {
     assert!(!model.can_remove());
     assert!(!model.can_extract());
 
-    model.select(0, 0);
+    model.choose(0, false, false);
     assert!(model.can_remove());
     assert!(model.can_extract());
 
@@ -300,4 +322,107 @@ fn extract_refuses_directories_and_symlinks() {
         );
         assert_eq!(fs::read(&victim).unwrap(), b"keep");
     }
+}
+
+#[test]
+fn rows_are_chosen_like_qt_final() {
+    let session = session_with_graphics(&[("a", b"1"), ("b", b"2"), ("c", b"3"), ("d", b"4")]);
+    let mut model = AttachmentWindowModel::from_session(&session);
+    let (shift, ctrl) = (true, true);
+
+    model.choose(1, false, false);
+    model.choose(3, shift, false);
+    assert_eq!(model.selected_rows(), [1, 2, 3]);
+    model.choose(0, shift, false);
+    assert_eq!(model.selected_rows(), [0, 1]);
+    model.choose(3, false, ctrl);
+    model.choose(0, false, ctrl);
+    assert_eq!(model.selected_rows(), [1, 3]);
+    model.choose(9, false, false);
+    assert_eq!(model.selected_rows(), [1, 3]);
+
+    model.step(true, false, false);
+    assert_eq!(model.selected_rows(), [1]);
+    model.step(false, false, false);
+    model.step(false, false, false);
+    assert_eq!(model.selected_rows(), [0]);
+}
+
+#[test]
+fn attachment_names_never_leave_the_chosen_folder() {
+    let cases: &[(&str, Option<&str>, Option<&str>)] = &[
+        ("font.ttf", Some("font.ttf"), Some("font.ttf")),
+        ("../../evil.ttf", Some("evil.ttf"), Some("evil.ttf")),
+        ("..\\..\\evil.ttf", Some("evil.ttf"), Some("evil.ttf")),
+        ("/etc/passwd", Some("passwd"), Some("passwd")),
+        ("C:\\Windows\\evil.dll", Some("evil.dll"), Some("evil.dll")),
+        (
+            "\\\\host\\share\\evil.dll",
+            Some("evil.dll"),
+            Some("evil.dll"),
+        ),
+        ("", None, None),
+        (".", None, None),
+        ("..", None, None),
+        ("folder/", None, None),
+        ("a/..", None, None),
+        ("a\0b", None, Some("a_b")),
+        ("C:evil.ttf", Some("C:evil.ttf"), Some("C_evil.ttf")),
+        ("a.ttf:stream", Some("a.ttf:stream"), Some("a.ttf_stream")),
+        ("... ", Some("... "), None),
+        ("name.ttf. .", Some("name.ttf. ."), Some("name.ttf")),
+        ("CON", Some("CON"), Some("_CON")),
+        ("nul.ttf", Some("nul.ttf"), Some("_nul.ttf")),
+        ("Com1 .png", Some("Com1 .png"), Some("_Com1 .png")),
+        (
+            "LPT\u{b9}.png",
+            Some("LPT\u{b9}.png"),
+            Some("_LPT\u{b9}.png"),
+        ),
+        ("console.png", Some("console.png"), Some("console.png")),
+        ("COM10.png", Some("COM10.png"), Some("COM10.png")),
+    ];
+    for (raw, unix, windows) in cases {
+        assert_eq!(
+            safe_attachment_name(raw, false).as_deref(),
+            *unix,
+            "{raw:?}"
+        );
+        assert_eq!(
+            safe_attachment_name(raw, true).as_deref(),
+            *windows,
+            "{raw:?} on Windows"
+        );
+    }
+
+    let folder = Path::new("picked");
+    let hostile: Vec<(&str, &[u8])> = cases[1..6].iter().map(|c| (c.0, &b"x"[..])).collect();
+    let session = session_with_graphics(&hostile);
+    assert_eq!(attachment_rows(&session).len(), hostile.len());
+    for row in 0..hostile.len() {
+        let path = attachment_file_path(folder, &session, row).unwrap();
+        assert_eq!(path.parent(), Some(folder), "{path:?}");
+    }
+}
+
+#[test]
+fn extracting_duplicates_keeps_the_first_until_replaced() {
+    let dir = TempDir::new("duplicates");
+    let session = session_with_graphics(&[("same.png", b"first"), ("x/same.png", b"second")]);
+    let target = attachment_file_path(dir.path(), &session, 0).unwrap();
+    assert_eq!(
+        attachment_file_path(dir.path(), &session, 1).unwrap(),
+        target
+    );
+
+    let steps = [
+        (0, false, ExtractOutcome::Written, &b"first"[..]),
+        (1, false, ExtractOutcome::Exists, b"first"),
+        (1, true, ExtractOutcome::Written, b"second"),
+    ];
+    for (row, replace, outcome, content) in steps {
+        assert_eq!(extract_attachment(&session, row, &target, replace), outcome);
+        assert_eq!(fs::read(&target).unwrap(), content);
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
