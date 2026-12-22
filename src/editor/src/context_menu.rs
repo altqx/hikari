@@ -45,15 +45,20 @@ fn add_word_rows(word: &str, tier: Option<Tier>, i18n: &I18n) -> Vec<MenuItem> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct LineMenuState {
+    pub shows_as_it_was: bool,
+    pub can_revert: bool,
+    pub has_ai_actions: bool,
+}
+
 /// The `qt-final` Line editor / Original text menu (`tests/ui/context_menus.txt`, "Line editor text").
 pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     grammar_header: Option<MenuItem>,
     word: Option<&str>,
     dictionary: Option<Tier>,
-    show_as_it_was: bool,
-    can_revert: bool,
-    ai_menu: bool,
+    line: LineMenuState,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
@@ -128,7 +133,7 @@ pub fn line_editor_text_menu(
             "EDITBOX_REVERT_LINE",
             i18n.get("editor-revert-the-line").into_owned(),
         )
-        .enabled(can_revert)
+        .enabled(line.can_revert)
         .gesture(HotkeyWindow::Editor, false)
         .into(),
         M::command("EDITBOX_INSERT_AS_IT_WAS", "editor-insert-the-line-as-it"),
@@ -136,7 +141,7 @@ pub fn line_editor_text_menu(
             "EDITBOX_SHOW_AS_IT_WAS",
             i18n.get("editor-show-the-line-as-it").into_owned(),
         )
-        .checked(show_as_it_was)
+        .checked(line.shows_as_it_was)
         .gesture(HotkeyWindow::Editor, false)
         .into(),
         M::submenu(
@@ -175,7 +180,7 @@ pub fn line_editor_text_menu(
         ),
         M::Separator,
     ]);
-    if ai_menu {
+    if line.has_ai_actions {
         items.push(M::submenu(
             EDITOR_AI_SUBMENU,
             "inline-ai-ai-actions",
@@ -247,9 +252,11 @@ impl EditorPanel {
             header,
             word.as_deref(),
             dictionary_tier(self.settings_window, cx),
-            self.state().show_as_it_was(),
-            self.state().editable() && self.state().changed_since_active(),
-            role == EditorTextRole::Original && self.state().has_line(),
+            LineMenuState {
+                shows_as_it_was: self.state().show_as_it_was(),
+                can_revert: self.state().editable() && self.state().changed_since_active(),
+                has_ai_actions: role == EditorTextRole::Original && self.state().has_line(),
+            },
             self.i18n_entity().read(cx).runtime(),
         );
         self.show_menu(anchor, items, window, cx);
