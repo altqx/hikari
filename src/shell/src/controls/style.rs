@@ -148,6 +148,40 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
 }
 
+/// Fusion's `highlightedOutline` for the accent: 25 % darker, or lightness 160 while brighter.
+pub(crate) fn highlighted_outline(accent: Colour) -> Colour {
+    const LIGHTNESS: f32 = 160.0;
+    let dark = darker(accent, 1.25);
+    let channels = [dark.r(), dark.g(), dark.b()].map(f32::from);
+    let max = channels.into_iter().fold(0.0, f32::max);
+    let min = channels.into_iter().fold(255.0, f32::min);
+    if max <= LIGHTNESS {
+        return dark;
+    }
+    let saturation = (max - min) / max;
+    let reach = (255.0 - LIGHTNESS) * saturation;
+    let [r, g, b] = channels.map(|c| {
+        let hue = if max > min {
+            (c - min) / (max - min)
+        } else {
+            0.5
+        };
+        (LIGHTNESS + reach * (2.0 * hue - 1.0)).round() as u8
+    });
+    Colour::from_rgba(r, g, b, dark.a())
+}
+
+/// Fusion's `buttonOutline`.
+pub(crate) fn button_outline(colours: &ControlColours, highlighted: bool, enabled: bool) -> Colour {
+    if !enabled {
+        darker(darker(colours.panel, 1.4), 1.0 / 1.15)
+    } else if highlighted {
+        highlighted_outline(colours.accent)
+    } else {
+        darker(colours.panel, 1.4)
+    }
+}
+
 /// qt-final's `FocusFrame`: a 1 px outline just outside a control whose own border is `border` wide.
 /// Add it as the control's child.
 pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div {

@@ -349,8 +349,7 @@ impl RenderOnce for SegmentedButtons {
             .min_w(px(cell_width * count as f32 + 2.0))
             .rounded(px(RADIUS))
             .border_1()
-            .border_color(rgba(rule))
-            .overflow_hidden();
+            .border_color(rgba(rule));
         for (index, segment) in self.segments.into_iter().enumerate() {
             let enabled = segment.enabled && !self.disabled;
             let checked = index == self.current;
@@ -386,7 +385,15 @@ impl RenderOnce for SegmentedButtons {
                 cell = cell.rounded_r(corner);
             }
             if index > 0 {
-                cell = cell.border_l_1().border_color(rgba(rule));
+                cell = cell.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(1.0))
+                        .bg(rgba(rule)),
+                );
             }
             if checked {
                 cell = cell.font_weight(FontWeight::SEMIBOLD).child(

@@ -13,8 +13,8 @@ use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
-    offset_shadow, over, paint_chevron, rgba,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, button_outline, focus_outline,
+    highlighted_outline, label_height, offset_shadow, over, paint_chevron, rgba,
 };
 
 const COMBO_TEXT_LEFT: f32 = 11.0;
@@ -543,6 +543,10 @@ impl RenderOnce for ComboBox {
             .bg(rgba(c.raised))
             .pl(px(COMBO_TEXT_LEFT))
             .pr(px(COMBO_TEXT_RIGHT))
+            .when(
+                focus.as_ref().is_some_and(|f| f.is_focused(window)),
+                |face| face.child(combo_glow(&c)),
+            )
             .text_color(rgba(ink))
             .child(
                 div()
@@ -664,6 +668,16 @@ impl RenderOnce for ComboBox {
     }
 }
 
+/// The faint line Fusion draws just inside the border of a focused combo.
+fn combo_glow(colours: &ControlColours) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(1.7))
+        .border_1()
+        .border_color(rgba(highlighted_outline(colours.accent).with_alpha(40)))
+}
+
 /// qt-final's editable `ComboBox`: a field-coloured [`TextField`]-like box with the same
 /// chevron, whose list replaces the text with the picked row. Typing closes the list.
 #[derive(IntoElement)]
@@ -748,10 +762,10 @@ impl RenderOnce for EditableComboBox {
             .iter()
             .position(|item| item.trim() == text.trim());
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = enabled && (open || focus.is_focused(window));
+        let typing = enabled && focus.is_focused(window);
         let look = FieldLook {
             disabled: !enabled,
-            editing,
+            editing: open || typing,
             keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
@@ -789,8 +803,8 @@ impl RenderOnce for EditableComboBox {
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
-            .w(px(26.0))
+            .right(px(-1.0))
+            .w(px(27.0))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -829,6 +843,25 @@ impl RenderOnce for EditableComboBox {
             .pl(px(COMBO_TEXT_LEFT))
             .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(8.0))
+                    .right(px(27.0))
+                    .h(px(1.0))
+                    .bg(rgba(Colour::from_rgba(0, 0, 0, 18))),
+            )
+            .when(typing, |face| face.child(combo_glow(&c)))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(25.0))
+                    .w(px(1.0))
+                    .bg(rgba(button_outline(&c, typing, enabled))),
+            )
             .child(input)
             .child(opener);
 
