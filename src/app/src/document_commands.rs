@@ -15,7 +15,7 @@ use hikari_document::{
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    WorkspaceHandle, command_window, post_notice,
+    Need, WorkspaceHandle, command_window, post_notice,
 };
 use serde_json::{Value, json};
 
@@ -505,6 +505,9 @@ pub fn register_document_commands(cx: &mut App) {
                 None => CommandAvailability::Disabled(None),
             }
         });
+        for id in ["GLOBAL_SAVE_SUBS", "GLOBAL_UNDO", "GLOBAL_REDO"] {
+            reg.set_needs(id, &[Need::Document]);
+        }
         reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });
