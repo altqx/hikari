@@ -207,6 +207,7 @@ impl Render for VideoFullscreenRoot {
             })
             .child(content)
             .child(self.context_menu.clone())
+            .children(hikari_shell::question_layer(window, cx))
     }
 }
 

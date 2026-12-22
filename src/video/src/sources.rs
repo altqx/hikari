@@ -182,7 +182,7 @@ pub enum NextFileStep {
     Restart,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NextFileWalker {
     files: Vec<String>,
     actual_file: usize,

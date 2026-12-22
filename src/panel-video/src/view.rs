@@ -1754,6 +1754,17 @@ impl VideoPanelView {
         cx.notify();
     }
 
+    /// Back to the first frame: pauses a playing video there, and plays a paused one from there.
+    pub fn restart_toggled(&mut self, cx: &mut Context<Self>) {
+        if self.playing {
+            self.toggle_play_pause_opt(None, cx);
+            self.seek_to_frame(0, cx);
+        } else {
+            self.seek_to_frame(0, cx);
+            self.toggle_play_pause_opt(None, cx);
+        }
+    }
+
     pub fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.playing = false;
         self.stopped = true;

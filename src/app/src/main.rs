@@ -1251,6 +1251,7 @@ impl Render for ShellWindow {
             .child(self.inline_overlay.clone())
             .child(self.sheets.clone())
             .child(self.dialogs.clone())
+            .children(hikari_shell::question_layer(window, cx))
             .child(self.toasts.clone())
             .child(self.chrome.read(cx).quick_open())
             .child(self.context_menu.clone())

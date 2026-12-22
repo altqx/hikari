@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Global, SharedString, Window};
+use gpui::{App, BorrowAppContext as _, SharedString, Window};
 use hikari_audio_core::{DisplayAudio, SaveAudioError, save_selected_audio_wav};
 use hikari_audio_panel::active_audio_panel;
 use hikari_document::{DocumentSession, Selection, atomic_write};
@@ -20,7 +20,7 @@ use hikari_tools::center_times_in_frames;
 use hikari_tools::subtitle_boundary::{
     LineFrames, next_boundary_in_line, previous_boundary_in_line,
 };
-use hikari_video::sources::{NextFileStep, NextFileWalker, is_dummy_video};
+use hikari_video::sources::is_dummy_video;
 use hikari_video::timing::{
     FrameShift, LegacyTimebase, legacy_insert_time_from_video, set_times_from_video,
     shift_frames_to_video,
@@ -28,6 +28,7 @@ use hikari_video::timing::{
 use serde_json::{Value, json};
 
 mod audio_video;
+pub(crate) mod next_file;
 mod recent;
 mod timecodes;
 
@@ -49,16 +50,10 @@ use crate::video_open::{
 };
 use crate::video_wiring::LiveVideoHandle;
 
-#[derive(Default)]
-struct NextVideoFile(Mutex<NextFileWalker>);
-
-impl Global for NextVideoFile {}
-
 type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>;
 
 /// Registers the Video and Audio menu commands that open, reload, unload and walk media files.
 pub fn register_media_commands(cx: &mut App) {
-    cx.set_global(NextVideoFile::default());
     crate::media_tabs::install_media_tabs(cx);
     crate::video_follow::install_video_follow(cx);
     crate::project_garbage::install_project_garbage(cx);
@@ -72,9 +67,11 @@ pub fn register_media_commands(cx: &mut App) {
         ("GLOBAL_OPEN_VIDEO", open_video_command),
         ("GLOBAL_RELOAD_VIDEO", reload_video_command),
         ("VIDEO_DELETE_FILE", unload_video_command),
-        ("VIDEO_NEXT_FILE", |_, _, cx| walk_video_files(true, cx)),
-        ("VIDEO_PREVIOUS_FILE", |_, _, cx| {
-            walk_video_files(false, cx)
+        ("VIDEO_NEXT_FILE", |_, window, cx| {
+            next_file::ask_to_walk(true, window, cx)
+        }),
+        ("VIDEO_PREVIOUS_FILE", |_, window, cx| {
+            next_file::ask_to_walk(false, window, cx)
         }),
         ("GLOBAL_OPEN_AUDIO", open_audio_command),
         ("GLOBAL_AUDIO_FROM_VIDEO", audio_from_video_command),
@@ -665,38 +662,6 @@ fn unload_video_command(
         media.mark_dropped(MediaFile::Video, had_video);
     });
     Ok(json!({ "unloaded": true }))
-}
-
-fn walk_video_files(next: bool, cx: &mut App) -> Result<Value, CommandError> {
-    let current =
-        current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
-    let listing = current
-        .parent()
-        .and_then(|dir| std::fs::read_dir(dir).ok())
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                .map(|e| e.path().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-        });
-    let step = {
-        let walker = &cx.global::<NextVideoFile>().0;
-        let mut walker = walker.lock().unwrap_or_else(|e| e.into_inner());
-        walker.step(listing, &current.to_string_lossy(), next)
-    };
-    match step {
-        NextFileStep::Open(path) => {
-            open_video(PathBuf::from(&path), cx);
-            Ok(json!({ "opening": path }))
-        }
-        NextFileStep::Restart => {
-            if let Some(view) = active_video_panel(cx) {
-                view.update(cx, |view, cx| view.seek_to_frame(0, cx));
-            }
-            Ok(json!({ "restarted": true }))
-        }
-    }
 }
 
 fn open_audio_command(

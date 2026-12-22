@@ -16,6 +16,7 @@ use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::json;
 
 use crate::audio_wiring::main_dock;
+use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{close_timecodes, post_notice, translate, translate_args};
 use crate::media_tabs::{asked_video_not_shown, media_path, video_asked};
 use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, show_opened_video};
@@ -220,6 +221,7 @@ pub fn close_shown_video(cx: &mut App) {
             view.stop_playback(cx);
         });
     }
+    withdraw_walk_question(cx);
 }
 
 fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
