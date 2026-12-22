@@ -12,9 +12,9 @@ use hikari_shell::{
     I18nHandle, PanelRegistrationStore, WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID, TIMING_POSTPROCESSOR_PANEL_NAME,
-    TRANSLATION_MODE_COMMAND_ID, open_timing_assistant, translation_mode_on,
-    turn_off_translation_mode_now, turn_on_translation_mode,
+    ORIGINAL_PANEL_NAME, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID,
+    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, open_timing_assistant,
+    translation_mode_on, turn_off_translation_mode_now, turn_on_translation_mode,
 };
 use serde_json::json;
 
@@ -273,8 +273,8 @@ fn confirm_turn_off(cx: &mut App) -> bool {
     true
 }
 
-/// Registers `GLOBAL_TIMING_ASSISTANT` and the `GLOBAL_TRANSLATION_MODE` toggle, which need the
-/// main window's dock and dialog host.
+/// Registers `GLOBAL_TIMING_ASSISTANT`, `GLOBAL_SHOW_TIMING_POSTPROCESSOR` and the
+/// `GLOBAL_TRANSLATION_MODE` toggle, which need the main window's dock and dialog host.
 pub fn register_assistant_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -287,6 +287,12 @@ pub fn register_assistant_commands(cx: &mut App) {
             let shown = show_panel(TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
             let opened = open_timing_assistant(window, cx);
             Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME, "shown": shown, "opened": opened }))
+        });
+        reg.register_handler(SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, |_args, window, cx| {
+            let window = window.ok_or_else(|| {
+                CommandError::WindowRequired(SHOW_TIMING_POSTPROCESSOR_COMMAND_ID.to_owned())
+            })?;
+            Ok(json!({ "shown": show_panel(TIMING_POSTPROCESSOR_PANEL_NAME, window, cx) }))
         });
         reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);

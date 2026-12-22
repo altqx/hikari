@@ -676,10 +676,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             for (cmd, target) in [
                 (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
                 (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (
-                    SHOW_TIMING_POSTPROCESSOR_COMMAND_ID,
-                    TIMING_POSTPROCESSOR_PANEL_NAME,
-                ),
                 (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
                 (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
             ] {
