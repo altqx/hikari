@@ -643,10 +643,27 @@ impl DialogSpec {
     fn default_slot(&self) -> Option<usize> {
         match &self.default_button {
             Some(id) => self.buttons.iter().position(|b| b.id == *id),
-            None => self
-                .buttons
-                .iter()
-                .position(|b| b.role == DialogButtonRole::Primary),
+            None => {
+                let first = |role| self.buttons.iter().position(|b| b.role == role);
+                first(DialogButtonRole::Primary)
+                    .or_else(|| first(DialogButtonRole::Cancel).filter(|_| self.is_message_box()))
+            }
+        }
+    }
+
+    fn is_message_box(&self) -> bool {
+        self.message.is_some() && self.body.is_none()
+    }
+
+    /// In qt-final's `MessageBox` the filled button is the default one, Cancel included.
+    fn button_kind(&self, index: usize) -> ButtonKind {
+        let role = self.buttons[index].role;
+        if !self.is_message_box() || role == DialogButtonRole::Danger {
+            role.button_kind()
+        } else if self.default_slot() == Some(index) {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
         }
     }
 
@@ -1266,10 +1283,10 @@ impl DialogHost {
                 let roles: Vec<FooterRole> =
                     buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
-                    let (btn_id, label, role, enabled) = buttons[index].clone();
+                    let (btn_id, label, _, enabled) = buttons[index].clone();
                     let chooser = entity.clone();
                     let button = Button::new(("hikari-dialog-btn", index), label)
-                        .kind(role.button_kind())
+                        .kind(spec.button_kind(index))
                         .disabled(!enabled)
                         .track_focus(&button_focus[index])
                         .on_click(move |_, _, cx| {
