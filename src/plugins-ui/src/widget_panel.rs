@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
-    Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, size,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelState,
@@ -14,7 +14,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     I18nEntity, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
-    panel_padding_px, program_direction,
+    file_drop_area, panel_padding_px, program_direction,
 };
 use hikari_theme::IconBridge;
 
@@ -36,8 +36,6 @@ fn panel_placement(area: PanelArea) -> DockPlacement {
         PanelArea::Top | PanelArea::Center | PanelArea::Floating => DockPlacement::Right,
     }
 }
-
-const DROP_GROUP: &str = "plugin-panel-drop";
 
 /// A dock panel that draws the widget tree its plugin renders, or says why there is none.
 pub struct PluginWidgetPanelView {
@@ -270,7 +268,7 @@ impl Render for PluginWidgetPanelView {
         let c = ControlColours::active(cx);
         let dock = self.spec.dock_id.clone();
         window.use_keyed_state("shown", cx, |_, cx| ShownMark::new(&dock, cx));
-        let mut root = div()
+        let root = div()
             .id(SharedString::from(self.spec.dock_id.clone()))
             .relative()
             .size_full()
@@ -280,14 +278,6 @@ impl Render for PluginWidgetPanelView {
             .track_focus(&self.focus_handle);
         if self.status != PanelStatus::Running {
             return root.child(self.placeholder(window, cx));
-        }
-        if self.takes_files {
-            let plugin = self.spec.plugin_id.clone();
-            root = root
-                .group(DROP_GROUP)
-                .on_drop(move |paths: &ExternalPaths, _, cx| {
-                    drop_files(&dock, &plugin, paths.paths(), cx);
-                });
         }
         root.child(
             div()
@@ -302,14 +292,10 @@ impl Render for PluginWidgetPanelView {
         )
         .child(ScrollBar::vertical("bar", &self.scroll))
         .when(self.takes_files, |root| {
-            root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
-                        style.border_2().border_color(rgba(c.accent))
-                    }),
-            )
+            let plugin = self.spec.plugin_id.clone();
+            root.child(file_drop_area(window, cx, move |paths, _, cx| {
+                drop_files(&dock, &plugin, paths, cx);
+            }))
         })
     }
 }
