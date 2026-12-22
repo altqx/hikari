@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::processes::{deliver_to_plugin, plugin_process_state};
 use crate::runtime::PluginRuntimeGlobal;
 use crate::surface::values::{flag, items, take_event, text};
+use crate::wiring::{COMMAND_PLUGINS, tr};
 
 const PANEL_EVENT: &str = "panel.event";
 /// The command behind the rows a plugin adds to its panel's ⋯ menu.
@@ -27,6 +28,10 @@ pub(crate) enum PanelStatus {
 
 pub(crate) fn dock_id(plugin: &str, panel: &str) -> String {
     format!("plugin:{plugin}/{panel}")
+}
+
+fn plugin_and_panel(dock: &str) -> Option<(&str, &str)> {
+    dock.strip_prefix("plugin:")?.split_once('/')
 }
 
 /// A panel of a plugin that is on, for View › Panels and the command palette.
@@ -173,6 +178,27 @@ pub fn plugin_panel_menu(dock: &str, cx: &App) -> Vec<MenuItem> {
                 .into()
         })
         .collect()
+}
+
+/// The "About" row of a plugin panel's ⋯ menu; none when the panel's plugin is gone.
+pub fn plugin_panel_about(dock: &str, cx: &App) -> Option<MenuItem> {
+    let (plugin, panel) = plugin_and_panel(dock)?;
+    if panel_status(plugin, panel, cx) == PanelStatus::Missing {
+        return None;
+    }
+    let rt = cx.try_global::<PluginRuntimeGlobal>()?;
+    let name = rt.with_state(|st| st.plugins.get(plugin).map(|p| p.name.clone()))?;
+    let label = tr(cx, "plugins-about", &[("arg1", name.replace('&', "&&"))]);
+    let row = MenuItem::literal(COMMAND_PLUGINS, label)
+        .icon("about")
+        .args(json!({ "plugin": plugin }));
+    Some(row.into())
+}
+
+/// Whether `dock` is a plugin's panel whose plugin no longer brings it.
+pub fn plugin_panel_missing(dock: &str, cx: &App) -> bool {
+    plugin_and_panel(dock)
+        .is_some_and(|(plugin, panel)| panel_status(plugin, panel, cx) == PanelStatus::Missing)
 }
 
 pub(crate) fn choose_panel_menu(args: &Value, cx: &mut App) {

@@ -1,4 +1,5 @@
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Point, point, px};
+use hikari_plugins_ui::{plugin_panel_about, plugin_panel_menu, plugin_panel_missing};
 use hikari_shell::menu_ids::{
     FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, PANEL_MENU_CLOSE, PANEL_MENU_FLOAT,
     PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
@@ -11,6 +12,7 @@ use super::{Panels, dock, ids, in_main_window};
 
 fn panel_menu_items(name: &str, cx: &mut App) -> Vec<MenuItem> {
     let mut items = panel_menu_rows(name, cx);
+    items.extend(plugin_panel_menu(name, cx));
     if !items.is_empty() {
         items.push(MenuItem::Separator);
     }
@@ -110,7 +112,15 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
         cx,
     ));
     items.push(MenuItem::Separator);
-    items.push(row(PANEL_MENU_CLOSE, "workspace-close", "tab-close", cx));
+    if let Some(about) = plugin_panel_about(name, cx) {
+        items.extend([about, MenuItem::Separator]);
+    }
+    items.push(if plugin_panel_missing(name, cx) {
+        let label = "main-window-remove-from-the-layout";
+        row(PANEL_MENU_CLOSE, label, "remove", cx)
+    } else {
+        row(PANEL_MENU_CLOSE, "workspace-close", "tab-close", cx)
+    });
     items
 }
 

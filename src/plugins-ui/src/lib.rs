@@ -36,8 +36,8 @@ pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };
 pub use panels::{
-    COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, PluginPanel, plugin_panel_menu,
-    plugin_panels,
+    COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, PluginPanel, plugin_panel_about,
+    plugin_panel_menu, plugin_panel_missing, plugin_panels,
 };
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
