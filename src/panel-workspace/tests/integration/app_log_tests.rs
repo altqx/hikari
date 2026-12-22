@@ -98,7 +98,7 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
             drop(store);
             assert_eq!(log.lock().error_count(), 1);
 
-            let popped: Vec<_> = (1..=3)
+            let popped: Vec<_> = (1..=4)
                 .filter_map(|id| toasts.read(cx).toast(id))
                 .map(|t| (t.level, t.message.to_string(), t.expires_at.is_some()))
                 .collect();
