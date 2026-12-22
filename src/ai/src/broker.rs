@@ -1,12 +1,17 @@
 use crate::providers::{KeyError, KeyStore};
+use crate::sandbox::{
+    ProcessHandle, ProcessStart, SandboxLauncher, SandboxProfile, StartedProcess,
+    low_rights_helper_beside, spawn_with_retry, start_unconfined, warn_incomplete,
+};
+use crate::sidecar_host::{current_environment, sidecar_environment};
 use crate::signin::{PrivacyCheck, SecretWrite, write_private_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -132,13 +137,6 @@ pub fn is_hikari_acp_tool(name: &str, server: Option<&str>) -> bool {
     ACP_TOOL_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct SandboxProfile {
-    pub read: Vec<PathBuf>,
-    pub read_write: Vec<PathBuf>,
-    pub helper: Option<PathBuf>,
-}
-
 pub type ArgValidator = Arc<dyn Fn(&[String]) -> Result<(), String> + Send + Sync>;
 pub type BeforeHook = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 pub type AfterHook = Arc<dyn Fn() + Send + Sync>;
@@ -159,7 +157,10 @@ pub struct AgentSpec {
     pub working_directory: Option<PathBuf>,
     pub environment: BTreeMap<String, String>,
     pub allowed_env: BTreeSet<String>,
+    /// The agent runs with the user's full rights without one.
     pub sandbox: Option<SandboxProfile>,
+    /// Starts only where the whole of `sandbox` applies, with `environment` as its whole environment.
+    pub confined: bool,
     pub validate_arguments: Option<ArgValidator>,
     pub guard: Option<GuardFactory>,
     pub before: Option<BeforeHook>,
@@ -177,6 +178,7 @@ impl Default for AgentSpec {
             environment: BTreeMap::new(),
             allowed_env: BTreeSet::new(),
             sandbox: None,
+            confined: false,
             validate_arguments: None,
             guard: None,
             before: None,
@@ -206,9 +208,11 @@ pub fn claude_agent(program: impl Into<PathBuf>, state_dir: impl Into<PathBuf>) 
             "CLAUDE_AGENT_SDK_VERSION".to_owned(),
         ]),
         sandbox: Some(SandboxProfile {
-            read,
+            name: "HikariSub.AI.Claude".to_owned(),
+            read_execute: read,
             read_write: vec![state_dir],
-            helper: None,
+            network: true,
+            ..SandboxProfile::default()
         }),
         validate_arguments: Some(Arc::new(validate_claude_arguments)),
         ..AgentSpec::default()
@@ -219,6 +223,7 @@ pub fn codex_agent(
     launcher: impl Into<PathBuf>,
     native_binary: Option<PathBuf>,
     codex_home: impl Into<PathBuf>,
+    bridge: impl Into<PathBuf>,
 ) -> AgentSpec {
     let program = native_binary.unwrap_or_else(|| launcher.into());
     let codex_home = codex_home.into();
@@ -235,12 +240,42 @@ pub fn codex_agent(
         environment: env,
         allowed_env: BTreeSet::new(),
         sandbox: Some(SandboxProfile {
-            read: vec![program],
+            name: "HikariSub.AI.Codex".to_owned(),
+            read_execute: vec![folder_of(&program)],
             read_write: vec![codex_home],
-            helper: None,
+            network: true,
+            low_rights_helper: low_rights_helper_beside(&bridge.into()),
+            ..SandboxProfile::default()
         }),
         guard: Some(Arc::new(|_| Box::new(CodexGuard::default()))),
         ..AgentSpec::default()
+    }
+}
+
+fn folder_of(program: &Path) -> PathBuf {
+    program.parent().unwrap_or(program).to_path_buf()
+}
+
+/// The profile of an agent that starts the app's own `bridge` for its tools.
+fn bridged_profile(
+    name: &str,
+    program: &Path,
+    bridge: &str,
+    read_write: Vec<PathBuf>,
+) -> SandboxProfile {
+    let bridge = Path::new(bridge);
+    let bridge_folder = folder_of(bridge);
+    SandboxProfile {
+        name: name.to_owned(),
+        read_execute: vec![
+            folder_of(program),
+            folder_of(&bridge_folder).join("lib"),
+            bridge_folder,
+        ],
+        read_write,
+        network: true,
+        low_rights_helper: low_rights_helper_beside(bridge),
+        ..SandboxProfile::default()
     }
 }
 
@@ -260,14 +295,15 @@ pub fn acp_agent(
         program: program.clone(),
         arguments: vec!["acp".to_owned()],
         allow_sidecar_arguments: false,
-        working_directory: Some(work_dir),
+        working_directory: Some(work_dir.clone()),
         environment: BTreeMap::new(),
         allowed_env: BTreeSet::new(),
-        sandbox: Some(SandboxProfile {
-            read: vec![program],
-            read_write: vec![state_dir],
-            helper: None,
-        }),
+        sandbox: Some(bridged_profile(
+            "HikariSub.AI.Acp",
+            &program,
+            &bridge,
+            vec![state_dir, work_dir],
+        )),
         guard: Some(Arc::new(move |_| {
             Box::new(AcpGuard::new(
                 work_for_guard.clone(),
@@ -316,11 +352,12 @@ pub fn antigravity_agent(
         working_directory: Some(work),
         environment: env,
         allowed_env: BTreeSet::new(),
-        sandbox: Some(SandboxProfile {
-            read: vec![program],
-            read_write: vec![profile],
-            helper: None,
-        }),
+        sandbox: Some(bridged_profile(
+            "HikariSub.AI.Antigravity",
+            &program,
+            &bridge,
+            vec![profile],
+        )),
         guard: Some(Arc::new(move |_| {
             Box::new(AcpGuard::new(
                 work_guard.clone(),
@@ -766,32 +803,6 @@ impl<K: KeyStore + Send + 'static> TokenFileLease<K> {
     }
 }
 
-fn spawn_with_retry(cmd: &mut Command) -> io::Result<Child> {
-    for attempt in 0..10 {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(err) if err.kind() == ErrorKind::ExecutableFileBusy && attempt < 9 => {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    cmd.spawn()
-}
-
-fn output_with_retry(cmd: &mut Command) -> io::Result<Output> {
-    for attempt in 0..10 {
-        match cmd.output() {
-            Ok(out) => return Ok(out),
-            Err(err) if err.kind() == ErrorKind::ExecutableFileBusy && attempt < 9 => {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    cmd.output()
-}
-
 /// Runs an interactive CLI login (`agy acp --login`), surfaces the Google URL, forwards the code,
 /// and moves the written token file into [`TokenFileLease`].
 pub fn run_antigravity_sign_in<K: KeyStore + Send + 'static>(
@@ -958,8 +969,8 @@ struct BrokerTable {
 
 struct RunningAgent {
     agent_name: String,
-    child: Arc<Mutex<Option<Child>>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    child: Arc<Mutex<Option<Box<dyn ProcessHandle>>>>,
+    stdin: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
     guard: Option<Arc<Mutex<Box<dyn AgentGuard>>>>,
     after: Option<AfterHook>,
     channel_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -1022,6 +1033,7 @@ pub struct AgentBroker {
     table: Arc<Mutex<BrokerTable>>,
     notify: Arc<Mutex<Option<BrokerNotify>>>,
     next_id: AtomicU64,
+    launcher: Option<Arc<dyn SandboxLauncher>>,
 }
 
 impl Default for AgentBroker {
@@ -1037,7 +1049,14 @@ impl AgentBroker {
             table: Arc::new(Mutex::new(BrokerTable::default())),
             notify: Arc::new(Mutex::new(None)),
             next_id: AtomicU64::new(1),
+            launcher: None,
         }
+    }
+
+    pub fn with_launcher(launcher: Option<Arc<dyn SandboxLauncher>>) -> Self {
+        let mut broker = Self::new();
+        broker.launcher = launcher;
+        broker
     }
 
     pub fn register(&self, name: impl Into<String>, spec: AgentSpec) {
@@ -1171,37 +1190,35 @@ impl AgentBroker {
         if let Some(validator) = &spec.validate_arguments {
             validator(sidecar_args)?;
         }
-        if let Some(sb) = &spec.sandbox
-            && let Some(helper) = &sb.helper
-        {
-            if !helper.exists() {
+        let sandbox = match &spec.sandbox {
+            Some(profile) => {
+                let launcher = self
+                    .launcher
+                    .as_ref()
+                    .ok_or_else(|| format!("{agent} needs a sandbox and this app has none"))?;
+                let coverage = launcher.coverage(profile);
+                if spec.confined && !coverage.complete() {
+                    return Err(format!(
+                        "the sandbox can't apply here: {}",
+                        coverage.missing
+                    ));
+                }
+                if profile.low_rights_helper.is_some() && !coverage.missing.is_empty() {
+                    return Err(format!(
+                        "the agent can't start at low rights: {}",
+                        coverage.missing
+                    ));
+                }
+                warn_incomplete(agent, &coverage);
+                Some((profile, launcher))
+            }
+            None if spec.confined => {
                 return Err(format!(
-                    "sandbox low-rights helper is missing: {}",
-                    helper.display()
+                    "{agent} may only run in a sandbox and has no profile"
                 ));
             }
-            let mut helper_cmd = Command::new(helper);
-            helper_cmd
-                .arg("--check")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                helper_cmd.creation_flags(0x0800_0000);
-            }
-            let status = output_with_retry(&mut helper_cmd)
-                .map_err(|e| format!("sandbox helper failed: {e}"))?;
-            if !status.status.success() {
-                let msg = String::from_utf8_lossy(&status.stderr).trim().to_owned();
-                return Err(if msg.is_empty() {
-                    "sandbox helper exited with failure".to_owned()
-                } else {
-                    format!("sandbox helper failed: {msg}")
-                });
-            }
-        }
+            None => None,
+        };
 
         if let Some(before) = &spec.before {
             before()?;
@@ -1221,7 +1238,12 @@ impl AgentBroker {
             None
         };
 
-        let mut env = spec.environment.clone();
+        let mut env = if spec.confined {
+            BTreeMap::new()
+        } else {
+            sidecar_environment(&current_environment())
+        };
+        env.extend(spec.environment.clone());
         for (k, v) in sidecar_env {
             if spec.allowed_env.contains(k) {
                 env.insert(k.clone(), v.clone());
@@ -1248,23 +1270,23 @@ impl AgentBroker {
             args.extend_from_slice(sidecar_args);
         }
 
-        let mut cmd = Command::new(&spec.program);
-        cmd.args(&args)
-            .env_clear()
-            .envs(&env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(work_dir) = &spec.working_directory {
-            cmd.current_dir(work_dir);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let mut child = match spawn_with_retry(&mut cmd) {
-            Ok(c) => c,
+        let start = ProcessStart {
+            program: spec.program.clone(),
+            arguments: args,
+            environment: env,
+            working_directory: spec.working_directory.clone(),
+        };
+        let started = match sandbox {
+            Some((profile, launcher)) => launcher.start(profile, &start),
+            None => start_unconfined(&start),
+        };
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            mut stderr,
+        } = match started {
+            Ok(started) => started,
             Err(e) => {
                 if let Some(mut ch) = channel_handle
                     && let Some(close) = ch.on_close.take()
@@ -1279,16 +1301,15 @@ impl AgentBroker {
         };
 
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
+        thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
         let guard = spec
             .guard
             .as_ref()
             .map(|f| Arc::new(Mutex::new(f(session_id))));
         let running = Arc::new(RunningAgent {
             agent_name: agent.to_owned(),
-            child: Arc::new(Mutex::new(Some(child))),
-            stdin: Arc::new(Mutex::new(stdin)),
+            child: Arc::new(Mutex::new(Some(handle))),
+            stdin: Arc::new(Mutex::new(Some(stdin))),
             guard,
             after: spec.after.clone(),
             channel_close: Mutex::new(channel_handle.and_then(|mut c| c.on_close.take())),
@@ -1301,7 +1322,7 @@ impl AgentBroker {
             .running
             .insert(id, Arc::clone(&running));
 
-        if let Some(stdout) = stdout {
+        {
             let running_out = Arc::downgrade(&running);
             let table_arc = Arc::clone(&self.table);
             let notify_arc = Arc::clone(&self.notify);
@@ -1354,7 +1375,6 @@ impl AgentBroker {
                         .expect("child mutex")
                         .as_mut()
                         .and_then(|c| c.wait().ok())
-                        .and_then(|s| s.code())
                         .unwrap_or(-1);
                     let _fin_guard = {
                         let mut table = table_arc.lock().expect("broker table");
@@ -1437,8 +1457,7 @@ impl AgentBroker {
         if let Some((entry, _fin_guard)) = removed {
             entry.stdin.lock().expect("stdin mutex").take();
             if let Some(mut child) = entry.child.lock().expect("child mutex").take() {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill_tree();
             }
             let cb = self.notify.lock().expect("notify").clone();
             entry.finalize(id, -1, &cb);
@@ -1589,14 +1608,19 @@ mod tests {
         let prog = PathBuf::from("/home/u/.npm/node_modules/@anthropic-ai/claude-code/cli.js");
         let spec = claude_agent(&prog, "/home/u/.hikari/claude");
         let sb = spec.sandbox.unwrap();
-        assert_eq!(sb.read, vec![prog]);
+        assert_eq!(sb.read_execute, vec![prog]);
     }
 
     #[test]
     fn agent_specs_codex_runs_native_binary_with_hikari_home() {
         let native = PathBuf::from("/opt/codex-native/codex");
         let home = PathBuf::from("/home/u/.hikari/codex-home");
-        let spec = codex_agent("/usr/bin/codex.js", Some(native.clone()), &home);
+        let spec = codex_agent(
+            "/usr/bin/codex.js",
+            Some(native.clone()),
+            &home,
+            "/bin/hikari",
+        );
         assert_eq!(spec.program, native);
         assert_eq!(
             spec.environment.get("CODEX_HOME").map(String::as_str),
@@ -1617,7 +1641,7 @@ mod tests {
         assert!(!spec.allow_sidecar_arguments);
         assert_eq!(
             spec.sandbox.unwrap().read_write,
-            vec![PathBuf::from("/state/acp")]
+            vec![PathBuf::from("/state/acp"), PathBuf::from("/work/acp")]
         );
     }
 
