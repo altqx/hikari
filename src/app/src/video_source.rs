@@ -694,6 +694,7 @@ impl LiveState {
             Arc::clone(&self.subtitle_pool),
         )));
         self.renderer_attached = true;
+        self.last_overlay_gen = 0;
         true
     }
 
@@ -1784,6 +1785,39 @@ mod tests {
         assert!(after.generation > before_gen);
         assert_eq!(after.color_matrix, VideoColorMatrix::Bt2020);
         assert_eq!(after.color_range, VideoColorRange::Full);
+    }
+
+    #[test]
+    fn choosing_another_renderer_redraws_the_subtitles_of_the_frame_shown() {
+        let [libass, other] = [0, 0].map(|n| Arc::new(AtomicUsize::new(n)));
+        let factory = |renders: &Arc<AtomicUsize>| {
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::clone(renders),
+            })
+        };
+        let source = LiveVideoFrameSource::new(Arc::new(UnusedDecoderFactory), factory(&libass));
+        source
+            .open_decoder(
+                Box::new(FakeDecoder::new(20, false)),
+                "paused.mkv",
+                Instant::now(),
+            )
+            .expect("open");
+        source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
+        source.add_subtitle_provider("other", factory(&other));
+        let drawn = || {
+            source
+                .current_subtitle_overlay()
+                .expect("overlay")
+                .generation
+        };
+
+        for (name, renders) in [("other", &other), (LIBASS_PROVIDER, &libass)] {
+            let (picture, rendered) = (drawn(), renders.load(Ordering::Relaxed));
+            assert!(source.select_subtitle_provider(name));
+            assert_eq!(renders.load(Ordering::Relaxed), rendered + 1, "{name}");
+            assert!(drawn() > picture, "{name}");
+        }
     }
 
     #[test]
