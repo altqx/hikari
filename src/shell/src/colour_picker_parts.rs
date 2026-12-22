@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Div, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Stateful,
-    Window, accesskit, canvas, div, linear_color_stop, linear_gradient, prelude::*, px,
+    App, Bounds, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Point, Rgba, SharedString, Stateful, Window, accesskit, canvas, div,
+    linear_color_stop, linear_gradient, prelude::*, px,
 };
 use hikari_editor_core::{SAMPLE_GRID_SIZE, TagColour, hsv_to_rgb};
 
-use crate::controls::{ControlColours, focus_ring, rgba, with_tooltip};
+use crate::controls::{ControlColours, focus_outline, rgba, window_drag_listeners, with_tooltip};
 
 pub(crate) const SPECTRUM: f32 = 256.0;
 pub(crate) const HUE_WIDTH: f32 = 20.0;
@@ -92,7 +92,7 @@ fn drag_area(
             }
         }
     };
-    let pressed = drag.read(cx).pressed;
+    let moving = drag.clone();
     let recorder = drag.clone();
     let press = drag.clone();
     let press_focus = focus.clone();
@@ -120,28 +120,18 @@ fn drag_area(
                 window.refresh();
             },
         )
-        .when(pressed, |area| {
-            area.child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble && event.dragging() {
-                                pick_at(event.position, window, cx);
-                            }
-                        });
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                drag.update(cx, |drag, _| drag.pressed = false);
-                                window.refresh();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
-            )
-        })
+        .child(window_drag_listeners(
+            move |position, window, cx| {
+                if moving.read(cx).pressed {
+                    pick_at(position, window, cx);
+                }
+            },
+            move |window, cx| {
+                if drag.update(cx, |drag, _| std::mem::take(&mut drag.pressed)) {
+                    window.refresh();
+                }
+            },
+        ))
 }
 
 fn outline(focused: bool, c: &ControlColours) -> Div {
@@ -316,7 +306,7 @@ impl SwatchGrid {
                             .bg(opaque(colour))
                             .border_1()
                             .border_color(rgba(c.line))
-                            .when(active, |cell| cell.shadow(focus_ring(&c)))
+                            .when(active, |cell| cell.child(focus_outline(2.0, 1.0, &c)))
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })

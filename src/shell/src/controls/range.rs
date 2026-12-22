@@ -7,8 +7,8 @@ use gpui::{
     ScrollEvent, SharedString, Window, accesskit, canvas, div, point, prelude::*, px, size,
 };
 
-use super::focus::{control_focus, visual_focus};
-use super::style::{ControlColours, focus_ring, rgba, with_opacity};
+use super::focus::{control_focus, tab_focused};
+use super::style::{ControlColours, focus_outline, rgba, with_opacity};
 
 pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
 
@@ -20,6 +20,29 @@ const GROOVE: f32 = 3.0;
 struct Drag {
     pressed: bool,
     bounds: Option<Bounds<Pixels>>,
+}
+
+pub(crate) fn window_drag_listeners(
+    moved: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    released: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && event.dragging() {
+                    moved(event.position, window, cx);
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble {
+                    released(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The value at `x` along a horizontal slider of `bounds`, snapped to `step`.
@@ -116,7 +139,7 @@ impl RenderOnce for Slider {
                 Drag::default()
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let pressed = enabled && drag.read(cx).pressed;
         let span = self.max - self.min;
         let position = if span.abs() > f64::EPSILON {
@@ -164,7 +187,7 @@ impl RenderOnce for Slider {
             });
         }
         if ring {
-            knob = knob.shadow(focus_ring(&c));
+            knob = knob.child(focus_outline(0.0, 1.0, &c).rounded_full());
         }
 
         let recorder = drag.clone();
@@ -241,41 +264,22 @@ impl RenderOnce for Slider {
                 window.refresh();
             },
         );
-        if pressed {
-            let moving = drag.clone();
-            let move_handler = Rc::clone(&handler);
-            let releasing = drag.clone();
-            root = root.child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let moving = moving.clone();
-                        let move_handler = Rc::clone(&move_handler);
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble || !event.dragging() {
-                                return;
-                            }
-                            if let Some(bounds) = moving.read(cx).bounds {
-                                move_handler(
-                                    slider_value_at(event.position.x, bounds, min, max, step),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        });
-                        let releasing = releasing.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                releasing.update(cx, |d, _| d.pressed = false);
-                                window.refresh();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
-            );
-        }
+        let moving = drag.clone();
+        let move_handler = Rc::clone(&handler);
+        root = root.child(window_drag_listeners(
+            move |position, window, cx| {
+                let drag = moving.read(cx);
+                if let Some(bounds) = drag.bounds.filter(|_| drag.pressed) {
+                    let value = slider_value_at(position.x, bounds, min, max, step);
+                    move_handler(value, window, cx);
+                }
+            },
+            move |window, cx| {
+                if drag.update(cx, |d, _| std::mem::take(&mut d.pressed)) {
+                    window.refresh();
+                }
+            },
+        ));
         let key_handler = Rc::clone(&handler);
         root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
             let next = match event.keystroke.key.as_str() {
@@ -570,48 +574,25 @@ impl RenderOnce for ScrollBar {
                 cx.stop_propagation();
             },
         );
-        if dragging {
-            let moving = drag.clone();
-            let handle = self.handle.clone();
-            bar = bar.child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let moving_for_move = moving.clone();
-                        let handle = handle.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Bubble || !event.dragging() {
-                                return;
-                            }
-                            let state = moving_for_move.read(cx);
-                            if let (Some(grab), Some(track)) = (state.grab, state.track)
-                                && let Some(g) = thumb_geometry(&handle, track, minimum)
-                            {
-                                let y = f32::from(event.position.y - track.origin.y);
-                                scroll_to(
-                                    &handle,
-                                    y - grab,
-                                    track,
-                                    g.length,
-                                    g.content,
-                                    g.viewport,
-                                );
-                                window.refresh();
-                            }
-                        });
-                        let releasing = moving.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble {
-                                releasing.update(cx, |d, _| d.grab = None);
-                                window.refresh();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
-            );
-        }
+        let moving = drag.clone();
+        let handle = self.handle;
+        bar = bar.child(window_drag_listeners(
+            move |position, window, cx| {
+                let state = moving.read(cx);
+                if let (Some(grab), Some(track)) = (state.grab, state.track)
+                    && let Some(g) = thumb_geometry(&handle, track, minimum)
+                {
+                    let y = f32::from(position.y - track.origin.y);
+                    scroll_to(&handle, y - grab, track, g.length, g.content, g.viewport);
+                    window.refresh();
+                }
+            },
+            move |window, cx| {
+                if drag.update(cx, |d, _| d.grab.take()).is_some() {
+                    window.refresh();
+                }
+            },
+        ));
         bar.child(lane)
     }
 }
@@ -640,9 +621,66 @@ fn scroll_to(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, size};
+    use gpui::{Context, Modifiers, PlatformInput, TestAppContext};
 
     use super::*;
+    use crate::theme_bridge::ensure_theme_initialized;
+
+    struct SliderAt(f64);
+
+    impl Render for SliderAt {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity();
+            let slider = Slider::new("slider", self.0, 0.0, 100.0)
+                .step(1.0)
+                .on_change(move |value, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.0 = value;
+                        cx.notify();
+                    });
+                });
+            div()
+                .size_full()
+                .child(div().flex().w(px(112.0)).child(slider))
+        }
+    }
+
+    #[gpui::test]
+    fn click_released_before_the_next_paint_ends_the_drag(cx: &mut TestAppContext) {
+        cx.update(ensure_theme_initialized);
+        let (view, cx) = cx.add_window_view(|_, _| SliderAt(0.0));
+        cx.run_until_parked();
+        let position = point(px(56.0), px(7.0));
+        cx.update(|window, cx| {
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |view, _| view.0), 50.0);
+
+        let elsewhere = point(px(86.0), px(200.0));
+        cx.simulate_mouse_down(elsewhere, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
+        assert_eq!(view.read_with(cx, |view, _| view.0), 50.0);
+        cx.simulate_mouse_up(elsewhere, MouseButton::Left, Modifiers::default());
+
+        cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(elsewhere, MouseButton::Left, Modifiers::default());
+        assert_eq!(view.read_with(cx, |view, _| view.0), 80.0);
+    }
 
     #[test]
     fn slider_and_scroll_bar_geometry_follow_qt() {

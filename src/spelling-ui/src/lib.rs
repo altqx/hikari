@@ -4,11 +4,12 @@ pub mod controller;
 pub mod grammar;
 pub mod panel;
 pub mod settings_page;
+pub mod windows;
 
 pub use controller::{
     AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
     SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState,
+    SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
 };
 pub use grammar::{
     GRAMMAR_MAX_LINE_UTF16, GrammarBackend, GrammarDialect, GrammarFindingView, GrammarGroupInfo,
@@ -17,16 +18,19 @@ pub use grammar::{
 };
 pub use panel::{
     AddedWordsDialogState, CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel,
-    SpellCheckerPanelRegistration, register_spellchecker_panel,
+    SpellCheckerPanelRegistration, open_spellchecker, register_spellchecker_panel,
 };
 pub use settings_page::{
     GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,
     SpellingSettingsPageRegistration, SpellingSettingsPageView, credits_entries,
     register_spelling_settings_page,
 };
+pub use windows::{load_dictionaries, window_spelling_service};
 
 use gpui::{App, Entity};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
+
+use crate::windows::install_window_spelling;
 
 /// Registers the Spellchecker dock panel and the Spelling & Grammar settings page in `hikari-shell`.
 pub fn register_spelling_ui(
@@ -34,6 +38,7 @@ pub fn register_spelling_ui(
     grammar: Entity<GrammarServiceEntity>,
     cx: &mut App,
 ) {
+    install_window_spelling(&spelling, &grammar, cx);
     register_spellchecker_panel(spelling.clone(), grammar.clone(), cx);
     register_spelling_settings_page(spelling, grammar, cx);
 }

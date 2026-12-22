@@ -2,21 +2,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    Context, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::input::{Escape, InputEvent, InputState, MoveDown, MoveUp};
 use hikari_ass::load_ass;
 use hikari_document::{DocumentSession, SharedLine, SubtitleDocument};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{MemoryStorage, Settings, ids};
+use hikari_shell::controls::TextField;
 use hikari_shell::keymap_data::HOTKEY_ACTIONS;
 use hikari_shell::{
     HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    MenuItem, colour_to_rgba, default_menu_bar, hotkey_label, parse_mnemonic,
+    MenuItem, active_theme, colour_to_rgba, default_menu_bar, hotkey_label, parse_mnemonic,
+    type_role_size, widgets::icon,
 };
 use hikari_subtitle::{LineId, Record};
-use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 use hikari_workspace::explorer_model::ExplorerModel;
 use hikari_workspace::quick_pick::{
     QuickPickItem, QuickPickMatchField, QuickPickModel, QuickPickRow,
@@ -45,13 +47,10 @@ pub enum QuickOpenShortcut {
 /// Keyboard input handled by [`QuickOpenController::handle_key`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuickOpenKey {
-    Char(char),
-    Backspace,
     Up,
     Down,
     Enter,
     Escape,
-    Shortcut(QuickOpenShortcut),
 }
 
 /// Action emitted when an item is accepted in Quick Open.
@@ -273,6 +272,7 @@ pub struct QuickOpenController {
     commands: Vec<QuickOpenCommand>,
     explorer: ExplorerModel,
     recent_files: Vec<PathBuf>,
+    open_files: Vec<PathBuf>,
     opened_tabs: Vec<PathBuf>,
     document: Option<QuickOpenTabDocument>,
     visible: bool,
@@ -293,6 +293,7 @@ impl QuickOpenController {
             commands,
             explorer: ExplorerModel::new(),
             recent_files: Vec::new(),
+            open_files: Vec::new(),
             opened_tabs: Vec::new(),
             document: None,
             visible: false,
@@ -366,6 +367,11 @@ impl QuickOpenController {
         true
     }
 
+    /// Files open in a tab, tagged "open" in the file list like Qt's `openTag`.
+    pub fn set_open_files(&mut self, files: Vec<PathBuf>) {
+        self.open_files = files;
+    }
+
     pub fn set_recent_files(&mut self, files: Vec<PathBuf>) {
         self.recent_files = files;
         if self.visible {
@@ -431,6 +437,11 @@ impl QuickOpenController {
         self.refresh_mode();
     }
 
+    /// Makes list row `row` the current one, as hovering and clicking it does.
+    pub fn set_current_row(&mut self, row: usize) {
+        self.model.set_current(Some(row));
+    }
+
     /// Closes Quick Open without accepting any item.
     pub fn close(&mut self) {
         self.visible = false;
@@ -450,20 +461,24 @@ impl QuickOpenController {
         false
     }
 
-    /// Types `chars` into Quick Open one character at a time.
-    pub fn type_text(&mut self, chars: &str) {
-        for ch in chars.chars() {
-            let _ = self.handle_key(QuickOpenKey::Char(ch));
-        }
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        self.refresh_mode();
+    }
+
+    /// Takes over an edit of the text field. Deleting part of a lone prefix (`"view "`) removes all of it.
+    pub fn edit_text(&mut self, text: &str) {
+        let (mode, rest) = Self::detect_mode(&self.text);
+        let cuts_lone_prefix = mode != QuickOpenMode::Files
+            && rest.is_empty()
+            && text.len() < self.text.len()
+            && self.text.starts_with(text);
+        self.set_text(if cuts_lone_prefix { "" } else { text });
     }
 
     /// Processes a keystroke while Quick Open is closed or open.
     pub fn handle_key(&mut self, key: QuickOpenKey) -> QuickOpenOutcome {
         match key {
-            QuickOpenKey::Shortcut(shortcut) => {
-                self.open(shortcut);
-                QuickOpenOutcome::None
-            }
             QuickOpenKey::Escape if self.visible => {
                 self.close();
                 QuickOpenOutcome::Closed
@@ -474,20 +489,6 @@ impl QuickOpenController {
             }
             QuickOpenKey::Up if self.visible => {
                 self.model.move_by(-1);
-                QuickOpenOutcome::None
-            }
-            QuickOpenKey::Backspace if self.visible => {
-                if self.text == "view " {
-                    self.text.clear();
-                } else {
-                    self.text.pop();
-                }
-                self.refresh_mode();
-                QuickOpenOutcome::None
-            }
-            QuickOpenKey::Char(ch) if self.visible => {
-                self.text.push(ch);
-                self.refresh_mode();
                 QuickOpenOutcome::None
             }
             QuickOpenKey::Enter if self.visible => self.accept_current(),
@@ -546,12 +547,11 @@ impl QuickOpenController {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let parent = path
-                    .parent()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                let parent = path.parent().map(home_short).unwrap_or_default();
                 let mut item = QuickPickItem::new(path.to_string_lossy().into_owned(), name);
                 item.description = parent;
+                item.icon = "file-subtitles".to_owned();
+                item.trailing = self.open_tag(path);
                 items.push(item);
             }
         }
@@ -569,16 +569,25 @@ impl QuickOpenController {
                 let mut item =
                     QuickPickItem::new(file.path.to_string_lossy().into_owned(), file.name);
                 item.description = rel_dir;
+                item.icon = "file-other".to_owned();
+                item.trailing = self.open_tag(&file.path);
                 items.push(item);
             }
         }
-        self.empty_text = if self.explorer.folder().as_os_str().is_empty() && items.is_empty() {
-            self.i18n.get("quick-pick-open-a-folder-as-a").into_owned()
-        } else {
-            self.i18n.get("quick-pick-no-matching-files").into_owned()
-        };
+        self.empty_text = self.i18n.get("quick-pick-no-matching-files").into_owned();
+        if self.explorer.folder().as_os_str().is_empty() {
+            self.foot = self.i18n.get("quick-pick-open-a-folder-as-a").into_owned();
+        }
         self.model.set_items(items);
         self.model.set_filter(query);
+    }
+
+    fn open_tag(&self, path: &Path) -> String {
+        if self.open_files.iter().any(|open| open == path) {
+            self.i18n.get("quick-pick-open").into_owned()
+        } else {
+            String::new()
+        }
     }
 
     fn populate_commands(&mut self, query: &str) {
@@ -914,30 +923,47 @@ impl QuickOpenController {
     }
 }
 
-/// GPUI L3 overlay view for Quick Open and Command Palette with backdrop press-outside dismissal.
+/// Qt's `QuickPick` popup hosting Quick Open and the Command Palette: 8 px under the title row,
+/// centred, 360–600 px wide, closing when pressed outside. Accepted items are emitted for the window to run.
 pub struct QuickOpenPopupView {
     controller: QuickOpenController,
-    focus_handle: FocusHandle,
-    theme: BuiltinTheme,
+    field: Entity<InputState>,
+    return_focus: Option<FocusHandle>,
+    top_inset: f32,
+    _field_sub: Subscription,
     _i18n_sub: Option<Subscription>,
 }
+
+impl EventEmitter<QuickOpenOutcome> for QuickOpenPopupView {}
+
+const QUICK_PICK_HANG_FROM: f32 = 8.0;
+const QUICK_PICK_VISIBLE_ROWS: usize = 12;
 
 impl QuickOpenPopupView {
     pub fn new(
         controller: QuickOpenController,
-        theme: BuiltinTheme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let field = cx.new(|cx| InputState::new(window, cx));
+        let _field_sub = cx.subscribe_in(&field, window, Self::on_field);
         let _i18n_sub = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.clone())
             .map(|i18n| cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         Self {
             controller,
-            focus_handle: cx.focus_handle(),
-            theme,
+            field,
+            return_focus: None,
+            top_inset: 0.0,
+            _field_sub,
             _i18n_sub,
         }
+    }
+
+    /// Hangs the pick 8 px below `inset` (the title row), as Qt's `QuickPick` hangs below the window's title bar.
+    pub fn set_top_inset(&mut self, inset: f32) {
+        self.top_inset = inset;
     }
 
     pub fn controller(&self) -> &QuickOpenController {
@@ -948,145 +974,277 @@ impl QuickOpenPopupView {
         &mut self.controller
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let mods = event.keystroke.modifiers;
-        let key = if mods.control && event.keystroke.key.eq_ignore_ascii_case("p") {
-            Some(QuickOpenKey::Shortcut(if mods.shift {
-                QuickOpenShortcut::CommandPalette
-            } else {
-                QuickOpenShortcut::QuickOpen
-            }))
-        } else {
-            match event.keystroke.key.as_str() {
-                "escape" => Some(QuickOpenKey::Escape),
-                "enter" => Some(QuickOpenKey::Enter),
-                "backspace" => Some(QuickOpenKey::Backspace),
-                "up" => Some(QuickOpenKey::Up),
-                "down" => Some(QuickOpenKey::Down),
-                _ => event
-                    .keystroke
-                    .key_char
-                    .as_deref()
-                    .and_then(|s| s.chars().next())
-                    .map(QuickOpenKey::Char),
+    /// Opens (or switches) the popup, types `typed` into it and takes keyboard focus.
+    pub fn show(
+        &mut self,
+        shortcut: QuickOpenShortcut,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.controller.visible() {
+            self.return_focus = window.focused(cx);
+        }
+        self.controller.open(shortcut);
+        let text = format!("{}{typed}", self.controller.text());
+        self.controller.set_text(text);
+        self.show_text(window, cx);
+        cx.notify();
+    }
+
+    fn on_field(
+        &mut self,
+        field: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                let typed = field.read(cx).value().to_string();
+                self.controller.edit_text(&typed);
+                if self.controller.text() == typed {
+                    self.show_placeholder(window, cx);
+                } else {
+                    self.show_text(window, cx);
+                }
+                cx.notify();
             }
-        };
-        if let Some(k) = key {
-            let _ = self.controller.handle_key(k);
-            cx.notify();
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => self.press(QuickOpenKey::Enter, window, cx),
+            _ => {}
         }
     }
 
-    fn on_backdrop_mouse_down(
-        &mut self,
-        event: &MouseDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pos = event.position;
-        if self.controller.press_at(f32::from(pos.x), f32::from(pos.y)) {
-            cx.notify();
+    fn show_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = if self.controller.mode() == QuickOpenMode::Commands {
+            "quick-pick-type-the-name-of-a"
+        } else {
+            "quick-pick-search-files-by-name-type"
+        };
+        let text = cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
+        self.field
+            .update(cx, |field, cx| field.set_placeholder(text, window, cx));
+    }
+
+    fn show_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.controller.text().to_owned();
+        self.field.update(cx, |field, cx| {
+            field.set_value(text, window, cx);
+            field.focus(window, cx);
+        });
+        self.show_placeholder(window, cx);
+    }
+
+    fn press(&mut self, key: QuickOpenKey, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let outcome = self.controller.handle_key(key);
+        if !self.controller.visible() {
+            self.give_focus_back(window, cx);
         }
+        match outcome {
+            QuickOpenOutcome::None => {}
+            QuickOpenOutcome::PrefixInserted(_) => self.show_text(window, cx),
+            outcome => cx.emit(outcome),
+        }
+        cx.notify();
+    }
+
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.return_focus.take() {
+            Some(focus) => window.focus(&focus, cx),
+            None => window.blur(cx),
+        }
+    }
+
+    fn click_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.controller.set_current_row(row);
+        self.press(QuickOpenKey::Enter, window, cx);
     }
 }
 
 impl Focusable for QuickOpenPopupView {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.field.focus_handle(cx)
     }
 }
 
 impl Render for QuickOpenPopupView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.controller.visible() {
+            return div().id("quick-open-backdrop");
+        }
         let dir = cx
             .try_global::<I18nHandle>()
             .map(|h| h.0.read(cx).direction())
             .unwrap_or(LayoutDirection::Ltr);
-        let roles = builtin_resolved(self.theme, &ThemePicks::default()).roles;
-        let bg = colour_to_rgba(roles.raised());
-        let fg = colour_to_rgba(roles.text());
+        let theme = active_theme(cx);
+        let roles = theme.roles;
+        let high_contrast = theme.theme_type.is_high_contrast();
+        let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
-        let border = colour_to_rgba(roles.line());
-        let selected_bg = colour_to_rgba(roles.accent());
-        let selected_fg = colour_to_rgba(roles.on_accent());
+        let line = colour_to_rgba(roles.line());
+        let raised = colour_to_rgba(roles.raised());
+        let select = colour_to_rgba(roles.select());
+        let window_width = f32::from(window.bounds().size.width);
+        let width = (window_width - 48.0).clamp(360.0, 600.0);
 
-        let mut backdrop = div()
-            .id("quick-open-backdrop")
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_backdrop_mouse_down))
-            .size_full();
-
-        if !self.controller.visible() {
-            return backdrop;
-        }
-
+        let model = self.controller.model();
+        let current = model.current();
         let mut list = div()
-            .id("quick-open-list")
+            .id("quick-pick-list")
             .flex()
             .flex_col()
-            .max_h(px(320.0))
+            .w_full()
+            .max_h(px(QUICK_PICK_VISIBLE_ROWS as f32 * 24.0))
             .overflow_y_scroll();
-
-        let current = self.controller.model().current();
-        for (idx, row) in self.controller.model().rows().iter().enumerate() {
+        for (idx, row) in model.rows().iter().enumerate() {
             match row {
-                QuickPickRow::Heading { label, .. } => {
+                QuickPickRow::Heading {
+                    label,
+                    first_heading,
+                } => {
                     list = list.child(
                         div()
-                            .px_3()
-                            .py_1()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h(px(20.0))
+                            .pl(px(6.0))
+                            .when(!first_heading, |d| d.border_t_1().border_color(line))
+                            .text_size(px(12.0))
                             .text_color(muted)
                             .child(SharedString::from(label.clone())),
                     );
                 }
                 QuickPickRow::Item { item_index, .. } => {
-                    let item = &self.controller.model().items()[*item_index];
-                    let mut el = div()
-                        .px_3()
-                        .py_1()
-                        .flex()
-                        .flex_row_for(dir)
-                        .justify_between()
-                        .text_align_for(dir)
-                        .child(SharedString::from(item.label.clone()));
-                    if !item.shortcut.is_empty() {
-                        el = el.child(SharedString::from(item.shortcut.clone()));
-                    } else if !item.description.is_empty() {
-                        el = el.child(SharedString::from(item.description.clone()));
-                    }
-                    if current == Some(idx) {
-                        el = el.bg(selected_bg).text_color(selected_fg);
-                    }
-                    list = list.child(el);
+                    let item = &model.items()[*item_index];
+                    let unavailable = !item.disabled.is_empty();
+                    let end = [item.trailing.as_str(), item.shortcut.as_str()]
+                        .into_iter()
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("   ");
+                    let description = if unavailable {
+                        item.disabled.clone()
+                    } else {
+                        item.description.clone()
+                    };
+                    let is_current = current == Some(idx);
+                    let ink = if unavailable {
+                        roles.disabled()
+                    } else {
+                        roles.text()
+                    };
+                    list = list.child(
+                        div()
+                            .id(("quick-pick-row", idx))
+                            .flex()
+                            .flex_row_for(dir)
+                            .flex_none()
+                            .items_center()
+                            .h(px(24.0))
+                            .pr(px(6.0))
+                            .rounded(px(4.0))
+                            .when(is_current, |d| d.bg(select))
+                            .when(is_current && high_contrast, |d| {
+                                d.border_1().border_color(colour_to_rgba(roles.accent()))
+                            })
+                            .when(!is_current, |d| d.hover(move |s| s.bg(raised)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(24.0))
+                                    .when(!item.icon.is_empty(), |d| {
+                                        d.children(icon(
+                                            &item.icon,
+                                            16.0,
+                                            ink,
+                                            roles.accent(),
+                                            window,
+                                            cx,
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(width * 0.6))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(colour_to_rgba(ink))
+                                    .child(SharedString::from(item.label.clone())),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .mx(px(12.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(muted)
+                                    .child(SharedString::from(description)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(SharedString::from(end)),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.click_row(idx, window, cx)
+                            })),
+                    );
                 }
             }
         }
 
+        let field = TextField::new("quick-pick-field", &self.field)
+            .aria_label(self.controller.accessible_name())
+            .height(28.0);
+
         let mut card = div()
-            .id("quick-open-popup")
-            .w(px(680.0))
-            .bg(bg)
-            .text_color(fg)
-            .border_1()
-            .border_color(border)
+            .id("quick-pick")
+            .absolute()
+            .top(px(self.top_inset + QUICK_PICK_HANG_FROM))
+            .left(px(((window_width - width) / 2.0).round()))
+            .w(px(width))
+            .p(px(6.0))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(SharedString::from(self.controller.text().to_owned())),
-            )
+            .rounded(px(6.0))
+            .bg(colour_to_rgba(roles.panel()))
+            .border_1()
+            .border_color(line)
+            .text_color(text)
+            .text_size(type_role_size(13.0))
+            .line_height(gpui::relative(1.15))
+            .when(!high_contrast, |d| {
+                d.shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0.0, 0.0, 0.0, 0.25),
+                    offset: gpui::point(px(0.0), px(2.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }])
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(field)
+            .child(div().h(px(6.0)).flex_none())
             .child(list);
-
         if self.controller.model().count() == 0 && !self.controller.empty_text().is_empty() {
             card = card.child(
                 div()
-                    .px_3()
-                    .py_2()
+                    .flex()
+                    .items_center()
+                    .h(px(24.0))
+                    .pl(px(6.0))
                     .text_color(muted)
                     .child(SharedString::from(self.controller.empty_text().to_owned())),
             );
@@ -1094,16 +1252,171 @@ impl Render for QuickOpenPopupView {
         if !self.controller.foot().is_empty() {
             card = card.child(
                 div()
-                    .px_3()
-                    .py_1()
+                    .flex()
+                    .items_center()
+                    .h(px(24.0))
+                    .pl(px(6.0))
                     .border_t_1()
-                    .border_color(border)
+                    .border_color(line)
+                    .text_size(px(12.0))
                     .text_color(muted)
                     .child(SharedString::from(self.controller.foot().to_owned())),
             );
         }
 
-        backdrop = backdrop.child(card);
-        backdrop
+        div()
+            .id("quick-open-backdrop")
+            .key_context("QuickOpen")
+            .capture_action(
+                cx.listener(|this, _: &MoveUp, window, cx| {
+                    this.press(QuickOpenKey::Up, window, cx)
+                }),
+            )
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                this.press(QuickOpenKey::Down, window, cx)
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.press(QuickOpenKey::Escape, window, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.controller.close();
+                    this.give_focus_back(window, cx);
+                    cx.notify();
+                }),
+            )
+            .absolute()
+            .inset_0()
+            .child(card)
+    }
+}
+
+fn home_short(folder: &Path) -> String {
+    let text = folder.to_string_lossy().into_owned();
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && text.starts_with(&home) => {
+            format!("~{}", &text[home.len()..])
+        }
+        _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{EntityInputHandler as _, TestAppContext, VisualTestContext};
+    use hikari_shell::{I18nEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    struct Root {
+        editor: FocusHandle,
+        palette: Entity<QuickOpenPopupView>,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(div().track_focus(&self.editor).size_full())
+                .child(self.palette.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn the_palette_edits_its_text_and_gives_the_focus_back_before_a_command_runs(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            ensure_theme_initialized(cx);
+            let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(i18n));
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let controller = QuickOpenController::new(
+                Settings::new(MemoryStorage::default()),
+                I18n::bundled(),
+                &Keymap::with_defaults(),
+            );
+            let editor = cx.focus_handle();
+            window.focus(&editor, cx);
+            Root {
+                editor,
+                palette: cx.new(|cx| QuickOpenPopupView::new(controller, window, cx)),
+            }
+        });
+        let (editor, palette) =
+            root.read_with(cx, |root, _| (root.editor.clone(), root.palette.clone()));
+        let ran = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|window, cx| {
+            let (ran, editor) = (ran.clone(), editor.clone());
+            window
+                .subscribe(
+                    &palette,
+                    cx,
+                    move |_, outcome: &QuickOpenOutcome, window, _| {
+                        ran.borrow_mut()
+                            .push((outcome.clone(), editor.is_focused(window)));
+                    },
+                )
+                .detach();
+        });
+        let show = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                palette.update(cx, |palette, cx| {
+                    palette.show(QuickOpenShortcut::CommandPalette, "", window, cx)
+                });
+            });
+            cx.run_until_parked();
+        };
+
+        show(cx);
+        cx.simulate_input("undo");
+        let text = |cx: &mut VisualTestContext| {
+            palette.read_with(cx, |palette, _| palette.controller().text().to_owned())
+        };
+        assert_eq!(text(cx), ">undo");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(">about");
+        assert_eq!(text(cx), ">about");
+
+        let field = palette.read_with(cx, |palette, _| palette.field.clone());
+        cx.simulate_keystrokes("ctrl-a backspace");
+        field.update_in(cx, |field, window, cx| {
+            field.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            field.replace_text_in_range(None, "日本", window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(text(cx), "日本");
+
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("view ");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(cx), "");
+        assert_eq!(
+            field.read_with(cx, |field, _| field.value().to_string()),
+            ""
+        );
+
+        cx.simulate_keystrokes("escape");
+        assert!(cx.update(|window, _| editor.is_focused(window)));
+
+        show(cx);
+        cx.simulate_input("undo");
+        cx.simulate_keystrokes("down up enter");
+        let first = palette.read_with(cx, |palette, _| {
+            palette.controller().model().current_id().map(str::to_owned)
+        });
+        assert_eq!(
+            *ran.borrow(),
+            [
+                (QuickOpenOutcome::Closed, true),
+                (
+                    QuickOpenOutcome::ExecutedCommand(first.expect("a match")),
+                    true
+                ),
+            ]
+        );
     }
 }

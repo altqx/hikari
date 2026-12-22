@@ -1,15 +1,16 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
     CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
-    Subscription, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*, px,
-    relative, size,
+    MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
+    Subscription, Task, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*,
+    px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -36,13 +37,14 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WorkspaceHandle, active_theme,
+    WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu,
+    show_context_menu, window_spell_checker,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
+use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -55,6 +57,7 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{
     self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_row_menu,
 };
@@ -68,8 +71,11 @@ use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
+const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
+// MUST KILL: a typical font's underline position, because gpui keeps the real one private
+const UNDERLINE_OFFSET_EM: f32 = 0.1;
 
 /// Click or double-click event emitted by [`GridView`] on a subtitle row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +202,11 @@ impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let a11y_state = cx.new(|_| VirtualTableA11yState::new());
         let model = LineTableModel::new();
+        let mut filter = LineFilterModel::new();
+        filter.set_predicate(
+            &model,
+            Some(Box::new(|line| line.visibility != LineVisibility::Hidden)),
+        );
         let header_texts =
             std::array::from_fn(|idx| SharedString::from(model.header_text(GridColumn::ALL[idx])));
         let header_tooltips = std::array::from_fn(|idx| {
@@ -205,7 +216,7 @@ impl GridView {
         });
         Self {
             model,
-            filter: LineFilterModel::new(),
+            filter,
             layout: ColumnLayout::new(),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
@@ -645,6 +656,19 @@ impl GridView {
             self.cache.clear();
             cx.notify();
         }
+    }
+
+    /// Applies a deliberate switch of Translation mode, which `observe` can't tell from an undo.
+    pub fn update_original_columns(
+        &mut self,
+        after: &SubtitleDocument,
+        change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.original_columns, after, self.prefs.show_original);
+        self.model.set_show_original(self.original_columns.shown());
+        self.recompute_layout();
+        cx.notify();
     }
 
     pub fn reset_original_columns(&mut self) {
@@ -1587,7 +1611,7 @@ impl GridView {
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
 
-    fn active_has_aegisub_folds(cx: &App) -> bool {
+    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
         Self::active_session(cx).is_some_and(|session| {
             hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
         })
@@ -2053,6 +2077,7 @@ struct PreparedRow {
 
 struct GridPrepaint {
     palette: GridPalette,
+    underline_offset: f32,
     marks_gutter: f32,
     divider_hitboxes: Vec<Hitbox>,
     header_cells: Vec<Arc<ShapedLine>>,
@@ -2447,6 +2472,7 @@ impl Element for SubtitleGridElement {
 
             GridPrepaint {
                 palette,
+                underline_offset: font_size_px * UNDERLINE_OFFSET_EM,
                 marks_gutter: view.layout.marks_gutter(),
                 divider_hitboxes: Vec::new(),
                 header_cells: view
@@ -2594,23 +2620,27 @@ impl Element for SubtitleGridElement {
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {
                             let wave_color = colour_to_hsla(palette.spell_wave);
-                            let wave_y = row_y + rh - 3.0;
+                            let (ascent, descent) = row
+                                .cells
+                                .get(vis_col)
+                                .map_or((rh, 0.0), |s| (f32::from(s.ascent), f32::from(s.descent)));
+                            let baseline = row_y + (rh - ascent - descent) / 2.0 + ascent;
+                            let wave_y =
+                                (baseline + prepaint.underline_offset + 2.0).min(row_y + rh - 1.0);
                             for &(x0, x1) in &row.spell_spans {
-                                let mut sx = ox + x0;
                                 let end_x = ox + x1;
-                                let mut up = false;
-                                while sx < end_x {
-                                    let seg_w = 3.0f32.min(end_x - sx);
-                                    let sy = if up { wave_y - 1.5 } else { wave_y };
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(px(sx), px(sy)),
-                                            size(px(seg_w), px(1.5)),
-                                        ),
-                                        wave_color,
-                                    ));
-                                    sx += 3.0;
+                                let mut x = ox + x0;
+                                let mut wave = PathBuilder::stroke(px(1.0));
+                                wave.move_to(point(px(x), px(wave_y)));
+                                let mut up = true;
+                                while x < end_x {
+                                    x = (x + 3.0).min(end_x);
+                                    let y = if up { wave_y - 2.5 } else { wave_y };
+                                    wave.line_to(point(px(x), px(y)));
                                     up = !up;
+                                }
+                                if let Ok(wave) = wave.build() {
+                                    window.paint_path(wave, wave_color);
                                 }
                             }
                         }
@@ -3083,6 +3113,16 @@ fn change_states(session: &DocumentSession) -> hikari_grid_core::ChangeStateFn {
     })
 }
 
+fn bind_spelling(grid: &Entity<GridView>, cx: &mut App) {
+    let checker = window_spell_checker(WindowId(0), cx);
+    if !checker.is_noop() {
+        grid.update(cx, |g, cx| {
+            g.model.set_spelling(spell_marks_adapter(checker));
+            cx.notify();
+        });
+    }
+}
+
 /// Dockable L3 Grid panel observing `WorkspaceHandle`, `MediaSessionHandle`, `ProblemsHandle`, and `ServiceRegistryGlobal`.
 pub struct GridPanelView {
     grid: Entity<GridView>,
@@ -3092,7 +3132,10 @@ pub struct GridPanelView {
     active_session: Option<Entity<DocumentSessionEntity>>,
     shown_document: Option<DocumentId>,
     scroll_restore_pending: bool,
+    marked_while_playing: bool,
+    delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
+    comparison: Option<Arc<[LineComparison]>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3136,14 +3179,10 @@ impl GridPanelView {
             cx.notify();
         }));
 
-        if let Some(services) = cx.try_global::<ServiceRegistryGlobal>() {
-            let checker = Arc::clone(services.spell_checker());
-            if !checker.is_noop() {
-                grid.update(cx, |g, _| {
-                    g.model.set_spelling(spell_marks_adapter(checker));
-                });
-            }
+        if cx.has_global::<ServiceRegistryGlobal>() {
+            bind_spelling(&grid, cx);
         }
+        subs.push(cx.observe_global::<WindowSpelling>(|this, cx| bind_spelling(&this.grid, cx)));
 
         let theme = active_theme(cx);
         let label_cols = theme_label_colours(theme.theme_type.is_dark());
@@ -3159,7 +3198,10 @@ impl GridPanelView {
             active_session: None,
             shown_document: None,
             scroll_restore_pending: false,
+            marked_while_playing: false,
+            delayed_frame_marks: None,
             filter_input: None,
+            comparison: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3215,6 +3257,9 @@ impl GridPanelView {
             }
         }));
 
+        subs.push(cx.observe_global::<GridComparisonTables>(|this, cx| {
+            this.sync_comparison(cx);
+        }));
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             let (initial_doc, initial) = {
                 let ws = ws.read(cx);
@@ -3231,12 +3276,22 @@ impl GridPanelView {
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
-                    if event.timeline_changed || event.clock_changed {
-                        this.sync_playing_frame(&media, cx);
+                    if event.timeline_changed || event.frame_changed || event.clock_changed {
+                        this.follow_shown_frame(&media, cx);
                     }
                 }),
             );
             panel.sync_playing_frame(&media, cx);
+            if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                subs.push(
+                    cx.subscribe(&settings, move |this, _, ev: &SettingsChanged, cx| {
+                        if ev.full_reload || ev.changed_ids.contains(&ids::GRID_MARK_CURRENT_FRAME)
+                        {
+                            this.sync_playing_frame(&media, cx);
+                        }
+                    }),
+                );
+            }
         }
 
         if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
@@ -3300,10 +3355,12 @@ impl GridPanelView {
                 };
                 self.shown_document = document;
                 let shown = doc.clone();
+                let comparison = self.comparison_table(cx);
+                self.comparison = comparison.clone();
                 self.grid.update(cx, |g, cx| {
                     g.model.set_change_state(states);
                     g.reset_original_columns();
-                    g.set_document(doc, None, cx);
+                    g.set_document(doc, comparison.as_deref(), cx);
                     g.set_selection(sel, None, cx);
                     g.set_draft(draft, cx);
                 });
@@ -3346,6 +3403,32 @@ impl GridPanelView {
         record_grid_scroll_position(document, top, cx);
     }
 
+    fn comparison_table(&self, cx: &App) -> Option<Arc<[LineComparison]>> {
+        let document = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|ws| ws.0.read(cx).active_document());
+        grid_comparison(document, cx)
+    }
+
+    fn sync_comparison(&mut self, cx: &mut Context<Self>) {
+        let table = self.comparison_table(cx);
+        let unchanged = match (&table, &self.comparison) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.comparison = table.clone();
+        let Some(session) = self.active_session.clone() else {
+            return;
+        };
+        let doc = session.read(cx).document().clone();
+        self.grid
+            .update(cx, |g, cx| g.set_document(doc, table.as_deref(), cx));
+    }
+
     fn sync_from_session(
         &mut self,
         entity: &Entity<DocumentSessionEntity>,
@@ -3363,12 +3446,16 @@ impl GridPanelView {
             )
         };
         let loaded = doc.clone().filter(|_| self.scroll_restore_pending);
+        let comparison = doc.is_some().then(|| self.comparison_table(cx)).flatten();
+        if doc.is_some() {
+            self.comparison = comparison.clone();
+        }
         self.grid.update(cx, |g, cx| {
             if let Some(states) = states {
                 g.model.set_change_state(states);
             }
             if let Some(doc) = doc {
-                g.set_document(doc, None, cx);
+                g.set_document(doc, comparison.as_deref(), cx);
             }
             if let Some(sel) = sel {
                 g.set_selection(sel, None, cx);
@@ -3382,6 +3469,11 @@ impl GridPanelView {
         }
         if refresh {
             cx.notify();
+        }
+        if (ev.diff.document || ev.diff.draft)
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            self.sync_playing_frame(&media, cx);
         }
         if ev.diff.selection || ev.diff.document {
             self.publish_selection_counts(cx);
@@ -3397,6 +3489,29 @@ impl GridPanelView {
             (grid.selected_count(), grid.hidden_selected_count())
         };
         status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, hidden, cx));
+    }
+
+    fn follow_shown_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        let playing = media.read(cx).is_playing();
+        let kept_playing = std::mem::replace(&mut self.marked_while_playing, playing) && playing;
+        if !kept_playing {
+            self.delayed_frame_marks = None;
+            self.sync_playing_frame(media, cx);
+            return;
+        }
+        if self.delayed_frame_marks.is_some() {
+            return;
+        }
+        let media = media.clone();
+        self.delayed_frame_marks = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(PLAYING_FRAME_MARKS_INTERVAL)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.delayed_frame_marks = None;
+                this.sync_playing_frame(&media, cx);
+            });
+        }));
     }
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
@@ -3419,20 +3534,14 @@ impl GridPanelView {
             self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
             return;
         };
-        let on_frame: Vec<LineId> = {
-            let Some(session) = &self.active_session else {
-                return;
-            };
-            let doc = session.read(cx).document();
-            let pts_us = ms.saturating_mul(1_000);
-            doc.lines()
-                .filter(|line| {
-                    !line.comment
-                        && line.start.value.microseconds() <= pts_us
-                        && pts_us < line.end.value.microseconds()
-                })
-                .map(|line| line.id)
-                .collect()
+        let Some(session) = &self.active_session else {
+            return;
+        };
+        let on_frame = {
+            let session = session.read(cx);
+            let draft = session.draft_record();
+            let ms = i32::try_from(ms).unwrap_or(i32::MAX);
+            lines_shown_on_video(session.document(), |_| true, draft.as_ref(), ms)
         };
         self.grid
             .update(cx, |g, cx| g.set_lines_on_frame(&on_frame, cx));

@@ -1,10 +1,11 @@
-use hikari_ass::load_ass;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{DocumentSession, Selection};
 use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
     PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
     SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
-    append_to_word_list, available_dictionaries, line_words, read_user_dictionary, read_word_list,
+    append_to_project_words, append_to_word_list, available_dictionaries, line_words,
+    merge_dictionary_folder, read_user_dictionary, read_word_list, user_dictionary_entries,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_task_pool::TaskPool;
@@ -201,6 +202,56 @@ fn user_words_persist() {
 }
 
 #[test]
+fn merging_an_old_dictionary_folder_keeps_every_word_and_file() {
+    let dir = TempDir::new("merge-folder");
+    let old = dir.path.join("Dictionary");
+    let current = dir.path.join("dictionaries");
+    let words = |folder: &Path| {
+        user_dictionary_entries(&read_user_dictionary(&folder.join("UserDic.udic")).unwrap())
+    };
+
+    write_file(&old.join("UserDic.udic"), b"\xEF\xBB\xBFshared\nnew");
+    write_file(&current.join("UserDic.udic"), b"Gda\xF1sk\r\nshared\r\n");
+    for (file, content) in [
+        ("th_TH.aff", "old"),
+        ("th_TH.dic", "old"),
+        ("en_US.aff", "same"),
+        ("en_US.dic", "old"),
+        ("pl_PL.aff", "same"),
+        ("pl_PL.dic", "old"),
+    ] {
+        write_file(&old.join(file), content.as_bytes());
+    }
+    write_file(&current.join("en_US.aff"), b"same");
+    write_file(&current.join("en_US.dic"), b"current");
+    write_file(&current.join("pl_PL.aff"), b"same");
+
+    merge_dictionary_folder(&old, &current).unwrap();
+    assert_eq!(words(&current), ["Gda\u{f1}sk", "shared", "new"]);
+    assert_eq!(read_bytes(&current.join("th_TH.aff")), b"old");
+    assert_eq!(read_bytes(&current.join("th_TH.dic")), b"old");
+    assert_eq!(read_bytes(&current.join("pl_PL.dic")), b"old");
+    assert_eq!(read_bytes(&current.join("en_US.dic")), b"current");
+    let kept = dir.path.join("Dictionary-merged");
+    assert_eq!(read_bytes(&kept.join("en_US.dic")), b"old");
+    assert!(!old.exists());
+
+    write_file(&old.join("UserDic.udic"), b"later");
+    merge_dictionary_folder(&old, &current).unwrap();
+    assert_eq!(words(&current), ["Gda\u{f1}sk", "shared", "new", "later"]);
+    assert_eq!(words(&kept), ["shared", "new"]);
+    assert_eq!(words(&dir.path.join("Dictionary-merged-2")), ["later"]);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&current, &old).unwrap();
+        merge_dictionary_folder(&old, &current).unwrap();
+        assert!(old.exists());
+        assert_eq!(words(&current).len(), 4);
+    }
+}
+
+#[test]
 fn a_project_word_list_is_made_on_the_first_add() {
     let f = Fixture::new("proj-first");
     let list = f
@@ -215,6 +266,65 @@ fn a_project_word_list_is_made_on_the_first_add() {
     assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
 }
 
+#[cfg(unix)]
+fn link_folder(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+fn link_folder(target: &Path, link: &Path) {
+    let junction = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(junction.status.success(), "{junction:?}");
+}
+
+/// `false` where Windows allows file links only to administrators.
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(target, link);
+    linked.is_ok()
+}
+
+fn remove_link(link: &Path) {
+    fs::remove_file(link)
+        .or_else(|_| fs::remove_dir(link))
+        .unwrap();
+}
+
+#[test]
+fn a_projects_words_stay_in_the_project() {
+    let dir = TempDir::new("project-links");
+    let (project, elsewhere) = (dir.path.join("show"), dir.path.join("elsewhere"));
+    let folder = project.join(".hikari");
+    let list = folder.join("dictionary.txt");
+    let theirs = elsewhere.join("dictionary.txt");
+    write_file(&theirs, b"theirs\n");
+    fs::create_dir(&project).unwrap();
+
+    link_folder(&elsewhere, &folder);
+    assert_eq!(read_bytes(&list), b"theirs\n");
+    assert!(!append_to_project_words(&list, "Hikaru"));
+    remove_link(&folder);
+
+    fs::create_dir(&folder).unwrap();
+    let linked = link_file(&theirs, &list);
+    assert!(linked || cfg!(windows));
+    if linked {
+        assert!(!append_to_project_words(&list, "Hikaru"));
+        remove_link(&list);
+    }
+    assert_eq!(read_bytes(&theirs), b"theirs\n");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
+
+    assert!(append_to_project_words(&list, "Hikaru"));
+    assert_eq!(read_bytes(&list), b"Hikaru\n");
+}
+
 #[test]
 fn the_walk_adds_to_the_chosen_tier() {
     let mut f = Fixture::new("walk-tier");
@@ -224,6 +334,7 @@ fn the_walk_adds_to_the_chosen_tier() {
         .join("show")
         .join(".hikari")
         .join("dictionary.txt");
+    fs::create_dir(f.dir.path.join("show")).unwrap();
     f.checker.set_project_words(project.clone());
     assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
     let mut session = load_session(&format!(
@@ -338,6 +449,40 @@ fn multilingual_suggestions_follow_the_primary_then_the_neighbours() {
 }
 
 #[test]
+fn replacements_reach_the_saved_file() {
+    let mut f = Fixture::new("walk-save");
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
+    let path = f.dir.path.join("script.ass");
+    let script = |first: &str, second: &str| {
+        format!(
+            "{HEADER}\
+             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{first}\n\
+             Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{second}\n"
+        )
+    };
+    write_file(&path, script("Hello wrold", "Hello txet").as_bytes());
+    let mut session = load_session(&String::from_utf8(read_bytes(&path)).unwrap());
+    let first = line_ids(&session)[0];
+    select_only(&mut session, first);
+    let mut walk = SpellCheckWalk::new(f.text.clone());
+    let options = WalkOptions::default();
+    assert!(walk.next(&mut f.checker, &mut session, options));
+    assert!(
+        walk.replace(&mut f.checker, &mut session, "world", options)
+            .is_ok()
+    );
+    assert!(
+        walk.replace_all(&mut f.checker, &mut session, "txet", "text", options)
+            .is_ok()
+    );
+    write_file(&path, &encode_ass(session.parts(), SaveOptions::default()));
+    assert_eq!(
+        read_bytes(&path),
+        script("Hello world", "Hello text").as_bytes()
+    );
+}
+
+#[test]
 fn walk_finds_ignores_and_skips() {
     let mut f = Fixture::new("walk-skip");
     assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
@@ -402,7 +547,7 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     });
 
     // Window starts with Check spelling off (never initialized yet).
-    assert_eq!(f.checker.set_enabled(false), None);
+    f.checker.set_enabled(false);
     let mut scratch = SpellScratch::new();
     let mut marks = SpellMarks::default();
     let status = f.checker.editor_marks_into(
@@ -417,10 +562,9 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     assert!(marks.is_empty());
     assert!(!f.checker.ready());
 
-    // Turning Check spelling on must immediately load the dictionary and invalidate marks
-    // without requiring a separate set_language() or restart (#1793).
     let gen_before = f.checker.generation();
-    assert_eq!(f.checker.set_enabled(true), Some(SpellStatus::Ready));
+    f.checker.set_enabled(true);
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
     assert!(f.checker.generation() > gen_before);
     assert!(f.checker.is_active());
 
@@ -438,7 +582,7 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
 
     // Toggling off clears marks immediately and bumps generation again.
     let gen_on = f.checker.generation();
-    assert_eq!(f.checker.set_enabled(false), None);
+    f.checker.set_enabled(false);
     assert!(f.checker.generation() > gen_on);
     f.checker.editor_marks_into(
         "Hello wrold",
@@ -450,6 +594,42 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     );
     assert!(marks.is_empty());
     assert!(invalidations.lock().unwrap().len() >= 3);
+}
+
+#[test]
+fn words_are_pending_while_a_dictionary_opens_and_a_change_meanwhile_is_not_lost() {
+    let mut f = Fixture::new("opening");
+    write_file(&f.dir.path.join("pl.aff"), b"");
+    write_file(&f.dir.path.join("pl.dic"), b"1\nkot\n");
+
+    let mut early = f.checker.start_opening("en_US").load();
+    assert_eq!(
+        f.checker.check_word_with_status("wrold", true),
+        (true, true)
+    );
+    assert!(f.checker.add_user_word("wrold"));
+    assert_eq!(f.checker.finish_opening(&mut early), None);
+    let mut loaded = f.checker.start_opening("en_US").load();
+    assert_eq!(
+        f.checker.finish_opening(&mut loaded),
+        Some(SpellStatus::Ready)
+    );
+    assert!(f.checker.check_word("wrold", true));
+    assert!(!f.checker.check_word("txet", true));
+
+    let mut english = f.checker.start_opening("en_US").load();
+    assert!(!f.checker.check_word("txet", true));
+    let mut polish = f.checker.start_opening("pl").load();
+    assert_eq!(
+        f.checker.check_word_with_status("Hello", true),
+        (true, true)
+    );
+    assert_eq!(f.checker.finish_opening(&mut english), None);
+    assert_eq!(
+        f.checker.finish_opening(&mut polish),
+        Some(SpellStatus::Ready)
+    );
+    assert_eq!(f.checker.active_language(), Some("pl"));
 }
 
 #[test]

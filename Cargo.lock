@@ -907,6 +907,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendrical_calculations"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26"
+dependencies = [
+ "core_maths",
+ "displaydoc",
+]
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2246,6 +2256,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
+name = "fixed_decimal"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae"
+dependencies = [
+ "displaydoc",
+ "smallvec",
+ "writeable",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2924,7 +2945,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2995,7 +3016,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3036,7 +3057,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3083,7 +3104,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3094,7 +3115,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.13.0"
-source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.2#e8ba34a1cfdbdda8b8b4d57c733113e575880051"
+source = "git+https://github.com/altqx/gpui-kit?tag=v0.13.0-hikari.5#b8d41ff19cb5c4bbe27a4406cb1b5bafd14ae201"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3240,7 +3261,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3354,12 +3375,11 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
 dependencies = [
  "accesskit",
  "accesskit_windows",
  "anyhow",
- "dunce",
  "futures",
  "gpui",
  "gpui_renderer_d3d11",
@@ -3391,7 +3411,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3408,7 +3428,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3712,6 +3732,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-thread-store",
  "httparse",
+ "jiff 1.1.1",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -3726,6 +3747,7 @@ dependencies = [
 name = "hikari-ai-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "hikari-a11y",
  "hikari-ai",
@@ -3740,6 +3762,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "jiff 1.1.1",
  "serde_json",
 ]
 
@@ -3770,6 +3793,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ai",
@@ -3777,9 +3801,11 @@ dependencies = [
  "hikari-api",
  "hikari-ass",
  "hikari-audio-core",
+ "hikari-audio-output",
  "hikari-audio-panel",
  "hikari-automation",
  "hikari-automation-ui",
+ "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
  "hikari-editor",
@@ -3787,15 +3813,23 @@ dependencies = [
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts-ui",
+ "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
+ "hikari-keyframes",
  "hikari-libass",
  "hikari-mecab",
+ "hikari-minisign",
+ "hikari-mkv-panel",
  "hikari-node-panel",
+ "hikari-onboarding",
  "hikari-os-hooks",
  "hikari-package-info",
+ "hikari-panel-explorer",
  "hikari-panel-grid",
+ "hikari-panel-home",
+ "hikari-panel-reference",
  "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
@@ -3805,6 +3839,7 @@ dependencies = [
  "hikari-plugins-ui",
  "hikari-seams",
  "hikari-settings",
+ "hikari-settings-import",
  "hikari-settings-ui",
  "hikari-shell",
  "hikari-spelling",
@@ -3812,18 +3847,33 @@ dependencies = [
  "hikari-subtitle",
  "hikari-task-pool",
  "hikari-test-support",
+ "hikari-text-encoding",
  "hikari-theme",
+ "hikari-tools",
  "hikari-tools-ui",
  "hikari-updates",
+ "hikari-vcs-panel",
  "hikari-video",
  "hikari-visual-overlay",
  "hikari-visual-tools",
+ "hikari-vsfiltermod",
  "hikari-webview-addon-sys",
  "hikari-webview-core",
  "hikari-webview-panel",
  "hikari-webview-wry",
  "hikari-workspace",
+ "icu_calendar",
+ "icu_datetime",
+ "icu_locale_core",
+ "image",
+ "rustls-native-certs",
+ "serde",
  "serde_json",
+ "sha1_smol",
+ "smallvec",
+ "sys-locale",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -3874,17 +3924,20 @@ name = "hikari-audio-panel"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-audio-core",
  "hikari-audio-output",
  "hikari-dock",
  "hikari-document",
+ "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-test-support",
  "hikari-theme",
  "image",
+ "serde_json",
  "smallvec",
 ]
 
@@ -4088,7 +4141,9 @@ dependencies = [
 name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-document",
  "hikari-editor-core",
@@ -4102,6 +4157,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-theme",
  "hikari-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -4310,7 +4366,9 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-media-protocol",
  "hikari-subtitle",
+ "hikari-tool-process",
  "quick-xml",
+ "same-file",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -4461,6 +4519,7 @@ name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -4496,6 +4555,7 @@ dependencies = [
  "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
+ "hikari-video",
  "hikari-workspace",
  "serde_json",
 ]
@@ -4510,10 +4570,14 @@ dependencies = [
  "hikari-i18n",
  "hikari-onboarding",
  "hikari-settings",
+ "hikari-settings-import",
+ "hikari-shell",
  "hikari-telemetry",
  "hikari-test-support",
  "hikari-theme",
  "hikari-updates",
+ "hikari-workspace",
+ "jiff 1.1.1",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
@@ -4539,6 +4603,23 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "hikari-panel-reference"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "hikari-a11y",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-i18n",
+ "hikari-shell",
+ "hikari-theme",
+ "hikari-tools",
+ "serde_json",
 ]
 
 [[package]]
@@ -4746,6 +4827,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-video",
  "serde_json",
 ]
 
@@ -4760,6 +4842,7 @@ dependencies = [
 name = "hikari-shell"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "gpui_platform",
@@ -4768,6 +4851,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-fonts",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-perf",
@@ -4778,8 +4862,10 @@ dependencies = [
  "hikari-theme",
  "hikari-workspace",
  "jiff 1.1.1",
+ "notify",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
@@ -4789,6 +4875,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
  "unicode-segmentation",
@@ -4798,7 +4885,9 @@ dependencies = [
 name = "hikari-spelling-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
@@ -4892,6 +4981,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-tool-process"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
@@ -4927,6 +5023,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
  "regex",
@@ -4957,6 +5054,7 @@ dependencies = [
  "hikari-ass",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde",
  "serde_json",
 ]
@@ -5286,6 +5384,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_calendar"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a68ffb801cc7acb8dcae62da7c692c47934698d2dd4f479ddee1eb442763dea1"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_calendar_data",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_provider",
+ "tinystr",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_calendar_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "514da54e79efa36b5976232d5b3d1d8ee1b47b19ab658f1b1ebe39221696c2d8"
+
+[[package]]
 name = "icu_collator"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5323,6 +5443,58 @@ dependencies = [
  "zerofrom",
  "zerovec",
 ]
+
+[[package]]
+name = "icu_datetime"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c338aa7ebff734470e216a4196fa84b123a366cc786c445741b6f5647412c3c"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_calendar",
+ "icu_datetime_data",
+ "icu_decimal",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_provider",
+ "icu_time",
+ "potential_utf",
+ "tinystr",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_datetime_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bddb757c2df1635453c4e8cb2d4ba7ad026e904893f29699315826c0951bbd9"
+
+[[package]]
+name = "icu_decimal"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1150ad5e272740670464934ee76facda43ef2e11f85c27b7ba76ccb33edf2d05"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_decimal_data",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_plurals",
+ "icu_provider",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_decimal_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5595ab78370d48abd24a062f3db115d5108dd0b65634352036cae532aebb0df8"
 
 [[package]]
 name = "icu_locale_core"
@@ -5380,6 +5552,38 @@ name = "icu_normalizer_data"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20f0088bfb7441f7a37fa0c9e20cb1e9cba1cac6b9ce8cd2a6dc44294f8e8cbc"
+
+[[package]]
+name = "icu_pattern"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc43ce0e76ee8cb0482dc6e2dbb9b76278e8038f45daabf2a2877577e2ceb18f"
+dependencies = [
+ "displaydoc",
+ "either",
+ "serde",
+ "writeable",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_plurals"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ef046647b445acf95ce0f8083fa292467d3df649959fa9a20f3f8abfd957c5d"
+dependencies = [
+ "fixed_decimal",
+ "icu_locale_fallback",
+ "icu_plurals_data",
+ "icu_provider",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_plurals_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d43ff7df2c1a1d41588a6ddcba354d513d4a3e10eec22c06fe56d13c12a848ea"
 
 [[package]]
 name = "icu_properties"
@@ -5442,6 +5646,30 @@ name = "icu_segmenter_data"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
+
+[[package]]
+name = "icu_time"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17d45ee651f21433b1c6352311f2ad9b5253c26be0e25d9a0869cb8247b8cfde"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_calendar",
+ "icu_locale_core",
+ "icu_provider",
+ "icu_time_data",
+ "serde",
+ "writeable",
+ "zerotrie",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_time_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6d7d711f44237fa9300406ab6e521148594056862343370b5df265a0d15c088"
 
 [[package]]
 name = "id-arena"
@@ -11707,6 +11935,9 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+dependencies = [
+ "either",
+]
 
 [[package]]
 name = "wry"

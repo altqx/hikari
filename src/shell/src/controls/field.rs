@@ -1,20 +1,25 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, RenderOnce,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Task, Window, accesskit, anchored, canvas, deferred,
+    div, point, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
-use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
+use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
+
+const COMBO_TEXT_LEFT: f32 = 11.0;
+const COMBO_TEXT_RIGHT: f32 = 29.0;
 
 /// What a [`field_frame`] shows: Qt's `FieldBackground` states.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,7 +66,7 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
         });
     }
     if look.keyboard_focus {
-        frame = frame.shadow(focus_ring(colours));
+        frame = frame.child(focus_outline(RADIUS, 1.0, colours));
     }
     frame
 }
@@ -246,6 +251,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -300,6 +306,112 @@ impl RenderOnce for TextField {
             );
         }
         frame
+    }
+}
+
+/// Puts qt-final's 8 px beside `input`'s text and 6 px above and below it. The small input brings
+/// 8 px and 2 px of its own.
+pub fn padded_text_area(input: Textarea) -> Textarea {
+    input.small().px(px(0.0)).py(px(4.0))
+}
+
+/// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
+/// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
+#[derive(IntoElement)]
+pub struct TextArea {
+    id: ElementId,
+    state: Entity<TextareaState>,
+    label: Option<SharedString>,
+    disabled: bool,
+    error: bool,
+    font: Option<(SharedString, f32)>,
+    line_height: Option<Pixels>,
+    height: Option<f32>,
+}
+
+impl TextArea {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<TextareaState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: None,
+            disabled: false,
+            error: false,
+            font: None,
+            line_height: None,
+            height: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Replaces the body font, as Qt's `font:` does.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    pub fn line_height(mut self, height: Pixels) -> Self {
+        self.line_height = Some(height);
+        self
+    }
+
+    /// The frame's height; text that doesn't fit scrolls.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl RenderOnce for TextArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: self.error,
+            hover_fill: None,
+        };
+        let (family, size) = match self.font {
+            Some((family, size)) => (Some(family), size),
+            None => (None, BODY_TEXT),
+        };
+        let mut input = padded_text_area(Textarea::new(&self.state))
+            .appearance(false)
+            .bordered(false)
+            .disabled(self.disabled)
+            .text_size(px(size))
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if let Some(family) = family {
+            input = input.font_family(family);
+        }
+        if let Some(height) = self.line_height {
+            input = input.line_height(height);
+        }
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let frame = field_frame(look, &c).id(self.id).items_start();
+        match self.height {
+            Some(height) => frame.h(px(height)).child(input.h_full()),
+            None => frame.h_auto().child(input),
+        }
     }
 }
 
@@ -405,7 +517,7 @@ impl RenderOnce for ComboBox {
                 }
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let open = enabled && popup.read(cx).open;
         let current_text = self
             .display_text
@@ -430,8 +542,8 @@ impl RenderOnce for ComboBox {
             .a11y_combobox(self.label.clone(), current_text.clone(), open)
             .min_w(px(self.min_width))
             .bg(rgba(c.raised))
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .text_color(rgba(ink))
             .child(
                 div()
@@ -562,6 +674,8 @@ pub struct EditableComboBox {
     items: Vec<SharedString>,
     label: Option<SharedString>,
     disabled: bool,
+    font: Option<(SharedString, f32)>,
+    height: Option<f32>,
     on_select: Option<SelectHandler>,
 }
 
@@ -582,6 +696,8 @@ impl EditableComboBox {
             items,
             label: None,
             disabled: false,
+            font: None,
+            height: None,
             on_select: None,
         }
     }
@@ -593,6 +709,18 @@ impl EditableComboBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Replaces the body font of the text.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -632,11 +760,15 @@ impl RenderOnce for EditableComboBox {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(!enabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some((family, _)) = self.font {
+            input = input.font_family(family);
+        }
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
@@ -693,9 +825,10 @@ impl RenderOnce for EditableComboBox {
             });
         }
         let face = field_frame(look, &c)
+            .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
-            .pl(px(8.0))
-            .pr(px(26.0))
+            .pl(px(COMBO_TEXT_LEFT))
+            .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
@@ -954,8 +1087,24 @@ enum SpinArrow {
     Down,
 }
 
+type SpinFormat = Box<dyn Fn(&str) -> String>;
+
+impl SpinArrow {
+    const fn steps(self) -> i64 {
+        match self {
+            Self::Up => 1,
+            Self::Down => -1,
+        }
+    }
+}
+
+struct HeldArrow {
+    repeated: bool,
+    _repeat: Task<()>,
+}
+
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
-/// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
+/// arrows 4 px from the right edge; Up/Down step it, typing commits on Enter
 /// or when focus leaves.
 pub struct SpinBox {
     input: Entity<InputState>,
@@ -967,6 +1116,8 @@ pub struct SpinBox {
     disabled: bool,
     aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
+    format: Option<SpinFormat>,
+    held: Option<HeldArrow>,
     _input_sub: Subscription,
 }
 
@@ -1007,12 +1158,18 @@ impl SpinBox {
             disabled: false,
             aria_label: None,
             hovered: None,
+            format: None,
+            held: None,
             _input_sub: sub,
         }
     }
 
     pub fn value(&self) -> i64 {
         self.value
+    }
+
+    pub fn typed_value(&self, cx: &App) -> Option<i64> {
+        self.parse_text(cx).map(|v| v.clamp(self.min, self.max))
     }
 
     pub fn set_step(&mut self, step: i64) {
@@ -1023,7 +1180,7 @@ impl SpinBox {
     /// for the lyrics import's centisecond spin boxes; the value stays an integer.
     pub fn set_decimals(&mut self, decimals: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.decimals = decimals;
-        let text = value_text(self.value, decimals);
+        let text = self.format_value(self.value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         cx.notify();
@@ -1039,11 +1196,34 @@ impl SpinBox {
         cx.notify();
     }
 
+    /// Puts text around the shown number, such as a unit; typing takes the number out of it again.
+    pub fn set_format(
+        &mut self,
+        format: impl Fn(&str) -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = Some(Box::new(format));
+        let text = self.format_value(self.value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn set_value_quiet(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let value = value.clamp(self.min, self.max);
+        self.value = value;
+        let text = self.format_value(value);
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn set_value(&mut self, value: i64, window: &mut Window, cx: &mut Context<Self>) {
         let value = value.clamp(self.min, self.max);
         let changed = value != self.value;
         self.value = value;
-        let text = value_text(value, self.decimals);
+        let text = self.format_value(value);
         self.input
             .update(cx, |input, cx| input.set_value(text, window, cx));
         if changed {
@@ -1063,9 +1243,57 @@ impl SpinBox {
         self.commit_text(window, cx);
     }
 
+    fn format_value(&self, value: i64) -> String {
+        let number = value_text(value, self.decimals);
+        match &self.format {
+            Some(format) => format(&number),
+            None => number,
+        }
+    }
+
+    fn parse_text(&self, cx: &App) -> Option<i64> {
+        parse_value(&self.input.read(cx).value(), self.decimals)
+    }
+
+    /// Presses a step arrow: takes the focus, so typing goes to this box, and starts QtQuick's
+    /// auto-repeat, 300 ms before the first repeat and 100 ms between them.
+    fn hold(&mut self, arrow: SpinArrow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.commit_text(window, cx);
+        let focus = self.input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let repeat = cx.spawn_in(window, async move |this, cx| {
+            let mut wait = Duration::from_millis(300);
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = Duration::from_millis(100);
+                let stepped = this.update_in(cx, |this, window, cx| {
+                    if let Some(held) = &mut this.held {
+                        held.repeated = true;
+                    }
+                    this.step_by(arrow.steps(), window, cx);
+                });
+                if stepped.is_err() {
+                    return;
+                }
+            }
+        });
+        self.held = Some(HeldArrow {
+            repeated: false,
+            _repeat: repeat,
+        });
+    }
+
+    fn release(&mut self, arrow: SpinArrow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.take().is_none_or(|held| !held.repeated) {
+            self.step_by(arrow.steps(), window, cx);
+        }
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
-        let value = parse_value(&text, self.decimals).unwrap_or(self.value);
+        let value = self.parse_text(cx).unwrap_or(self.value);
         self.set_value(value, window, cx);
     }
 
@@ -1099,10 +1327,18 @@ impl SpinBox {
                 this.hovered = hovered.then_some(which);
                 cx.notify();
             }))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.step_by(if up { 1 } else { -1 }, window, cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    window.prevent_default();
+                    this.hold(which, window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.held = None),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.release(which, window, cx)))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -1135,6 +1371,7 @@ impl Render for SpinBox {
         let input = Input::new(&self.input)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -1155,29 +1392,18 @@ impl Render for SpinBox {
         if let Some(label) = self.aria_label.clone() {
             frame = frame.aria_label(label);
         }
-        frame = frame
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let steps = match event.keystroke.key.as_str() {
-                    "up" => 1,
-                    "down" => -1,
-                    "pageup" => 10,
-                    "pagedown" => -10,
-                    _ => return,
-                };
-                this.commit_text(window, cx);
-                this.step_by(steps, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                let dy = match event.delta {
-                    ScrollDelta::Lines(lines) => lines.y,
-                    ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
-                };
-                if dy.abs() >= 0.5 {
-                    this.step_by(dy.signum() as i64, window, cx);
-                    cx.stop_propagation();
-                }
-            }));
+        frame = frame.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            let steps = match event.keystroke.key.as_str() {
+                "up" => 1,
+                "down" => -1,
+                "pageup" => 10,
+                "pagedown" => -10,
+                _ => return,
+            };
+            this.commit_text(window, cx);
+            this.step_by(steps, window, cx);
+            cx.stop_propagation();
+        }));
         if !self.disabled {
             frame = frame
                 .child(self.arrow(SpinArrow::Up, height, &c, cx))
@@ -1251,6 +1477,7 @@ mod tests {
         }
         assert_eq!(parse_value("1,25", 2), Some(125));
         assert_eq!(parse_value("12 frames", 0), Some(12));
+        assert_eq!(parse_value("2.50 s", 2), Some(250));
         assert_eq!(parse_value("1.5", 0), Some(15));
         assert_eq!(parse_value("", 2), None);
     }

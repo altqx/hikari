@@ -28,7 +28,6 @@ use crate::dialog_frame::{
 };
 use crate::dynamic_menu::fill_open_submenus;
 use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
-use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
@@ -42,6 +41,7 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
+use crate::popup_kit::{NoticeSeverity, message_body};
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -535,9 +535,14 @@ pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
+    /// Smaller, muted text under the message.
+    pub detail: Option<SharedString>,
+    /// The icon beside the message, as qt-final's `MessageBox` severity.
+    pub severity: NoticeSeverity,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
     pub button_state: Option<DialogButtonState>,
+    pub button_min_widths: HashMap<Cow<'static, str>, f32>,
     /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
     pub default_button: Option<Cow<'static, str>>,
     /// Focused when the dialog opens; `None` focuses the default button, else the dialog.
@@ -552,9 +557,12 @@ impl DialogSpec {
             id: id.into(),
             title_ftl: title_ftl.into(),
             message: None,
+            detail: None,
+            severity: NoticeSeverity::default(),
             body: None,
             buttons: Vec::new(),
             button_state: None,
+            button_min_widths: HashMap::new(),
             default_button: None,
             initial_focus: None,
             dismissible_with_escape: true,
@@ -574,6 +582,16 @@ impl DialogSpec {
 
     pub fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn severity(mut self, severity: NoticeSeverity) -> Self {
+        self.severity = severity;
         self
     }
 
@@ -617,6 +635,13 @@ impl DialogSpec {
         self
     }
 
+    /// Gives button `id` a least width, sized for its longest label, so a later
+    /// [`Self::button_state`] label never clips in the window measured at open.
+    pub fn button_min_width(mut self, id: impl Into<Cow<'static, str>>, min_width: f32) -> Self {
+        self.button_min_widths.insert(id.into(), min_width);
+        self
+    }
+
     fn look(&self, button: &DialogButton, cx: &gpui::App) -> Option<DialogButtonLook> {
         self.button_state
             .as_ref()
@@ -626,10 +651,27 @@ impl DialogSpec {
     fn default_slot(&self) -> Option<usize> {
         match &self.default_button {
             Some(id) => self.buttons.iter().position(|b| b.id == *id),
-            None => self
-                .buttons
-                .iter()
-                .position(|b| b.role == DialogButtonRole::Primary),
+            None => {
+                let first = |role| self.buttons.iter().position(|b| b.role == role);
+                first(DialogButtonRole::Primary)
+                    .or_else(|| first(DialogButtonRole::Cancel).filter(|_| self.is_message_box()))
+            }
+        }
+    }
+
+    fn is_message_box(&self) -> bool {
+        self.message.is_some() && self.body.is_none()
+    }
+
+    /// In qt-final's `MessageBox` the filled button is the default one, Cancel included.
+    fn button_kind(&self, index: usize) -> ButtonKind {
+        let role = self.buttons[index].role;
+        if !self.is_message_box() || role == DialogButtonRole::Danger {
+            role.button_kind()
+        } else if self.default_slot() == Some(index) {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
         }
     }
 
@@ -838,20 +880,21 @@ pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<
     })
 }
 
+pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
+    let hosts = &cx.try_global::<DialogHosts>()?.0;
+    hosts.values().find_map(WeakEntity::upgrade)
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
-/// `DialogWindow`. `window` must render a [`DialogHost`], which measures the dialog before
-/// its window opens; `None` when it doesn't.
+/// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
+/// measures the dialog before its window opens. `None` when there is no host.
 pub fn open_dialog_window<V: DialogContent>(
     window: &mut Window,
     cx: &mut gpui::App,
     view: Entity<V>,
     spec: DialogWindowSpec,
 ) -> Option<DialogWindowHandle> {
-    let host = cx
-        .try_global::<DialogHosts>()?
-        .0
-        .get(&window.window_handle().window_id())?
-        .upgrade()?;
+    let host = dialog_host_of(window.window_handle().window_id(), cx)?;
     let parts = view.clone();
     let footer: FooterParts = Rc::new(move |window, cx| {
         parts.update(cx, |view, cx| {
@@ -1181,6 +1224,7 @@ impl DialogHost {
         )
         .windowed(frame)
         .direction(self.i18n.read(cx).direction())
+        .grows(facts.resizable && facts.smallest_height.is_none())
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
@@ -1218,7 +1262,16 @@ impl DialogHost {
         match &dialog.body {
             DialogBody::Spec { spec, button_focus } => {
                 if let Some(msg) = &spec.message {
-                    card = card.body(div().max_w(px(420.0)).child(msg.clone()));
+                    let dir = self.i18n.read(cx).direction();
+                    card = card.body(message_body(
+                        spec.severity,
+                        msg.clone(),
+                        spec.detail.clone(),
+                        None,
+                        dir,
+                        window,
+                        cx,
+                    ));
                 }
                 if let Some(body) = &spec.body {
                     card = card.body(body.clone());
@@ -1240,10 +1293,11 @@ impl DialogHost {
                 let roles: Vec<FooterRole> =
                     buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
-                    let (btn_id, label, role, enabled) = buttons[index].clone();
+                    let (btn_id, label, _, enabled) = buttons[index].clone();
+                    let min_width = spec.button_min_widths.get(btn_id.as_str()).copied();
                     let chooser = entity.clone();
-                    let button = Button::new(("hikari-dialog-btn", index), label)
-                        .kind(role.button_kind())
+                    let mut button = Button::new(("hikari-dialog-btn", index), label)
+                        .kind(spec.button_kind(index))
                         .disabled(!enabled)
                         .track_focus(&button_focus[index])
                         .on_click(move |_, _, cx| {
@@ -1251,6 +1305,9 @@ impl DialogHost {
                                 this.finish(serial, Outcome::Button(Some(btn_id.clone())), cx);
                             });
                         });
+                    if let Some(min_width) = min_width {
+                        button = button.min_width(min_width);
+                    }
                     card = card.button(button);
                 }
             }
@@ -1384,7 +1441,7 @@ pub(crate) fn measure_then_open(
 ) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
-            let opener = crate::bounds_on_screen(window, cx);
+            let opener = window.bounds();
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
@@ -1561,9 +1618,8 @@ pub(crate) fn close_dialog_window(
     let dialog_id = dialog_id.to_owned();
     cx.defer(move |cx| {
         let shown = dialog
-            .update(cx, |_, window, cx| {
-                (!window.is_maximized() && !window.is_fullscreen())
-                    .then(|| crate::bounds_on_screen(window, cx))
+            .update(cx, |_, window, _| {
+                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.bounds())
             })
             .ok()
             .flatten();
@@ -1680,7 +1736,9 @@ fn open_dialog_window_for(
         return;
     }
     let view_host = host.clone();
+    let owner = host.read(cx).window_id;
     let opened = cx.open_window(options, move |window, cx| {
+        crate::shell_windows::adopt_window(window, owner, cx);
         let closer = view_host.clone();
         window.on_window_should_close(cx, move |_, cx| {
             closer.update(cx, |host, cx| {
@@ -1693,10 +1751,16 @@ fn open_dialog_window_for(
             });
             false
         });
+        let i18n = view_host.read(cx).i18n.clone();
+        let keymap = cx
+            .try_global::<KeymapHandle>()
+            .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
+        let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
         cx.new(|_| DialogWindow {
             host: view_host,
             serial,
             title,
+            context_menu,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1719,6 +1783,7 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
+    context_menu: Entity<ContextMenuHost>,
 }
 
 impl Render for DialogWindow {
@@ -1736,9 +1801,11 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
-            root.relative().children(resize_edges(window, cx))
-        })
+        dialog_window_root(content, follow_height, cx)
+            .when(!follow_height, |root| {
+                root.relative().children(resize_edges(window, cx))
+            })
+            .child(self.context_menu.clone())
     }
 }
 
@@ -2826,9 +2893,10 @@ impl ContextMenuHost {
                 self.close(cx);
             }
             MenuKeyOutcome::Unhandled => return false,
-            MenuKeyOutcome::Handled | MenuKeyOutcome::NextMenu | MenuKeyOutcome::PreviousMenu => {
-                cx.notify()
-            }
+            MenuKeyOutcome::Handled
+            | MenuKeyOutcome::PastFirstRow
+            | MenuKeyOutcome::NextMenu
+            | MenuKeyOutcome::PreviousMenu => cx.notify(),
         }
         true
     }
@@ -2848,14 +2916,7 @@ impl ContextMenuHost {
     ) {
         if shift_held {
             self.close(cx);
-            let _ = open_shortcut_gesture(
-                &command_id,
-                None,
-                true,
-                HotkeyCaptureMode::Compact,
-                Some(window),
-                cx,
-            );
+            let _ = open_shortcut_gesture(&command_id, window, cx);
             return;
         }
         self.trigger(command_id, JsonValue::Null, window, cx);

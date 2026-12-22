@@ -1,6 +1,6 @@
 use gpui::{
-    App, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent, Keystroke,
-    ModifiersChangedEvent, Subscription, Window, WindowId,
+    App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent,
+    Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
 use serde_json::Value;
 
@@ -15,6 +15,9 @@ pub const AUDIO_KEY_CONTEXT: &str = "HikariAudio";
 pub const NODE_GRAPH_KEY_CONTEXT: &str = "HikariNodeGraph";
 /// Added to the key context of every element that takes typed text.
 pub const TEXT_INPUT_KEY_CONTEXT: &str = "TextInput";
+/// Added to the key context of an element while it records keys. While it has focus, shortcuts,
+/// F6 panel cycling and the menu bar's keys stand aside.
+pub const RECORDS_KEYS_CONTEXT: &str = "HikariRecordsKeys";
 
 const SCOPES: [(&str, HotkeyWindow); 5] = [
     (GRID_KEY_CONTEXT, HotkeyWindow::Grid),
@@ -40,6 +43,13 @@ pub fn key_dispatch_context(stack: &[KeyContext], cx: &App) -> KeyDispatchContex
     KeyDispatchContext::from_preferences(scope, in_text_field, cx)
 }
 
+pub(crate) fn records_keys(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|ctx| ctx.contains(RECORDS_KEYS_CONTEXT))
+}
+
 struct MenuKeyInterceptor {
     _subscription: Subscription,
 }
@@ -51,6 +61,10 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
         return;
     }
     let subscription = cx.intercept_keystrokes(|event, window, cx| {
+        if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+            let shift = window.modifiers().shift;
+            keymap.update(cx, |keymap, _| keymap.set_shift_held(shift));
+        }
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }
@@ -96,7 +110,9 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         }
         return true;
     }
-    if dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open()) {
+    if records_keys(window)
+        || dialog_host_for(id, cx).is_some_and(|dialogs| dialogs.read(cx).is_modal_open())
+    {
         return false;
     }
     let Some(bar) = menu_bar_for(id, cx) else {
@@ -128,6 +144,9 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 }
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if records_keys(window) {
+        return false;
+    }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
     let Some(id) = resolve(&event.keystroke, key_ctx, cx) else {
         return false;
@@ -161,4 +180,44 @@ pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
             }
         })
         .on_modifiers_changed(show_mnemonics)
+}
+
+/// Gives `fallback` the focus while the window is active and no drawn element has it. Without a
+/// focused element GPUI sends keys to the window's root only, so [`route_shell_keys`] would get
+/// none. `fallback` must be tracked by an element inside the routed one.
+pub fn keep_shell_keys_reachable<T: 'static>(
+    fallback: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let after_loss = fallback.clone();
+    let focus_lost = cx.on_focus_lost(window, move |_, window, cx| {
+        if window.is_window_active() {
+            window.focus(&after_loss, cx);
+        } else {
+            window.blur(cx);
+        }
+        window.defer(cx, |window, _| window.refresh());
+    });
+    focus_if_none(fallback, window, cx);
+    let fallback = fallback.clone();
+    let activation = cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            if fallback.is_focused(window) {
+                window.blur(cx);
+            }
+            return;
+        }
+        focus_if_none(&fallback, window, cx);
+    });
+    Subscription::join(focus_lost, activation)
+}
+
+fn focus_if_none(fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let fallback = fallback.clone();
+    window.defer(cx, move |window, cx| {
+        if window.is_window_active() && window.focused(cx).is_none() {
+            window.focus(&fallback, cx);
+        }
+    });
 }

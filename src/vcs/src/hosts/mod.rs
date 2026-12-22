@@ -1,7 +1,9 @@
 pub mod accounts;
 pub mod api;
 pub mod client;
+pub mod sign_in;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -41,7 +43,7 @@ impl HostInstance {
             host: "github.com".to_owned(),
             kind: HostKind::GitHub,
             api_url: "https://api.github.com".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("github.com"),
         }
     }
 
@@ -50,7 +52,7 @@ impl HostInstance {
             host: "gitlab.com".to_owned(),
             kind: HostKind::GitLab,
             api_url: "https://gitlab.com/api/v4".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("gitlab.com"),
         }
     }
 
@@ -59,9 +61,60 @@ impl HostInstance {
             host: "codeberg.org".to_owned(),
             kind: HostKind::Forgejo,
             api_url: "https://codeberg.org/api/v1".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("codeberg.org"),
         }
     }
+}
+
+impl HostInstance {
+    /// The address of the site itself, where people sign in.
+    pub fn web_url(&self) -> &str {
+        let api = self.api_url.trim_end_matches('/');
+        if api == "https://api.github.com" {
+            return "https://github.com";
+        }
+        ["/api/v4", "/api/v3", "/api/v1"]
+            .iter()
+            .find_map(|end| api.strip_suffix(end))
+            .unwrap_or(api)
+    }
+
+    /// Whether Git may get this Host's token for `address`: over HTTPS, and for the same host and
+    /// port only.
+    pub fn is_at(&self, address: &str) -> bool {
+        let origin = |url: &str| {
+            let rest = url.strip_prefix("https://")?;
+            let authority = rest.split('/').next()?.to_ascii_lowercase();
+            let authority = authority.strip_suffix(":443").unwrap_or(&authority);
+            parse_authority(authority).ok()?;
+            Some(authority.to_owned())
+        };
+        origin(address).is_some_and(|asked| origin(self.web_url()) == Some(asked))
+    }
+
+    pub(crate) fn token_url(&self) -> String {
+        let path = match self.kind {
+            HostKind::GitHub | HostKind::Forgejo => "/login/oauth/access_token",
+            HostKind::GitLab => "/oauth/token",
+        };
+        format!("{}{path}", self.web_url())
+    }
+
+    /// The rights a sign-in asks for. Forgejo reads an empty list as every right.
+    pub fn scopes(&self) -> &'static str {
+        match self.kind {
+            HostKind::GitHub => "repo workflow read:org",
+            HostKind::GitLab => "api",
+            HostKind::Forgejo => "write:repository write:issue read:user read:organization",
+        }
+    }
+}
+
+/// The public ID the owner registered with `tools/human/oauth-apps/register.py`, if any.
+fn registered_client_id(host: &str) -> Option<String> {
+    let ids: BTreeMap<String, Option<String>> =
+        serde_json::from_str(include_str!("client_ids.json")).expect("client_ids.json is valid");
+    ids.get(host).cloned().flatten()
 }
 
 /// Public Account metadata exposed to UI and plugins (deliberately holds no secret token).
@@ -473,7 +526,8 @@ impl HttpResponse {
     }
 }
 
-/// Pluggable HTTP transport (implemented with `ureq` in production and loopback TCP in tests).
+/// Sends one request and returns the answer, a redirect too: following one could carry a token to
+/// another site.
 pub trait HttpTransport: Send + Sync {
     fn send(&self, request: HttpRequest) -> Result<HttpResponse, VcsFailure>;
 }

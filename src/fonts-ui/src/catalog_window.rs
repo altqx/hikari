@@ -1,20 +1,12 @@
-use std::collections::HashMap;
-use std::path::Path;
-
-use gpui::{
-    App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
-};
-use hikari_fonts::{FontFamilyFilter, LoadChoice, RenameClash};
+use gpui::{App, Context, Entity, Subscription};
+use hikari_fonts::RenameClash;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_shell::{
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, active_theme,
-    colour_to_rgba, panel_padding_px,
-};
+use hikari_settings::{ClashChoice, Tier};
+use hikari_shell::I18nEntity;
+use hikari_shell::controls::TierTransfer;
 
-use crate::catalogs::{
-    CatalogLoadPreview, FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome,
-};
+use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome};
+use crate::tiered_catalogs::{CatalogKey, CatalogRow};
 
 /// Notice emitted by the Font Catalogs window or Fonts from Subtitles dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,8 +21,7 @@ pub struct FontCatalogWindowState {
     catalogs: Entity<FontCatalogsEntity>,
     i18n: Option<Entity<I18nEntity>>,
     current_font: String,
-    selected_catalog: Option<String>,
-    pending_load: Option<CatalogLoadPreview>,
+    chosen: Option<CatalogKey>,
     _sub: Subscription,
 }
 
@@ -40,12 +31,9 @@ impl FontCatalogWindowState {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.subscribe(&catalogs, |this, cats, event: &FontCatalogsEvent, cx| {
-            if matches!(event, FontCatalogsEvent::CatalogsChanged)
-                && let Some(ref selected) = this.selected_catalog
-                && cats.read(cx).catalogs().find(selected).is_none()
-            {
-                this.selected_catalog = cats.read(cx).catalog_names().into_iter().next();
+        let sub = cx.subscribe(&catalogs, |this, _, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::CatalogsChanged) {
+                this.keep_a_catalog_chosen(cx);
             }
             cx.notify();
         });
@@ -55,14 +43,17 @@ impl FontCatalogWindowState {
             catalogs,
             i18n,
             current_font: String::new(),
-            selected_catalog: None,
-            pending_load: None,
+            chosen: None,
             _sub: sub,
         }
     }
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    pub fn catalogs(&self) -> &Entity<FontCatalogsEntity> {
+        &self.catalogs
     }
 
     /// Counts how many distinct window instances have been created (always 1 for single-instance).
@@ -74,139 +65,147 @@ impl FontCatalogWindowState {
         &self.current_font
     }
 
-    pub fn selected_catalog(&self) -> Option<&str> {
-        self.selected_catalog.as_deref()
+    pub fn chosen(&self) -> Option<&CatalogKey> {
+        self.chosen.as_ref()
     }
 
-    pub fn resolved_for(&self, cx: &App) -> String {
-        self.catalogs.read(cx).resolved_preview_text()
+    /// The row of the chosen catalogue among [`FontCatalogsEntity::catalog_rows`].
+    pub fn chosen_row(&self, cx: &App) -> Option<(usize, CatalogRow)> {
+        let chosen = self.chosen.as_ref()?;
+        self.catalogs
+            .read(cx)
+            .catalog_rows()
+            .into_iter()
+            .enumerate()
+            .find(|(_, row)| row.key == *chosen)
     }
 
-    pub fn sample_text(&self, cx: &App) -> String {
-        self.catalogs.read(cx).resolved_preview_text()
+    /// After a project opened or closed, the catalogue of the same name takes over from a chosen
+    /// one that is gone.
+    fn keep_a_catalog_chosen(&mut self, cx: &App) {
+        if self.chosen_row(cx).is_some() {
+            return;
+        }
+        let catalogs = self.catalogs.read(cx);
+        self.chosen = self
+            .chosen
+            .take()
+            .and_then(|gone| catalogs.catalog_key(&gone.name))
+            .or_else(|| catalogs.catalog_key(catalogs.catalogs().names().first()?));
     }
 
-    pub fn open_for(
-        &mut self,
-        family: impl Into<String>,
-        catalog: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_for(&mut self, family: impl Into<String>, cx: &mut Context<Self>) {
         self.current_font = family.into();
-        if catalog.is_some() {
-            self.selected_catalog = catalog;
-        } else if self.selected_catalog.is_none() {
-            self.selected_catalog = self.catalogs.read(cx).catalog_names().into_iter().next();
+        if self.open_count == 0 {
+            let catalogs = self.catalogs.read(cx);
+            let holding = catalogs.catalogs_of(&self.current_font);
+            self.chosen = holding.first().and_then(|name| catalogs.catalog_key(name));
         }
         if !self.visible {
             self.open_count = self.open_count.saturating_add(1);
         }
         self.visible = true;
-        self.catalogs
-            .update(cx, |cats, _| cats.mark_window_opened());
+        self.keep_a_catalog_chosen(cx);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        self.pending_load = None;
+        self.catalogs.update(cx, |cats, cx| cats.save_if_dirty(cx));
         cx.notify();
     }
 
-    pub fn select_catalog(&mut self, name: Option<String>, cx: &mut Context<Self>) {
-        self.selected_catalog = name;
+    pub fn choose(&mut self, key: CatalogKey, cx: &mut Context<Self>) {
+        self.chosen = Some(key);
         cx.notify();
     }
 
-    pub fn create_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+    /// Chooses the catalogue `by` rows further in the list.
+    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let mut rows = self.catalogs.read(cx).catalog_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.chosen_row(cx).map_or(0, |(at, _)| {
+            at.saturating_add_signed(by).min(rows.len() - 1)
+        });
+        self.choose(rows.swap_remove(at).key, cx);
+    }
+
+    pub fn create_catalog(&mut self, name: &str, tier: Tier, cx: &mut Context<Self>) -> bool {
         let created = self
             .catalogs
-            .update(cx, |cats, cx| cats.add_catalog(name, cx));
-        if created {
-            self.selected_catalog = Some(name.trim().to_owned());
-            cx.notify();
+            .update(cx, |cats, cx| cats.add_catalog(name, tier, cx));
+        let done = created.is_some();
+        if let Some(key) = created {
+            self.choose(key, cx);
         }
-        created
+        done
     }
 
-    pub fn rename_catalog(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self
-            .catalogs
-            .update(cx, |cats, cx| cats.rename_catalog(from, to, cx));
-        if ok && self.selected_catalog.as_deref() == Some(from) {
-            self.selected_catalog = Some(to.trim().to_owned());
-        }
-        cx.notify();
-        ok
-    }
-
-    pub fn rename_catalog_with_clash(
+    pub fn rename_catalog(
         &mut self,
-        from: &str,
+        key: &CatalogKey,
         to: &str,
         clash: RenameClash,
         cx: &mut Context<Self>,
     ) -> bool {
-        let ok = self.catalogs.update(cx, |cats, cx| {
-            cats.rename_catalog_with_clash(from, to, clash, cx)
-        });
-        if ok && self.selected_catalog.as_deref() == Some(from) {
-            self.selected_catalog = Some(to.trim().to_owned());
-        }
-        cx.notify();
-        ok
-    }
-
-    pub fn delete_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self
+        let renamed = self
             .catalogs
-            .update(cx, |cats, cx| cats.remove_catalog(name, cx));
-        if ok && self.selected_catalog.as_deref() == Some(name) {
-            self.selected_catalog = self.catalogs.read(cx).catalog_names().into_iter().next();
+            .update(cx, |cats, cx| cats.rename_catalog(key, to, clash, cx));
+        let done = renamed.is_some();
+        if let Some(renamed) = renamed {
+            let in_use = self.catalogs.read(cx).catalog_key(&renamed.name);
+            self.choose(in_use.unwrap_or(renamed), cx);
         }
-        cx.notify();
-        ok
+        done
     }
 
-    pub fn add_font(&mut self, catalog: &str, family: &str, cx: &mut Context<Self>) -> bool {
-        self.catalogs
-            .update(cx, |cats, cx| cats.add_font_to_catalog(catalog, family, cx))
+    /// Deletes a catalogue and chooses the one that takes its place in the list.
+    pub fn delete_catalog(&mut self, key: &CatalogKey, cx: &mut Context<Self>) -> bool {
+        let names = self.catalogs.read(cx).catalog_names();
+        let at = names.iter().position(|name| *name == key.name);
+        let deleted = self
+            .catalogs
+            .update(cx, |cats, cx| cats.remove_catalog(key, cx));
+        if deleted {
+            let catalogs = self.catalogs.read(cx);
+            let left = catalogs.catalogs().names();
+            self.chosen = at
+                .and_then(|at| left.get(at.min(left.len().checked_sub(1)?)))
+                .and_then(|name| catalogs.catalog_key(name));
+            cx.notify();
+        }
+        deleted
     }
 
-    pub fn remove_font(&mut self, catalog: &str, family: &str, cx: &mut Context<Self>) -> bool {
+    pub fn set_fonts(
+        &mut self,
+        key: &CatalogKey,
+        families: &[String],
+        add: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.catalogs.update(cx, |cats, cx| {
-            cats.remove_font_from_catalog(catalog, family, cx)
+            cats.set_fonts_in_catalog(key, families, add, cx)
         })
     }
 
-    pub fn begin_load_file(
+    /// Copies or moves a catalogue to the other tier and chooses it there.
+    pub fn transfer_catalog(
         &mut self,
-        path: &Path,
+        key: &CatalogKey,
+        choice: &ClashChoice,
+        transfer: TierTransfer,
         cx: &mut Context<Self>,
-    ) -> Option<CatalogLoadPreview> {
-        let preview = self.catalogs.read(cx).preview_load_file(path);
-        self.pending_load = preview.clone();
-        cx.notify();
-        preview
-    }
-
-    pub fn pending_load(&self) -> Option<&CatalogLoadPreview> {
-        self.pending_load.as_ref()
-    }
-
-    pub fn apply_pending_load(
-        &mut self,
-        choices: &HashMap<String, LoadChoice>,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        let Some(preview) = self.pending_load.take() else {
-            return 0;
-        };
-        let count = self.catalogs.update(cx, |cats, cx| {
-            cats.apply_load_preview(&preview, choices, cx)
+    ) {
+        let landed = self.catalogs.update(cx, |cats, cx| {
+            cats.transfer_catalog(key, choice, transfer, cx)
         });
-        cx.notify();
-        count
+        let in_use = landed.and_then(|key| self.catalogs.read(cx).catalog_key(&key.name));
+        if let Some(key) = in_use {
+            self.choose(key, cx);
+        }
     }
 
     pub fn status_text(&self, cx: &App) -> String {
@@ -228,76 +227,6 @@ impl FontCatalogWindowState {
         } else {
             I18n::bundled().get(id).into_owned()
         }
-    }
-}
-
-/// GPUI view for [`FontCatalogWindowState`].
-pub struct FontCatalogWindowView {
-    state: Entity<FontCatalogWindowState>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontCatalogWindowView {
-    pub fn new(state: Entity<FontCatalogWindowState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn state(&self) -> &Entity<FontCatalogWindowState> {
-        &self.state
-    }
-}
-
-impl Render for FontCatalogWindowView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, current_font, sample, status) = {
-            let st = self.state.read(cx);
-            (
-                st.is_visible(),
-                st.current_font().to_owned(),
-                st.sample_text(cx),
-                st.status_text(cx),
-            )
-        };
-        if !visible {
-            return div().id("font-catalog-window-hidden");
-        }
-        div()
-            .id("font-catalog-window")
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .text_align_for(dir)
-            .child(
-                div()
-                    .id("font-catalog-current-font")
-                    .child(SharedString::from(current_font)),
-            )
-            .child(
-                div()
-                    .id("font-catalog-sample")
-                    .child(SharedString::from(sample)),
-            )
-            .child(
-                div()
-                    .id("font-catalog-status")
-                    .child(SharedString::from(status)),
-            )
     }
 }
 
@@ -355,6 +284,14 @@ impl FontsFromSubtitlesState {
         self.last_notice.as_deref()
     }
 
+    pub fn open_file_count(&self) -> usize {
+        self.open_file_count
+    }
+
+    pub fn catalog_names(&self, cx: &App) -> Vec<String> {
+        self.catalogs.read(cx).catalog_names()
+    }
+
     pub fn open(
         &mut self,
         initial_catalog: impl Into<String>,
@@ -410,7 +347,7 @@ impl FontsFromSubtitlesState {
     }
 
     pub fn hint_text(&self, cx: &App) -> String {
-        let mut base = if self.all_open_files {
+        let mut base = if self.all_open_files && self.open_file_count > 1 {
             let mut args = FluentArgs::new();
             args.set("count", self.open_file_count as i64);
             args.set("arg1", "\\fn");
@@ -423,15 +360,11 @@ impl FontsFromSubtitlesState {
         };
         if self.replace {
             let trimmed = self.catalog_text.trim();
-            if let Some(existing) = self
-                .catalogs
-                .read(cx)
-                .catalog_names()
-                .into_iter()
-                .find(|n| n.eq_ignore_ascii_case(trimmed))
+            if let Some(existing) = self.catalogs.read(cx).catalogs().find_no_case(trimmed)
+                && !existing.fonts.is_empty()
             {
                 let mut args = FluentArgs::new();
-                args.set("arg1", existing.as_str());
+                args.set("arg1", existing.name.as_str());
                 let suffix = self.tr_fmt("fonts-the-fonts-holds-now-are", &args, cx);
                 base.push(' ');
                 base.push_str(&suffix);
@@ -462,302 +395,5 @@ impl FontsFromSubtitlesState {
         } else {
             I18n::bundled().format(id, args)
         }
-    }
-}
-
-/// GPUI view for [`FontsFromSubtitlesState`].
-pub struct FontsFromSubtitlesView {
-    state: Entity<FontsFromSubtitlesState>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontsFromSubtitlesView {
-    pub fn new(state: Entity<FontsFromSubtitlesState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn state(&self) -> &Entity<FontsFromSubtitlesState> {
-        &self.state
-    }
-}
-
-impl Render for FontsFromSubtitlesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (visible, catalog_text, hint) = {
-            let st = self.state.read(cx);
-            (
-                st.is_visible(),
-                st.catalog_text().to_owned(),
-                st.hint_text(cx),
-            )
-        };
-        if !visible {
-            return div().id("fonts-from-subtitles-hidden");
-        }
-        div()
-            .id("fonts-from-subtitles-dialog")
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(panel_padding_px())
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .text_align_for(dir)
-            .child(
-                div()
-                    .id("fonts-from-subtitles-catalog")
-                    .child(SharedString::from(catalog_text)),
-            )
-            .child(
-                div()
-                    .id("fonts-from-subtitles-hint")
-                    .child(SharedString::from(hint)),
-            )
-    }
-}
-
-/// Reusable type-to-filter font family combobox state backed by [`FontFamilyFilter`].
-pub struct FontFamilyBoxState {
-    filter: FontFamilyFilter,
-    text: String,
-    popup_open: bool,
-    highlighted_index: Option<usize>,
-    browsed_family: String,
-    picked_history: Vec<String>,
-    i18n: Option<Entity<I18nEntity>>,
-}
-
-impl EventEmitter<String> for FontFamilyBoxState {}
-
-impl FontFamilyBoxState {
-    pub fn new(families: Vec<String>, i18n: Option<Entity<I18nEntity>>) -> Self {
-        let mut filter = FontFamilyFilter::new();
-        filter.set_families(families);
-        Self {
-            filter,
-            text: String::new(),
-            popup_open: false,
-            highlighted_index: None,
-            browsed_family: String::new(),
-            picked_history: Vec::new(),
-            i18n,
-        }
-    }
-
-    pub fn set_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
-        self.filter.set_families(families);
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.text = text.into();
-        self.browsed_family = self.text.clone();
-        cx.notify();
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn popup_open(&self) -> bool {
-        self.popup_open
-    }
-
-    pub fn shown(&self) -> &[String] {
-        self.filter.matches()
-    }
-
-    pub fn highlighted_index(&self) -> Option<usize> {
-        self.highlighted_index
-    }
-
-    pub fn browsed_family(&self) -> &str {
-        &self.browsed_family
-    }
-
-    pub fn picked_history(&self) -> &[String] {
-        &self.picked_history
-    }
-
-    pub fn shows_no_match(&self) -> bool {
-        self.popup_open && self.filter.matches().is_empty()
-    }
-
-    pub fn no_match_label(&self, cx: &App) -> String {
-        if let Some(ref i18n) = self.i18n {
-            i18n.read(cx)
-                .get("fonts-no-installed-font-matches")
-                .into_owned()
-        } else {
-            I18n::bundled()
-                .get("fonts-no-installed-font-matches")
-                .into_owned()
-        }
-    }
-
-    pub fn open_all(&mut self, cx: &mut Context<Self>) {
-        self.filter.set_text("");
-        self.popup_open = true;
-        self.highlighted_index = self.filter.row(&self.text).or_else(|| {
-            if self.filter.matches().is_empty() {
-                None
-            } else {
-                Some(0)
-            }
-        });
-        if let Some(idx) = self.highlighted_index
-            && let Some(name) = self.filter.matches().get(idx)
-        {
-            self.browsed_family = name.clone();
-        }
-        cx.notify();
-    }
-
-    pub fn type_text(&mut self, input: &str, cx: &mut Context<Self>) {
-        self.text.push_str(input);
-        self.filter.set_text(self.text.clone());
-        self.popup_open = true;
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn clear_text(&mut self, cx: &mut Context<Self>) {
-        self.text.clear();
-        self.filter.set_text("");
-        self.popup_open = true;
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.filter.matches().len();
-        if len == 0 {
-            self.highlighted_index = None;
-            return;
-        }
-        let next = match self.highlighted_index {
-            Some(cur) => (cur as isize + delta).clamp(0, (len - 1) as isize) as usize,
-            None => 0,
-        };
-        self.highlighted_index = Some(next);
-        self.browsed_family = self.filter.matches()[next].clone();
-        cx.notify();
-    }
-
-    pub fn press_escape(&mut self, cx: &mut Context<Self>) {
-        self.popup_open = false;
-        cx.notify();
-    }
-
-    pub fn press_return(&mut self, cx: &mut Context<Self>) -> String {
-        let picked = self
-            .highlighted_index
-            .and_then(|idx| self.filter.matches().get(idx).cloned())
-            .unwrap_or_else(|| self.text.clone());
-        self.text = picked.clone();
-        self.browsed_family = picked.clone();
-        self.popup_open = false;
-        self.picked_history.push(picked.clone());
-        cx.emit(picked.clone());
-        cx.notify();
-        picked
-    }
-
-    fn sync_highlight(&mut self) {
-        if self.filter.matches().is_empty() {
-            self.highlighted_index = None;
-        } else {
-            self.highlighted_index = Some(0);
-            self.browsed_family = self.filter.matches()[0].clone();
-        }
-    }
-}
-
-/// GPUI view for [`FontFamilyBoxState`].
-pub struct FontFamilyBoxView {
-    state: Entity<FontFamilyBoxState>,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl FontFamilyBoxView {
-    pub fn new(state: Entity<FontFamilyBoxState>) -> Self {
-        Self {
-            state,
-            _i18n_sub: None,
-        }
-    }
-
-    pub fn state(&self) -> &Entity<FontFamilyBoxState> {
-        &self.state
-    }
-}
-
-impl Render for FontFamilyBoxView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let (text, popup_open, shown, no_match) = {
-            let st = self.state.read(cx);
-            (
-                st.text().to_owned(),
-                st.popup_open(),
-                st.shown().to_vec(),
-                st.no_match_label(cx),
-            )
-        };
-        let mut root = div()
-            .id("font-family-box")
-            .flex()
-            .flex_col()
-            .bg(colour_to_rgba(theme.roles.panel()))
-            .text_color(colour_to_rgba(theme.roles.text()))
-            .text_align_for(dir)
-            .child(
-                div()
-                    .id("font-family-box-text")
-                    .child(SharedString::from(text)),
-            );
-        if popup_open {
-            if shown.is_empty() {
-                root = root.child(
-                    div()
-                        .id("font-family-box-no-match")
-                        .child(SharedString::from(no_match)),
-                );
-            } else {
-                let mut list = div().id("font-family-box-popup").flex().flex_col();
-                for (idx, family) in shown.into_iter().take(64).enumerate() {
-                    list = list.child(
-                        div()
-                            .id(("font-family-box-item", idx))
-                            .child(SharedString::from(family)),
-                    );
-                }
-                root = root.child(list);
-            }
-        }
-        root
     }
 }

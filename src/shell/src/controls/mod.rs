@@ -10,6 +10,7 @@ mod range;
 mod style;
 mod surface;
 mod tier_save;
+mod tier_transfer;
 mod toggle;
 mod tooltip;
 
@@ -22,29 +23,33 @@ pub use date_picker::{
 };
 pub use field::{
     ComboBox, ComboPopupList, DismissHandler, EditableComboBox, FieldAlign, FieldInput, FieldLook,
-    SelectHandler, SpinBox, SpinBoxEvent, TextField, field_frame, int_input, spin_box_height,
+    SelectHandler, SpinBox, SpinBoxEvent, TextArea, TextField, field_frame, int_input,
+    padded_text_area, spin_box_height,
 };
-pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
     control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
-    visual_focus,
+};
+pub(crate) use focus::{
+    is_space_click, note_push_button, push_button_focused, space_activates, space_held,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use popover::{Popover, PopoverHandler};
+pub(crate) use range::window_drag_listeners;
 pub use range::{
     ProgressBar, ScrollBar, ScrollBarStyle, Slider, ValueHandler, scroll_thumb, slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_ring, label_height, over, paint_check_mark, paint_chevron,
-    popover_shadow, qt_uniform_cells, rgba, with_opacity,
+    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    paint_chevron, popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
     frame, list_surface, popover_surface, row_focus_frame,
 };
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
+pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

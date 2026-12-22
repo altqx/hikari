@@ -1,20 +1,23 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render,
-    ScrollHandle, SharedString, Size, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle,
+    SharedString, Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
-use hikari_theme::UiFontStyled as _;
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use hikari_a11y::ControlA11yExt;
 
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
-    BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
+    ScrollBar, ToolButton, control_focus, control_scope, focus_as_tab, focus_outline, footer_order,
+    is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
+    tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
@@ -96,6 +99,10 @@ pub struct MessageBoxSpec {
     pub detail: Option<String>,
     pub severity: NoticeSeverity,
     pub dont_ask: bool,
+    /// The check box's own words; "Don't ask again" when unset.
+    pub dont_ask_text: Option<String>,
+    /// Opens with the check box ticked.
+    pub dont_ask_checked: bool,
     pub details: Option<String>,
     pub choices: Vec<MessageChoice>,
 }
@@ -259,10 +266,10 @@ impl MessageBoxView {
         callback: Option<MessageBoxCallback>,
         cx: &mut Context<Self>,
     ) {
+        self.dont_ask_checked = spec.dont_ask && spec.dont_ask_checked;
         self.active = Some(ActiveMessage { spec, callback });
         self.focus_pending = true;
         self.details_expanded = false;
-        self.dont_ask_checked = false;
         cx.notify();
     }
 
@@ -386,6 +393,8 @@ fn prompt_spec(
             PromptLevel::Critical => NoticeSeverity::Error,
         },
         dont_ask: false,
+        dont_ask_text: None,
+        dont_ask_checked: false,
         details: None,
         choices,
     }
@@ -465,45 +474,31 @@ impl MessageBoxView {
         let choices = self.effective_choices(cx);
         let default_id = self.default_choice_id(cx);
         let entity = cx.entity();
-        let ink = match spec.severity {
-            NoticeSeverity::Error => c.danger,
-            NoticeSeverity::Warning => c.warning,
-            NoticeSeverity::Info => c.text,
-        };
-
-        let mut column = div()
-            .flex_1()
-            .min_w_0()
-            .mt(px(4.0))
-            .text_align_for(dir)
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(spec.text.clone()),
-            );
-        if let Some(detail) = spec.detail.clone().filter(|d| !d.is_empty()) {
-            column = column.child(div().text_color(rgba(c.muted)).child(detail));
-        }
-        if spec.dont_ask {
+        let dont_ask = spec.dont_ask.then(|| {
             let toggler = entity.clone();
-            column = column.child(
-                div().mt(px(8.0)).child(
-                    CheckBox::new("hikari-message-box-dont-ask", dont_ask_label)
-                        .checked(self.dont_ask_checked)
-                        .on_toggle(move |_, _, cx| {
-                            toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
-                        }),
-                ),
-            );
-        }
-        let mut icon_slot = div().flex_shrink_0();
-        if let Some(icon) = message_icon(spec.severity, ink, window, cx) {
-            icon_slot = icon_slot.child(icon);
-        }
+            div()
+                .mt(px(8.0))
+                .child(
+                    CheckBox::new(
+                        "hikari-message-box-dont-ask",
+                        spec.dont_ask_text.clone().unwrap_or(dont_ask_label),
+                    )
+                    .checked(self.dont_ask_checked)
+                    .on_toggle(move |_, _, cx| {
+                        toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
+                    }),
+                )
+                .into_any_element()
+        });
+        let message = message_body(
+            spec.severity,
+            spec.text.clone().into(),
+            spec.detail.clone().map(SharedString::from),
+            dont_ask,
+            dir,
+            window,
+            cx,
+        );
         let closer = entity.clone();
         let mut card = DialogCard::new("hikari-message-box-card", spec.title.clone())
             .windowed(granted_frame(window, cx))
@@ -511,21 +506,21 @@ impl MessageBoxView {
             .on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| this.press_escape(cx));
             })
-            .body(
-                div()
-                    .mt(px(8.0))
-                    .w(px(420.0))
-                    .flex()
-                    .flex_row_for(dir)
-                    .gap(px(16.0))
-                    .child(icon_slot)
-                    .child(column),
-            );
+            .body(message);
         if let Some(details) = spec.details.clone() {
             let expanded = self.details_expanded;
             let toggler = entity.clone();
+            let id = gpui::ElementId::from("hikari-message-box-disclosure");
+            let focus = control_focus(&id, None, true, window, cx);
+            note_push_button(&focus, window, cx);
+            let space = space_held(&id, window, cx);
+            let on_space = toggler.clone();
             let mut disclosure = div()
-                .id("hikari-message-box-disclosure")
+                .id(id)
+                .track_focus(&focus)
+                .when(tab_focused(&focus, window, cx), |button| {
+                    button.child(focus_outline(4.0, 0.0, &c))
+                })
                 .role(gpui::accesskit::Role::Button)
                 .aria_label(details_label.clone())
                 .aria_expanded(expanded)
@@ -540,9 +535,16 @@ impl MessageBoxView {
                     let hover = c.hover;
                     move |s| s.bg(rgba(hover))
                 })
-                .on_click(move |_, _, cx| {
-                    toggler.update(cx, |this, cx| this.toggle_details(cx));
+                .on_click(move |event, _, cx| {
+                    if !is_space_click(event) {
+                        toggler.update(cx, |this, cx| this.toggle_details(cx));
+                    }
                 });
+            disclosure = space_activates(
+                disclosure,
+                space,
+                Rc::new(move |_, cx| on_space.update(cx, |this, cx| this.toggle_details(cx))),
+            );
             if let Some(chevron) = message_icon_role(
                 if expanded {
                     "chevron-down"
@@ -648,10 +650,9 @@ impl MessageBoxView {
                 .w_full()
                 .text_color(rgba(c.text))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    let on_other_button = button_focus
-                        .iter()
-                        .enumerate()
-                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    let on_default =
+                        default_index.is_some_and(|index| button_focus[index].is_focused(window));
+                    let on_other_button = !on_default && push_button_focused(window, cx);
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             this.press_escape(cx);
@@ -709,7 +710,9 @@ fn open_message_window(
         return;
     }
     let shown = view.clone();
+    let owner = view.read(cx).opener.map(|opener| opener.window_id());
     let opened = cx.open_window(options, move |window, cx| {
+        crate::shell_windows::adopt_window(window, owner, cx);
         let closer = shown.clone();
         window.on_window_should_close(cx, move |_, cx| {
             closer.update(cx, |view, cx| view.press_escape(cx));
@@ -749,6 +752,50 @@ fn message_icon_role(
         ink
     };
     bridge.icon_element(role, px(size), ink, accent, false, window)
+}
+
+/// The body of qt-final's `MessageBox`: the severity's icon beside the text and its detail.
+pub(crate) fn message_body(
+    severity: NoticeSeverity,
+    text: SharedString,
+    detail: Option<SharedString>,
+    below: Option<AnyElement>,
+    dir: LayoutDirection,
+    window: &Window,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let c = ControlColours::active(cx);
+    let ink = match severity {
+        NoticeSeverity::Error => c.danger,
+        NoticeSeverity::Warning => c.warning,
+        NoticeSeverity::Info => c.text,
+    };
+    let detail = detail.filter(|detail| !detail.is_empty());
+    div()
+        .mt(px(8.0))
+        .w(px(420.0))
+        .flex()
+        .flex_row_for(dir)
+        .gap(px(16.0))
+        .child(
+            div()
+                .flex_shrink_0()
+                .children(message_icon(severity, ink, window, cx)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .self_center()
+                .min_w_0()
+                .mt(px(4.0))
+                .text_align_for(dir)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().type_role(TypeRole::DIALOG_TITLE, cx).child(text))
+                .children(detail.map(|detail| div().text_color(rgba(c.muted)).child(detail)))
+                .children(below),
+        )
 }
 
 fn message_icon(
@@ -1350,228 +1397,6 @@ impl InlineBarHost {
     }
 }
 
-/// Per-row resolution chosen in [`ClashReviewDialog`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ClashAction {
-    #[default]
-    Replace,
-    Skip,
-    Rename,
-}
-
-impl ClashAction {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Replace => "replace",
-            Self::Skip => "skip",
-            Self::Rename => "rename",
-        }
-    }
-}
-
-/// One conflicting item shown in [`ClashReviewDialog`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClashRow {
-    pub name: String,
-    pub difference: String,
-    pub suggestion: String,
-    pub action: ClashAction,
-    pub new_name: String,
-}
-
-impl ClashRow {
-    pub fn new(
-        name: impl Into<String>,
-        difference: impl Into<String>,
-        suggestion: impl Into<String>,
-    ) -> Self {
-        let suggestion = suggestion.into();
-        Self {
-            name: name.into(),
-            difference: difference.into(),
-            new_name: suggestion.clone(),
-            suggestion,
-            action: ClashAction::Replace,
-        }
-    }
-}
-
-/// Configuration for [`ClashReviewDialog::open`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClashReviewSpec {
-    pub title: String,
-    pub text: String,
-    pub rows: Vec<ClashRow>,
-    pub added: usize,
-    pub can_rename: bool,
-}
-
-/// Final per-row answer returned by [`ClashReviewDialog`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClashRowResult {
-    pub name: String,
-    pub action: ClashAction,
-    pub new_name: String,
-}
-
-pub type ClashReviewCallback = Box<dyn FnOnce(Option<Vec<ClashRowResult>>) + 'static>;
-
-/// Per-row clash resolution dialog supporting apply-all, comma-free rename validation, and Esc cancel.
-pub struct ClashReviewDialog {
-    visible: bool,
-    title: String,
-    text: String,
-    rows: Vec<ClashRow>,
-    added: usize,
-    can_rename: bool,
-    callback: Option<ClashReviewCallback>,
-}
-
-impl Default for ClashReviewDialog {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClashReviewDialog {
-    pub fn new() -> Self {
-        Self {
-            visible: false,
-            title: String::new(),
-            text: String::new(),
-            rows: Vec::new(),
-            added: 0,
-            can_rename: true,
-            callback: None,
-        }
-    }
-
-    pub const fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn rows(&self) -> &[ClashRow] {
-        &self.rows
-    }
-
-    pub const fn can_rename(&self) -> bool {
-        self.can_rename
-    }
-
-    pub fn open(
-        &mut self,
-        spec: ClashReviewSpec,
-        callback: Option<ClashReviewCallback>,
-        cx: &mut Context<Self>,
-    ) {
-        self.title = spec.title;
-        self.text = spec.text;
-        self.rows = spec.rows;
-        self.added = spec.added;
-        self.can_rename = spec.can_rename;
-        self.callback = callback;
-        self.visible = true;
-        cx.notify();
-    }
-
-    pub fn written_count(&self) -> usize {
-        self.added
-            + self
-                .rows
-                .iter()
-                .filter(|r| r.action != ClashAction::Skip)
-                .count()
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.rows
-            .iter()
-            .all(|r| r.action != ClashAction::Rename || !r.new_name.trim().is_empty())
-    }
-
-    pub fn set_all_action(&mut self, action: ClashAction, cx: &mut Context<Self>) {
-        if action == ClashAction::Rename && !self.can_rename {
-            return;
-        }
-        for row in &mut self.rows {
-            row.action = action;
-            if action == ClashAction::Rename && row.new_name.is_empty() {
-                row.new_name = row.suggestion.clone();
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn set_row_action(&mut self, index: usize, action: ClashAction, cx: &mut Context<Self>) {
-        if action == ClashAction::Rename && !self.can_rename {
-            return;
-        }
-        if let Some(row) = self.rows.get_mut(index) {
-            row.action = action;
-            if action == ClashAction::Rename && row.new_name.is_empty() {
-                row.new_name = row.suggestion.clone();
-            }
-            cx.notify();
-        }
-    }
-
-    /// Sets a row's rename value, stripping commas disallowed in ASS style names.
-    pub fn set_row_name(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get_mut(index) {
-            row.new_name = name.chars().filter(|&c| c != ',').collect();
-            cx.notify();
-        }
-    }
-
-    pub fn append_row_name(&mut self, index: usize, typed: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get_mut(index) {
-            for ch in typed.chars() {
-                if ch != ',' {
-                    row.new_name.push(ch);
-                }
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn finish(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
-        if !self.visible {
-            return false;
-        }
-        if accept && !self.is_complete() {
-            return false;
-        }
-        self.visible = false;
-        let result = if accept {
-            Some(
-                self.rows
-                    .iter()
-                    .map(|r| ClashRowResult {
-                        name: r.name.clone(),
-                        action: r.action,
-                        new_name: r.new_name.clone(),
-                    })
-                    .collect(),
-            )
-        } else {
-            None
-        };
-        if let Some(cb) = self.callback.take() {
-            cb(result);
-        }
-        cx.notify();
-        true
-    }
-}
-
 /// Events emitted by [`ChooseStylesPopover`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChooseStylesEvent {
@@ -2076,8 +1901,7 @@ impl Render for ListChooser {
                 card = card.body(
                     div()
                         .mt(px(4.0))
-                        .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .type_role(TypeRole::DIALOG_TITLE, cx)
                         .child(text.clone()),
                 );
             }

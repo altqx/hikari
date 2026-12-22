@@ -3,14 +3,16 @@
 use hikari_helper_endpoint::{Handler, Request, Responder, run};
 use hikari_helper_framing::Outcome;
 use hikari_os_hooks::{
-    HangWatchdog, HangWatchdogConfig, SingleInstance, SingleInstanceLocation,
-    SingleInstanceRequest, SingleInstanceRole, WindowRequest, disable_core_dumps,
-    hold_setup_mutex_for_test, trigger_crash_for_test,
+    CRASH_MONITOR_FLAG, CrashGuard, HangWatchdog, HangWatchdogConfig, SingleInstance,
+    SingleInstanceLocation, SingleInstanceRequest, SingleInstanceRole, WindowRequest,
+    disable_core_dumps, fault_for_test, hold_setup_mutex_for_test, run_crash_monitor_server,
+    trigger_crash_for_test,
 };
 use std::io::{self, Write};
 use std::path::Path;
 use std::process;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 
@@ -40,6 +42,44 @@ fn role_exit_code(role: SingleInstanceRole) -> i32 {
         SingleInstanceRole::Forwarded => 11,
         SingleInstanceRole::Alone => 12,
     }
+}
+
+/// Runs as an app with a crash monitor and a child of its own, then ends the way `how` says.
+fn run_monitored(how: &str, dir: &Path) -> ! {
+    disable_core_dumps();
+    let exe = std::env::current_exe().expect("own path");
+    let (socket, dumps) = (dir.join("crash.sock"), dir.join("dumps"));
+    let guard = if how == "fault-after-monitor-ended" {
+        let (app_input, app) = io::pipe().expect("app pipe");
+        let (server_socket, stop) = (socket.clone(), Arc::new(AtomicBool::new(false)));
+        let server = thread::spawn(move || {
+            run_crash_monitor_server(&server_socket, &dumps, &stop, app_input)
+        });
+        let guard = loop {
+            match CrashGuard::attach_to_server(&socket, None) {
+                Ok(guard) => break guard,
+                Err(_) => thread::sleep(Duration::from_millis(15)),
+            }
+        };
+        drop(app);
+        let _ = server.join();
+        guard
+    } else {
+        CrashGuard::spawn_monitor_and_attach(&exe, &socket, &dumps).expect("start monitor")
+    };
+    let child = process::Command::new(&exe)
+        .args(["sandbox-probe", "sleep", "30", "write"])
+        .arg(dir.join("child-ended.txt"))
+        .stdin(process::Stdio::null())
+        .stdout(process::Stdio::null())
+        .stderr(process::Stdio::null())
+        .spawn()
+        .expect("start a child");
+    std::mem::forget((guard, child));
+    if how == "exit" {
+        process::exit(0);
+    }
+    fault_for_test()
 }
 
 fn run_single_instance_child(mode: &str, files: Vec<String>) -> ! {
@@ -120,6 +160,18 @@ fn main() {
             "crash-probe" if args.len() >= 4 => {
                 trigger_crash_for_test(&args[3], Path::new(&args[1]), &args[2]);
             }
+            CRASH_MONITOR_FLAG if args.len() >= 3 => {
+                let stop = Arc::new(AtomicBool::new(false));
+                let ran = run_crash_monitor_server(
+                    Path::new(&args[1]),
+                    Path::new(&args[2]),
+                    &stop,
+                    io::stdin(),
+                );
+                let _ = std::fs::write(Path::new(&args[1]).with_file_name("monitor-ended.txt"), "");
+                process::exit(i32::from(ran.is_err()));
+            }
+            "monitored" if args.len() >= 3 => run_monitored(&args[1], Path::new(&args[2])),
             "hang-kill" if args.len() >= 3 => {
                 run_hang_kill_probe(Path::new(&args[1]), &args[2]);
             }

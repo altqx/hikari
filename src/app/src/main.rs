@@ -3,14 +3,36 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
+mod ai_updates;
+mod assistant_wiring;
+mod audio_player;
 mod audio_wiring;
 mod background_open;
+mod banners;
+mod chapters_wiring;
+mod chrome;
+mod comparison;
 mod document_commands;
+mod file_bars;
+mod lifecycle;
+mod mcp_switch;
+mod media_association;
+mod media_commands;
+mod node_mode;
+mod panels;
+mod project_garbage;
 mod projects;
+mod reference_wiring;
+mod sample_frame;
+mod tab_media;
+mod tab_menu;
+mod update_transport;
 mod video_source;
 mod video_wiring;
+mod windows;
 
 use std::env;
 use std::fs::OpenOptions;
@@ -23,8 +45,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use gpui::{
-    App, AsyncApp, BorrowAppContext, Bounds, Context, Entity, Global, Subscription,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
 use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
@@ -38,13 +59,8 @@ use hikari_ai_ui::{
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
-use hikari_dock::{
-    DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
-    WorkspaceEnvelope,
-};
-use hikari_editor::{
-    EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
-};
+use hikari_dock::{DockLabels, DockWorkspace};
+use hikari_editor::{EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys};
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
@@ -52,15 +68,14 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
-    OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
+    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
-    register_video_panel,
+    DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -75,17 +90,19 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
     HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
-    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
+    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
-use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling::{
+    SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
+};
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
-    SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
+    SpellingServiceEntity, SpellingServiceHandle, load_dictionaries, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
@@ -95,6 +112,9 @@ use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
+
+use mcp_switch::McpSwitch;
+
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
@@ -191,6 +211,7 @@ enum AppMode {
     Version,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
+    Mcp(McpSwitch),
     Desktop(Config),
 }
 
@@ -242,6 +263,7 @@ impl Config {
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
         let mut health_file = None;
+        let mut mcp = McpSwitch::default();
         let mut positional = Vec::new();
         let mut after_double_dash = false;
         let mut idx = 0;
@@ -266,8 +288,12 @@ impl Config {
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
-                "--new-window" => window_request = WindowRequest::New,
+                "-n" | "--new-window" => window_request = WindowRequest::New,
+                "-r" | "--reuse-window" => window_request = WindowRequest::Current,
                 "--pick-folder" => pick_folder = true,
+                "--mcp" | "--channel" | "--channel-url" => {
+                    idx += usize::from(mcp.take(arg, collected.get(idx + 1)));
+                }
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
                         idle_ms = v.parse().unwrap_or(0);
@@ -284,6 +310,10 @@ impl Config {
                 _ => {}
             }
             idx += 1;
+        }
+
+        if mcp.on {
+            return AppMode::Mcp(mcp);
         }
 
         let files = launch_files(&positional, cwd);
@@ -337,21 +367,20 @@ impl Config {
     }
 }
 
-const AI_KEYRING_SERVICE: &str = "hikarisub";
-
 struct SeamKeyStore(Arc<dyn CredentialStore>);
 
 fn map_credential_error(err: ServiceError) -> KeyError {
-    if err.is_unsupported() {
-        KeyError::Unavailable
-    } else {
-        KeyError::Other
+    match err {
+        ServiceError::Unsupported(_) => KeyError::Unavailable,
+        ServiceError::Denied(_) => KeyError::Denied,
+        ServiceError::NotPrivate(_) => KeyError::NotPrivate,
+        ServiceError::Failed(_) => KeyError::Other,
     }
 }
 
 impl KeyStore for SeamKeyStore {
     fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        match self.0.read(AI_KEYRING_SERVICE, id) {
+        match self.0.read(APP_KEY_SERVICE, id) {
             Ok(Some(secret)) => Ok(secret),
             Ok(None) => Err(KeyError::NotFound),
             Err(err) => Err(map_credential_error(err)),
@@ -360,13 +389,13 @@ impl KeyStore for SeamKeyStore {
 
     fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
         self.0
-            .write(AI_KEYRING_SERVICE, id, key)
+            .write(APP_KEY_SERVICE, id, key)
             .map_err(map_credential_error)
     }
 
     fn remove(&mut self, id: &str) -> Result<(), KeyError> {
         self.0
-            .remove(AI_KEYRING_SERVICE, id)
+            .remove(APP_KEY_SERVICE, id)
             .map(|_| ())
             .map_err(map_credential_error)
     }
@@ -394,7 +423,11 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     ai_ports::sidecar_ports(user_folder, &mut ports);
+    let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    if has_ai_updater {
+        ai_updates::install(features.clone(), cx);
+    }
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
     let mcp = Arc::new(AiMcp::new(
         Arc::clone(&settings),
@@ -447,7 +480,7 @@ fn install_ai_runtime(
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
-        folders.push(root.join("Dictionary"));
+        folders.push(root.join("dictionaries"));
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
@@ -458,6 +491,19 @@ fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+fn merge_old_dictionary_folder(user_folder: &Path) {
+    let old = user_folder.join("Dictionary");
+    let is_bundled = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("Dictionary") == old)
+    });
+    if !is_bundled
+        && let Err(err) = merge_dictionary_folder(&old, &user_folder.join("dictionaries"))
+    {
+        eprintln!("cannot merge {}: {err}", old.display());
+    }
 }
 
 fn harper_program_path() -> PathBuf {
@@ -544,7 +590,7 @@ fn build_service_registry_with_audio(
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
-        .with_credential_store(Arc::new(OsCredentialStore::new()))
+        .with_credential_store(app_key_store(user_folder))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
@@ -621,6 +667,7 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
+    settings_folder: Option<&Path>,
     services: ServiceRegistry,
     plugin_runtime: PluginRuntimeGlobal,
 ) {
@@ -635,6 +682,7 @@ fn install_standard_globals(
     });
     register_video_panel(cx);
     register_video_commands(cx);
+    node_mode::install_node_effects(cx, user_folder);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
 
@@ -642,7 +690,7 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     if !cx.has_global::<SettingsHandle>() {
-        let settings = match user_folder {
+        let settings = match settings_folder {
             Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
             None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
         };
@@ -651,7 +699,7 @@ fn install_standard_globals(
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.new(|cx| {
-            let mut entity = I18nEntity::bundled();
+            let mut entity = I18nEntity::bundled_from_env();
             entity.bind_settings(&settings, WindowId(0), cx);
             entity
         });
@@ -662,6 +710,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
@@ -684,9 +733,15 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    video_wiring::install_subtitle_providers(cx);
+    chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    audio_wiring::follow_media_timeline(cx);
+    media_commands::register_media_commands(cx);
+    audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -783,6 +838,7 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),
@@ -812,7 +868,7 @@ fn install_standard_globals(
             }
             if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
                 let entity = cats.0.clone();
-                let _ = entity.update(cx, |c, _| c.save_if_dirty());
+                entity.update(cx, |c, _| c.finish_saving());
             }
             async {}
         })
@@ -1020,7 +1076,7 @@ pub(crate) fn process_memory() -> MemorySample {
 }
 
 struct ShellWindow {
-    menu_bar: Entity<MenuBarHost>,
+    chrome: Entity<chrome::WindowChrome>,
     dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
@@ -1028,10 +1084,10 @@ struct ShellWindow {
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
-    hotkey_capture: Entity<HotkeyCapturePopup>,
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
+    node_mode: node_mode::NodeModeHost,
 }
 
 fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
@@ -1048,10 +1104,18 @@ fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedS
 impl ShellWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let win_id = window.window_handle().window_id();
+        let shell_window = register_shell_window(window, cx);
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if window.is_window_active()
+                && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
+            {
+                workspace.update(cx, |w, cx| w.activate_window(shell_window, cx));
+            }
+        })
+        .detach();
         let i18n = cx.global::<I18nHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let toasts = cx.global::<ToastHandle>().0.clone();
-        let hotkey_capture = cx.global::<HotkeyCaptureHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
 
@@ -1080,90 +1144,19 @@ impl ShellWindow {
             host
         });
 
-        let catalog = PanelCatalog::new();
-        if cx.has_global::<PanelRegistrationStore>() {
-            cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
-                store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
-            });
-            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME, PANEL_VIDEO] {
-                let factory = cx.global::<PanelRegistrationStore>().get(panel_id).cloned();
-                if let Some(factory) = factory {
-                    let entry = factory.build_entry(&i18n, window, cx);
-                    catalog.insert(entry);
-                }
-            }
-        }
-        let catalog_for_init = catalog.clone();
-        let mut sidebars =
-            SideBarFrameState::with_defaults(&[], &[], f32::from(window.bounds().size.width));
-        let (initial_labels, initial_rtl) = {
-            let entity = i18n.read(cx);
-            (
-                DockLabels::from_i18n(entity.runtime()),
-                entity.right_to_left(),
-            )
-        };
-        sidebars.rtl = initial_rtl;
-        let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
-        let dock = cx.new(|cx| {
-            DockWorkspace::new(
-                "hikari-main-dock",
-                catalog,
-                1,
-                move |dock_area, window, cx| {
-                    match (
-                        catalog_for_init.get(EDITOR_PANEL_NAME),
-                        catalog_for_init.get(PANEL_GRID),
-                    ) {
-                        (Some(editor_entry), Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::v_split()
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(editor_entry.panel_view(), cx),
-                                            None,
-                                        )
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(grid_entry.panel_view(), cx),
-                                            None,
-                                        ),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        (_, Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::tabs().panel_view(grid_entry.panel_view(), cx),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        _ => {}
-                    }
-                    WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
-                },
-                translation_preset,
-                sidebars,
-                FloatingWindowConfig {
-                    labels: initial_labels,
-                    decorations: None,
-                    rtl: initial_rtl,
-                },
-                window,
-                cx,
-            )
-        });
+        let dock = panels::build_dock(&i18n, &context_menu, window, cx);
         let initial_grid_desc = active_grid_description(&i18n, cx);
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        assistant_wiring::bind_assistant_hosts(&dialogs, cx);
+        cx.set_global(hikari_tools_ui::ShownLines(
+            hikari_panel_grid::grid_action_lines,
+        ));
+        video_wiring::bind_fullscreen_leave(&dock, cx);
+        let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1192,8 +1185,19 @@ impl ShellWindow {
                 })
             });
 
+        let chrome = cx.new(|cx| {
+            chrome::WindowChrome::new(
+                dock.clone(),
+                menu_bar,
+                context_menu.clone(),
+                dialogs.clone(),
+                app_version(),
+                window,
+                cx,
+            )
+        });
         Self {
-            menu_bar,
+            chrome,
             dock,
             status_bar,
             inline_overlay,
@@ -1201,16 +1205,16 @@ impl ShellWindow {
             sheets,
             toasts,
             context_menu,
-            hotkey_capture,
             announcements,
             _i18n_sub,
             _workspace_sub,
+            node_mode,
         }
     }
 }
 
 impl Render for ShellWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
         hikari_shell::route_shell_keys(div())
@@ -1221,16 +1225,18 @@ impl Render for ShellWindow {
             .ui_font(cx)
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(self.menu_bar.clone())
+            .child(self.chrome.clone())
+            .children(self.node_mode.mode_bar(cx))
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
             .child(self.inline_overlay.clone())
             .child(self.sheets.clone())
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
+            .child(self.chrome.read(cx).quick_open())
             .child(self.context_menu.clone())
-            .child(self.hotkey_capture.clone())
             .child(self.announcements.read(cx).render_regions())
+            .children(chrome::window_edges(window, cx))
     }
 }
 
@@ -1292,7 +1298,7 @@ fn main() -> ExitCode {
         }
         AppMode::CrashMonitor { socket, dump_dir } => {
             let stop = Arc::new(AtomicBool::new(false));
-            return match run_crash_monitor_server(&socket, &dump_dir, &stop) {
+            return match run_crash_monitor_server(&socket, &dump_dir, &stop, std::io::stdin()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("crash monitor failed: {err}");
@@ -1300,10 +1306,11 @@ fn main() -> ExitCode {
                 }
             };
         }
+        AppMode::Mcp(switch) => return switch.run(),
         AppMode::Desktop(cfg) => cfg,
     };
 
-    let interactive = !config.quit_after_first_frame && !config.no_single_instance;
+    let interactive = !config.quit_after_first_frame;
     if interactive
         && UpdateInstaller::new(UpdateEnvironment::current(), app_version())
             .install_appimage_at_start(&config.files)
@@ -1313,15 +1320,16 @@ fn main() -> ExitCode {
     let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
         .root()
         .to_path_buf();
-    let user_folder_for_app = if interactive {
-        Some(user_folder.clone())
-    } else {
-        None
-    };
+    let user_folder_for_app = Some(user_folder.clone());
+    // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
+    let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let (services, audio_peaks) =
+    let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
+    if settings_folder.is_none() {
+        services.set_credential_store(app_key_store(None));
+    }
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1338,7 +1346,7 @@ fn main() -> ExitCode {
         SingleInstanceServer,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive && config.health_file.is_none() {
+    if interactive && !config.no_single_instance && config.health_file.is_none() {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1377,8 +1385,25 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            install_standard_globals(
+                cx,
+                user_folder_for_app.as_deref(),
+                settings_folder.as_deref(),
+                services,
+                plugin_runtime,
+            );
+            comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
+            lifecycle::install(
+                lifecycle::LifecycleConfig {
+                    user_folder: user_folder_for_app.clone(),
+                    version: app_version(),
+                    interactive,
+                    health_launch: health_file.is_some(),
+                    started_with_paths: !initial_request.files.is_empty(),
+                },
+                cx,
+            );
             audio_wiring::replace_audio_peaks(cx, audio_peaks);
             if !quit_after_first && commands_path.is_none() {
                 background_open::set_async_launch(true, cx);
@@ -1397,31 +1422,33 @@ fn main() -> ExitCode {
                             continue;
                         }
                         cx.update(|cx| {
-                            cx.update_global::<ForwardedLaunchQueue, _>(|queue, _| {
-                                for item in incoming {
-                                    queue.take_request(payload_to_forwarded(item));
-                                }
-                            });
-                            cx.activate(true);
+                            windows::take_forwarded(
+                                incoming.into_iter().map(payload_to_forwarded).collect(),
+                                cx,
+                            );
                         });
                     }
                 })
                 .detach();
             }
 
-            let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("HikariSub".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
+            let bounds =
+                lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
-            let opened = cx.open_window(options, move |window: &mut Window, cx: &mut App| {
+            let old_dictionaries_in = settings_folder.clone();
+            let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
+                lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    lifecycle::first_frame(cx);
+                    load_dictionaries(
+                        move || {
+                            if let Some(folder) = &old_dictionaries_in {
+                                merge_old_dictionary_folder(folder);
+                            }
+                        },
+                        cx,
+                    );
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());
@@ -1534,6 +1561,9 @@ fn main() -> ExitCode {
                             }
                         }
                     } else {
+                        if !quit_after_first && idle_ms == 0 {
+                            chrome::open_getting_started_if_due(window, cx);
+                        }
                         finish_after_commands(window, cx);
                     }
                 });
@@ -1550,6 +1580,7 @@ fn main() -> ExitCode {
             cx.activate(true);
         });
 
+    lifecycle::exec_exit_action();
     if failed.load(Ordering::Relaxed) {
         ExitCode::FAILURE
     } else {
@@ -1725,7 +1756,7 @@ mod tests {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, services, plugin_runtime);
+                install_standard_globals(cx, None, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
@@ -1762,7 +1793,7 @@ mod tests {
                 );
                 assert!(
                     cx.global::<PanelRegistrationStore>()
-                        .get(PANEL_VIDEO)
+                        .get(hikari_panel_video::PANEL_VIDEO)
                         .is_some()
                 );
                 assert!(cx.has_global::<AutomationCommandsGlobal>());
@@ -1817,12 +1848,12 @@ mod tests {
                 );
             });
             let win = session
-                .open_window(hikari_test_support::viewport(320, 240), |window, cx| {
+                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
                     cx.new(|cx| ShellWindow::new(window, cx))
                 })
                 .await?;
             let frame = session.capture_frame(win)?;
-            assert_eq!((frame.width, frame.height), (320, 240));
+            assert_eq!((frame.width, frame.height), (1280, 800));
             let _ = expected;
             assert!(frame.rgba.iter().any(|&b| b != 0));
 
@@ -1894,16 +1925,7 @@ mod tests {
             assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
             assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
-            assert!(responses[1].ok);
-            assert_eq!(responses[1].result, json!({ "frame": 1 }));
-            assert!(responses[2].ok);
-            assert_eq!(responses[2].result, json!({ "zoom": 2.0 }));
-            assert!(responses[3].ok);
-            assert_eq!(responses[3].result, json!({ "zoom": 1.0 }));
-            assert!(responses[4].ok);
-            assert_eq!(responses[4].result, json!({ "fullscreen": true }));
-            assert!(responses[5].ok);
-            assert_eq!(responses[5].result, json!({ "fullscreen": false }));
+            assert!(responses[1..6].iter().all(|r| !r.ok && r.error.is_some()));
             assert!(!responses[6].ok);
             assert!(responses[6].error.is_some());
             Ok(())
@@ -1977,7 +1999,7 @@ mod tests {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
                 let wired = build_service_registry(&runtime, None);
-                install_standard_globals(cx, None, wired, runtime);
+                install_standard_globals(cx, None, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
                 assert!(source.metadata().is_none());

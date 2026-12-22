@@ -9,14 +9,15 @@ use hikari_hotkeys::{
     AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
     HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
     ScriptShortcutRegistry, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey, default_hotkeys,
-    drop_retired_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict,
-    read_hotkey_lines, same_chord,
+    invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{AutomationHotkey, HotkeyOverride, SettingValue, WindowId, ids};
+use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
-use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode};
+use crate::app_log::{LogSeverity, notice};
+use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
+use crate::seams_adapters::I18nHandle;
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
@@ -287,6 +288,56 @@ pub fn format_accel(ks: &Keystroke) -> Option<String> {
     Some(out)
 }
 
+const SHIFTED_US_KEYS: &[(char, char)] = &[
+    (':', ';'),
+    ('<', ','),
+    ('>', '.'),
+    ('?', '/'),
+    ('"', '\''),
+    ('{', '['),
+    ('}', ']'),
+    ('|', '\\'),
+    ('~', '`'),
+    ('_', '-'),
+    ('+', '='),
+    ('!', '1'),
+    ('@', '2'),
+    ('#', '3'),
+    ('$', '4'),
+    ('%', '5'),
+    ('^', '6'),
+    ('&', '7'),
+    ('*', '8'),
+    ('(', '9'),
+    (')', '0'),
+];
+
+/// GPUI reports Shift with a digit or symbol key as the shifted character without Shift. Stored
+/// shortcuts name the unshifted US key with Shift (`"Shift-1"`), so this puts both back.
+fn with_held_shift(ks: &Keystroke, shift_held: bool) -> Cow<'_, Keystroke> {
+    let mut chars = ks.key.chars();
+    let (Some(key), None) = (chars.next(), chars.next()) else {
+        return Cow::Borrowed(ks);
+    };
+    if !shift_held || key.is_alphabetic() {
+        return Cow::Borrowed(ks);
+    }
+    let unshifted = SHIFTED_US_KEYS
+        .iter()
+        .find_map(|&(shifted, base)| (shifted == key).then_some(base))
+        .unwrap_or(key);
+    let mut ks = ks.clone();
+    ks.key = unshifted.to_string();
+    ks.modifiers.shift = true;
+    Cow::Owned(ks)
+}
+
+/// The key press now being handled, as stored shortcuts name it. Use it before [`capture_hotkey`]
+/// and [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
+pub fn pressed_keystroke<'a>(ks: &'a Keystroke, window: &Window) -> Cow<'a, Keystroke> {
+    with_held_shift(ks, window.modifiers().shift)
+}
+
 /// Returns true when a focused text input should keep this keystroke rather than letting a hotkey steal it.
 pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let m = ks.modifiers;
@@ -386,6 +437,7 @@ pub struct Keymap {
     bindings: HashMap<String, [Option<String>; HOTKEY_WINDOWS]>,
     dispatch: HashMap<(HotkeyWindow, NormalizedKey), String>,
     generation: u64,
+    shift_held: bool,
 }
 
 impl Keymap {
@@ -519,7 +571,7 @@ impl Keymap {
         if in_text_field && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
-        let key = NormalizedKey::from_keystroke(ks)?;
+        let key = NormalizedKey::from_keystroke(&with_held_shift(ks, self.shift_held))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
         }
@@ -690,6 +742,10 @@ impl KeymapEntity {
 
     pub fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    pub(crate) fn set_shift_held(&mut self, held: bool) {
+        self.keymap.shift_held = held;
     }
 
     pub fn hotkey_map(&self) -> &HotkeyMap {
@@ -1059,106 +1115,22 @@ impl KeymapEntity {
         self.emit_changed(cx);
     }
 
-    /// Loads stored shortcuts (both TOML overrides and legacy `shortcuts.hotkeys` lines), drops retired bindings with
-    /// localized notices, logs invalid shortcut tokens without installing them, and returns all emitted notices.
-    pub fn sanitize_and_sync_from_settings(
-        &mut self,
-        settings: &Entity<SettingsEntity>,
-        i18n: &I18n,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let mut notices = Vec::new();
-        let (legacy_lines, overrides, automation) = {
-            let s = settings.read(cx);
-            (
-                s.list(ids::SHORTCUTS_HOTKEYS, WindowId(0)),
-                s.hotkey_overrides(),
-                s.automation_hotkeys(),
-            )
+    /// Removes the stored shortcuts of retired commands, and returns each command's id with its shortcut.
+    pub fn drop_retired_shortcuts(&self, cx: &mut Context<Self>) -> Vec<(i32, String)> {
+        let Some(settings) = self.settings.clone() else {
+            return Vec::new();
         };
-
-        let mut map = if !legacy_lines.is_empty() {
-            let mut parsed = HotkeyMap::new();
-            hikari_hotkeys::load_default_hotkeys(&mut parsed, true);
-            read_hotkey_lines(&mut parsed, &legacy_lines);
-            let dropped = drop_retired_hotkeys(&mut parsed);
-            if !dropped.is_empty() {
-                for (key, hk) in &dropped {
-                    if let Some(ftl_id) = retired_hotkey_notice_ftl(key.id) {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", hk.accel.clone());
-                        notices.push(i18n.format(ftl_id, &args));
-                    }
-                }
-                let kept: Vec<String> = legacy_lines
-                    .iter()
-                    .filter(|line| {
-                        let first = line.split_whitespace().next().unwrap_or_default();
-                        let id = first.parse::<i32>().ok().or_else(|| hotkey_id_of(first));
-                        !id.is_some_and(is_retired_hotkey)
-                    })
-                    .cloned()
-                    .collect();
-                let _ = settings.update(cx, |s, cx| {
-                    s.set(ids::SHORTCUTS_HOTKEYS, SettingValue::List(kept), cx)
-                });
-            }
-            parsed
-        } else {
-            let mut removed_overrides = Vec::new();
-            for ov in &overrides {
-                let id = ov
-                    .action
-                    .parse::<i32>()
-                    .ok()
-                    .or_else(|| hotkey_id_of(&ov.action));
-                if let Some(id) = id
-                    && is_retired_hotkey(id)
-                {
-                    if let Some(ftl_id) = retired_hotkey_notice_ftl(id) {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", ov.shortcut.clone());
-                        notices.push(i18n.format(ftl_id, &args));
-                    }
-                    removed_overrides.push((ov.window.clone(), ov.action.clone(), None));
-                }
-            }
-            if !removed_overrides.is_empty() {
-                settings.update(cx, |s, cx| {
-                    let _ = s.apply_hotkey_overrides(&removed_overrides, cx);
-                });
-            }
-            build_hotkey_map(&overrides)
-        };
-
-        for hotkey in map.values() {
-            if hotkey.accel.is_empty() {
-                continue;
-            }
-            if let Some(bad) = invalid_hotkey_key(&hotkey.accel) {
-                let mut args = FluentArgs::new();
-                args.set("arg1", bad);
-                notices.push(i18n.format("hotkeys-shortcut-is-invalid", &args));
+        let mut dropped = Vec::new();
+        let mut changes = Vec::new();
+        for ov in settings.read(cx).hotkey_overrides() {
+            let id = ov.action.parse().ok().or_else(|| hotkey_id_of(&ov.action));
+            if let Some(id) = id.filter(|&id| is_retired_hotkey(id)) {
+                dropped.push((id, ov.shortcut));
+                changes.push((ov.window, ov.action, None));
             }
         }
-
-        let _ = drop_retired_hotkeys(&mut map);
-        self.hotkey_map = map;
-        self.saved_automation = automation.clone();
-        let saved: Vec<SavedScriptBinding> = automation
-            .iter()
-            .map(|entry| SavedScriptBinding {
-                id: entry.id.clone(),
-                window: HotkeyWindow::from_toml_table_name(&entry.window)
-                    .unwrap_or(HotkeyWindow::Global),
-                shortcut: entry.shortcut.clone(),
-            })
-            .collect();
-        self.scripts.load_saved(&saved);
-        self.scripts.resolve(&self.hotkey_map);
-        self.rebuild_keymap_from_hotkey_map();
-        self.emit_changed(cx);
-        notices
+        settings.update(cx, |s, cx| s.apply_hotkey_overrides(&changes, cx));
+        dropped
     }
 
     /// Resolves a non-global window-scoped keystroke following `qt-final` cross-window routing rules.
@@ -1172,7 +1144,7 @@ impl KeymapEntity {
         if window == HotkeyWindow::Editor && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
-        let pressed = format_accel(ks)?;
+        let pressed = format_accel(&with_held_shift(ks, self.keymap.shift_held))?;
         let routed = |k: HotkeyKey| -> Option<HotkeyWindow> {
             let id = k.id;
             if k.window != HotkeyWindow::Audio {
@@ -1369,20 +1341,13 @@ impl HoveredPanelKeyRouter {
     }
 }
 
-/// Opens the global [`HotkeyCaptureHandle`] for a Shift+click shortcut gesture on a button or menu item.
-pub fn open_shortcut_gesture(
-    command_symbol: &str,
-    preferred_window: Option<HotkeyWindow>,
-    offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> bool {
+/// Opens the shortcut capture window for a Shift+click on a button or menu item, starting in the
+/// command's own window. Returns `false` when the symbol is unknown.
+pub fn open_shortcut_gesture(command_symbol: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(command_id) = hotkey_id_of(command_symbol) else {
         return false;
     };
-    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
-    open_hotkey_capture(command_id, default_window, offer_windows, mode, window, cx)
+    open_hotkey_capture(command_id, hotkey_window_of(command_id), true, window, cx)
 }
 
 /// Shift+click (primary) or Ctrl+click (`second`: the paired hotkey `id - 10`) on a panel button, as qt-final's
@@ -1402,22 +1367,14 @@ pub fn open_button_shortcut_gesture(
     if hotkey_name(id).is_none() {
         return false;
     }
-    open_hotkey_capture(
-        id,
-        hotkey_window,
-        false,
-        HotkeyCaptureMode::Compact,
-        Some(window),
-        cx,
-    )
+    open_hotkey_capture(id, hotkey_window, false, window, cx)
 }
 
 fn open_hotkey_capture(
     command_id: i32,
     default_window: HotkeyWindow,
     offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
+    window: &mut Window,
     cx: &mut App,
 ) -> bool {
     let Some(capture) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone()) else {
@@ -1431,7 +1388,6 @@ fn open_hotkey_capture(
             command_id,
             default_window,
             offer_windows,
-            mode,
             Box::new(move |accel, chosen_window, popup, cx| {
                 let conflict =
                     keymap
@@ -1461,7 +1417,6 @@ fn open_hotkey_capture(
                     });
                 }
             }),
-            None,
             window,
             cx,
         );
@@ -1504,6 +1459,40 @@ fn build_hotkey_map(overrides: &[HotkeyOverride]) -> HotkeyMap {
         }
     }
     map
+}
+
+/// Removes stored shortcuts of retired commands, and tells the application Log what to use instead
+/// and which shortcuts can't be pressed.
+pub fn check_stored_shortcuts(cx: &mut App) {
+    let keymap = cx.global::<KeymapHandle>().0.clone();
+    let retired = keymap.update(cx, |keymap, cx| keymap.drop_retired_shortcuts(cx));
+    let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
+    let text = |message: &str, shortcut: String| {
+        let mut args = FluentArgs::new();
+        args.set("arg1", shortcut);
+        i18n.format(message, &args)
+    };
+    let title = i18n.get("options-shortcuts").into_owned();
+    let retired = retired
+        .into_iter()
+        .filter(|(_, shortcut)| !shortcut.is_empty())
+        .filter_map(|(id, shortcut)| Some((retired_hotkey_notice_ftl(id)?, shortcut)))
+        .map(|(message, shortcut)| (LogSeverity::Info, text(message, shortcut)));
+    let invalid = keymap
+        .read(cx)
+        .hotkey_map
+        .values()
+        .filter_map(|hotkey| invalid_hotkey_key(&hotkey.accel))
+        .map(|key| {
+            (
+                LogSeverity::Warning,
+                text("hotkeys-shortcut-is-invalid", key),
+            )
+        });
+    let notices: Vec<_> = retired.chain(invalid).collect();
+    for (severity, text) in notices {
+        notice(cx, severity, title.clone(), text);
+    }
 }
 
 /// Global handle holding the shared reactive [`KeymapEntity`].

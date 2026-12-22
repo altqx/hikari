@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod attachments_window;
 pub mod export_dialog;
 pub mod find_replace_panel;
 pub mod problems_panel;
@@ -8,6 +9,9 @@ pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
 pub mod style_manager_panel;
+pub mod timing_assistant;
+pub mod translation_matching;
+pub mod translation_panel;
 
 use std::cell::OnceCell;
 use std::fs;
@@ -24,7 +28,7 @@ use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_settings::write_file_atomically;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
+    I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, needs_met,
 };
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
@@ -93,14 +97,29 @@ pub use shift_times_panel::{
     NarrowShiftLayoutReport, SHIFT_TIMES_HOTKEY_COMMAND_ID, SHIFT_TIMES_PANEL_NAME,
     SHOW_SHIFT_TIMES_COMMAND_ID, SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, ShiftStylesPopupState,
     ShiftTimesPanelRegistration, ShiftTimesPanelView, ShiftTimesStateGlobal,
-    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, pack_shift_options,
-    parse_ass_time_ms, run_shift_command,
+    TIMING_POSTPROCESSOR_HOTKEY_COMMAND_ID, load_shift_settings_from_store, open_timing_assistant,
+    pack_shift_options, parse_ass_time_ms, run_shift_command,
 };
 pub use style_manager_panel::{
     BORDER_STYLES, BorderStyleOption, CatalogRowInfo, MissingStylePrompt, STYLE_ENCODINGS,
     STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME, StyleColourPopover, StyleColourSlot,
     StyleEditorLayoutReport, StyleEditorState, StyleEncodingOption, StyleManagerPanelRegistration,
     StyleManagerView, TransferClashInfo,
+};
+pub use timing_assistant::{
+    TIMING_ASSISTANT_ACCEPT_COMMAND_ID, TIMING_ASSISTANT_COMMAND_ID, TimingAssistantView,
+    register_timing_helper_commands,
+};
+pub use translation_matching::{
+    PASTE_TRANSLATION_COMMAND_ID, ShownLines, TRANSLATION_MATCHING_COMMAND_ID,
+    TranslationMatchingView, can_shift_translation, paste_translation_file, shift_translation,
+    shown_lines,
+};
+pub use translation_panel::{
+    ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
+    TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook,
+    translation_mode_available, translation_mode_on, turn_off_translation_mode_now,
+    turn_on_translation_mode,
 };
 
 struct ActiveDocReadHost<'a> {
@@ -278,7 +297,7 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
     }
 }
 
-fn is_empty_command_args(args: &Value) -> bool {
+pub fn is_empty_command_args(args: &Value) -> bool {
     match args {
         Value::Null => true,
         Value::Object(map) => map.is_empty(),
@@ -286,9 +305,13 @@ fn is_empty_command_args(args: &Value) -> bool {
     }
 }
 
-fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     if is_empty_command_args(args) {
-        return Ok(json!({ "panel": FIND_PANEL_NAME }));
+        return if hikari_shell::show_panel(FIND_PANEL_NAME, cx) {
+            Ok(json!({ "panel": FIND_PANEL_NAME }))
+        } else {
+            Err(CommandError::Execution("the Find panel is not here".into()))
+        };
     }
     let Some(map) = args.as_object() else {
         return Err(CommandError::Execution(
@@ -457,6 +480,21 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         })?)
     };
 
+    let scope = match map.get("lines") {
+        None => ExportLineScope::All,
+        Some(value) => value
+            .as_str()
+            .and_then(ExportLineScope::from_id)
+            .ok_or_else(|| {
+                CommandError::Execution("`lines` must be `all`, `selected` or `shown`".into())
+            })?,
+    };
+    if export_target.is_none() && scope != ExportLineScope::All {
+        return Err(CommandError::Execution(
+            "`lines` needs an export `format` other than ass".into(),
+        ));
+    }
+
     let mut requested_filters = Vec::new();
     if let Some(filters_val) = map.get("filters") {
         let Some(arr) = filters_val.as_array() else {
@@ -474,7 +512,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     }
 
-    let mut working_doc = {
+    let (mut working_doc, mut lines) = {
         let Some(ws_handle) = cx.try_global::<WorkspaceHandle>() else {
             return Err(CommandError::Execution("workspace unavailable".into()));
         };
@@ -482,7 +520,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let Some(session_entity) = ws.active_session_entity() else {
             return Err(CommandError::Execution("no open document".into()));
         };
-        session_entity.read(cx).document().clone()
+        (
+            session_entity.read(cx).document().clone(),
+            scope.lines(&session_entity, cx),
+        )
     };
 
     let mut ran_steps = Vec::new();
@@ -504,6 +545,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             filters: None,
             started: None,
         };
+        let before = working_doc.clone();
         let steps_result = run_export_steps(working_doc, &recipe, &available, ctx, &cancel);
         if steps_result.failed {
             let failed = steps_result
@@ -521,6 +563,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 ran_steps.push(step.name.clone());
             }
         }
+        export_dialog::keep_step_lines(&mut lines, &before, &steps_result.document);
         working_doc = steps_result.document;
     }
 
@@ -530,7 +573,15 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
             "ass",
         ),
         Some(meta) => (
-            export_document(&working_doc, meta.format, &ExportOptions::default()).bytes,
+            export_document(
+                &working_doc,
+                meta.format,
+                &ExportOptions {
+                    lines,
+                    ..Default::default()
+                },
+            )
+            .bytes,
             meta.id,
         ),
     };
@@ -546,13 +597,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
 }
 
 fn require_open_document(cx: &App) -> CommandAvailability {
-    if cx
-        .try_global::<WorkspaceHandle>()
-        .is_some_and(|ws| ws.0.read(cx).active_document().is_some())
-    {
+    if needs_met(&[Need::Document], cx) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-open-document"))
+        CommandAvailability::Disabled(None)
     }
 }
 
@@ -570,6 +618,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
             store.register(ShiftTimesPanelRegistration);
             store.register(StyleManagerPanelRegistration::new(style_catalog_dir));
             store.register(ProblemsPanelRegistration);
+            store.register(OriginalTextPanelRegistration);
         });
     }
 
@@ -599,6 +648,10 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 require_open_document,
             );
 
+            register_timing_helper_commands(reg);
+            translation_panel::register_translation_mode_state(reg);
+            translation_matching::register_translation_matching_commands(reg);
+
             reg.register_handler(EXPORT_COMMAND_ID, |args, _window, cx| {
                 run_export_command(args, cx)
             });
@@ -614,21 +667,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 run_find_replace_command(args, cx)
             });
 
-            for (cmd, target) in [
-                (SEARCH_COMMAND_ID, FIND_PANEL_NAME),
-                (SHOW_SHIFT_TIMES_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (SHOW_TIMING_POSTPROCESSOR_COMMAND_ID, SHIFT_TIMES_PANEL_NAME),
-                (STYLE_MANAGER_COMMAND_ID, STYLE_MANAGER_PANEL_NAME),
-                (QC_NOTES_COMMAND_ID, PROBLEMS_PANEL_NAME),
-            ] {
-                if reg.descriptor(cmd).is_none() {
-                    reg.register(CommandDescriptor::custom(cmd, HotkeyWindow::Global));
-                }
-                reg.register_handler(cmd, move |_args, _window, _cx| {
-                    Ok(json!({ "panel": target }))
-                });
-            }
-
             for (cmd, dialog) in [
                 (SELECT_LINES_COMMAND_ID, "select_lines"),
                 (SCRIPT_PROPERTIES_COMMAND_ID, "script_properties"),
@@ -643,5 +681,6 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 reg.set_availability(cmd, require_open_document);
             }
         });
+        attachments_window::register_attachments_command(cx);
     }
 }

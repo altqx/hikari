@@ -1,18 +1,28 @@
 #![forbid(unsafe_code)]
 
+mod control_specs;
+pub mod dialog;
+mod file_notices;
 pub mod panel;
+mod project_pages;
+mod qt_page;
+mod renderers;
 pub mod shortcuts;
+pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
 
+pub use dialog::{open_settings_dialog, open_settings_page};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,
 };
+pub use renderers::{SubtitleRenderers, subtitle_renderers};
 pub use shortcuts::{
-    CustomShortcutRow, ShortcutEditorRow, ShortcutGroupHeader, ShortcutListItem, ShortcutRow,
-    ShortcutsEditor, ShortcutsListModel, menu_global_command_ids, natural_cmp,
+    ScriptName, ShortcutEditorRow, ShortcutGroups, ShortcutNames, ShortcutsEditor,
+    menu_global_command_ids,
 };
+pub use shortcuts_page::{ShortcutArea, ShortcutItem, ShortcutsPageView};
 pub use sidebar::{
     SIDEBAR_CHEVRON_GAP_PX, SIDEBAR_CHEVRON_WIDTH_PX, SIDEBAR_CHILD_INDENT_STEP_PX,
     SIDEBAR_ICON_GAP_PX, SIDEBAR_ICON_WIDTH_PX, SIDEBAR_PARENT_LABEL_X_PX, SIDEBAR_ROW_HEIGHT_PX,

@@ -2,16 +2,16 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
-use hikari_document::{CommandRefusal, DocumentSession};
+use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere, JoinKind,
-    LegacyTimebase, PasteConversion, SortKey, SplitText, TextExtents, TextMeasurePort,
-    convert_folds_to_groups, copy_rows, copy_rows_extradata, default_word_segments, delete_lines,
-    delete_text, delete_text_keep_tags, duplicate_lines, filter_by, filter_lines,
-    hide_selected_lines, insert_line, insert_with_frame_times, join_lines, make_continuous,
-    make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines, split_at_video_time,
-    split_by_karaoke, split_by_text, split_into_frames, swap_lines, translation_mode,
-    turn_off_filtering,
+    LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
+    TextMeasurePort, convert_folds_to_groups, copy_rows, copy_rows_extradata,
+    default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
+    filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
+    make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
+    split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
+    translation_mode, turn_off_filtering,
 };
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
@@ -135,6 +135,19 @@ impl gpui::Global for GridMenuGrid {}
 pub fn grid_action_lines(cx: &App) -> Option<HashSet<LineId>> {
     let grid = cx.try_global::<GridMenuGrid>()?.0.upgrade()?;
     Some(grid.read(cx).action_lines())
+}
+
+pub fn update_grid_original_columns(
+    change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
+    cx: &mut App,
+) {
+    let grid = cx.try_global::<GridMenuGrid>().and_then(|g| g.0.upgrade());
+    let document = active_session(cx).map(|s| s.read(cx).document().clone());
+    if let (Some(grid), Some(document)) = (grid, document) {
+        grid.update(cx, |grid, cx| {
+            grid.update_original_columns(&document, change, cx);
+        });
+    }
 }
 
 fn active_is_ass(cx: &App) -> bool {
@@ -722,6 +735,13 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             Session,
             |c, cx| c.filter(cx, |s, _| convert_folds_to_groups(s).map(|_| ())),
         );
+        reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
+            if active_session(cx).is_some() && !GridView::active_has_aegisub_folds(cx) {
+                CommandAvailability::Disabled(Some("main-window-no-aegisub-folds-in-this"))
+            } else {
+                available(Session, cx)
+            }
+        });
         register(reg, c, "GRID_SET_FPS_FROM_VIDEO", Video, |c, cx| {
             let Some((at, _)) = shown_frame(cx) else {
                 return Ok(json!({ "applied": false }));
@@ -914,6 +934,20 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
                     .is_some_and(|g| g.read(cx).preferences().tags_mode == mode)
             });
         }
+        reg.register_handler("GLOBAL_GRID_MARK_CURRENT_FRAME", |_args, _window, cx| {
+            let settings = cx
+                .try_global::<SettingsHandle>()
+                .map(|s| s.0.clone())
+                .ok_or_else(|| CommandError::Execution("no settings".into()))?;
+            let on = !setting_bool(ids::GRID_MARK_CURRENT_FRAME, cx);
+            settings
+                .update(cx, |s, cx| s.set(ids::GRID_MARK_CURRENT_FRAME, on, cx))
+                .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
+            Ok(json!({ "on": on }))
+        });
+        reg.set_checked("GLOBAL_GRID_MARK_CURRENT_FRAME", |cx| {
+            setting_bool(ids::GRID_MARK_CURRENT_FRAME, cx)
+        });
         for (id, command) in TEXT_COMMANDS {
             register(reg, c, id, Selection, move |c, cx| {
                 run_text_command(c, command, cx)

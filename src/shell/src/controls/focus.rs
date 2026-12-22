@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
     KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription,
-    WeakFocusHandle, Window, actions,
+    WeakFocusHandle, Window, WindowId, actions,
 };
 
 actions!(hikari_controls, [FocusNext, FocusPrevious]);
@@ -86,12 +87,8 @@ fn mark_tab_focus(focus: &FocusHandle, by_key: bool, window: &mut Window, cx: &m
     });
 }
 
-/// Qt's `visualFocus`: focused by the keyboard or by [`focus_as_tab`], not by the mouse.
-pub fn visual_focus(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window) && (window.last_input_was_keyboard() || tab_focused(focus, window, cx))
-}
-
-/// Focused by Tab, Shift+Tab or [`focus_as_tab`]: the reasons qt-final's `TextField` rings.
+/// Focused by Tab, Shift+Tab or [`focus_as_tab`]: Qt's `visualFocus`, when a control shows its
+/// focus outline.
 pub fn tab_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     tab_mark(focus, window, cx).is_some()
 }
@@ -168,14 +165,16 @@ pub(crate) fn is_keyboard_click(event: &ClickEvent) -> bool {
 }
 
 #[derive(Default)]
-struct FocusedPushButton(Option<WeakFocusHandle>);
+struct FocusedPushButtons(HashMap<WindowId, WeakFocusHandle>);
 
-impl Global for FocusedPushButton {}
+impl Global for FocusedPushButtons {}
 
-/// Records `focus` as the focused push button when it has focus.
+/// Records `focus` as its window's focused push button when it has focus.
 pub(crate) fn note_push_button(focus: &FocusHandle, window: &Window, cx: &mut App) {
     if focus.is_focused(window) {
-        cx.set_global(FocusedPushButton(Some(focus.downgrade())));
+        let buttons = &mut cx.default_global::<FocusedPushButtons>().0;
+        buttons.retain(|_, button| button.upgrade().is_some());
+        buttons.insert(window.window_handle().window_id(), focus.downgrade());
     }
 }
 
@@ -185,7 +184,46 @@ pub(crate) fn push_button_focused(window: &Window, cx: &App) -> bool {
     let Some(focused) = window.focused(cx) else {
         return false;
     };
-    cx.try_global::<FocusedPushButton>()
-        .and_then(|button| button.0.as_ref())
+    cx.try_global::<FocusedPushButtons>()
+        .and_then(|buttons| buttons.0.get(&window.window_handle().window_id()))
         .is_some_and(|button| *button == focused)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, IntoElement, Render, TestAppContext, WindowHandle, div};
+
+    use super::*;
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn enter_stays_with_a_dialogs_focused_button_while_another_window_redraws(
+        cx: &mut TestAppContext,
+    ) {
+        fn focus_a_button(window: WindowHandle<Blank>, cx: &mut TestAppContext) -> FocusHandle {
+            window
+                .update(cx, |_, window, cx| {
+                    let button = cx.focus_handle();
+                    window.focus(&button, cx);
+                    note_push_button(&button, window, cx);
+                    button
+                })
+                .unwrap()
+        }
+        let dialog = cx.add_window(|_, _| Blank);
+        let behind = cx.add_window(|_, _| Blank);
+        let _cancel = focus_a_button(dialog, cx);
+        let _opener = focus_a_button(behind, cx);
+        let on_button = dialog
+            .update(cx, |_, window, cx| push_button_focused(window, cx))
+            .unwrap();
+        assert!(on_button);
+    }
 }

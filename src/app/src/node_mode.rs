@@ -8,22 +8,18 @@ use gpui::{
 use hikari_dock::DockWorkspace;
 use hikari_node_panel::{
     NodeEffects, NodeEffectsEvent, NodeGraphRegistration, NodeInspectorRegistration,
-    NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_INSPECTOR,
-    PANEL_NODE_SOURCES, open_library_dialog, register_node_effects_command,
+    NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_SOURCES,
+    open_library_dialog,
 };
-use hikari_shell::{CommandRegistry, I18nHandle, PanelRegistrationStore};
+use hikari_shell::{I18nHandle, PanelRegistrationStore};
 
-/// Registers the Node effects panels and the `GLOBAL_NODE_EFFECTS` command, and points the
-/// controller at the user's graph library.
+/// Registers the Node effects panels and points the controller at the user's graph library.
 pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(NodeGraphRegistration);
         panels.register(NodeInspectorRegistration);
         panels.register(NodeSourcesRegistration);
     });
-    if cx.has_global::<CommandRegistry>() {
-        register_node_effects_command(cx);
-    }
     let (send, mut urls) = mpsc::unbounded::<String>();
     cx.spawn(async move |cx| {
         while let Some(url) = urls.next().await {
@@ -44,7 +40,7 @@ pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
     });
 }
 
-/// The window's side of Node effects mode: the mode bar and the panels that come and go with it.
+/// The window's side of Node effects mode: the mode bar and the panels it asks for.
 pub(crate) struct NodeModeHost {
     bar: Entity<NodeModeBarView>,
     _subscription: Subscription,
@@ -62,23 +58,7 @@ impl NodeModeHost {
             &effects,
             window,
             move |_, _, event: &NodeEffectsEvent, window, cx| match event {
-                NodeEffectsEvent::ModeChanged(on) => {
-                    if *on {
-                        for name in [PANEL_NODE_INSPECTOR, PANEL_NODE_SOURCES, PANEL_NODE_GRAPH] {
-                            ensure_entry(&dock, name, window, cx);
-                        }
-                    }
-                    dock.update(cx, |ws, cx| {
-                        for name in [PANEL_NODE_INSPECTOR, PANEL_NODE_SOURCES, PANEL_NODE_GRAPH] {
-                            let _ = if *on {
-                                ws.show_panel(name, window, cx).map(|()| true)
-                            } else {
-                                ws.hide_panel(name, window, cx)
-                            };
-                        }
-                    });
-                    cx.notify();
-                }
+                NodeEffectsEvent::ModeChanged(_) => cx.notify(),
                 NodeEffectsEvent::SourcesRequested => {
                     ensure_entry(&dock, PANEL_NODE_SOURCES, window, cx);
                     dock.update(cx, |ws, cx| {

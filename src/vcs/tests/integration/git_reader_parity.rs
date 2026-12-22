@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hikari_vcs::{GitEngine, GitLimits, VcsPort, VcsProblem, find_git_executable};
+use hikari_vcs::{
+    GitEngine, GitLimits, TrustMode, VcsPort, VcsProblem, clean_untrusted_env, find_git_executable,
+    guarded_untrusted_args,
+};
 
 const OLD_ASS: &str = "[Script Info]\nTitle: old\n";
 const NEW_ASS: &str = "[Script Info]\nTitle: new\n";
@@ -35,7 +38,6 @@ impl TempWorkspace {
         self.repo().join("season1").join(name)
     }
 
-    #[cfg(unix)]
     fn marker(&self) -> PathBuf {
         self.root.join("ran")
     }
@@ -113,39 +115,44 @@ impl TempWorkspace {
         fs::set_permissions(path, perms).unwrap();
     }
 
-    #[cfg(unix)]
-    fn hostile_config(&self) -> String {
-        let script = self.root.join("hostile.sh");
-        let body = format!(
-            "#!/bin/sh\necho \"$0 $*\" >> '{}'\ncat > /dev/null 2>&1\nexit 0\n",
-            self.marker().display()
-        );
-        self.write(&script, body.as_bytes());
-        Self::make_executable(&script);
+    /// Git for Windows runs any file that starts with `#!`.
+    #[cfg(windows)]
+    fn make_executable(_: &Path) {}
 
-        let hooks = self.root.join("hooks");
-        fs::create_dir_all(&hooks).unwrap();
-        for hook in [
-            "post-checkout",
-            "pre-commit",
-            "reference-transaction",
-            "post-index-change",
-            "pre-auto-gc",
-        ] {
-            fs::copy(&script, hooks.join(hook)).unwrap();
+    fn program(&self) -> String {
+        let script = self.root.join("program.sh");
+        if !script.exists() {
+            let body = format!(
+                "#!/bin/sh\necho \"$0 $*\" >> '{}'\n",
+                in_config(&self.marker())
+            );
+            self.write(&script, body.as_bytes());
+            Self::make_executable(&script);
         }
-        format!(
-            "[core]\n\tpager = '{s}'\n\tfsmonitor = {s}\n\thooksPath = {h}\n\
-             [diff \"x\"]\n\ttextconv = '{s}'\n\
-             [filter \"x\"]\n\tsmudge = '{s}'\n\tclean = '{s}'\n\
-             [gpg]\n\tprogram = {s}\n\
-             [log]\n\tshowSignature = true\n",
-            s = script.display(),
-            h = hooks.display()
-        )
+        in_config(&script)
     }
 
-    #[cfg(unix)]
+    fn add_config(&self, text: &str) {
+        let path = self.repo().join(".git/config");
+        let mut config = fs::read_to_string(&path).unwrap();
+        config.push_str(text);
+        fs::write(path, config).unwrap();
+    }
+
+    fn add_attributes(&self, text: &str) {
+        self.write(&self.repo().join(".gitattributes"), text.as_bytes());
+    }
+
+    /// Takes `v1`'s subtitle out of the object store, as a partial clone leaves it.
+    fn lose_old_blob(&self) -> String {
+        let oid = String::from_utf8(self.git_ok(&["rev-parse", "v1:season1/a.ass"])).unwrap();
+        let oid = oid.trim().to_owned();
+        let (folder, file) = oid.split_at(2);
+        let object = self.repo().join(".git/objects").join(folder).join(file);
+        fs::rename(object, self.root.join("lost-object")).unwrap();
+        oid
+    }
+
     fn give_head_pgp_signature(&self) {
         let mut body = self.git_ok(&["cat-file", "commit", "HEAD"]);
         if !body.ends_with(b"\n") {
@@ -184,6 +191,11 @@ impl Drop for TempWorkspace {
 
 fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Git config and shell scripts read a backslash as an escape.
+fn in_config(p: &Path) -> String {
+    s(p).replace('\\', "/")
 }
 
 #[test]
@@ -348,25 +360,182 @@ fn without_git_it_says_to_install_it() {
     );
 }
 
-#[test]
-fn a_hostile_repository_config_runs_nothing() {
-    let (ws, reader) = TempWorkspace::setup_fixture("hostile-repo");
-    #[cfg(unix)]
-    {
+/// Sets a repository up and returns the plain Git command that runs its program.
+type Trap = fn(&TempWorkspace) -> &'static [&'static str];
+
+const TRAPS: &[(&str, Trap)] = &[
+    ("clean filter", |ws| {
+        ws.add_config(&format!("[filter \"x\"]\n\tclean = {}\n", ws.program()));
+        ws.add_attributes("* filter=x\n");
+        &["status"]
+    }),
+    ("process filter", |ws| {
+        ws.add_config(&format!("[filter \"x\"]\n\tprocess = {}\n", ws.program()));
+        ws.add_attributes("* filter=x\n");
+        &["status"]
+    }),
+    ("required filter with an = in its name", |ws| {
+        ws.add_config(&format!(
+            "[filter \"a.b=c\"]\n\tclean = {}\n\trequired = true\n",
+            ws.program()
+        ));
+        ws.add_attributes("* filter=a.b=c\n");
+        &["status"]
+    }),
+    ("included config and private attributes", |ws| {
+        let git = ws.repo().join(".git");
+        let filter = format!("[filter \"x\"]\n\tclean = {}\n", ws.program());
+        ws.write(&git.join("more"), filter.as_bytes());
+        ws.write(&git.join("info/attributes"), b"* filter=x\n");
+        ws.add_config("[include]\n\tpath = more\n");
+        &["status"]
+    }),
+    ("worktree config", |ws| {
+        ws.git_ok(&["config", "extensions.worktreeConfig", "true"]);
+        ws.git_ok(&["config", "--worktree", "filter.x.clean", &ws.program()]);
+        ws.add_attributes("* filter=x\n");
+        &["status"]
+    }),
+    ("a submodule's filter", |ws| {
+        let source = ws.root.join("module");
+        fs::create_dir_all(&source).unwrap();
+        ws.git_raw(&source, &["init", "-q"]);
+        ws.write(&source.join("m.ass"), OLD_ASS.as_bytes());
+        ws.git_raw(&source, &["add", "."]);
+        ws.git_raw(&source, &["commit", "-q", "-m", "Module"]);
+        let source = in_config(&source);
+        ws.git_ok(&[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            &source,
+            "module",
+        ]);
+        ws.commit("Add the module");
+        let module = ws.repo().join("module");
+        ws.git_raw(&module, &["config", "filter.x.clean", &ws.program()]);
+        ws.write(
+            &ws.repo().join(".git/modules/module/info/attributes"),
+            b"* filter=x\n",
+        );
+        ws.write(&module.join("m.ass"), NEW_ASS.as_bytes());
+        &["status"]
+    }),
+    ("fsmonitor", |ws| {
+        ws.add_config(&format!("[core]\n\tfsmonitor = {}\n", ws.program()));
+        &["status"]
+    }),
+    ("hooks", |ws| {
+        let hooks = ws.root.join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        for hook in ["pre-commit", "post-index-change", "reference-transaction"] {
+            fs::copy(ws.program(), hooks.join(hook)).unwrap();
+        }
+        ws.add_config(&format!("[core]\n\thooksPath = {}\n", in_config(&hooks)));
+        &["commit", "-q", "--allow-empty", "-m", "Again"]
+    }),
+    ("textconv", |ws| {
+        ws.add_config(&format!("[diff \"x\"]\n\ttextconv = {}\n", ws.program()));
+        ws.add_attributes("* diff=x\n");
+        &["diff"]
+    }),
+    ("external diff", |ws| {
+        ws.add_config(&format!("[diff]\n\texternal = {}\n", ws.program()));
+        &["diff"]
+    }),
+    ("signature check, pager and credential helper", |ws| {
         ws.give_head_pgp_signature();
-        let cfg_path = ws.repo().join(".git/config");
-        let mut cfg = fs::read_to_string(&cfg_path).unwrap();
-        cfg.push_str(&ws.hostile_config());
-        fs::write(&cfg_path, cfg).unwrap();
-        ws.write(&ws.repo().join(".gitattributes"), b"* diff=x filter=x\n");
-        let _ = fs::remove_file(ws.marker());
-        let _ = reader.refs(&s(&ws.repo().join("season1")), 50).unwrap();
-        let _ = reader.show(&s(&ws.file("a.ass")), "HEAD").unwrap();
-        assert!(!ws.marker().exists());
+        ws.add_config(&format!(
+            "[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {p}\n\
+             [core]\n\tpager = {p}\n[credential]\n\thelper = {p}\n",
+            p = ws.program()
+        ));
+        &["log", "-1"]
+    }),
+    ("ssh command for a missing object", |ws| {
+        ws.add_config(&format!(
+            "[core]\n\trepositoryformatversion = 1\n\tsshCommand = {}\n\
+             [extensions]\n\tpartialClone = far\n\
+             [remote \"far\"]\n\turl = ssh://localhost/x\n\tpromisor = true\n\
+             [protocol \"ssh\"]\n\tallow = always\n",
+            ws.program()
+        ));
+        ws.lose_old_blob();
+        &["cat-file", "-p", "v1:season1/a.ass"]
+    }),
+    ("command transport for a missing object", |ws| {
+        ws.add_config(&format!(
+            "[core]\n\trepositoryformatversion = 1\n\
+             [extensions]\n\tpartialClone = far\n\
+             [remote \"far\"]\n\turl = ext::{}\n\tpromisor = true\n\
+             [protocol \"ext\"]\n\tallow = always\n",
+            ws.program()
+        ));
+        ws.lose_old_blob();
+        &["cat-file", "-p", "v1:season1/a.ass"]
+    }),
+];
+
+#[test]
+fn an_untrusted_read_runs_no_program_the_repository_names() {
+    for (name, trap) in TRAPS {
+        let (ws, reader) = TempWorkspace::setup_fixture("hostile");
+        let repo = ws.repo();
+        let runs_it = trap(&ws);
+        ws.write(&ws.file("a.ass"), b"[Script Info]\nTitle: now\n");
+
+        ws.git_raw(&repo, runs_it);
+        assert!(ws.marker().exists(), "{name}: plain Git should run it");
+        fs::remove_file(ws.marker()).unwrap();
+
+        let _ = reader.refs(&s(&repo.join("season1")), 50);
+        let _ = reader.show(&s(&ws.file("a.ass")), "HEAD");
+        let _ = reader.show(&s(&ws.file("a.ass")), "v1");
+        let status = reader.status(&repo).unwrap();
+        let _ = reader.log(&repo, None, 5);
+        let _ = reader.file_history_commits(&repo, "season1/a.ass", 5);
+        let _ = reader.read_blob_at_commit(&repo, "v1", "season1/a.ass");
+        let _ = reader.index_stages(&repo, "season1/a.ass");
+        let _ = reader.remotes(&repo);
+        let _ = reader.stashes(&repo);
+        let _ = reader.config_get_local(&repo, "user.name");
+        let _ = reader.open_operation(&repo);
+        let _ = reader.find_repositories(&repo, 6);
+
+        assert!(!ws.marker().exists(), "{name}: an untrusted read ran it");
+        assert!(
+            status.entries.iter().any(|e| e.path == "season1/a.ass"),
+            "{name}: the change still shows"
+        );
     }
-    #[cfg(not(unix))]
-    {
-        let _ = reader.refs(&s(&ws.repo().join("season1")), 50).unwrap();
-        let _ = reader.show(&s(&ws.file("a.ass")), "HEAD").unwrap();
-    }
+}
+
+/// `GIT_NO_LAZY_FETCH` hides this on a new Git; supported older ones don't know it.
+#[test]
+fn a_git_without_no_lazy_fetch_still_uses_no_transport() {
+    let (ws, _) = TempWorkspace::setup_fixture("old-lazy");
+    let (_, trap) = TRAPS.last().unwrap();
+    trap(&ws);
+    let args = ["cat-file", "-p", "v1:season1/a.ass"].map(str::to_owned);
+    let env = clean_untrusted_env();
+    Command::new(find_git_executable(None, None).unwrap())
+        .args(guarded_untrusted_args(&args))
+        .current_dir(ws.repo())
+        .env_clear()
+        .envs(env.into_iter().filter(|(k, _)| k != "GIT_NO_LAZY_FETCH"))
+        .output()
+        .unwrap();
+    assert!(!ws.marker().exists());
+}
+
+#[test]
+fn a_trusted_folder_uses_its_filters() {
+    let (ws, mut engine) = TempWorkspace::setup_fixture("trusted-filter");
+    TRAPS[0].1(&ws);
+    ws.write(&ws.file("a.ass"), b"[Script Info]\nTitle: now\n");
+    engine.set_trust(TrustMode::Trusted);
+    engine.status(&ws.repo()).unwrap();
+    assert!(ws.marker().exists());
 }

@@ -8,7 +8,8 @@ use std::thread;
 #[cfg(target_os = "linux")]
 use hikari_os_hooks::OsCredentialStore;
 use hikari_os_hooks::{
-    CredentialError, FileKeyStore, PrivatePipeServer, channel_problem, is_for_user_alone,
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, PrivatePipeServer,
+    channel_problem, is_for_user_alone,
 };
 use hikari_seams::{CredentialStore, ServiceError};
 
@@ -111,7 +112,7 @@ fn without_keyring_daemon_every_call_is_unavailable() {
 
 #[test]
 fn file_key_store_without_folder_is_unavailable() {
-    let store = FileKeyStore::new(PathBuf::new(), None);
+    let store = FileKeyStore::new(PathBuf::new());
     assert_eq!(
         store.write_secret("HikariSub", "p", "k"),
         Err(CredentialError::Unavailable)
@@ -133,33 +134,118 @@ fn file_key_store_without_folder_is_unavailable() {
 }
 
 #[test]
-fn file_key_store_migrates_from_earlier_and_enforces_user_alone() {
-    let dir = TempDir::new("file-store-migrate");
+fn file_key_store_moves_earlier_entries_once_and_keeps_the_latest_key() {
+    let dir = TempDir::new("file-store-move");
     let folder = dir.path().join("secrets");
-    let earlier = Arc::new(MemoryCredentialStore::default());
-    earlier
-        .write("HikariSub", "codex", "sk-migrated")
-        .expect("seed earlier");
+    let (newer, older) = (
+        Arc::new(MemoryCredentialStore::default()),
+        Arc::new(MemoryCredentialStore::default()),
+    );
+    let store = FileKeyStore::new(&folder)
+        .with_newer_entries(newer.clone())
+        .with_older_entries(older.clone());
+    let read = |account| store.read_secret(APP_KEY_SERVICE, account);
+    let plant = |secret| {
+        for earlier in [&newer, &older] {
+            earlier.write(APP_KEY_SERVICE, "openai", secret).unwrap();
+        }
+    };
+    let left_in_newer = || newer.read(APP_KEY_SERVICE, "openai").unwrap();
+    let file = folder.join("6f70656e6169.key");
 
-    let store = FileKeyStore::new(&folder, Some(earlier.clone()));
-    assert_eq!(
-        store
-            .read_secret("HikariSub", "codex")
-            .expect("migrated read"),
-        "sk-migrated"
-    );
+    older.write(APP_KEY_SERVICE, "openai", "older").unwrap();
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+    assert_eq!(older.read(APP_KEY_SERVICE, "openai"), Ok(None));
     assert!(is_for_user_alone(&folder));
-    assert_eq!(earlier.read("HikariSub", "codex").expect("earlier"), None);
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+
+    let as_qt_wrote_it = fs::read(&file).unwrap()["HKR1".len()..].to_vec();
+    fs::write(&file, &as_qt_wrote_it).unwrap();
+    plant("beta.7");
+    assert_eq!(read("openai").as_deref(), Ok("beta.7"));
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("beta.7"));
+
+    newer.remove(APP_KEY_SERVICE, "openai").unwrap();
+    fs::write(&file, &as_qt_wrote_it).unwrap();
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("older"));
+
+    store
+        .write_secret(APP_KEY_SERVICE, "openai", "typed")
+        .unwrap();
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
+    assert_eq!(read("openai").as_deref(), Ok("typed"));
+    store.remove_secret(APP_KEY_SERVICE, "openai").unwrap();
+    assert_eq!(left_in_newer(), None);
+    plant("planted");
+    assert_eq!(read("openai"), Err(CredentialError::NotFound));
+}
+
+#[test]
+fn moving_key_store_moves_each_key_once_and_only_after_it_reads_back() {
+    #[derive(Default)]
+    struct Forgetful(MemoryCredentialStore);
+    impl CredentialStore for Forgetful {
+        fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+            self.0.read(service, account)
+        }
+        fn write(&self, _: &str, _: &str, _: &str) -> Result<(), ServiceError> {
+            Ok(())
+        }
+        fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+            self.0.remove(service, account)
+        }
+    }
+
+    let earlier = Arc::new(MemoryCredentialStore::default());
+    let plant = |secret| earlier.write(APP_KEY_SERVICE, "openai", secret).unwrap();
+    let left = || earlier.read(APP_KEY_SERVICE, "openai").unwrap();
+    let kept = MovingKeyStore::new(Arc::new(Forgetful::default()), earlier.clone());
+    plant("qt");
+    for _ in 0..2 {
+        let read = kept.read(APP_KEY_SERVICE, "openai").unwrap();
+        assert_eq!(read.as_deref(), Some("qt"));
+    }
+    assert_eq!(left().as_deref(), Some("qt"));
+
+    let store = MovingKeyStore::new(Arc::new(MemoryCredentialStore::default()), earlier.clone());
+    let read = || store.read(APP_KEY_SERVICE, "openai").unwrap();
+    assert_eq!(read().as_deref(), Some("qt"));
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read().as_deref(), Some("qt"));
+    store.write(APP_KEY_SERVICE, "openai", "typed").unwrap();
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read().as_deref(), Some("typed"));
+    assert_eq!(store.remove(APP_KEY_SERVICE, "openai"), Ok(true));
+    assert_eq!(left(), None);
+    plant("planted");
+    assert_eq!(read(), None);
+}
+
+#[test]
+fn file_key_store_keeps_the_earlier_entry_when_the_move_fails() {
+    let dir = TempDir::new("file-store-blocked");
+    let blocked = dir.path().join("secrets");
+    fs::create_dir_all(blocked.join("6f70656e6169.key.tmp")).unwrap();
+    let earlier = Arc::new(MemoryCredentialStore::default());
+    earlier.write(APP_KEY_SERVICE, "openai", "kept").unwrap();
+    let store = FileKeyStore::new(&blocked).with_newer_entries(earlier.clone());
+    for _ in 0..2 {
+        assert_eq!(
+            store.read_secret(APP_KEY_SERVICE, "openai").as_deref(),
+            Ok("kept")
+        );
+    }
     assert_eq!(
-        store
-            .read_secret("HikariSub", "codex")
-            .expect("second read"),
-        "sk-migrated"
-    );
-    store.remove_secret("HikariSub", "codex").expect("remove");
-    assert_eq!(
-        store.read_secret("HikariSub", "codex"),
-        Err(CredentialError::NotFound)
+        earlier.read(APP_KEY_SERVICE, "openai"),
+        Ok(Some("kept".to_owned()))
     );
 }
 
@@ -168,7 +254,7 @@ fn file_key_store_migrates_from_earlier_and_enforces_user_alone() {
 fn file_key_store_round_trips_encrypted_and_goes_when_removed() {
     let dir = TempDir::new("dpapi-rt");
     let folder = dir.path().join("secrets");
-    let store = FileKeyStore::new(&folder, None);
+    let store = FileKeyStore::new(&folder);
 
     store
         .write_secret("HikariSub", "codex-chatgpt", "sk-round-trip")
@@ -264,10 +350,20 @@ fn file_key_store_unprivatizable_folder_gets_no_key() {
     // SAFETY: Freeing SDDL descriptor.
     unsafe { LocalFree(sd) };
 
-    let store = FileKeyStore::new(&folder, Some(Arc::new(MemoryCredentialStore::default())));
+    let earlier = Arc::new(MemoryCredentialStore::default());
+    earlier.write("HikariSub", "p", "sk-earlier").unwrap();
+    let store = FileKeyStore::new(&folder).with_newer_entries(earlier.clone());
     assert_eq!(
         store.write_secret("HikariSub", "p", "sk-never-stored"),
         Err(CredentialError::NotPrivate)
+    );
+    assert_eq!(
+        store.read_secret("HikariSub", "p").as_deref(),
+        Ok("sk-earlier")
+    );
+    assert_eq!(
+        earlier.read("HikariSub", "p"),
+        Ok(Some("sk-earlier".to_owned()))
     );
     assert_eq!(fs::read_dir(&folder).expect("read_dir").count(), 0);
 
@@ -293,7 +389,7 @@ fn file_key_store_low_rights_agents_cannot_read_or_list_keys() {
 
     let dir = TempDir::new("low-rights");
     let folder = dir.path().join("secrets");
-    let store = FileKeyStore::new(&folder, None);
+    let store = FileKeyStore::new(&folder);
     store
         .write_secret("HikariSub", "p", "sk-secret")
         .expect("write secret");
