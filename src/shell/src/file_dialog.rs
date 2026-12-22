@@ -9,6 +9,7 @@ use hikari_settings::{FileStore, WindowId, ids};
 
 use crate::I18nHandle;
 use crate::launch::parse_file_url;
+use crate::menu_bar::parse_mnemonic;
 use crate::overlays::{
     DialogButton, DialogButtonRole, DialogSpec, any_dialog_host, dialog_host_of,
 };
@@ -590,6 +591,15 @@ pub fn confirm_completed_name(
     host.update(cx, |host, cx| host.open(question, cx));
 }
 
+/// The portal's file chooser shows a menu letter's `&` as text.
+fn accept_label(prompt: SharedString) -> SharedString {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        parse_mnemonic(&prompt).text.into_owned().into()
+    } else {
+        prompt
+    }
+}
+
 /// Default backend using GPUI's `prompt_for_paths` and `prompt_for_new_path`.
 #[derive(Debug, Default)]
 pub struct GpuiFileDialogBackend;
@@ -608,7 +618,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             files: true,
             directories: false,
             multiple: request.multiple,
-            prompt: Some(prompt),
+            prompt: Some(accept_label(prompt)),
             ..Default::default()
         });
         let filters = request.filters;
@@ -656,7 +666,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             files: false,
             directories: true,
             multiple: request.multiple,
-            prompt: Some(prompt),
+            prompt: Some(accept_label(prompt)),
             ..Default::default()
         });
         let role = request.role;

@@ -1569,6 +1569,16 @@ pub fn catalogue_page_of(setting: &str) -> &'static str {
     }
 }
 
+/// The tags and codes that a catalogued text names, as its Fluent arguments.
+pub fn catalogue_text_args(ftl: &str) -> &'static [(&'static str, &'static str)] {
+    match ftl {
+        "options-shift-enter-inserts-a-soft" => &[("arg1", "\\n")],
+        "options-long-syllables-for" => &[("arg1", "\\kf")],
+        "options-switch-long-syllables-between-and" => &[("arg1", "\\k"), ("arg2", "\\kf")],
+        _ => &[],
+    }
+}
+
 /// Translated label for `setting`, or empty string when uncatalogued.
 pub fn catalogue_label<'a>(
     setting: &str,

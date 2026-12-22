@@ -18,6 +18,7 @@ use hikari_shell::{
     window_project,
 };
 
+use crate::catalogue_text;
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{RowInput, body_text_px, input_look, sized_input};
 
@@ -496,7 +497,7 @@ impl SettingsPanelView {
         let id = row.setting.clone();
         let (label, note) = {
             let i18n = self.i18n.read(cx);
-            let tr = |key: &'static str| i18n.runtime().get(key);
+            let tr = |key: &'static str| catalogue_text(i18n.runtime(), key);
             (
                 row.label
                     .clone()
