@@ -172,7 +172,7 @@ impl VideoPanelView {
             .appearance(false)
             .px(px(0.0))
             .py(px(0.0))
-            .h_full()
+            .size_full()
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
             .selection_colors(
