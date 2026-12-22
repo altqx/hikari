@@ -773,6 +773,7 @@ impl SharedSessionEntity {
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
+        let other_document = self.active_document != doc_id;
         self.active_document = doc_id;
         self.active_session = session.clone();
         self._session_sub = session.as_ref().map(|entity| {
@@ -796,7 +797,7 @@ impl SharedSessionEntity {
             }
             None => (Selection::default(), PlaybackCursor::default()),
         };
-        self.sync_fields(selection, playback, false, cx);
+        self.sync_fields(selection, playback, other_document, cx);
     }
 
     fn sync_fields(
