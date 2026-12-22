@@ -246,8 +246,7 @@ impl EditorPanel {
     fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
-        let focused = self.focused_field == EditorFocusField::StyleChoice
-            && tab_focused(&self.controls_focus, window, cx);
+        let focused = self.is_tabbed_to(EditorFocusField::StyleChoice, window, cx);
         let look = FieldLook {
             enabled,
             focused: false,
@@ -408,8 +407,7 @@ impl EditorPanel {
         let roles = active_theme(cx).roles;
         let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
         let on = self.state.comment();
-        let focused = self.focused_field == EditorFocusField::Comment
-            && tab_focused(&self.controls_focus, window, cx);
+        let focused = self.is_tabbed_to(EditorFocusField::Comment, window, cx);
         let fill = if on && enabled {
             roles.accent()
         } else {
@@ -532,6 +530,10 @@ impl EditorPanel {
                             window,
                             cx,
                         ),
+                    )
+                    .when(
+                        self.is_tabbed_to(EditorFocusField::StyleEdit, window, cx),
+                        |el| el.child(tool_focus_outline(cx)),
                     )
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {

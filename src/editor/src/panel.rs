@@ -6,6 +6,7 @@ use gpui::{
     KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render, SharedString, Size,
     Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
+use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, DockWorkspace, Panel, PanelEvent, PanelInfo,
     PanelState,
@@ -19,16 +20,17 @@ use hikari_editor_core::{
 };
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
-use hikari_shell::controls::mark_focused_as_tab;
+use hikari_shell::controls::{mark_focused_as_tab, tab_focused};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
-    CommandRegistry, DocumentSessionChanged, DocumentSessionEntity, EditedCaret, EditorFocusHandle,
-    HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LineSelection, LineSpan, LineText,
-    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, TextMenuAction, TextMenuCapabilities, WindowDocumentChanged, WindowSpelling,
-    WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba,
-    menu_is_open, shared_session, shell_window_of, window_spell_checker,
+    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity, EditedCaret,
+    EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LineSelection,
+    LineSpan, LineText, LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
+    TextMenuCapabilities, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
+    build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open, shared_session,
+    shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -37,8 +39,8 @@ use crate::ass_input::{AssInputKind, AssTextInput, AssTextInputEvent, MaskedKey}
 use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout, InspectorSlot,
-    MaskedTimeFieldState, NumberFieldState, TagStripFoldState, alignment_icon_role,
-    alignment_tooltip, editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
+    MaskedTimeFieldState, NumberFieldState, alignment_icon_role, alignment_tooltip,
+    editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
     pending_field_text,
 };
 use crate::remove_tags_options::{
@@ -49,13 +51,15 @@ use crate::tag_buttons::{
     TagButtonEditorEvent, TagButtonEditorPopover, TagButtonsModel, can_move_visual,
     visual_button_indices,
 };
-use crate::tag_popup::{TagListPopup, TagListPopupEvent};
-use crate::text_menu::{EditorContextMenuState, FixSuggestionsState, check_spelling_label};
+use crate::tag_popup::{TagListPopup, TagListPopupEvent, TagListView, selected_announcement};
+use crate::text_menu::{EditorContextMenuState, FixSuggestions, check_spelling_label};
 
+mod tag_button_menu;
 mod view;
 
 pub const EDITOR_PANEL_NAME: &str = "Editor";
 pub const TAG_LIST_OVERLAY_ID: &str = "editor.tag_list";
+const TAG_LIST_OPTION: &str = "editor.tag_list.option";
 
 fn editor_options_from_entity(settings: &SettingsEntity, window: WindowId) -> EditorOptions {
     let clamp = |id: &str| settings.integer(id, window).clamp(1, 1000) as i32;
@@ -126,7 +130,8 @@ pub struct EditorPanel {
     draft_redo: Vec<(EditorTextRole, String, usize)>,
     last_active_line: Option<LineId>,
     context_menu: EditorContextMenuState,
-    fix_suggestions: FixSuggestionsState,
+    fix_suggestions: Option<FixSuggestions>,
+    fix_suggestions_focus: FocusHandle,
     time_fields: [MaskedTimeFieldState; 3],
     number_fields: [NumberFieldState; 4],
     alignment_popover: AlignmentPopoverState,
@@ -135,7 +140,6 @@ pub struct EditorPanel {
     effect_edit_text: String,
     actor_dropdown_open: bool,
     effect_dropdown_open: bool,
-    folded_menu_open: bool,
     folded_groups: [bool; 4],
     time_inputs: [Entity<AssTextInput>; 3],
     number_inputs: [Entity<AssTextInput>; 4],
@@ -143,6 +147,7 @@ pub struct EditorPanel {
     effect_input: Entity<AssTextInput>,
     anchors: view::Anchors,
     tag_list_at: Option<Bounds<Pixels>>,
+    announced_tag: String,
     open_dropdown: Option<EditorFocusField>,
     alignment_button_hovered: bool,
     alignment_grid_hovered: bool,
@@ -213,7 +218,7 @@ impl EditorPanel {
         let colour_popover = cx.new(|cx| {
             ColourPopover::installed(i18n.clone(), settings.clone(), settings_window, cx)
         });
-        let tag_list_popup = cx.new(|_| TagListPopup::new());
+        let tag_list_popup = cx.new(|_| TagListPopup::new(i18n.clone()));
         let line_input = |key: &str, kind: AssInputKind, cx: &mut Context<Self>| {
             let label = SharedString::from(i18n.read(cx).get(key).into_owned());
             cx.new(|cx| AssTextInput::new(label, "", cx).with_kind(kind))
@@ -274,7 +279,8 @@ impl EditorPanel {
             draft_redo: Vec::new(),
             last_active_line: None,
             context_menu: EditorContextMenuState::default(),
-            fix_suggestions: FixSuggestionsState::default(),
+            fix_suggestions: None,
+            fix_suggestions_focus: cx.focus_handle(),
             time_fields: [
                 MaskedTimeFieldState::new(TimeFieldRole::Duration),
                 MaskedTimeFieldState::new(TimeFieldRole::Start),
@@ -292,7 +298,6 @@ impl EditorPanel {
             effect_edit_text: String::new(),
             actor_dropdown_open: false,
             effect_dropdown_open: false,
-            folded_menu_open: false,
             folded_groups: [false; 4],
             time_inputs: time_inputs.clone(),
             number_inputs: number_inputs.clone(),
@@ -300,6 +305,7 @@ impl EditorPanel {
             effect_input: effect_input.clone(),
             anchors: view::Anchors::default(),
             tag_list_at: None,
+            announced_tag: String::new(),
             open_dropdown: None,
             alignment_button_hovered: false,
             alignment_grid_hovered: false,
@@ -422,16 +428,8 @@ impl EditorPanel {
         let sub_tag_list = cx.subscribe_in(
             &tag_list_popup,
             window,
-            |this, _, event: &TagListPopupEvent, window, cx| match event {
-                TagListPopupEvent::Accept(row) => {
-                    this.accept_tag_list_row(*row, window, cx);
-                }
-                TagListPopupEvent::Dismiss => {
-                    this.close_tag_list(cx);
-                }
-                TagListPopupEvent::ToggleOption(flag) => {
-                    this.toggle_tag_list_option(*flag, window, cx);
-                }
+            |this, _, event: &TagListPopupEvent, window, cx| {
+                this.handle_tag_list_event(event, window, cx);
             },
         );
 
@@ -578,8 +576,8 @@ impl EditorPanel {
         cx.notify();
     }
 
-    pub fn fix_suggestions(&self) -> &FixSuggestionsState {
-        &self.fix_suggestions
+    pub fn fix_suggestions(&self) -> Option<&FixSuggestions> {
+        self.fix_suggestions.as_ref()
     }
 
     pub fn spell_marks(&self, role: EditorTextRole) -> &[SpellMark] {
@@ -590,71 +588,125 @@ impl EditorPanel {
         self.state.tag_list_mut().set_plugin_snippets(snippets);
     }
 
-    pub fn open_tag_list_options(&mut self, cx: &mut Context<Self>) {
-        if self.state.tag_list().open() {
-            self.tag_list_popup
-                .update(cx, |pop, cx| pop.set_options_open(true, cx));
-            cx.notify();
+    fn show_tag_list_options(
+        &mut self,
+        spec: ContextMenuSpec,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let options = self.state.tag_list().options();
+        let i18n = self.i18n.read(cx);
+        let items = [
+            (
+                TagListOptions::SHOW_DESCRIPTION,
+                "tag-list-show-description",
+            ),
+            (TagListOptions::SHOW_ALL_TAGS, "tag-list-show-all-tags"),
+            (
+                TagListOptions::SHOW_VSFILTER_MOD,
+                "tag-list-show-vsfiltermod-tags",
+            ),
+        ]
+        .map(|(option, key)| {
+            LiteralMenuItem::new(TAG_LIST_OPTION, i18n.get(key).into_owned())
+                .args(json!({ "option": option.bits() }))
+                .enabled(true)
+                .checked(options.contains(option))
+                .into()
+        });
+        let weak = cx.entity().downgrade();
+        let spec = ContextMenuSpec {
+            items: items.into(),
+            ..spec
+        }
+        .on_activate(move |id, args, window, cx| {
+            let Some(option) = args.get("option").and_then(serde_json::Value::as_u64) else {
+                return false;
+            };
+            id == TAG_LIST_OPTION
+                && weak
+                    .update(cx, |editor, cx| {
+                        editor.toggle_tag_list_option(
+                            TagListOptions::from_bits(option as u8),
+                            window,
+                            cx,
+                        );
+                    })
+                    .is_ok()
+        });
+        show_context_menu(window, cx, spec);
+    }
+
+    fn handle_tag_list_event(
+        &mut self,
+        event: &TagListPopupEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.state.tag_list_mut();
+        match event {
+            TagListPopupEvent::Point(row) => {
+                list.pointer_at(*row as isize);
+            }
+            TagListPopupEvent::Take(row) => {
+                if list.pointer_at(*row as isize) {
+                    self.accept_tag_list_row(window, cx);
+                    return;
+                }
+            }
+            TagListPopupEvent::Wheel(notches) => list.wheel(*notches),
+            TagListPopupEvent::ScrollTo(row) => list.scroll_by(row - list.scroll_position()),
+            TagListPopupEvent::OptionsBelow(bounds) => {
+                let spec = ContextMenuSpec::new(bounds.origin, Vec::new()).below(*bounds);
+                self.show_tag_list_options(spec, window, cx);
+            }
+            TagListPopupEvent::OptionsAt { row, position } => {
+                if list.pointer_at(*row as isize) {
+                    let spec = ContextMenuSpec::new(*position, Vec::new());
+                    self.show_tag_list_options(spec, window, cx);
+                }
+            }
+        }
+        if self.state.tag_list().popup_shown() {
+            self.refresh_tag_list(cx);
         }
     }
 
-    pub fn close_tag_list_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_tag_list(&mut self, cx: &mut Context<Self>) {
+        let view = TagListView::new(self.state.tag_list(), self.i18n.read(cx));
         self.tag_list_popup
-            .update(cx, |pop, cx| pop.set_options_open(false, cx));
-        self.input_for(self.active_role)
-            .update(cx, |view, cx| view.focus(window, cx));
-        cx.notify();
+            .update(cx, |popup, cx| popup.show(view, cx));
+        let said = selected_announcement(self.state.tag_list(), self.i18n.read(cx));
+        if !said.is_empty() && said != self.announced_tag {
+            self.announced_tag.clone_from(&said);
+            if let Some(host) = cx.try_global::<AnnouncementHostHandle>() {
+                host.0
+                    .clone()
+                    .update(cx, |host, cx| host.announce_polite(said, cx));
+            }
+        }
     }
 
-    pub fn toggle_tag_list_option(
+    fn toggle_tag_list_option(
         &mut self,
         flag: TagListOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(next) = self.state.tag_list_mut().toggle_option(flag) {
-            let _ = self.settings.update(cx, |s, cx| {
-                s.set(
-                    ids::TEXT_EDITOR_TAG_LIST_OPTIONS,
-                    i64::from(next.bits()),
-                    cx,
-                )
-            });
-            self.tag_list_popup.update(cx, |pop, cx| {
-                pop.set_options(next, cx);
-                pop.set_options_open(false, cx);
-            });
-            let anchor_rect = self
-                .input_for(self.active_role)
-                .read(cx)
-                .caret_bounds()
-                .unwrap_or_default();
-            self.sync_tag_list_overlay(anchor_rect, window, cx);
-            self.input_for(self.active_role)
-                .update(cx, |view, cx| view.focus(window, cx));
-            cx.notify();
-        }
-    }
-
-    pub fn hover_tag_list_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.state.tag_list_mut().pointer_at(row as isize) {
-            let rows = self.state.tag_list().rows();
-            let sel = self.state.tag_list().selection().max(0) as usize;
-            self.tag_list_popup
-                .update(cx, |pop, cx| pop.set_rows(rows, sel, cx));
-            cx.notify();
-        }
-    }
-
-    pub fn click_tag_list_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.accept_tag_list_row(row, window, cx);
-        self.input_for(self.active_role)
-            .update(cx, |view, cx| view.focus(window, cx));
-    }
-
-    pub fn on_editor_focus_lost(&mut self, cx: &mut Context<Self>) {
-        self.close_tag_list(cx);
-        cx.notify();
+        let Some(next) = self.state.tag_list_mut().toggle_option(flag) else {
+            return;
+        };
+        let _ = self.settings.update(cx, |s, cx| {
+            s.set(
+                ids::TEXT_EDITOR_TAG_LIST_OPTIONS,
+                i64::from(next.bits()),
+                cx,
+            )
+        });
+        let input = self.input_for(self.active_role).clone();
+        let anchor = input.read(cx).caret_bounds().unwrap_or_default();
+        self.sync_tag_list_overlay(anchor, cx);
+        input.update(cx, |view, cx| view.focus(window, cx));
     }
 
     pub fn discard(&mut self, cx: &mut Context<Self>) {
@@ -725,16 +777,10 @@ impl EditorPanel {
         let Some(video_ms) = video_ms else {
             return false;
         };
-        let sel = self
-            .input_for(self.active_role)
-            .read(cx)
-            .selected_range_utf16();
-        let target = if self.state.translation_mode() {
-            EditorTextRole::Translation
-        } else {
-            EditorTextRole::Original
-        };
-        let prev_text = self.input_for(target).read(cx).content().to_owned();
+        let target = self.line_text_role(LineText::Edited);
+        let input = self.input_for(target).read(cx);
+        let sel = input.selected_range_utf16();
+        let prev_text = input.content().to_owned();
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
@@ -879,11 +925,14 @@ impl EditorPanel {
         role: EditorTextRole,
         offset_utf8: usize,
         from_keyboard: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if from_keyboard && self.state.tag_list().open() {
             self.context_menu.open = false;
-            self.open_tag_list_options(cx);
+            let below = self.tag_list_popup.read(cx).options_button();
+            let spec = ContextMenuSpec::new(below.origin, Vec::new()).below(below);
+            self.show_tag_list_options(spec, window, cx);
             return;
         }
         self.active_role = role;
@@ -963,16 +1012,21 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(replacement) = self.fix_suggestions.rows.get(index).cloned() else {
+        let Some(FixSuggestions {
+            role,
+            word_utf16,
+            rows,
+            ..
+        }) = self.fix_suggestions.take()
+        else {
             return false;
         };
-        let Some(range) = self.fix_suggestions.word_range_utf16.clone() else {
-            return false;
-        };
-        let role = self.fix_suggestions.role;
-        self.fix_suggestions.opened = false;
-        self.fix_suggestions.rows.clear();
-        self.apply_spelling_fix(role, range.start, range.end, &replacement, window, cx)
+        self.input_for(role)
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+        rows.get(index).is_some_and(|word| {
+            self.apply_spelling_fix(role, word_utf16.start, word_utf16.end, word, window, cx)
+        })
     }
 
     fn apply_spelling_fix(
@@ -1229,10 +1283,6 @@ impl EditorPanel {
             cx.notify();
         }
         ok
-    }
-
-    pub fn as_it_was_html(&self, role: EditorTextRole) -> String {
-        self.state.as_it_was_html(role)
     }
 
     pub fn insert_as_it_was(
@@ -1899,7 +1949,7 @@ impl EditorPanel {
                 true
             }
             "EDITBOX_TRIGGER_COMPLETION" => {
-                self.trigger_completion(window, cx);
+                self.trigger_completion(cx);
                 true
             }
             "EDITBOX_START_DIFFERENCE" | "EDITBOX_END_DIFFERENCE" => {
@@ -1951,6 +2001,12 @@ impl EditorPanel {
     ) -> bool {
         let ks = &event.keystroke;
         let plain = !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform;
+        if plain
+            && self.focused_field == EditorFocusField::Alignment
+            && (ks.key != "tab" || self.alignment_popover.takes_keys())
+        {
+            return self.alignment_popover_key(&ks.key, window, cx);
+        }
         match (self.focused_field, ks.key.as_str()) {
             (_, "tab") if plain => {
                 if ks.modifiers.shift {
@@ -1986,6 +2042,14 @@ impl EditorPanel {
                 if count > 0 && Some(next) != current {
                     self.choose_from_list(EditorFocusField::StyleChoice, next, cx);
                 }
+                true
+            }
+            (EditorFocusField::TagButton(index), "space") if plain => {
+                self.trigger_tag_button(index, Some(window), cx);
+                true
+            }
+            (EditorFocusField::MoreOptions, "space") if plain => {
+                self.show_folded_menu(window, cx);
                 true
             }
             (EditorFocusField::StyleEdit, "space" | "enter") if plain => {
@@ -2982,59 +3046,69 @@ impl EditorPanel {
     ) -> bool {
         self.alignment_popover.close();
         let ok = self.choose_alignment(alignment, cx);
-        self.focus_field(EditorFocusField::LineText, window, cx);
+        let text = match self.line_text_role(LineText::OnVideo) {
+            EditorTextRole::Original => EditorFocusField::LineText,
+            EditorTextRole::Translation => EditorFocusField::TranslationText,
+        };
+        self.focus_field(text, window, cx);
         ok
     }
 
-    pub fn alignment_popover_key(
+    fn alignment_popover_key(
         &mut self,
         key: &str,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.alignment_popover.open {
-            if matches!(key, "enter" | "return" | "space") {
-                self.open_alignment_popover(false, cx);
-                return true;
-            }
-            return false;
-        }
+        let key = key.strip_prefix("numpad").unwrap_or(key);
+        let popover = &mut self.alignment_popover;
+        let keyed = popover.takes_keys();
         match key {
-            "escape" => {
-                self.alignment_popover.close();
-                cx.notify();
-                true
+            "enter" | "space" if !keyed => self.open_alignment_popover(false, cx),
+            _ if !keyed => return false,
+            "escape" => popover.close(),
+            "enter" | "space" => {
+                let highlighted = popover.highlighted;
+                self.click_alignment_cell(highlighted, Some(window), cx);
             }
-            "enter" | "return" | "space" => {
-                let target = self.alignment_popover.highlighted;
-                self.click_alignment_cell(target, window, cx)
+            "left" => popover.move_highlight(-1, 0),
+            "right" => popover.move_highlight(1, 0),
+            "up" => popover.move_highlight(0, -1),
+            "down" => popover.move_highlight(0, 1),
+            _ => {
+                if let Ok(alignment @ 1..=9) = key.parse::<i32>() {
+                    self.click_alignment_cell(alignment, Some(window), cx);
+                }
             }
-            "left" => {
-                self.alignment_popover.move_highlight(-1, 0);
-                cx.notify();
-                true
-            }
-            "right" => {
-                self.alignment_popover.move_highlight(1, 0);
-                cx.notify();
-                true
-            }
-            "up" => {
-                self.alignment_popover.move_highlight(0, -1);
-                cx.notify();
-                true
-            }
-            "down" => {
-                self.alignment_popover.move_highlight(0, 1);
-                cx.notify();
-                true
-            }
-            other if other.len() == 1 && matches!(other.as_bytes()[0], b'1'..=b'9') => {
-                let n = (other.as_bytes()[0] - b'0') as i32;
-                self.click_alignment_cell(n, window, cx)
-            }
-            _ => false,
         }
+        cx.notify();
+        true
+    }
+
+    fn is_tabbed_to(&self, field: EditorFocusField, window: &Window, cx: &App) -> bool {
+        self.focused_field == field && tab_focused(&self.controls_focus, window, cx)
+    }
+
+    fn tab_order(&self) -> Vec<EditorFocusField> {
+        let [_, _, alignment_folded, tag_buttons_folded] = self.folded_groups;
+        let editable = self.state.editable() && self.state.has_line();
+        let mut order = Vec::new();
+        if editable && self.state.ass_fields() && !alignment_folded {
+            order.push(EditorFocusField::Alignment);
+        }
+        if editable && !tag_buttons_folded {
+            order.extend((0..self.tag_buttons.count()).map(EditorFocusField::TagButton));
+        }
+        if self.folded_groups.contains(&true) {
+            order.push(EditorFocusField::MoreOptions);
+        }
+        order.extend(editor_tab_order(
+            self.state.translation_mode(),
+            self.original_shown(),
+            self.state.ass_fields(),
+            self.state.has_end(),
+        ));
+        order
     }
 
     pub fn tab_next(
@@ -3042,12 +3116,7 @@ impl EditorPanel {
         mut window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> EditorFocusField {
-        let order = editor_tab_order(
-            self.state.translation_mode(),
-            self.original_shown(),
-            self.state.ass_fields(),
-            self.state.has_end(),
-        );
+        let order = self.tab_order();
         let next = order
             .iter()
             .position(|&f| f == self.focused_field)
@@ -3065,12 +3134,7 @@ impl EditorPanel {
         mut window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) -> EditorFocusField {
-        let order = editor_tab_order(
-            self.state.translation_mode(),
-            self.original_shown(),
-            self.state.ass_fields(),
-            self.state.has_end(),
-        );
+        let order = self.tab_order();
         let prev = order
             .iter()
             .position(|&f| f == self.focused_field)
@@ -3107,41 +3171,6 @@ impl EditorPanel {
     pub fn minimum_panel_height(&self) -> f32 {
         let layout = self.inspector_layout();
         layout.minimum_panel_height(self.state.translation_mode(), 48.0)
-    }
-
-    pub fn tag_strip_fold(&self) -> TagStripFoldState {
-        TagStripFoldState::compute(
-            (self.panel_width - INSPECTOR_CHROME_X).max(0.0),
-            self.tag_buttons.count(),
-        )
-    }
-
-    pub fn open_folded_tag_menu(&mut self, cx: &mut Context<Self>) {
-        if self.tag_strip_fold().more_button_visible {
-            self.folded_menu_open = true;
-            cx.notify();
-        }
-    }
-
-    pub fn close_folded_tag_menu(&mut self, cx: &mut Context<Self>) {
-        self.folded_menu_open = false;
-        cx.notify();
-    }
-
-    pub fn folded_menu_open(&self) -> bool {
-        self.folded_menu_open
-    }
-
-    pub fn trigger_folded_tag_button(
-        &mut self,
-        index: usize,
-        window: Option<&Window>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let ok = self.trigger_tag_button(index, window, cx);
-        self.folded_menu_open = false;
-        cx.notify();
-        ok
     }
 
     pub fn field_is_warning(&self, field: EditorFocusField) -> bool {
@@ -3255,7 +3284,7 @@ impl EditorPanel {
     }
 
     pub fn editor_problem_text(&self, cx: &App) -> String {
-        editor_problem_text(self.i18n.read(cx).runtime(), self.state.problem())
+        editor_problem_text(self.i18n.read(cx).runtime(), &self.state)
     }
 
     fn sync_fields_from_state(&mut self) {
@@ -3388,7 +3417,7 @@ impl EditorPanel {
         ok
     }
 
-    pub fn trigger_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn trigger_completion(&mut self, cx: &mut Context<Self>) {
         let role = self.active_role;
         let input = self.input_for(role).clone();
         let (text, caret_utf16, anchor_rect) = {
@@ -3425,17 +3454,16 @@ impl EditorPanel {
                 .tag_list_mut()
                 .deliver_completions(q.request_id, rows);
         }
-        self.sync_tag_list_overlay(anchor_rect, window, cx);
+        self.sync_tag_list_overlay(anchor_rect, cx);
     }
 
-    fn accept_tag_list_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept_tag_list_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let role = self.active_role;
         let input = self.input_for(role).clone();
         let (text, caret_utf16) = {
             let view = input.read(cx);
             (view.content().to_owned(), view.cursor_utf16())
         };
-        self.state.tag_list_mut().pointer_at(row as isize);
         let Some(put) = self.state.tag_list_mut().put(&text, caret_utf16) else {
             self.close_tag_list(cx);
             return;
@@ -3476,35 +3504,20 @@ impl EditorPanel {
             .update(cx, |view, _| view.set_popup_open(false));
         self.translation_input
             .update(cx, |view, _| view.set_popup_open(false));
-        self.tag_list_popup
-            .update(cx, |pop, cx| pop.set_options_open(false, cx));
+        self.announced_tag.clear();
         self.tag_list_at = None;
         cx.notify();
     }
 
-    fn sync_tag_list_overlay(
-        &mut self,
-        anchor_rect: Bounds<Pixels>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let shown = self.state.tag_list().popup_shown();
-        if !shown {
+    fn sync_tag_list_overlay(&mut self, anchor_rect: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if !self.state.tag_list().popup_shown() {
             self.close_tag_list(cx);
             return;
         }
-        let rows = self.state.tag_list().rows();
-        let selected = self.state.tag_list().selection().max(0) as usize;
-        let hover = self.state.tag_list().hover().cloned();
-        let options = self.state.tag_list().options();
         self.input_for(self.active_role)
             .update(cx, |view, _| view.set_popup_open(true));
-        self.tag_list_popup.update(cx, |pop, cx| {
-            pop.set_options(options, cx);
-            pop.set_rows(rows, selected, cx);
-            pop.set_hover(hover, cx);
-        });
         self.tag_list_at = Some(anchor_rect);
+        self.refresh_tag_list(cx);
         cx.notify();
     }
 
@@ -3608,7 +3621,7 @@ impl EditorPanel {
                                     .tag_list_mut()
                                     .deliver_completions(q.request_id, rows);
                             }
-                            self.sync_tag_list_overlay(anchor_rect, window, cx);
+                            self.sync_tag_list_overlay(anchor_rect, cx);
                         } else if self.state.tag_list().open() {
                             self.close_tag_list(cx);
                         }
@@ -3637,8 +3650,7 @@ impl EditorPanel {
             | AssTextInputEvent::InsertLineBreak { .. } => {}
             AssTextInputEvent::Commit { advance: true } => {
                 if self.state.tag_list().popup_shown() {
-                    let row = self.state.tag_list().selection().max(0) as usize;
-                    self.accept_tag_list_row(row, window, cx);
+                    self.accept_tag_list_row(window, cx);
                 } else {
                     self.commit(true, cx);
                 }
@@ -3651,17 +3663,12 @@ impl EditorPanel {
             }
             AssTextInputEvent::NavigatePopup { delta } => {
                 if self.state.tag_list_mut().move_selection(*delta) {
-                    let rows = self.state.tag_list().rows();
-                    let sel = self.state.tag_list().selection().max(0) as usize;
-                    self.tag_list_popup
-                        .update(cx, |pop, cx| pop.set_rows(rows, sel, cx));
-                    cx.notify();
+                    self.refresh_tag_list(cx);
                 }
             }
             AssTextInputEvent::TabStop { reverse } => {
                 if self.state.tag_list().popup_shown() {
-                    let row = self.state.tag_list().selection().max(0) as usize;
-                    self.accept_tag_list_row(row, window, cx);
+                    self.accept_tag_list_row(window, cx);
                     return;
                 }
                 if !*reverse
@@ -3692,9 +3699,7 @@ impl EditorPanel {
                 }
             }
             AssTextInputEvent::Escape => {
-                if self.tag_list_popup.read(cx).options_open() {
-                    self.close_tag_list_options(window, cx);
-                } else if self.state.tag_list().open() {
+                if self.state.tag_list().open() {
                     self.close_tag_list(cx);
                 } else if self.state.snippet_walk().active() {
                     self.state.snippet_walk_mut().end();
@@ -3718,7 +3723,7 @@ impl EditorPanel {
                 from_keyboard,
                 ..
             } => {
-                self.open_context_menu_for(role, *offset_utf8, *from_keyboard, cx);
+                self.open_context_menu_for(role, *offset_utf8, *from_keyboard, window, cx);
                 if self.context_menu.open {
                     self.show_text_menu(role, *from_keyboard, window, cx);
                 }
@@ -3734,16 +3739,17 @@ impl EditorPanel {
                 if on_double_click {
                     let (suggestions, word_range) =
                         self.spelling_suggestions_at(role, *offset_utf8, cx);
-                    if !suggestions.is_empty() && word_range.is_some() {
-                        self.fix_suggestions = FixSuggestionsState {
-                            opened: true,
-                            in_popover: true,
-                            role,
-                            word_range_utf16: word_range,
-                            rows: suggestions,
-                        };
-                        self.input_for(role).update(cx, |view, cx| {
+                    if let Some(word_utf16) = word_range {
+                        let anchor = self.input_for(role).update(cx, |view, cx| {
                             view.select_utf16(*offset_utf16, *offset_utf16, Some(window), cx);
+                            view.caret_bounds()
+                        });
+                        self.fix_suggestions = Some(FixSuggestions {
+                            role,
+                            word_utf16,
+                            anchor,
+                            rows: suggestions,
+                            current: 0,
                         });
                         cx.notify();
                     }
@@ -3904,8 +3910,6 @@ impl EditorPanel {
         self.state.set_move_tags(move_tags);
         self.sync_b2_settings(cx);
         self.state.tag_list_mut().set_options(tag_list_opts);
-        self.tag_list_popup
-            .update(cx, |pop, cx| pop.set_options(tag_list_opts, cx));
         if let Some(session_entity) = self.active_session.clone() {
             let doc = session_entity.read(cx);
             self.state.set_options(options, Some(doc.session()));
@@ -4074,6 +4078,8 @@ impl Render for EditorPanel {
             self.reported_minimum = Some(minimum);
         }
         let strip = self.render_strip(window, cx);
+        let run_strip = self.render_run_strip(cx);
+        let karaoke_note = self.render_karaoke_note(cx);
         let messages = self.render_messages(window, cx);
         let inspector = self.render_inspector(window, cx);
         let weak = cx.entity().downgrade();
@@ -4130,24 +4136,28 @@ impl Render for EditorPanel {
                             .gap(px(6.0))
                             .child(strip)
                             .when(!self.original_shown(), |el| {
-                                el.child(self.render_text_slot(
-                                    EditorTextRole::Original,
-                                    original_caption,
-                                    cx,
-                                ))
+                                el.children(self.render_as_it_was(EditorTextRole::Original, cx))
+                                    .child(self.render_text_slot(
+                                        EditorTextRole::Original,
+                                        original_caption,
+                                        cx,
+                                    ))
                             })
                             .when(translation_mode, |el| {
-                                el.child(self.render_text_slot(
-                                    EditorTextRole::Translation,
-                                    translated_caption,
-                                    cx,
-                                ))
+                                el.children(self.render_as_it_was(EditorTextRole::Translation, cx))
+                                    .child(self.render_text_slot(
+                                        EditorTextRole::Translation,
+                                        translated_caption,
+                                        cx,
+                                    ))
                             })
+                            .children(run_strip)
+                            .children(karaoke_note)
                             .children(messages)
                             .child(inspector),
                     ),
             )
-            .children(self.render_popovers(cx))
+            .children(self.render_popovers(window, cx))
     }
 }
 

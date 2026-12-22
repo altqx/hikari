@@ -3,8 +3,8 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use hikari_document::{
-    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem, Selection,
-    SessionSerial, SubtitleDocument,
+    Command, CommandRefusal, ContentId, DocumentSession, DraftChange, DraftProblem,
+    InvalidCommitPolicy, Selection, SessionSerial, SubtitleDocument,
 };
 use hikari_grid_core::split::{SplitTimes, split_at_cursor, split_text_at};
 use hikari_grid_core::timebase::LegacyTimebase as GridTimebase;
@@ -182,6 +182,7 @@ pub enum EditorProblem {
     Protected,
     InvalidDraft(DraftProblem),
     InvalidTime(TimeFieldRole),
+    MarginNotWhole,
     ProtectedSpanEdit(MapRefusal),
     CommandRefused(CommandRefusal),
     UnconfirmedTranslationOnly,
@@ -198,6 +199,14 @@ fn unfinished_edit_problem(session: &DocumentSession) -> EditorProblem {
         .map_or(EditorProblem::None, EditorProblem::InvalidDraft)
 }
 
+/// An unfinished edit that breaks a rule is why a command is refused, so it names the problem.
+fn refused(session: &DocumentSession, refusal: CommandRefusal) -> EditorProblem {
+    session.draft_problem().map_or(
+        EditorProblem::CommandRefused(refusal),
+        EditorProblem::InvalidDraft,
+    )
+}
+
 /// Time distribution strategy when splitting a subtitle line at the caret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitTimeMode {
@@ -211,7 +220,8 @@ pub enum SplitTimeMode {
 pub struct TagRunInfo {
     pub number: i32,
     pub text: String,
-    pub kind: String,
+    pub kinds: Vec<RunKind>,
+    pub colour: Option<[u8; 3]>,
     pub italic: bool,
     pub bold: bool,
     pub underline: bool,
@@ -251,20 +261,71 @@ fn run_turns_on(tags: &OriginalTags, run: &TagRun, prop: &str) -> bool {
     val.is_some_and(|v| to_utf8(v).trim().parse::<i64>().is_ok_and(|n| n != 0))
 }
 
-fn run_kind_label(run: &TagRun) -> String {
-    let Some((k, _)) = run.differs.iter().next() else {
-        return String::new();
-    };
-    match to_utf8(k).as_str() {
-        "b" => "Bold".to_owned(),
-        "i" => "Italic".to_owned(),
-        "u" => "Underline".to_owned(),
-        "s" => "Strikeout".to_owned(),
-        "fn" => "Font".to_owned(),
-        "fs" => "Size".to_owned(),
-        "c" | "1c" | "2c" | "3c" | "4c" => "Colour".to_owned(),
-        other => other.to_owned(),
+/// What a formatted part of the original changes, in the order it is listed to the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RunKind {
+    Italic,
+    Bold,
+    Underline,
+    Strikeout,
+    Colour,
+    Transparency,
+    Font,
+    Size,
+    Scale,
+    Spacing,
+    Rotation,
+    Shear,
+    Border,
+    Shadow,
+    Blur,
+    Animation,
+    Style,
+}
+
+impl RunKind {
+    const ORDER: [(Self, &'static [&'static str]); 17] = [
+        (Self::Italic, &["i"]),
+        (Self::Bold, &["b"]),
+        (Self::Underline, &["u"]),
+        (Self::Strikeout, &["s"]),
+        (Self::Colour, &["1c", "2c", "3c", "4c"]),
+        (Self::Transparency, &["1a", "2a", "3a", "4a"]),
+        (Self::Font, &["fn"]),
+        (Self::Size, &["fs"]),
+        (Self::Scale, &["fscx", "fscy"]),
+        (Self::Spacing, &["fsp"]),
+        (Self::Rotation, &["frx", "fry", "frz"]),
+        (Self::Shear, &["fax", "fay"]),
+        (Self::Border, &["xbord", "ybord"]),
+        (Self::Shadow, &["xshad", "yshad"]),
+        (Self::Blur, &["be", "blur"]),
+        (Self::Animation, &["t"]),
+        (Self::Style, &["r"]),
+    ];
+
+    fn of(run: &TagRun) -> Vec<Self> {
+        Self::ORDER
+            .iter()
+            .filter(|(_, components)| {
+                components
+                    .iter()
+                    .any(|component| run.differs.contains_key(&to_utf16(component)))
+            })
+            .map(|(kind, _)| *kind)
+            .collect()
     }
+}
+
+/// The run's own primary colour as `[red, green, blue]`; ASS writes it as `BBGGRR`.
+fn run_colour(run: &TagRun) -> Option<[u8; 3]> {
+    let written = run
+        .differs
+        .get(&to_utf16("1c"))
+        .filter(|bgr| bgr.len() == 6)?;
+    let bgr = u32::from_str_radix(&to_utf8(written), 16).ok()?;
+    let [_, blue, green, red] = bgr.to_be_bytes();
+    Some([red, green, blue])
 }
 
 fn line_run_order(line: &Line) -> Vec<i32> {
@@ -611,6 +672,10 @@ impl LineEditorState {
         self.editable && self.has_line
     }
 
+    pub fn format(&self) -> SubtitleFormat {
+        self.format
+    }
+
     pub fn ass_fields(&self) -> bool {
         matches!(self.format, SubtitleFormat::Ass | SubtitleFormat::PlainText)
     }
@@ -918,53 +983,41 @@ impl LineEditorState {
         orig.text != self.raw_text[0].as_bytes() || orig.translation != self.raw_text[1].as_bytes()
     }
 
-    /// Computes word-level diffs between the original snapshot when the line became active and now.
-    /// Returns empty when `show_as_it_was` is off so hidden boxes never run `word_diff`.
-    pub fn as_it_was_html(&self, role: EditorTextRole) -> String {
-        if !self.show_as_it_was {
-            return String::new();
-        }
-        let Some(orig) = &self.as_it_was else {
-            return String::new();
+    /// The shown text of `role` when its line became active, word by word against the shown text
+    /// now; empty while it is not asked for.
+    pub fn as_it_was(&self, role: EditorTextRole) -> Vec<(DiffKind, String)> {
+        let Some(was) = self.as_it_was.as_ref().filter(|_| self.show_as_it_was) else {
+            return Vec::new();
         };
-        let stripped = self.without_carry(orig);
-        let was_raw = match role {
-            EditorTextRole::Original => String::from_utf8_lossy(&stripped.text).into_owned(),
-            EditorTextRole::Translation => {
-                String::from_utf8_lossy(&stripped.translation).into_owned()
-            }
-        };
-        let was_shown = if self.show_tags {
-            was_raw
+        let stored = self.without_carry(was);
+        let stored = String::from_utf8_lossy(match role {
+            EditorTextRole::Original => &stored.text,
+            EditorTextRole::Translation => &stored.translation,
+        });
+        let before = if self.show_tags {
+            to_utf16(&stored)
         } else {
-            project(&was_raw).text
+            to_utf16(&project(&stored).text)
         };
-        let now_shown = &self.shown_text[role.index()];
-        if was_shown == *now_shown {
-            return escape_html(now_shown);
-        }
-        let before = to_utf16(&was_shown);
-        let after = to_utf16(now_shown);
-        let parts = word_diff(&before, &after);
-        let mut html = String::new();
-        for p in parts {
-            match p.kind {
-                DiffKind::Same => {
-                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
-                }
-                DiffKind::Removed => {
-                    html.push_str("<s>");
-                    push_escaped_html(&mut html, &to_utf8(&before[p.start..p.start + p.length]));
-                    html.push_str("</s>");
-                }
-                DiffKind::Added => {
-                    html.push_str("<span>");
-                    push_escaped_html(&mut html, &to_utf8(&after[p.start..p.start + p.length]));
-                    html.push_str("</span>");
-                }
-            }
-        }
-        html
+        let after = to_utf16(&self.shown_text[role.index()]);
+        word_diff(&before, &after)
+            .into_iter()
+            .map(|part| {
+                let source = match part.kind {
+                    DiffKind::Removed => &before,
+                    DiffKind::Same | DiffKind::Added => &after,
+                };
+                let text = to_utf8(&source[part.start..part.start + part.length]);
+                (part.kind, text)
+            })
+            .collect()
+    }
+
+    /// Whether the original has karaoke timing, which a translation does not take over.
+    pub fn karaoke_left_out(&self, session: &DocumentSession) -> bool {
+        self.active_record(session)
+            .and_then(|line| self.carry_for_line(&line))
+            .is_some_and(|carry| carry.tags.karaoke)
     }
 
     fn carry_for_line(&self, line: &Line) -> Option<CarryInfo> {
@@ -1207,7 +1260,8 @@ impl LineEditorState {
             out.push(TagRunInfo {
                 number: run.number,
                 text: to_utf8(&run.text),
-                kind: run_kind_label(run),
+                kinds: RunKind::of(run),
+                colour: run_colour(run),
                 italic: run_turns_on(tags, run, "i"),
                 bold: run_turns_on(tags, run, "b"),
                 underline: run_turns_on(tags, run, "u"),
@@ -1238,7 +1292,7 @@ impl LineEditorState {
         word_diff(&before, &after)
     }
 
-    fn active_timebase(&self) -> Option<&LegacyTimebase> {
+    pub fn active_timebase(&self) -> Option<&LegacyTimebase> {
         if self.show_frames {
             self.timebase.as_ref().filter(|tb| tb.exact())
         } else {
@@ -1582,7 +1636,9 @@ impl LineEditorState {
             match mapped_replace(&base_raw, prefix, old_end, &inserted, &bounds) {
                 Ok(raw) => raw,
                 Err(refusal) => {
+                    self.reload_from_session(session);
                     self.problem = EditorProblem::ProtectedSpanEdit(refusal);
+                    self.attempted = new_text.to_owned();
                     return false;
                 }
             }
@@ -1673,7 +1729,7 @@ impl LineEditorState {
             }
         };
         if !ok {
-            self.problem = EditorProblem::CommandRefused(CommandRefusal::Invalid);
+            self.problem = refused(session, CommandRefusal::Invalid);
             return false;
         }
 
@@ -1849,7 +1905,7 @@ impl LineEditorState {
         match (result, added) {
             (Ok(()), Some(added)) => self.show_line(session, added),
             (Err(refusal), _) => {
-                self.problem = EditorProblem::CommandRefused(refusal);
+                self.problem = refused(session, refusal);
                 false
             }
             (Ok(()), None) => false,
@@ -1942,7 +1998,7 @@ impl LineEditorState {
                 true
             }
             Err(err) => {
-                self.problem = EditorProblem::CommandRefused(err);
+                self.problem = refused(session, err);
                 false
             }
         }
@@ -2104,7 +2160,7 @@ impl LineEditorState {
                 false
             }
             Err(err) => {
-                self.problem = EditorProblem::CommandRefused(err);
+                self.problem = refused(session, err);
                 false
             }
         }
@@ -2213,6 +2269,10 @@ impl LineEditorState {
         text: &str,
     ) -> bool {
         let Ok(value) = text.trim().parse::<i64>() else {
+            if session.invalid_commit_policy() == InvalidCommitPolicy::Block {
+                self.problem = EditorProblem::MarginNotWhole;
+                self.attempted = text.to_owned();
+            }
             return false;
         };
         let Some(active) = session.selection().active else {
@@ -2994,7 +3054,7 @@ impl LineEditorState {
                 true
             }
             Err(err) => {
-                self.problem = EditorProblem::CommandRefused(err);
+                self.problem = refused(session, err);
                 false
             }
         }
@@ -3691,21 +3751,4 @@ impl LineEditorState {
             self.discard(session);
         }
     }
-}
-
-fn push_escaped_html(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-}
-
-fn escape_html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    push_escaped_html(&mut out, text);
-    out
 }

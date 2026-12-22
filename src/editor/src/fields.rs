@@ -1,12 +1,13 @@
 use hikari_document::DraftProblem;
 use hikari_editor_core::{
-    EditorProblem, LAYER_RANGE, MARGIN_RANGE, MarginSlot, NumberFieldDrag, NumberFieldRange,
-    TimeCtrlForm, TimeFieldDrag, TimeFieldForm, TimeFieldMouse, TimeFieldRole, TimeFieldState,
-    backspace_time_field, begin_time_field_drag, drag_number_field, drag_time_field,
-    number_field_value, paste_into_time_field, to_utf8, to_utf16, type_into_time_field,
-    wheel_number_field, wheel_time_field,
+    EditorProblem, LAYER_RANGE, LineEditorState, MARGIN_RANGE, MapRefusal, MarginSlot,
+    NumberFieldDrag, NumberFieldRange, TimeCtrlForm, TimeFieldDrag, TimeFieldForm, TimeFieldMouse,
+    TimeFieldRole, TimeFieldState, backspace_time_field, begin_time_field_drag, drag_number_field,
+    drag_time_field, editor_time_texts, number_field_value, paste_into_time_field, to_utf8,
+    to_utf16, type_into_time_field, wheel_number_field, wheel_time_field,
 };
 use hikari_i18n::{FluentArgs, I18n};
+use hikari_subtitle::{Line, SubtitleFormat};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaskedTimeFieldState {
@@ -398,6 +399,10 @@ impl AlignmentPopoverState {
         self.opened_by_hover = false;
     }
 
+    pub fn takes_keys(&self) -> bool {
+        self.open && !self.opened_by_hover
+    }
+
     pub fn move_highlight(&mut self, dx: i32, dy: i32) {
         let (col, row) = alignment_cell_grid(self.highlighted);
         let next_col = (col as i32 + dx).clamp(0, 2) as usize;
@@ -429,14 +434,15 @@ pub fn alignment_icon_role(alignment: i32, mixed: bool) -> String {
 }
 
 pub fn alignment_tooltip(i18n: &I18n, alignment: i32, mixed: bool) -> String {
-    let prefix = i18n.get("editor-text-position");
-    if mixed || !(1..=9).contains(&alignment) {
-        let mixed_label = i18n.get("editor-mixed");
-        return format!("{prefix}: {mixed_label}");
-    }
+    let title = i18n.get("editor-text-position");
+    let position = alignment_name(i18n, if mixed { 0 } else { alignment });
+    format!("{title}: {position}")
+}
+
+pub fn alignment_name(i18n: &I18n, alignment: i32) -> String {
     let mut args = FluentArgs::new();
     args.set("arg1", format!("\\an{alignment}"));
-    let pos = match alignment {
+    match alignment {
         1 => i18n.format("position-bottom-left", &args),
         2 => i18n.format("position-bottom-centre", &args),
         3 => i18n.format("position-bottom-right", &args),
@@ -447,8 +453,7 @@ pub fn alignment_tooltip(i18n: &I18n, alignment: i32, mixed: bool) -> String {
         8 => i18n.format("position-top-centre", &args),
         9 => i18n.format("position-top-right", &args),
         _ => i18n.get("editor-mixed").into_owned(),
-    };
-    format!("{prefix}: {pos}")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -713,37 +718,10 @@ pub fn inspector_label_font_pt(body_pt: f32) -> f32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TagStripFoldState {
-    pub look_group_visible: bool,
-    pub align_group_visible: bool,
-    pub custom_group_visible: bool,
-    pub more_button_visible: bool,
-}
-
-impl TagStripFoldState {
-    pub fn compute(available_width: f32, custom_button_count: usize) -> Self {
-        let base_required = 280.0;
-        let look_width = 120.0;
-        let align_width = 40.0;
-        let custom_width = 32.0 + (custom_button_count as f32) * 56.0;
-
-        let look_group_visible = available_width >= base_required + look_width;
-        let align_group_visible = available_width >= base_required + look_width + align_width;
-        let custom_group_visible =
-            available_width >= base_required + look_width + align_width + custom_width;
-        let more_button_visible =
-            !look_group_visible || !align_group_visible || !custom_group_visible;
-        Self {
-            look_group_visible,
-            align_group_visible,
-            custom_group_visible,
-            more_button_visible,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorFocusField {
+    Alignment,
+    TagButton(usize),
+    MoreOptions,
     LineText,
     TranslationText,
     Start,
@@ -763,6 +741,9 @@ pub enum EditorFocusField {
 impl EditorFocusField {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Alignment => "alignmentChoice",
+            Self::TagButton(_) => "tagButton",
+            Self::MoreOptions => "tagStripMore",
             Self::LineText => "lineText",
             Self::TranslationText => "translationText",
             Self::Start => "startField",
@@ -796,7 +777,7 @@ pub fn editor_tab_order(
     ass_fields: bool,
     has_end: bool,
 ) -> Vec<EditorFocusField> {
-    let mut order = Vec::with_capacity(14);
+    let mut order = Vec::with_capacity(15);
     if !original_shown {
         order.push(EditorFocusField::LineText);
     }
@@ -837,6 +818,7 @@ pub fn margin_hint_text(i18n: &I18n, hint: &str) -> String {
 
 pub fn field_base_tooltip(i18n: &I18n, field: EditorFocusField) -> String {
     match field {
+        EditorFocusField::Alignment => i18n.get("editor-text-position").into_owned(),
         EditorFocusField::Start => i18n.get("editor-line-start-time").into_owned(),
         EditorFocusField::End => i18n.get("editor-line-end-time").into_owned(),
         EditorFocusField::Duration => i18n.get("editor-line-duration").into_owned(),
@@ -870,45 +852,79 @@ pub fn field_label_text(i18n: &I18n, slot: InspectorSlot) -> String {
     }
 }
 
-pub fn editor_problem_text(i18n: &I18n, problem: EditorProblem) -> String {
-    match problem {
-        EditorProblem::None => String::new(),
+fn refusal_key(refusal: MapRefusal) -> &'static str {
+    match refusal {
+        MapRefusal::SplitsCharacter => "editor-select-whole-characters",
+        MapRefusal::AssSyntax => "editor-braces-and-backslashes-are-ass",
+        MapRefusal::Protected => "editor-this-touches-a-drawing-or",
+        MapRefusal::SplitsToken => "editor-select-the-whole-line-break",
+        MapRefusal::Reinterpreted => "editor-here-the-text-would-become",
+    }
+}
+
+fn invalid_time_text(i18n: &I18n, role: TimeFieldRole, editor: &LineEditorState) -> String {
+    let in_frames = editor.active_timebase().is_some();
+    let example = match editor.format() {
+        SubtitleFormat::Ass | SubtitleFormat::PlainText => None,
+        format => {
+            let times = editor_time_texts(&Line::default(), format, None);
+            let example = match role {
+                TimeFieldRole::Start => times.start,
+                _ => times.end,
+            };
+            Some(FluentArgs::from_iter([("arg1", example)]))
+        }
+    };
+    let (frame, ass_time, other_time) = match role {
+        TimeFieldRole::Start => (
+            "editor-start-is-not-a-frame",
+            "editor-start-is-not-a-time-1d995e50",
+            "editor-start-is-not-a-time-2f26651d",
+        ),
+        TimeFieldRole::End => (
+            "editor-end-is-not-a-frame",
+            "editor-end-is-not-a-time-b0a59f9d",
+            "editor-end-is-not-a-time-3b29e5fe",
+        ),
+        TimeFieldRole::Duration => {
+            let key = if in_frames {
+                "editor-duration-is-not-a-frame"
+            } else {
+                "editor-duration-is-not-a-time"
+            };
+            return i18n.get(key).into_owned();
+        }
+    };
+    match example {
+        _ if in_frames => i18n.get(frame).into_owned(),
+        Some(example) => i18n.format(other_time, &example),
+        None => i18n.get(ass_time).into_owned(),
+    }
+}
+
+pub fn editor_problem_text(i18n: &I18n, editor: &LineEditorState) -> String {
+    let key = match editor.problem() {
+        EditorProblem::None
+        | EditorProblem::ReadOnly
+        | EditorProblem::Protected
+        | EditorProblem::CommandRefused(_) => return String::new(),
+        EditorProblem::InvalidTime(role) => return invalid_time_text(i18n, role, editor),
+        EditorProblem::ProtectedSpanEdit(refusal) => refusal_key(refusal),
+        EditorProblem::MarginNotWhole => "editor-margins-must-be-whole-numbers",
         EditorProblem::InvalidDraft(DraftProblem::EndBeforeStart) => {
-            i18n.get("editor-end-time-is-before-start").into_owned()
+            "editor-end-time-is-before-start"
         }
         EditorProblem::InvalidDraft(DraftProblem::MarginOutOfRange) => {
-            i18n.get("editor-margins-must-be-between-0").into_owned()
+            "editor-margins-must-be-between-0"
         }
-        EditorProblem::InvalidTime(TimeFieldRole::Start) => {
-            i18n.get("editor-start-is-not-a-time-1d995e50").into_owned()
+        EditorProblem::UnconfirmedTranslationOnly => {
+            "editor-unconfirmed-applies-in-translation-mode"
         }
-        EditorProblem::InvalidTime(TimeFieldRole::End) => {
-            i18n.get("editor-end-is-not-a-time-b0a59f9d").into_owned()
-        }
-        EditorProblem::InvalidTime(TimeFieldRole::Duration) => {
-            i18n.get("editor-duration-is-not-a-time").into_owned()
-        }
-        EditorProblem::UnconfirmedTranslationOnly => i18n
-            .get("editor-unconfirmed-applies-in-translation-mode")
-            .into_owned(),
-        EditorProblem::SearchTranslationOnly => i18n
-            .get("editor-this-search-applies-in-translation")
-            .into_owned(),
-        EditorProblem::NoUnconfirmedLines => {
-            i18n.get("editor-no-unconfirmed-lines-found").into_owned()
-        }
-        EditorProblem::NoUntranslatedLines => {
-            i18n.get("editor-no-untranslated-lines-found").into_owned()
-        }
-        EditorProblem::NothingToRevert => {
-            i18n.get("editor-nothing-to-revert-the-line").into_owned()
-        }
-        EditorProblem::NothingToSplit => {
-            i18n.get("editor-nothing-to-split-both-halves").into_owned()
-        }
-        EditorProblem::ReadOnly
-        | EditorProblem::Protected
-        | EditorProblem::ProtectedSpanEdit(_)
-        | EditorProblem::CommandRefused(_) => String::new(),
-    }
+        EditorProblem::SearchTranslationOnly => "editor-this-search-applies-in-translation",
+        EditorProblem::NoUnconfirmedLines => "editor-no-unconfirmed-lines-found",
+        EditorProblem::NoUntranslatedLines => "editor-no-untranslated-lines-found",
+        EditorProblem::NothingToRevert => "editor-nothing-to-revert-the-line",
+        EditorProblem::NothingToSplit => "editor-nothing-to-split-both-halves",
+    };
+    i18n.get(key).into_owned()
 }

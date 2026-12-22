@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use gpui::{
-    App, AppContext as _, Entity, EntityInputHandler as _, KeyUpEvent, Keystroke, TestAppContext,
-    VisualTestContext,
+    App, AppContext as _, Entity, EntityInputHandler as _, Focusable as _, KeyUpEvent, Keystroke,
+    TestAppContext, VisualTestContext,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
@@ -13,7 +13,7 @@ use hikari_editor::{
 use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
 };
-use hikari_seams::{EditorField, TextOffsetSpace};
+use hikari_seams::{EditorField, TextOffsetSpace, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
@@ -67,8 +67,12 @@ fn install_editor_globals(cx: &mut App) {
 }
 
 fn open_sample_line(vcx: &mut VisualTestContext, row: usize) {
+    open_line(vcx, TAGGED_ASS, row);
+}
+
+fn open_line(vcx: &mut VisualTestContext, script: &str, row: usize) {
     vcx.update(|_window, cx| {
-        let doc = SubtitleDocument::new(load_ass(TAGGED_ASS.as_bytes()).document);
+        let doc = SubtitleDocument::new(load_ass(script.as_bytes()).document);
         let line_id = doc.lines().nth(row).expect("sample row").id;
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let doc_id = workspace.update(cx, |ws, cx| ws.create_unsaved(doc, cx));
@@ -524,6 +528,51 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn time_difference_goes_to_the_translation_caret(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    let script = TAGGED_ASS
+        .replace("PlayResX", "TLMode: Yes\nTLMode Style: Sign\nPlayResX")
+        .replace(
+            "Default,,0,0,0,,{\\i1}Hi{\\i0} there",
+            "Sign,,0,0,0,,Hi there",
+        )
+        .replace(
+            "0:00:02.00,0:00:03.00,Sign,,0,0,0,,sign",
+            "0:00:01.00,0:00:02.00,Default,,0,0,0,,a\u{1F600}b",
+        );
+    open_line(vcx, &script, 0);
+    vcx.update(|window, cx| {
+        let media = cx.global::<MediaSessionHandle>().0.clone();
+        media.update(cx, |media, cx| {
+            let timecodes = Timecodes::Cfr {
+                fps_num: 10,
+                fps_den: 1,
+                frame_count: 100,
+            };
+            media.set_video(None, VideoMetadata::default(), timecodes, Vec::new(), cx);
+            media.set_current_frame(Some(14), cx);
+        });
+        let (original, translation) = {
+            let panel = panel.read(cx);
+            assert!(panel.state().translation_mode());
+            (
+                panel.original_input().clone(),
+                panel.translation_input().clone(),
+            )
+        };
+        translation.update(cx, |input, cx| input.select_utf16(3, 4, Some(window), cx));
+        original.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_utf16(2, 2, Some(window), cx);
+        });
+        panel.update(cx, |panel, cx| {
+            assert!(panel.insert_time_difference(false, Some(window), cx));
+        });
+        assert_eq!(panel.read(cx).state().translation_text(), "a\u{1F600}400");
+    });
+}
+
+#[gpui::test]
 fn closing_the_last_document_empties_the_editor(cx: &mut TestAppContext) {
     let (panel, vcx) = build_panel(cx);
     open_sample_line(vcx, 0);
@@ -543,6 +592,36 @@ fn closing_the_last_document_empties_the_editor(cx: &mut TestAppContext) {
         assert_eq!(panel.state().style(), "");
         assert_eq!(panel.original_input().read(cx).content(), "");
     });
+}
+
+#[gpui::test]
+fn the_text_position_grid_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 1);
+    for (keys, expected) in [
+        ("shift-tab enter down left enter", "{\\an4}sign"),
+        ("shift-tab space 9", "{\\an9}sign"),
+        ("shift-tab enter numpad3", "{\\an3}sign"),
+        ("shift-tab enter 7", "{\\an7}sign"),
+        ("shift-tab enter right escape tab", "{\\an7}sign"),
+    ] {
+        vcx.update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
+        vcx.simulate_keystrokes(keys);
+        vcx.update(|window, cx| {
+            let panel = panel.read(cx);
+            assert_eq!(
+                panel.state().text(),
+                expected,
+                "{keys}: {:?}",
+                panel.focused_field()
+            );
+            let text_box = panel.original_input().focus_handle(cx);
+            assert!(text_box.is_focused(window), "{keys}");
+        });
+    }
 }
 
 #[gpui::test]

@@ -3,23 +3,25 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Size, Stateful, TextRun,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px, size, svg,
+    MouseDownEvent, MouseUpEvent, PathBuilder, Pixels, ScrollEvent, SharedString, Size, Stateful,
+    TextRun, WeakEntity, Window, anchored, canvas, deferred, div, point, prelude::*, px, size, svg,
 };
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{EditorTextRole, MarginSlot, TimeFieldRole};
-use hikari_shell::controls::{
-    ComboPopupList, ControlColours, focus_outline, tab_focused, with_tooltip,
-};
+use hikari_shell::controls::{ComboPopupList, ControlColours, focus_outline, with_tooltip};
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
     active_theme, colour_to_rgba,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
+mod as_it_was;
+mod folded_menu;
 mod inspector;
 mod popovers;
+mod run_strip;
 mod strip;
+mod suggestions;
 
 use super::EditorPanel;
 use crate::fields::{EditorFocusField, InspectorSlot, InspectorStep, alignment_icon_role};
@@ -155,6 +157,10 @@ fn shortcut_text(action: &str, cx: &App) -> Option<String> {
         .keymap()
         .display_shortcut_for(action, Some(HotkeyWindow::Editor))
         .filter(|keys| !keys.is_empty())
+}
+
+fn tool_focus_outline(cx: &App) -> Div {
+    focus_outline(ThemeMetrics::RADIUS, 0.0, &ControlColours::active(cx))
 }
 
 fn tool_frame(

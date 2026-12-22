@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use gpui::{Bounds, Pixels};
 use hikari_editor_core::EditorTextRole;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{I18nEntity, TextMenuRow};
@@ -33,14 +34,14 @@ impl EditorContextMenuState {
     }
 }
 
-/// Inline spelling suggestion popover opened on double-click of a misspelled word.
-#[derive(Debug, Clone, Default)]
-pub struct FixSuggestionsState {
-    pub opened: bool,
-    pub in_popover: bool,
+/// Spelling suggestions for a double-clicked misspelt word.
+#[derive(Debug, Clone)]
+pub struct FixSuggestions {
     pub role: EditorTextRole,
-    pub word_range_utf16: Option<Range<usize>>,
+    pub word_utf16: Range<usize>,
+    pub anchor: Option<Bounds<Pixels>>,
     pub rows: Vec<String>,
+    pub current: usize,
 }
 
 /// Returns the localized label for a folded alignment menu item (e.g. `Top centre (\an8)`).

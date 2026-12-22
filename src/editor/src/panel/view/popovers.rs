@@ -9,7 +9,11 @@ impl EditorPanel {
         }
     }
 
-    pub(in crate::panel) fn render_popovers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(in crate::panel) fn render_popovers(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if let Some(list) = self.render_combo_list(cx) {
             out.push(list);
@@ -17,29 +21,20 @@ impl EditorPanel {
         out.push(self.colour_popover.clone().into_any_element());
         if let Some(caret) = self.tag_list_at
             && self.state.tag_list().popup_shown()
+            && self.input_for(self.active_role).read(cx).is_focused(window)
         {
-            let roles = active_theme(cx).roles;
             out.push(
                 deferred(
                     anchored()
                         .position(point(caret.left(), caret.bottom() + px(5.0)))
-                        .snap_to_window_with_margin(px(4.0))
-                        .child(
-                            div()
-                                .id("lineTextTagList")
-                                .occlude()
-                                .p(px(1.0))
-                                .bg(colour_to_rgba(roles.panel()))
-                                .border_1()
-                                .border_color(colour_to_rgba(roles.line()))
-                                .child(self.tag_list_popup.clone()),
-                        ),
+                        .child(self.tag_list_popup.clone()),
                 )
                 .with_priority(2)
                 .into_any_element(),
             );
         }
         out.push(self.tag_button_popover.clone().into_any_element());
+        out.extend(self.render_fix_suggestions(cx));
         out
     }
 }

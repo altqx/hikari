@@ -6,8 +6,8 @@ use hikari_document::{
     Command, DocumentSession, DraftProblem, LineId, Selection, SubtitleDocument,
 };
 use hikari_editor_core::{
-    EditorProblem, EditorTextRole, LineEditorState, MarginSlot, TYPING_BURST_GAP_MS, TagButtonType,
-    TagColour, TimeFieldRole, to_utf8, to_utf16,
+    EditorProblem, EditorTextRole, LineEditorState, MapRefusal, MarginSlot, TYPING_BURST_GAP_MS,
+    TagButtonType, TagColour, TimeFieldRole, to_utf8, to_utf16,
 };
 use hikari_subtitle::LineVisibility;
 
@@ -103,6 +103,14 @@ fn hidden_tags_mode_preserves_overrides_during_edits() {
         "{\\i1}hello{\\i0} there"
     );
     assert_eq!(editor.text(), "hello there");
+
+    assert!(!editor.text_edited(&mut session, "hello {there", 7));
+    assert_eq!(editor.text(), "hello there");
+    assert_eq!(editor.attempted(), "hello {there");
+    assert_eq!(
+        editor.problem(),
+        EditorProblem::ProtectedSpanEdit(MapRefusal::AssSyntax)
+    );
 }
 
 #[test]

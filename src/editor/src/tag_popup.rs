@@ -1,15 +1,38 @@
-use gpui::{Context, EventEmitter, MouseButton, Render, SharedString, Window, div, prelude::*, px};
-use hikari_a11y::ControlA11yExt as _;
-use hikari_editor_core::{ActiveHover, TAG_LIST_MAX_VISIBLE, TagListOptions, TagListRow};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::accesskit::Role;
+use gpui::{
+    App, Bounds, Context, Entity, EventEmitter, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Window, canvas, div,
+    point, prelude::*, px,
+};
+use hikari_editor_core::{
+    TAG_ENTRIES, TAG_LIST_MAX_VISIBLE, TagListController, TagListOptions, TagListRow,
+};
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{ScrollBar, ToolButton};
 use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
 
-/// Events emitted by [`TagListPopup`] when the user picks or dismisses a completion item.
-#[derive(Debug, Clone, PartialEq, Eq)]
+const ROW_PADDING: f32 = 6.0;
+const TEXT_INSET: f32 = 3.0;
+const MINIMUM_GUTTER: f32 = 20.0;
+const TAG_EXTRA_WIDTH: f32 = 18.0;
+const DETAIL_GAP: f32 = 24.0;
+const MAXIMUM_WIDTH: f32 = 800.0;
+const REOPENED_MINIMUM_WIDTH: f32 = 100.0;
+const OPTIONS_ICON: f32 = 14.0;
+const LINES_PER_NOTCH: f32 = 3.0;
+
+/// Pointer events of [`TagListPopup`]; rows are counted from the first visible one.
+#[derive(Debug, Clone, PartialEq)]
 pub enum TagListPopupEvent {
-    Accept(usize),
-    Dismiss,
-    ToggleOption(TagListOptions),
+    Point(usize),
+    Take(usize),
+    Wheel(isize),
+    ScrollTo(isize),
+    OptionsBelow(Bounds<Pixels>),
+    OptionsAt { row: usize, position: Point<Pixels> },
 }
 
 /// Returns the localized description for a built-in ASS override tag.
@@ -132,216 +155,339 @@ pub fn tag_description(i18n: &I18nEntity, tag: &str) -> String {
     }
 }
 
-/// Formats one tag completion row for display (with optional localized description).
-pub fn format_tag_row(i18n: &I18nEntity, row: &TagListRow, show_description: bool) -> String {
-    match row {
-        TagListRow::CoreTag { tag, .. } => {
-            if show_description {
-                let desc = tag_description(i18n, tag);
-                if desc.is_empty() {
-                    (*tag).to_owned()
-                } else {
-                    format!("{tag} - {desc}")
-                }
-            } else {
-                (*tag).to_owned()
-            }
-        }
-        TagListRow::Provider { label, .. } => label.clone(),
-    }
-}
-
-/// Formats the screen-reader announcement for the selected tag row (e.g. `\be, Edge blur, 2 of 20`).
-pub fn format_selected_announcement(
-    i18n: &I18nEntity,
-    rows: &[TagListRow],
-    selected: usize,
-) -> String {
-    let Some(row) = rows.get(selected) else {
+/// What a screen reader says for the selected row, such as `\be, Edge blur, 2 of 20`.
+pub fn selected_announcement(list: &TagListController, i18n: &I18nEntity) -> String {
+    let rows = list.rows();
+    let Some(selected) = usize::try_from(list.selection()).ok() else {
         return String::new();
     };
-    let (name, desc) = match row {
-        TagListRow::CoreTag { tag, .. } => (format!("\\{tag}"), tag_description(i18n, tag)),
-        TagListRow::Provider { label, detail, .. } => (label.clone(), detail.clone()),
+    let (name, detail) = match rows.get(selected) {
+        Some(TagListRow::CoreTag { tag, .. }) => (format!("\\{tag}"), tag_description(i18n, tag)),
+        Some(TagListRow::Provider { label, .. }) => (
+            label.clone(),
+            list.provider_details()
+                .get(selected - list.tag_rows())
+                .cloned()
+                .unwrap_or_default(),
+        ),
+        None => return String::new(),
     };
     let mut args = FluentArgs::new();
     args.set("arg1", name);
-    args.set("arg2", desc);
+    args.set("arg2", detail);
     args.set("arg3", (selected + 1) as i64);
     args.set("arg4", rows.len() as i64);
     i18n.format("tag-list-of", &args)
 }
 
-/// Inline completion and hover popup anchored to the edit box caret via [`hikari_shell::InlineOverlayHost`].
+/// The tag list as it stands, ready to draw.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagListView {
+    /// Each row's text and, for a plugin's row, its detail.
+    pub rows: Vec<(SharedString, Option<SharedString>)>,
+    pub selected: Option<usize>,
+    pub scroll: usize,
+    pub show_description: bool,
+    // MUST KILL: qt-final widens the list to 100 px only from its second pop-up on
+    pub reopened: bool,
+}
+
+fn tag_text(i18n: &I18nEntity, tag: &str, show_description: bool) -> String {
+    if show_description {
+        format!("{tag} - {}", tag_description(i18n, tag))
+    } else {
+        tag.to_owned()
+    }
+}
+
+impl TagListView {
+    pub fn new(list: &TagListController, i18n: &I18nEntity) -> Self {
+        let show_description = list.options().contains(TagListOptions::SHOW_DESCRIPTION);
+        let mut details = list.provider_details().into_iter();
+        Self {
+            rows: list
+                .rows()
+                .into_iter()
+                .map(|row| match row {
+                    TagListRow::CoreTag { tag, .. } => {
+                        (tag_text(i18n, tag, show_description).into(), None)
+                    }
+                    TagListRow::Provider { label, .. } => {
+                        (label.into(), details.next().map(SharedString::from))
+                    }
+                })
+                .collect(),
+            selected: usize::try_from(list.selection()).ok(),
+            scroll: list.scroll_position().max(0) as usize,
+            show_description,
+            reopened: list
+                .completion()
+                .list()
+                .is_some_and(|list| list.popup_calls() > 1),
+        }
+    }
+}
+
+struct TagColumn {
+    font_size: Pixels,
+    show_description: bool,
+    width: f32,
+}
+
+/// The tag list below the line editor's caret.
 pub struct TagListPopup {
-    rows: Vec<TagListRow>,
-    selected: usize,
-    hover: Option<ActiveHover>,
-    options: TagListOptions,
-    options_open: bool,
+    i18n: Entity<I18nEntity>,
+    view: TagListView,
+    scroll: ScrollHandle,
+    placed_at: Option<Pixels>,
+    button_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tag_column: Option<TagColumn>,
 }
 
 impl EventEmitter<TagListPopupEvent> for TagListPopup {}
 
-impl Default for TagListPopup {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl TagListPopup {
-    pub fn new() -> Self {
+    pub fn new(i18n: Entity<I18nEntity>) -> Self {
         Self {
-            rows: Vec::new(),
-            selected: 0,
-            hover: None,
-            options: TagListOptions::NONE,
-            options_open: false,
+            i18n,
+            view: TagListView::default(),
+            scroll: ScrollHandle::new(),
+            placed_at: None,
+            button_bounds: Rc::default(),
+            tag_column: None,
         }
     }
 
-    pub fn set_rows(&mut self, rows: Vec<TagListRow>, selected: usize, cx: &mut Context<Self>) {
-        self.rows = rows;
-        self.selected = selected.min(self.rows.len().saturating_sub(1));
+    pub fn show(&mut self, view: TagListView, cx: &mut Context<Self>) {
+        self.view = view;
         cx.notify();
     }
 
-    pub fn set_options(&mut self, options: TagListOptions, cx: &mut Context<Self>) {
-        self.options = options;
-        cx.notify();
+    pub fn options_button(&self) -> Bounds<Pixels> {
+        self.button_bounds.get()
     }
 
-    pub fn options(&self) -> TagListOptions {
-        self.options
-    }
-
-    pub fn options_open(&self) -> bool {
-        self.options_open
-    }
-
-    pub fn set_options_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.options_open = open;
-        cx.notify();
-    }
-
-    pub fn set_hover(&mut self, hover: Option<ActiveHover>, cx: &mut Context<Self>) {
-        if self.hover != hover {
-            self.hover = hover;
-            cx.notify();
-        }
-    }
-
-    pub fn rows(&self) -> &[TagListRow] {
-        &self.rows
-    }
-
-    pub fn display_rows(&self, i18n: &I18nEntity) -> Vec<String> {
-        let show_desc = self.options.contains(TagListOptions::SHOW_DESCRIPTION);
-        self.rows
+    fn width(&mut self, window: &mut Window, cx: &App) -> f32 {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let show_description = self.view.show_description;
+        let measure = |text: SharedString| {
+            let run = style.to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text, font_size, &[run], None);
+            f32::from(line.width())
+        };
+        let tag_width = match &self.tag_column {
+            Some(column)
+                if column.font_size == font_size && column.show_description == show_description =>
+            {
+                column.width
+            }
+            _ => {
+                let i18n = self.i18n.read(cx);
+                TAG_ENTRIES
+                    .iter()
+                    .map(|entry| measure(tag_text(i18n, entry.tag, show_description).into()))
+                    .fold(0.0, f32::max)
+            }
+        };
+        let detail_width = self
+            .view
+            .rows
             .iter()
-            .map(|r| format_tag_row(i18n, r, show_desc))
-            .collect()
-    }
-
-    pub fn selected(&self) -> usize {
-        self.selected
-    }
-
-    pub fn selected_announcement(&self, i18n: &I18nEntity) -> String {
-        format_selected_announcement(i18n, &self.rows, self.selected)
-    }
-
-    pub fn hover(&self) -> Option<&ActiveHover> {
-        self.hover.as_ref()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.hover.is_none()
-    }
-
-    pub fn shown_rows(&self) -> usize {
-        self.rows.len().min(TAG_LIST_MAX_VISIBLE)
-    }
-
-    pub fn more_options_label(i18n: &I18nEntity) -> String {
-        i18n.get("workspace-more-options").into_owned()
-    }
-}
-
-fn row_label_and_detail(row: &TagListRow) -> (SharedString, SharedString) {
-    match row {
-        TagListRow::CoreTag { tag, .. } => (SharedString::from(*tag), SharedString::default()),
-        TagListRow::Provider { label, detail, .. } => (
-            SharedString::from(label.clone()),
-            SharedString::from(detail.clone()),
-        ),
+            .filter_map(|(text, detail)| {
+                Some(measure(text.clone()) + DETAIL_GAP + measure(detail.clone()?))
+            })
+            .fold(0.0, f32::max);
+        self.tag_column = Some(TagColumn {
+            font_size,
+            show_description,
+            width: tag_width,
+        });
+        let width = (tag_width + TAG_EXTRA_WIDTH)
+            .max(detail_width)
+            .min(MAXIMUM_WIDTH);
+        if self.view.reopened {
+            width.max(REOPENED_MINIMUM_WIDTH)
+        } else {
+            width
+        }
     }
 }
 
 impl Render for TagListPopup {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let row_height = f32::from(window.line_height()) + ROW_PADDING;
+        let gutter = row_height.max(MINIMUM_GUTTER);
+        let width = self.width(window, cx).ceil() + gutter;
+        let visible = self.view.rows.len().min(TAG_LIST_MAX_VISIBLE);
+        let height = (row_height * visible as f32).max(gutter);
 
-        let mut body = div()
-            .id("tag-list-popup")
+        let bar_moved_to = self.scroll.offset().y;
+        if self.placed_at.is_some_and(|placed| placed != bar_moved_to) {
+            let row = (-f32::from(bar_moved_to) / row_height).round() as isize;
+            cx.emit(TagListPopupEvent::ScrollTo(row));
+        }
+        let place = px(-(self.view.scroll as f32) * row_height);
+        self.scroll.set_offset(point(px(0.0), place));
+        self.placed_at = Some(place);
+
+        let i18n = self.i18n.read(cx);
+        let list_name = SharedString::from(i18n.get("tag-list-tag-list").into_owned());
+        let more = SharedString::from(i18n.get("workspace-more-options").into_owned());
+
+        let row_at = {
+            let scroll = self.scroll.clone();
+            move |position: Point<Pixels>| {
+                let y = f32::from(position.y - scroll.bounds().top());
+                (y / row_height).max(0.0) as usize
+            }
+        };
+        let (row_moved, row_taken, row_menu) = (row_at.clone(), row_at.clone(), row_at);
+        let rows = self
+            .view
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, (text, detail))| {
+                let selected = self.view.selected == Some(index);
+                let name = match detail {
+                    Some(detail) => SharedString::from(format!("{text}, {detail}")),
+                    None => text.clone(),
+                };
+                div()
+                    .id(("lineTextTagListRow", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(name)
+                    .aria_selected(selected)
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(row_height))
+                    .px(px(TEXT_INSET))
+                    .whitespace_nowrap()
+                    .when(selected, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .inset(px(1.0))
+                                .bg(colour_to_rgba(roles.select()))
+                                .border_1()
+                                .border_color(colour_to_rgba(roles.accent())),
+                        )
+                    })
+                    .child(div().relative().child(text.clone()))
+                    .children(detail.clone().map(|detail| {
+                        div()
+                            .relative()
+                            .text_color(colour_to_rgba(roles.muted()))
+                            .child(detail)
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let list = div()
+            .id("lineTextTagListRows")
+            .role(Role::ListBox)
+            .aria_label(list_name)
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
             .flex_col()
-            .p_1()
-            .gap(px(2.0));
+            .overflow_hidden()
+            .track_scroll(&self.scroll)
+            .children(rows)
+            .on_mouse_move(cx.listener(move |_, event: &MouseMoveEvent, _, cx| {
+                cx.emit(TagListPopupEvent::Point(row_moved(event.position)));
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |_, event: &MouseUpEvent, _, cx| {
+                    cx.emit(TagListPopupEvent::Take(row_taken(event.position)));
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |_, event: &MouseUpEvent, _, cx| {
+                    cx.emit(TagListPopupEvent::OptionsAt {
+                        row: row_menu(event.position),
+                        position: event.position,
+                    });
+                }),
+            )
+            .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+                let lines = match event.delta {
+                    ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH,
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / (3.0 * row_height),
+                };
+                cx.emit(TagListPopupEvent::Wheel(lines.round() as isize));
+                cx.stop_propagation();
+            }));
 
-        for (idx, row) in self.rows.iter().take(TAG_LIST_MAX_VISIBLE).enumerate() {
-            let is_selected = idx == self.selected;
-            let (label, detail) = row_label_and_detail(row);
-            body = body.child(
-                div()
-                    .id(("tag-list-row", idx))
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .px_2()
-                    .py(px(3.0))
-                    .rounded(px(3.0))
-                    .bg(colour_to_rgba(if is_selected {
-                        roles.select()
-                    } else {
-                        roles.raised()
-                    }))
-                    .a11y_button(label.clone())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.selected = idx;
-                            cx.emit(TagListPopupEvent::Accept(idx));
-                            cx.notify();
-                        }),
-                    )
-                    .child(div().text_xs().child(label))
-                    .when(!detail.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(colour_to_rgba(roles.muted()))
-                                .child(detail),
-                        )
+        let popup = cx.entity().downgrade();
+        let button_bounds = self.button_bounds.clone();
+        let options = div()
+            .relative()
+            .flex_none()
+            .size(px(gutter))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                canvas(
+                    {
+                        let button_bounds = button_bounds.clone();
+                        move |bounds, _, _| button_bounds.set(bounds)
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                ToolButton::new("lineTextTagListOptionsButton", "panel-menu", more)
+                    .icon_size(OPTIONS_ICON)
+                    .no_focus()
+                    .on_click(move |_, _, cx| {
+                        let bounds = button_bounds.get();
+                        let _ = popup.update(cx, |_, cx| {
+                            cx.emit(TagListPopupEvent::OptionsBelow(bounds));
+                        });
                     }),
             );
-        }
-
-        if let Some(hover) = &self.hover {
-            body = body.child(
+        div()
+            .id("lineTextTagList")
+            .occlude()
+            .on_any_mouse_down(|_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .flex()
+            .w(px(width))
+            .h(px(height + 2.0))
+            .bg(colour_to_rgba(roles.panel()))
+            .border_1()
+            .border_color(colour_to_rgba(roles.line()))
+            .child(list)
+            .child(
                 div()
-                    .id("tag-list-hover")
-                    .px_2()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(colour_to_rgba(roles.line()))
-                    .text_xs()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(SharedString::from(hover.text.clone())),
-            );
-        }
-
-        body
+                    .flex_none()
+                    .w(px(gutter))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(options)
+                    .when(self.view.rows.len() > TAG_LIST_MAX_VISIBLE, |column| {
+                        column.child(div().flex_1().min_h_0().child(ScrollBar::vertical(
+                            "lineTextTagListScrollBar",
+                            &self.scroll,
+                        )))
+                    }),
+            )
     }
 }
