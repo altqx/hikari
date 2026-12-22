@@ -2,16 +2,16 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
-use hikari_document::{CommandRefusal, DocumentSession};
+use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
     FilterSettings, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere, JoinKind,
-    LegacyTimebase, PasteConversion, SortKey, SplitText, TextExtents, TextMeasurePort,
-    convert_folds_to_groups, copy_rows, copy_rows_extradata, default_word_segments, delete_lines,
-    delete_text, delete_text_keep_tags, duplicate_lines, filter_by, filter_lines,
-    hide_selected_lines, insert_line, insert_with_frame_times, join_lines, make_continuous,
-    make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines, split_at_video_time,
-    split_by_karaoke, split_by_text, split_into_frames, swap_lines, translation_mode,
-    turn_off_filtering,
+    LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
+    TextMeasurePort, convert_folds_to_groups, copy_rows, copy_rows_extradata,
+    default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
+    filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
+    make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
+    split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
+    translation_mode, turn_off_filtering,
 };
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
@@ -142,6 +142,19 @@ pub fn grid_ignores_filter_in_actions(cx: &App) -> bool {
     cx.try_global::<GridMenuGrid>()
         .and_then(|grid| grid.0.upgrade())
         .is_some_and(|grid| grid.read(cx).ignore_filtering())
+}
+
+pub fn update_grid_original_columns(
+    change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
+    cx: &mut App,
+) {
+    let grid = cx.try_global::<GridMenuGrid>().and_then(|g| g.0.upgrade());
+    let document = active_session(cx).map(|s| s.read(cx).document().clone());
+    if let (Some(grid), Some(document)) = (grid, document) {
+        grid.update(cx, |grid, cx| {
+            grid.update_original_columns(&document, change, cx);
+        });
+    }
 }
 
 fn active_is_ass(cx: &App) -> bool {
