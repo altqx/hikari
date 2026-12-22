@@ -313,6 +313,7 @@ impl VisualSubBar {
                 "visual-tools-picked-lines-5480c1d5",
                 &[batch_count.to_string().as_str()],
             );
+            let tools = self.tools.clone();
             let mut apply = div()
                 .w_full()
                 .flex()
@@ -329,16 +330,14 @@ impl VisualSubBar {
                     usize::from(batch_count > 0),
                     enabled,
                     true,
-                    Rc::new(|index: usize, _: &mut Window, cx: &mut App| {
-                        if let Some(ctrl) = VisualSubBar::controller(cx) {
-                            ctrl.update(cx, |c, cx| {
-                                if index == 1 {
-                                    c.pick_selected(cx);
-                                } else {
-                                    c.clear_picked_lines(cx);
-                                }
-                            });
-                        }
+                    Rc::new(move |index: usize, _: &mut Window, cx: &mut App| {
+                        tools.update(cx, |c, cx| {
+                            if index == 1 {
+                                c.pick_selected(cx);
+                            } else {
+                                c.clear_picked_lines(cx);
+                            }
+                        });
                     }),
                     window,
                     cx,

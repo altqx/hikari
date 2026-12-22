@@ -520,7 +520,7 @@ fn repeat_blur_and_glow(shell: WindowId, cx: &mut App) -> (bool, String) {
             translate(cx, "layers-build-layers-once-from-blur").to_string(),
         );
     };
-    match build_layers_now(&Form::from_json(&saved).options(), cx) {
+    match build_layers_now(shell, &Form::from_json(&saved).options(), cx) {
         Ok(built) => (
             true,
             format(cx, "layers-built-layer-line-s", Some(built as i64), &[]),
