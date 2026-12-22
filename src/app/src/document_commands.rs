@@ -533,8 +533,10 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
-        I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+        I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
+        install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,
     };
     use std::cell::Cell;
     use std::rc::Rc;
@@ -769,5 +771,61 @@ mod tests {
                 assert_eq!(text(cx), expected);
             }
         });
+    }
+
+    #[gpui::test]
+    fn a_moved_document_is_saved_with_its_new_windows_project(cx: &mut TestAppContext) {
+        let tmp = std::env::temp_dir().join(format!("hikari-save-project-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let path = tmp.join("moved.ass");
+        let [first, second] = [WindowId(0), WindowId(1)];
+
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+
+            for (window, name) in [(first, "First"), (second, "Second")] {
+                let root = tmp.join(name);
+                fs::create_dir_all(&root).expect("create project folder");
+                let project = OpenProject {
+                    root,
+                    name: name.to_owned(),
+                    trusted: true,
+                };
+                let projects = cx.global::<ProjectsHandle>().0.clone();
+                projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
+                for (id, value) in [
+                    (
+                        ids::SCRIPT_PROPERTIES_TITLE,
+                        SettingValue::Text(name.into()),
+                    ),
+                    (ids::SCRIPT_PROPERTIES_TITLE_ON, SettingValue::Bool(true)),
+                ] {
+                    put_project_setting(window, id, Some(value), cx).expect("project setting");
+                }
+            }
+
+            ws.update(cx, |w, cx| {
+                let document = w.create_unsaved_in(first, sample_doc("moved"), cx);
+                w.set_destination(document, Some(path.clone()), cx);
+            });
+            let save = |cx: &mut App| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, None, cx)
+                    .expect("save");
+                fs::read_to_string(&path).expect("saved")
+            };
+            assert!(save(cx).contains("Title: First"));
+
+            ws.update(cx, |w, cx| {
+                let document = w.active_document().expect("open");
+                assert!(w.move_document(document, second, cx));
+            });
+            assert!(save(cx).contains("Title: Second"));
+        });
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
