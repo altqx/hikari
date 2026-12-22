@@ -104,6 +104,7 @@ impl RenderOnce for EmptyStateView {
             .flex_col()
             .items_center()
             .justify_center()
+            .text_center()
             .gap(px(ThemeMetrics::SPACING[1]))
             .max_w(px(360.0));
 
