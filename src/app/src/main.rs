@@ -427,6 +427,15 @@ fn install_ai_runtime(
     };
     ai_ports::sidecar_ports(user_folder, &mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
+    let turned_on = AiFeatures::settle_off_default(
+        &mut settings.lock().unwrap_or_else(|e| e.into_inner()),
+        &ports,
+    );
+    if turned_on {
+        settings_entity.update(cx, |settings, cx| {
+            let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+        });
+    }
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
