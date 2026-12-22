@@ -152,8 +152,8 @@ impl MacroMediaPort for Media<'_> {
             None => session.document().line(active)?,
         };
         Some((
-            line.start.microseconds() / 1000,
-            line.end.microseconds() / 1000,
+            line.start.value.microseconds() / 1000,
+            line.end.value.microseconds() / 1000,
         ))
     }
 
@@ -491,8 +491,9 @@ impl AutomationRuntime {
                 width: video.width,
                 height: video.height,
             });
-            (document.format() == SubtitleFormat::Ass && lacks_script_resolution(request.written))
-                .then(|| (layout_resolution(document, video), video))
+            (document.parts().format == SubtitleFormat::Ass
+                && lacks_script_resolution(request.written))
+            .then(|| (layout_resolution(document, video), video))
         });
         let (Some((suggested, video)), Some(run)) = (layout, self.run.as_mut()) else {
             return reply(None);

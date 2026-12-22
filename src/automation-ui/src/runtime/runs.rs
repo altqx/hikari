@@ -12,7 +12,7 @@ use hikari_automation::{
 };
 use hikari_document::CommandRefusal;
 use hikari_lua_protocol::MacroResult;
-use hikari_shell::{DocumentSessionEntity, WorkspaceHandle};
+use hikari_shell::{CommandCaller, DocumentSessionEntity, WorkspaceHandle};
 
 use super::requested::{FinishedRun, MacroOutcome, add_to_log};
 use super::services::{show_status, status_shown};

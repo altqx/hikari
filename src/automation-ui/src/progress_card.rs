@@ -233,9 +233,9 @@ impl ProgressCard {
                     .flex()
                     .flex_col()
                     .children(
-                        lines
-                            .iter()
-                            .map(|line| run_log_line(line, size, false, window, cx)),
+                        lines.iter().enumerate().map(|(index, line)| {
+                            run_log_line(index, line, size, false, window, cx)
+                        }),
                     ),
             )
             .into_any_element()

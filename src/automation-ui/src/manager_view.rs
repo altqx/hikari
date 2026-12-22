@@ -1145,8 +1145,8 @@ impl AutomationPanelView {
                     self.tr("automation-nothing-logged-fd0c978b", cx)
                 }));
         } else {
-            for line in &lines {
-                log = log.child(run_log_line(line, mono_size, true, window, cx));
+            for (index, line) in lines.iter().enumerate() {
+                log = log.child(run_log_line(index, line, mono_size, true, window, cx));
             }
         }
         div()

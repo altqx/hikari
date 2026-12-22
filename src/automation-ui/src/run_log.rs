@@ -12,6 +12,7 @@ const LEVEL_ICON: f32 = 14.0;
 
 /// qt-final's `RunLogLine`: the time if asked for, the level or the app's own icon, and the text.
 pub(crate) fn run_log_line(
+    index: usize,
     line: &AutomationRunLine,
     size: Pixels,
     times: bool,
@@ -60,6 +61,7 @@ pub(crate) fn run_log_line(
         .collect::<Vec<_>>()
         .join(": ");
     div()
+        .id(("run-log-line", index))
         .a11y_static_text(spoken)
         .flex()
         .items_start()
