@@ -23,9 +23,9 @@ use hikari_motion_data::{
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome, FileDialogRole,
-    FileDialogService, I18nHandle, MediaSessionHandle, Modality, OpenFileRequest, PreviewSource,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, colour_to_rgba,
-    hide_from_video, open_dialog_window, show_on_video,
+    FileDialogService, I18nHandle, Modality, OpenFileRequest, PreviewSource, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, colour_to_rgba, hide_from_video,
+    media_session_in, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_video::analysis::{
@@ -95,8 +95,9 @@ fn general(value: f64, precision: i32) -> String {
     trim_zeros(&format!("{value:.decimals$}"))
 }
 
-fn frame_starts(cx: &App) -> Option<Vec<i64>> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+fn frame_starts(shell: WindowId, cx: &App) -> Option<Vec<i64>> {
+    let media = media_session_in(shell, cx)?;
+    let media = media.read(cx);
     media.timeline().video()?;
     let tc = media.timeline().timecodes();
     let count = tc.frame_count().min(4_000_000);
@@ -106,8 +107,8 @@ fn frame_starts(cx: &App) -> Option<Vec<i64>> {
     (0..count).map(|f| tc.ms_at_frame(f)).collect()
 }
 
-fn motion_times(cx: &App) -> Option<FrameTimes> {
-    FrameTimes::from_frame_starts(frame_starts(cx)?)
+fn motion_times(shell: WindowId, cx: &App) -> Option<FrameTimes> {
+    FrameTimes::from_frame_starts(frame_starts(shell, cx)?)
 }
 
 pub(crate) fn lines_label(session: &DocumentSession, cx: &App) -> String {
@@ -466,15 +467,14 @@ struct Opening {
 
 fn opening(shell: WindowId, cx: &App) -> Option<Opening> {
     let entity = editable_session_entity(shell, cx)?;
-    let times = motion_times(cx)?;
+    let times = motion_times(shell, cx)?;
     let session = entity.read(cx).session();
     let check = check_motion(session, &times, 0, None);
     if check.problem == Some(MotionProblem::NoLines) || check.frames <= 0 {
         return None;
     }
-    let current_frame = cx
-        .try_global::<MediaSessionHandle>()
-        .and_then(|h| h.0.read(cx).current_frame());
+    let current_frame =
+        media_session_in(shell, cx).and_then(|media| media.read(cx).current_frame());
     Some(Opening {
         shell,
         session: entity.entity_id(),
@@ -1655,7 +1655,8 @@ fn revert_motion_data(shell: WindowId, cx: &mut App) -> Result<(), String> {
 }
 
 fn copy_motion_data(shell: WindowId, cx: &mut App) -> Result<String, String> {
-    let (Some(entity), Some(times)) = (editable_session_entity(shell, cx), motion_times(cx)) else {
+    let (Some(entity), Some(times)) = (editable_session_entity(shell, cx), motion_times(shell, cx))
+    else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
     };
     let track = derive_motion(entity.read(cx).session(), &times, None).map_err(|f| {
@@ -2685,7 +2686,7 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
         return Ok(());
     }
     let problem = |p: Problem, cx: &App| translate(cx, p.ftl()).to_string();
-    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
+    let Some(media) = media_session_in(shell, cx) else {
         return Err(problem(Problem::NoVideo, cx));
     };
     let (path, current, starts, fps) = {

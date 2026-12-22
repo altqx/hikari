@@ -270,10 +270,7 @@ impl Render for VisualStageOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
             let mut subs = observe_visual_sources(&self.tools, cx);
-            if let Some(media) = cx
-                .try_global::<hikari_shell::MediaSessionHandle>()
-                .map(|h| h.0.clone())
-            {
+            if let Some(media) = hikari_shell::media_session_in(self.tools.read(cx).shell(), cx) {
                 subs.push(cx.observe(&media, |_, _, cx| cx.notify()));
             }
             subs.push(cx.observe_global::<StagePopover>(|_, cx| cx.notify()));

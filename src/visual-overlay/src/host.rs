@@ -7,8 +7,8 @@ use hikari_document::{Command, CommandRefusal, DocumentSession, InvalidCommitPol
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal,
-    SettingsHandle, VideoChange, WorkspaceHandle, active_theme, hide_from_video, show_on_video,
+    DocumentSessionEntity, PreviewSource, ServiceRegistryGlobal, SettingsHandle, VideoChange,
+    WorkspaceHandle, active_theme, hide_from_video, media_session_in, show_on_video,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -139,8 +139,10 @@ impl VisualHostState {
             border: colour_to_argb(roles.on_accent()),
         };
 
-        if let Some(media_handle) = cx.try_global::<MediaSessionHandle>() {
-            let media = media_handle.0.read(cx);
+        let media = media_session_in(self.shell, cx);
+        self.has_video = false;
+        self.playing = false;
+        if let Some(media) = media.as_ref().map(|media| media.read(cx)) {
             let now = std::time::Instant::now();
             self.video_time_ms = media.position_ms(now);
             self.has_video = media.timeline().video().is_some();

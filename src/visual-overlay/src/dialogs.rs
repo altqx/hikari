@@ -4,7 +4,7 @@ use gpui::{App, Entity};
 use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
 use hikari_shell::{
-    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
+    GuideSurface, ServiceRegistryGlobal, UserGuideRouter, guide_url, media_session_in,
 };
 use hikari_visual_tools::{
     AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem, Tier,
@@ -98,10 +98,10 @@ impl PerspectiveTrackingDialogState {
         if !session_supports_visual_tools(shell, cx) {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+        let Some(media) = media_session_in(shell, cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        let media = media_handle.0.read(cx);
+        let media = media.read(cx);
         let Some(video) = media.timeline().video() else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
@@ -153,12 +153,12 @@ impl PerspectiveTrackingDialogState {
     }
 
     pub fn revalidate(&mut self, cx: &App) {
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+        let Some(media) = media_session_in(self.shell, cx) else {
             self.apply_enabled = false;
             self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
             return;
         };
-        let media = media_handle.0.read(cx);
+        let media = media.read(cx);
         if media.timeline().video().is_none() {
             self.apply_enabled = false;
             self.status_text = translate(cx, "tracking-open-a-video-first-tracking").to_string();
@@ -209,11 +209,11 @@ impl PerspectiveTrackingDialogState {
         let Some(session_ent) = editable_session_entity(self.shell, cx) else {
             return false;
         };
-        let Some(media_handle) = cx.try_global::<MediaSessionHandle>().cloned() else {
+        let Some(media) = media_session_in(self.shell, cx) else {
             return false;
         };
         let (video_width, video_height, timebase) = {
-            let media = media_handle.0.read(cx);
+            let media = media.read(cx);
             let Some(video) = media.timeline().video() else {
                 return false;
             };
@@ -484,10 +484,10 @@ pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, Str
     let Some(session_ent) = editable_session_entity(shell, cx) else {
         return Err(open_first());
     };
-    let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+    let Some(media) = media_session_in(shell, cx) else {
         return Err(open_first());
     };
-    let media = media_handle.0.read(cx);
+    let media = media.read(cx);
     let Some(video) = media.timeline().video() else {
         return Err(open_first());
     };

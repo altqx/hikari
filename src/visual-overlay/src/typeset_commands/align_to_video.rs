@@ -13,7 +13,7 @@ use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DialogContent, DialogWindowSpec, I18nHandle, MediaSessionHandle, Modality, SettingsHandle,
+    DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle, media_session_in,
     open_dialog_window,
 };
 use hikari_tools::timebase::LegacyTimebase;
@@ -85,14 +85,13 @@ fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
     out
 }
 
-fn has_video(cx: &App) -> bool {
-    cx.try_global::<MediaSessionHandle>()
-        .is_some_and(|h| h.0.read(cx).timeline().video().is_some())
+fn has_video(shell: WindowId, cx: &App) -> bool {
+    media_session_in(shell, cx).is_some_and(|media| media.read(cx).timeline().video().is_some())
 }
 
-fn video_timebase(cx: &App) -> Option<LegacyTimebase> {
-    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-    let timeline = media.timeline();
+fn video_timebase(shell: WindowId, cx: &App) -> Option<LegacyTimebase> {
+    let media = media_session_in(shell, cx)?;
+    let timeline = media.read(cx).timeline();
     timeline.video()?;
     let timecodes = timeline.timecodes();
     let count = timecodes.frame_count();
@@ -272,7 +271,7 @@ impl AlignToVideoWindow {
         if !self.ready() || self.searching() {
             return;
         }
-        if !has_video(cx) {
+        if !has_video(self.shell, cx) {
             self.stop(Problem::NoVideo, cx);
             return;
         }
@@ -367,10 +366,11 @@ impl AlignToVideoWindow {
         let Some(search) = self.search.take() else {
             return;
         };
-        let (Some(timebase), Some(entity)) =
-            (video_timebase(cx), editable_session_entity(self.shell, cx))
-        else {
-            let problem = if has_video(cx) {
+        let (Some(timebase), Some(entity)) = (
+            video_timebase(self.shell, cx),
+            editable_session_entity(self.shell, cx),
+        ) else {
+            let problem = if has_video(self.shell, cx) {
                 Problem::NoLine
             } else {
                 Problem::NoVideo
@@ -664,10 +664,7 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
         return Ok(true);
     }
     let current = current.ok_or(Problem::NoVideo)?;
-    let media = cx
-        .try_global::<MediaSessionHandle>()
-        .map(|h| h.0.clone())
-        .ok_or(Problem::NoVideo)?;
+    let media = media_session_in(shell, cx).ok_or(Problem::NoVideo)?;
     let (path, frame_count) = {
         let tl = media.read(cx).timeline();
         let (Some(_), Some(path)) = (tl.video(), tl.video_path()) else {

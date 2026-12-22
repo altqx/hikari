@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{App, BorrowAppContext as _, Entity, Subscription};
 use hikari_document::SubtitleFormat;
-use hikari_panel_video::{VideoPanelView, VideoPanels, active_video_panel};
+use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::Timecodes;
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, HotkeyWindow, MediaSessionChanged, MediaSessionHandle,
@@ -168,9 +168,12 @@ pub(crate) fn install(cx: &mut App) {
     }
     {
         let feed = feed.clone();
-        cx.observe_global::<VideoPanels>(move |cx| {
-            follow_video_panel(&feed, cx);
-            refresh(&feed, cx);
+        cx.observe_new::<VideoPanelView>(move |_, _, cx| {
+            let feed = feed.clone();
+            cx.defer(move |cx| {
+                follow_video_panel(&feed, cx);
+                refresh(&feed, cx);
+            });
         })
         .detach();
     }

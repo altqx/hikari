@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Global,
@@ -9,18 +8,17 @@ use gpui::{
     Point, Render, SharedString, Stateful, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
-use hikari_panel_video::{AspectChoice, VideoFrameSource as _, video_panel_in};
+use hikari_panel_video::{AspectChoice, video_panel_in};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, Modality, active_theme, command_window, open_dialog_window,
+    DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionChanged, Modality,
+    active_theme, command_window, media_session_in, open_dialog_window,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use hikari_video::view_model::{aspect_from_slider, aspect_label_number, aspect_slider_value};
 use hikari_visual_overlay::{close_stage_popover, show_stage_popover};
 
 use super::kit::{DialogHandle, Palette, push_button, tr, tr_args};
-use crate::video_wiring::LiveVideoHandle;
 
 const SLIDER_TALLER: i32 = 1_000_000;
 const SLIDER_WIDER: i32 = 100_000;
@@ -29,11 +27,9 @@ const HANDLE: f32 = 12.0;
 const SLIDER_HEIGHT: f32 = 18.0;
 const GROOVE: f32 = 3.0;
 
-fn own_aspect(cx: &App) -> Option<f32> {
-    let meta = cx
-        .try_global::<LiveVideoHandle>()
-        .map(|h| Arc::clone(&h.0))?
-        .metadata()?;
+fn own_aspect(shell: WindowId, cx: &App) -> Option<f32> {
+    let media = media_session_in(shell, cx)?;
+    let meta = media.read(cx).timeline().video()?;
     if meta.width <= 0 || meta.height <= 0 {
         return None;
     }
@@ -42,10 +38,10 @@ fn own_aspect(cx: &App) -> Option<f32> {
     Some((f64::from(meta.height) / shown_w) as f32)
 }
 
-fn current_aspect(choice: AspectChoice, cx: &App) -> Option<f32> {
+fn current_aspect(shell: WindowId, choice: AspectChoice, cx: &App) -> Option<f32> {
     match choice.override_ratio() {
         Some(w_over_h) if w_over_h > 0.0 => Some((1.0 / w_over_h) as f32),
-        _ => own_aspect(cx),
+        _ => own_aspect(shell, cx),
     }
 }
 
@@ -84,13 +80,8 @@ pub(crate) struct AspectRatioWindow {
     _media: Option<Subscription>,
 }
 
-fn video_opening(cx: &App) -> u64 {
-    cx.try_global::<MediaSessionHandle>()
-        .map_or(0, |h| h.0.read(cx).timeline().video_openings())
-}
-
-fn media(cx: &App) -> Option<Entity<MediaSessionEntity>> {
-    cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+fn video_opening(shell: WindowId, cx: &App) -> u64 {
+    media_session_in(shell, cx).map_or(0, |media| media.read(cx).timeline().video_openings())
 }
 
 impl AspectRatioWindow {
@@ -114,13 +105,13 @@ impl AspectRatioWindow {
             track: Rc::new(Cell::new(Bounds::default())),
             dragging: false,
             closed: false,
-            opening: video_opening(cx),
+            opening: video_opening(shell, cx),
             _media: None,
         }
     }
 
     fn video_reopened(&self, ev: &MediaSessionChanged, cx: &App) -> bool {
-        ev.timeline_changed && !self.closed && video_opening(cx) != self.opening
+        ev.timeline_changed && !self.closed && video_opening(self.shell, cx) != self.opening
     }
 
     fn moved(&mut self, value: i32, cx: &mut Context<Self>) {
@@ -145,7 +136,7 @@ impl AspectRatioWindow {
 
     fn reset(&mut self, cx: &mut Context<Self>) {
         apply(self.shell, AspectChoice::Auto, cx);
-        let aspect = own_aspect(cx).unwrap_or(aspect_from_slider(self.slider));
+        let aspect = own_aspect(self.shell, cx).unwrap_or(aspect_from_slider(self.slider));
         self.slider = aspect_slider_value(aspect).clamp(SLIDER_WIDER, SLIDER_TALLER);
         self.label = label(aspect, cx);
         cx.notify();
@@ -406,7 +397,7 @@ impl DialogContent for AspectRatioWindow {
 
 fn opening(shell: WindowId, cx: &App) -> Option<(AspectChoice, f32)> {
     let before = video_panel_in(shell, cx)?.read(cx).aspect_choice();
-    Some((before, current_aspect(before, cx)?))
+    Some((before, current_aspect(shell, before, cx)?))
 }
 
 pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
@@ -428,7 +419,7 @@ pub(crate) fn open_aspect_ratio(window: &mut Window, cx: &mut App) -> bool {
     let view_handle = handle.clone();
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(shell, before, aspect, false, view_handle, cx);
-        this._media = media(cx).map(|m| {
+        this._media = media_session_in(shell, cx).map(|m| {
             cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
                 if this.video_reopened(ev, cx) {
                     this.accept(cx);
@@ -476,7 +467,7 @@ pub(crate) fn open_aspect_ratio_popover(
     };
     let view = cx.new(|cx| {
         let mut this = AspectRatioWindow::new(shell, before, aspect, true, Rc::default(), cx);
-        this._media = media(cx).map(|m| {
+        this._media = media_session_in(shell, cx).map(|m| {
             cx.subscribe(&m, |this, _, ev: &MediaSessionChanged, cx| {
                 if this.video_reopened(ev, cx) {
                     this.closed = true;

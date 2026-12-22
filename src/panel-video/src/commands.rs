@@ -1,52 +1,30 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use gpui::{App, BorrowAppContext as _, Entity, EntityId, Global, WeakEntity, Window};
+use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle, command_window,
+    CommandAvailability, CommandError, CommandRegistry, WorkspaceHandle, command_window, panel_in,
 };
 use serde_json::{Value, json};
 
 use crate::context_menu::VideoSnapshotMode;
 use crate::view::{AspectChoice, VideoPanelView, ZoomPreset};
 
-/// The [`VideoPanelView`] each shell window's commands act on.
-#[derive(Default)]
-pub struct VideoPanels(BTreeMap<WindowId, WeakEntity<VideoPanelView>>);
-
-impl Global for VideoPanels {}
-
-/// Makes `view` the [`VideoPanelView`] that `shell`'s video commands act on.
-pub(crate) fn set_active_video_panel(shell: WindowId, view: &Entity<VideoPanelView>, cx: &mut App) {
-    cx.default_global::<VideoPanels>()
-        .0
-        .insert(shell, view.downgrade());
+/// The Video panel of the shell window `window`, shown or not.
+pub fn video_panel_in(window: WindowId, cx: &App) -> Option<Entity<VideoPanelView>> {
+    panel_in(window, cx)
 }
 
-pub(crate) fn clear_active_video_panel(shell: WindowId, panel: EntityId, cx: &mut App) {
-    let panels = &mut cx.default_global::<VideoPanels>().0;
-    if panels
-        .get(&shell)
-        .is_some_and(|known| known.entity_id() == panel)
-    {
-        panels.remove(&shell);
-    }
-}
-
-/// The [`VideoPanelView`] of `shell`, if that window has one.
-pub fn video_panel_in(shell: WindowId, cx: &App) -> Option<Entity<VideoPanelView>> {
-    cx.try_global::<VideoPanels>()?.0.get(&shell)?.upgrade()
-}
-
-/// The [`VideoPanelView`] of the active shell window, if that window has one.
-pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
-    let shell = cx
-        .try_global::<WorkspaceHandle>()
+pub(crate) fn active_window(cx: &App) -> WindowId {
+    cx.try_global::<WorkspaceHandle>()
         .map_or(WindowId(0), |workspace| {
             workspace.0.read(cx).active_window()
-        });
-    video_panel_in(shell, cx)
+        })
+}
+
+/// The Video panel of the active shell window, if that window has one.
+pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
+    video_panel_in(active_window(cx), cx)
 }
 
 fn panel_for(window: Option<&Window>, cx: &mut App) -> Option<Entity<VideoPanelView>> {

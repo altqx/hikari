@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost, adopt_window};
+use hikari_shell::{ContextMenuEvent, ContextMenuHost};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -75,8 +75,6 @@ pub fn video_fullscreen_root(
 ) -> Entity<VideoFullscreenRoot> {
     let win_handle = window.window_handle();
     let win_id = win_handle.window_id();
-    let owner = panel.read(cx).main_window;
-    adopt_window(window, owner.map(|owner| owner.window_id()), cx);
     let (focus_handle, i18n, still_fullscreen, prior_window) = panel.update(cx, |p, _| {
         let active = p.is_fullscreen();
         let prior = if active {

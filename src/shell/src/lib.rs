@@ -254,8 +254,8 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
-    shared_session, shell_window_of,
+    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
+    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,

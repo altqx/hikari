@@ -8,7 +8,7 @@ use gpui::{
     Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_shell::{MediaSessionHandle, WorkspaceHandle};
+use hikari_shell::{WorkspaceHandle, media_session_in};
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{Family, ToolOption, ToolOptionKind, ToolValue, ValueEdit};
 
@@ -1378,7 +1378,7 @@ impl Render for VisualSubBar {
             if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
                 subs.push(cx.observe(&ws, |_, _, cx| cx.notify()));
             }
-            if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+            if let Some(media) = media_session_in(self.tools.read(cx).shell(), cx) {
                 subs.push(cx.observe(&media, |_, _, cx| cx.notify()));
             }
             self.subs = Some(subs);

@@ -12,7 +12,8 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     CommandRegistry, DocumentSessionEntity, I18nEntity, I18nHandle, MediaSessionEntity,
     MediaSessionHandle, ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle,
-    WorkspaceEntity, WorkspaceHandle, install_shell_globals, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, install_shell_globals, note_window_panel,
+    register_shell_window,
 };
 use hikari_visual_overlay::{activate_family, register as register_visual};
 use hikari_visual_tools::Family;
@@ -113,6 +114,7 @@ fn open_video_window(cx: &mut TestAppContext) -> (Entity<VideoPanelView>, Visual
     let window = cx.add_window(|window, cx| {
         let shell = register_shell_window(window, cx);
         let i18n = cx.global::<I18nHandle>().0.clone();
+        note_window_panel(&cx.entity(), window, cx);
         let mut panel = VideoPanelView::new(shell, i18n, cx);
         panel.set_dummy_video(1280, 720, cx);
         panel
