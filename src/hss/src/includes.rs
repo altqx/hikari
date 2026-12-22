@@ -49,6 +49,8 @@ pub enum IncludeError {
     },
     UnreadableInclude {
         path: String,
+        /// The file's first error.
+        pos: HssPosition,
     },
     DuplicateId {
         id: HssId,
@@ -75,7 +77,7 @@ impl fmt::Display for IncludeError {
             Self::ByteLimitExceeded { limit } => {
                 write!(f, "total included bytes limit ({limit}) exceeded")
             }
-            Self::UnreadableInclude { path } => {
+            Self::UnreadableInclude { path, .. } => {
                 write!(f, "included file is read-only or invalid: {path}")
             }
             Self::DuplicateId {
@@ -214,7 +216,12 @@ impl ResolverState {
 
             let parsed = parse_hss_with_limits(&bytes, self.limits.parse);
             if parsed.document.is_read_only() {
-                return Err(IncludeError::UnreadableInclude { path: target });
+                let pos = parsed
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.severity == HssSeverity::Error)
+                    .map_or_else(HssPosition::default, |d| d.pos);
+                return Err(IncludeError::UnreadableInclude { path: target, pos });
             }
 
             if let (Some(root_pr), Some(inc_pr)) =
@@ -342,12 +349,28 @@ fn shift_time(t: DocumentTime, offset: DocumentTime) -> DocumentTime {
     )
 }
 
-fn is_absolute_path(path: &str) -> bool {
+pub(crate) fn is_absolute_path(path: &str) -> bool {
     path.starts_with('/')
         || path.starts_with('\\')
         || (path.len() >= 2
             && path.as_bytes()[0].is_ascii_alphabetic()
             && path.as_bytes()[1] == b':')
+}
+
+/// `path`, relative to `folder`, as a path relative to what `folder` is relative to. A dummy video or audio isn't a path.
+pub(crate) fn path_from(folder: &str, path: &str) -> String {
+    let is_dummy = path.starts_with('?') || path.starts_with("dummy-audio:");
+    if folder.is_empty() || is_dummy || is_absolute_path(path) {
+        return path.to_owned();
+    }
+    let inner = folder.trim_start_matches('/');
+    let root = &folder[..folder.len() - inner.len()];
+    let path = resolve_relative(&format!("{inner}/"), path);
+    if root.is_empty() && path.is_empty() {
+        ".".to_owned()
+    } else {
+        format!("{root}{path}")
+    }
 }
 
 fn resolve_relative(base_file: &str, rel: &str) -> String {
