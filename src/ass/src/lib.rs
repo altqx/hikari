@@ -16,7 +16,7 @@ pub mod text_import;
 mod writer;
 
 pub use clipboard_rows::{
-    PasteConversion, clipboard_columns, clipboard_rows, parse_clipboard_rows,
+    PasteConversion, clipboard_columns, clipboard_rows, line_from_raw, parse_clipboard_rows,
 };
 pub use conversion::{
     ConversionOptions, ConversionReport, ConversionResult, convert_document,

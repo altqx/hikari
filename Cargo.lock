@@ -3828,6 +3828,7 @@ dependencies = [
  "hikari-panel-explorer",
  "hikari-panel-grid",
  "hikari-panel-home",
+ "hikari-panel-reference",
  "hikari-panel-tabs",
  "hikari-panel-video",
  "hikari-panel-workspace",
@@ -3864,7 +3865,6 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
- "raw-window-handle",
  "rustls-native-certs",
  "serde",
  "serde_json",
@@ -4604,6 +4604,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-panel-reference"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "hikari-a11y",
+ "hikari-ass",
+ "hikari-document",
+ "hikari-grid-core",
+ "hikari-i18n",
+ "hikari-shell",
+ "hikari-theme",
+ "hikari-tools",
+ "serde_json",
+]
+
+[[package]]
 name = "hikari-panel-tabs"
 version = "0.1.0"
 dependencies = [
@@ -5001,6 +5018,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-subtitle",
+ "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
  "regex",
