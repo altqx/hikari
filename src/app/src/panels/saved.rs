@@ -5,7 +5,9 @@ use std::sync::Arc;
 use gpui::{App, Bounds, Pixels, WindowBounds, point, px, size};
 use hikari_dock::{BasePanelView, DockLayout, WorkspaceEnvelope};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
-use hikari_settings::{Tier, project_path_of};
+use hikari_settings::{
+    ClashAction, ClashChoice, Tier, landing_name_by, numbered_name, other_tier, project_path_of,
+};
 use serde_json::{Map, Value, json};
 
 use super::ids;
@@ -491,22 +493,32 @@ impl TierFile {
         let Some(ix) = self.index(from) else {
             return false;
         };
-        let to = to.trim().to_owned();
-        let record = &mut self.records[ix];
-        if let Some(Value::Object(arrangement)) = record.get_mut("arrangement") {
-            for key in ["layout", "saved_layout"] {
-                if arrangement.contains_key(key) {
-                    arrangement.insert(key.into(), Value::String(to.clone()));
-                }
-            }
-        }
-        record.insert("name".into(), Value::String(to));
+        self.records[ix] = renamed(std::mem::take(&mut self.records[ix]), to.trim());
         true
     }
 
     fn remove(&mut self, name: &str) -> bool {
         self.index(name).map(|ix| self.records.remove(ix)).is_some()
     }
+
+    fn free_name(&self, base: &str) -> String {
+        (2..)
+            .map(|n| numbered_name(base, n))
+            .find(|name| self.index(name).is_none())
+            .unwrap_or_default()
+    }
+}
+
+fn renamed(mut record: Map<String, Value>, to: &str) -> Map<String, Value> {
+    if let Some(Value::Object(arrangement)) = record.get_mut("arrangement") {
+        for key in ["layout", "saved_layout"] {
+            if arrangement.contains_key(key) {
+                arrangement.insert(key.into(), Value::String(to.to_owned()));
+            }
+        }
+    }
+    record.insert("name".into(), Value::String(to.to_owned()));
+    record
 }
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -659,6 +671,56 @@ impl SavedLayouts {
 
     pub(crate) fn remove(&mut self, tier: Tier, name: &str) -> bool {
         self.edit(tier, |file| file.remove(name))
+    }
+
+    /// The name the other tier would offer instead, when it already has a layout called `name`.
+    pub(crate) fn clash(&self, name: &str, from: Tier) -> Option<String> {
+        self.tier(from)?.index(name)?;
+        let target = self.tier(other_tier(from))?;
+        target.named(name).map(|taken| target.free_name(taken))
+    }
+
+    /// Copies or moves the layout to the other tier, over one of the same name unless `choice`
+    /// says otherwise. Returns the name it got there.
+    pub(crate) fn transfer(
+        &mut self,
+        name: &str,
+        from: Tier,
+        moves: bool,
+        choice: &ClashChoice,
+        i18n: &I18n,
+    ) -> Option<String> {
+        let to = other_tier(from);
+        let source = self.tier(from)?;
+        if moves && source.locked {
+            return None;
+        }
+        let record = source.records[source.index(name)?].clone();
+        let taken: Vec<&str> = self.tier(to)?.names().collect();
+        let landing = landing_name_by(&taken, record_name(&record)?, choice, same_name)?;
+        if choice.action == ClashAction::Rename && self.name_problem(&landing, "", i18n).is_some() {
+            return None;
+        }
+        let record = renamed(record, &landing);
+        let before = self.tier(to)?.records.clone();
+        let sent = self.edit(to, |file| {
+            match file.index(&landing) {
+                Some(ix) => file.records[ix] = record,
+                None => file.records.push(record),
+            }
+            true
+        });
+        if !sent {
+            return None;
+        }
+        if moves && !self.remove(from, name) {
+            self.edit(to, |file| {
+                file.records = before;
+                true
+            });
+            return None;
+        }
+        Some(landing)
     }
 
     fn edit(&mut self, tier: Tier, change: impl FnOnce(&mut TierFile) -> bool) -> bool {
@@ -971,6 +1033,38 @@ mod tests {
         );
         assert!(layouts.remove(Tier::Mine, "WIDE"));
         assert_eq!(layouts.named_in(Tier::Mine, "wide"), None);
+
+        let rename = |new_name: &str| ClashChoice {
+            action: ClashAction::Rename,
+            new_name: new_name.into(),
+        };
+        let replace = ClashChoice {
+            action: ClashAction::Replace,
+            ..Default::default()
+        };
+        assert_eq!(layouts.clash("Theater", Tier::Project), None);
+        let copied = layouts.transfer("Theater", Tier::Project, false, &replace, &i18n);
+        assert_eq!(copied.as_deref(), Some("Theater"));
+        assert_eq!(
+            layouts.clash("theater", Tier::Mine).as_deref(),
+            Some("Theater (2)")
+        );
+        let skipped = layouts.transfer("Theater", Tier::Mine, true, &ClashChoice::default(), &i18n);
+        assert_eq!(skipped, None);
+        let moved = layouts.transfer("Theater", Tier::Mine, true, &rename("Theater"), &i18n);
+        assert_eq!(moved.as_deref(), Some("Theater (2)"));
+        let moved = layouts.transfer("Compact", Tier::Mine, true, &replace, &i18n);
+        assert_eq!(moved.as_deref(), Some("Compact"));
+        let stored = SavedLayouts::read(Some(&user_dir), Some(&project_dir), &i18n);
+        let names = |tier| -> Vec<String> {
+            let rows = stored.rows();
+            rows.into_iter()
+                .filter(|row| row.tier == tier)
+                .map(|row| row.name)
+                .collect()
+        };
+        assert!(names(Tier::Mine).is_empty());
+        assert_eq!(names(Tier::Project), ["Theater", "Theater (2)", "Compact"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

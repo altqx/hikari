@@ -1,24 +1,28 @@
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TextRun, Window, accesskit, canvas, div, prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window, accesskit, canvas,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{
-    SettingValue, Tier, WindowId as SettingsWindowId, ids as setting_ids, remember_save_tier,
-    remembered_save_tier,
+    ClashAction as TierClash, ClashChoice, SettingValue, Tier, WindowId as SettingsWindowId,
+    ids as setting_ids, remember_save_tier, remembered_save_tier,
 };
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField,
-    TierSaveMenu, ToolButton, rgba,
+    BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField, TierChip,
+    TierSaveMenu, TierTransfer, ToolButton, rgba, tier_transfer_menu,
 };
 use hikari_shell::{
-    DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, I18nEntity, SettingsHandle,
-    dialog_host_for, show_dialog,
+    ClashAction, ClashReviewSpec, ClashRow, DialogButton, DialogButtonLook, DialogButtonRole,
+    DialogSpec, I18nEntity, SettingsHandle, ShowFocusedContextMenu, dialog_host_for,
+    open_clash_review, show_context_menu, show_dialog,
 };
 use hikari_theme::{HikariTheme, IconBridge};
 
@@ -26,7 +30,8 @@ use super::saved::{SavedLayoutRow, same_name};
 use super::{
     Panels, current_saved_layout, delete_saved_layout, dock, ids, in_main_window, is_locked,
     move_panel_to_placement, panel_entries, panel_size, rename_saved_layout, resize_panel_to,
-    save_layout_as, saved_layout_in, saved_layout_problem, saved_layout_rows,
+    save_layout_as, saved_layout_clash, saved_layout_in, saved_layout_problem, saved_layout_rows,
+    transfer_saved_layout,
 };
 
 const LABEL_WIDTH: f32 = 56.0;
@@ -44,6 +49,7 @@ const BUTTON_HORIZONTAL_CHROME: f32 = 26.0;
 const LAYOUTS_LIST: &str = "layouts";
 const SAVE_DIALOG_ID: &str = "saveLayout";
 const MANAGE_DIALOG_ID: &str = "manageLayouts";
+const CLASHES_DIALOG_ID: &str = "layoutClashes";
 const DELETE_DIALOG_ID: &str = "deleteLayout";
 const MOVE_DIALOG_ID: &str = "movePanel";
 
@@ -495,6 +501,17 @@ struct ManageLayoutsBody {
     renaming: bool,
     rename_field: Option<TextField>,
     rename_sub: Option<Subscription>,
+    row_bounds: DrawnBounds,
+    more_bounds: DrawnBounds,
+}
+
+type DrawnBounds = Rc<Cell<Bounds<Pixels>>>;
+
+fn record_bounds(drawn: &DrawnBounds) -> impl IntoElement {
+    let drawn = drawn.clone();
+    canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
+        .absolute()
+        .inset_0()
 }
 
 impl ManageLayoutsBody {
@@ -518,6 +535,8 @@ impl ManageLayoutsBody {
             renaming: false,
             rename_field: None,
             rename_sub: None,
+            row_bounds: DrawnBounds::default(),
+            more_bounds: DrawnBounds::default(),
         }
     }
 
@@ -619,6 +638,115 @@ impl ManageLayoutsBody {
         }
     }
 
+    fn open_tier_menu(
+        &self,
+        at: Point<Pixels>,
+        below: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.selected_row(cx).filter(|_| !self.renaming) else {
+            return;
+        };
+        if !saved_layout_rows(cx).1 {
+            return;
+        }
+        let entity = cx.entity().downgrade();
+        let tier = row.tier;
+        let menu = tier_transfer_menu(tier, true, at, &self.i18n, cx, move |choice, window, cx| {
+            let _ = entity.update(cx, |this, cx| this.transfer(&row, choice, window, cx));
+        });
+        let menu = match below {
+            Some(bounds) => menu.below(bounds),
+            None => menu,
+        };
+        cx.defer_in(window, move |_, window, cx| {
+            show_context_menu(window, cx, menu);
+        });
+    }
+
+    fn transfer(
+        &mut self,
+        row: &SavedLayoutRow,
+        choice: TierTransfer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let moves = choice == TierTransfer::Move;
+        let (tier, name) = (row.tier, row.name.clone());
+        let Some(suggestion) = saved_layout_clash(tier, &name, cx) else {
+            self.send(tier, &name, moves, &ClashChoice::default(), cx);
+            return;
+        };
+        let i18n = self.i18n.read(cx);
+        let word = |id: &str| SharedString::from(i18n.get(id).into_owned());
+        let (title, accept) = if moves {
+            (word("workspace-move-layout"), word("workspace-move"))
+        } else {
+            (word("workspace-copy-layout"), word("workspace-copy"))
+        };
+        let question = match tier {
+            Tier::Mine => "workspace-the-project-already-has-a",
+            Tier::Project => "workspace-you-already-have-a-layout",
+        };
+        let text = format_arg1(i18n, question, name.clone());
+        let clash = ClashRow {
+            name: name.clone().into(),
+            suggestion: suggestion.into(),
+            ..ClashRow::default()
+        };
+        let mut spec = ClashReviewSpec::new(CLASHES_DIALOG_ID, title, text, vec![clash]);
+        spec.allow_commas = true;
+        spec.accept_text = Some(Rc::new(move |_| accept.clone()));
+        spec.name_taken = Some(Rc::new(move |wanted, _, cx| {
+            let rows = saved_layout_rows(cx).0;
+            rows.iter()
+                .any(|row| row.tier != tier && same_name(&row.name, wanted))
+        }));
+        let entity = cx.entity().downgrade();
+        open_clash_review(
+            spec,
+            self.i18n.clone(),
+            window,
+            cx,
+            move |answers, _, cx| {
+                let Some(answer) = answers.and_then(|answers| answers.into_iter().next()) else {
+                    return;
+                };
+                let choice = ClashChoice {
+                    action: match answer.action {
+                        ClashAction::Replace => TierClash::Replace,
+                        ClashAction::Rename => TierClash::Rename,
+                        ClashAction::Merge | ClashAction::Skip => TierClash::Skip,
+                    },
+                    new_name: answer.new_name,
+                };
+                let _ = entity.update(cx, |this, cx| this.send(tier, &name, moves, &choice, cx));
+            },
+        );
+    }
+
+    fn send(
+        &mut self,
+        tier: Tier,
+        name: &str,
+        moves: bool,
+        choice: &ClashChoice,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(landed) = transfer_saved_layout(tier, name, moves, choice, cx) {
+            let rows = saved_layout_rows(cx).0;
+            if let Some(index) = rows
+                .iter()
+                .position(|row| row.tier != tier && row.name == landed)
+            {
+                self.select(index, cx);
+            }
+        }
+        cx.notify();
+        cx.refresh_windows();
+    }
+
     fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(current) = self.selected_row(cx) else {
             return;
@@ -696,74 +824,8 @@ impl ManageLayoutsBody {
     }
 }
 
-fn tier_chip(
-    index: usize,
-    row: &SavedLayoutRow,
-    i18n: &Entity<I18nEntity>,
-    c: &ControlColours,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement {
-    let project = row.tier == Tier::Project;
-    let enabled = !row.hidden;
-    let text = SharedString::from(
-        i18n.read(cx)
-            .get(if project {
-                "main-window-project"
-            } else {
-                "main-window-yours"
-            })
-            .into_owned(),
-    );
-    let border = if !enabled {
-        c.disabled
-    } else if project {
-        c.accent
-    } else {
-        c.line
-    };
-    let ink = if !enabled {
-        c.disabled
-    } else if project {
-        c.accent
-    } else {
-        c.text
-    };
-    let icon_colour = if enabled { c.text } else { c.disabled };
-    let icon_accent = if enabled { c.accent } else { c.disabled };
-    let icon = IconBridge::try_global(cx).and_then(|bridge| {
-        bridge.icon_element(
-            if project { "project" } else { "mine" },
-            px(NOTE_ICON),
-            icon_colour,
-            icon_accent,
-            false,
-            window,
-        )
-    });
-    div()
-        .id(("manage-layout-tier", index))
-        .role(accesskit::Role::Label)
-        .aria_label(text.clone())
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_shrink_0()
-        .h(px(20.0))
-        .pl(px(5.0))
-        .pr(px(7.0))
-        .gap(px(4.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(rgba(border))
-        .text_size(px(11.0))
-        .text_color(rgba(ink))
-        .children(icon)
-        .child(text)
-}
-
 impl Render for ManageLayoutsBody {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, has_project) = saved_layout_rows(cx);
         let c = ControlColours::active(cx);
         let i18n = self.i18n.read(cx);
@@ -774,6 +836,7 @@ impl Render for ManageLayoutsBody {
             i18n.get("workspace-hidden-by-the-project-s-7919a9ee")
                 .into_owned(),
         );
+        let more_label = SharedString::from(i18n.get("workspace-more-options").into_owned());
         let rename_label = SharedString::from(i18n.get("workspace-rename").into_owned());
         let rename_tip = SharedString::from(format!("{rename_label} (F2)"));
         let delete_label = SharedString::from(i18n.get("workspace-delete").into_owned());
@@ -790,6 +853,10 @@ impl Render for ManageLayoutsBody {
             .overflow_y_scroll()
             .flex()
             .flex_col()
+            .on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                let row = this.row_bounds.get();
+                this.open_tier_menu(row.origin, Some(row), window, cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.renaming || event.keystroke.modifiers.modified() {
                     return;
@@ -865,9 +932,16 @@ impl Render for ManageLayoutsBody {
                             this.start_rename(window, cx);
                         }
                     }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        this.select(index, cx);
+                        this.open_tier_menu(event.position, None, window, cx);
+                    }),
                 );
             if selected {
-                item = item.child(
+                item = item.child(record_bounds(&self.row_bounds)).child(
                     div()
                         .absolute()
                         .left_0()
@@ -919,7 +993,26 @@ impl Render for ManageLayoutsBody {
                 }
                 item = item.child(text_col);
                 if has_project {
-                    item = item.child(tier_chip(index, row, &self.i18n, &c, window, cx));
+                    item = item.child(
+                        TierChip::new(("manage-layout-tier", index), &self.i18n, row.tier)
+                            .disabled(row.hidden),
+                    );
+                }
+                if selected && has_project {
+                    let more =
+                        ToolButton::new("manage-layouts-more", "panel-menu", more_label.clone())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                let button = this.more_bounds.get();
+                                this.open_tier_menu(button.origin, Some(button), window, cx);
+                            }));
+                    item = item.child(
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .child(more)
+                            .child(record_bounds(&self.more_bounds)),
+                    );
                 }
                 if selected && !row.hidden {
                     item = item

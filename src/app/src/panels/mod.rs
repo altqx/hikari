@@ -34,7 +34,7 @@ use hikari_dock::{
     SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_node_panel::NodeEffects;
-use hikari_settings::{Tier, WindowId};
+use hikari_settings::{ClashChoice, Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
@@ -1347,6 +1347,24 @@ pub(crate) fn delete_saved_layout(tier: Tier, name: &str, cx: &mut App) -> bool 
     }
     schedule_save(cx);
     true
+}
+
+pub(crate) fn saved_layout_clash(tier: Tier, name: &str, cx: &App) -> Option<String> {
+    cx.try_global::<Panels>()?.saved.clash(name, tier)
+}
+
+pub(crate) fn transfer_saved_layout(
+    tier: Tier,
+    name: &str,
+    moves: bool,
+    choice: &ClashChoice,
+    cx: &mut App,
+) -> Option<String> {
+    let i18n = cx.try_global::<Panels>()?.i18n.clone();
+    cx.update_global::<Panels, _>(|panels, cx| {
+        let i18n = i18n.read(cx).runtime();
+        panels.saved.transfer(name, tier, moves, choice, i18n)
+    })
 }
 
 pub(crate) fn set_locked(locked: bool, window: &mut Window, cx: &mut App) {
