@@ -14,7 +14,9 @@ use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
 use hikari_vcs::{GitEngine, TrustMode};
 
 use super::actions::Actions;
-use super::{Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash};
+use super::{
+    FolderChosen, Repository, SourceControl, SourceControlApp, SourceControlPanelView, Trash,
+};
 use crate::UnsavedDocument;
 
 struct TestApp;
@@ -40,7 +42,7 @@ impl SourceControlApp for TestApp {
     fn projects_folder(&self, _: &App) -> PathBuf {
         PathBuf::new()
     }
-    fn choose_folder(&self, _: Box<dyn FnOnce(PathBuf, &mut App)>, _: &mut App) {}
+    fn choose_folder(&self, _: FolderChosen, _: &mut App) {}
     fn askpass_helper(&self) -> Option<PathBuf> {
         None
     }

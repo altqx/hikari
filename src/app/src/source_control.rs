@@ -14,7 +14,7 @@ use hikari_shell::{
     has_unapplied_work, post_notice,
 };
 use hikari_vcs::GitEngine;
-use hikari_vcs_panel::source_control::Trash;
+use hikari_vcs_panel::source_control::{FolderChosen, Trash};
 use hikari_vcs_panel::{
     SourceControl, SourceControlApp, SourceControlHandle, SourceControlPanelRegistration,
     UnsavedDocument, install_source_control_commands,
@@ -125,7 +125,7 @@ impl SourceControlApp for AppAround {
         projects::picker_folder(cx)
     }
 
-    fn choose_folder(&self, chosen: Box<dyn FnOnce(PathBuf, &mut App)>, cx: &mut App) {
+    fn choose_folder(&self, chosen: FolderChosen, cx: &mut App) {
         projects::choose_folder("source-control-clone-parent", cx, chosen);
     }
 

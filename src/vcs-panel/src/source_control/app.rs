@@ -6,6 +6,7 @@ use gpui::{App, Window};
 use hikari_document::DocumentId;
 
 pub type Trash = Arc<dyn Fn(&Path) -> io::Result<()> + Send + Sync>;
+pub type FolderChosen = Box<dyn FnOnce(PathBuf, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedDocument {
@@ -31,7 +32,7 @@ pub trait SourceControlApp {
     fn open_project(&self, folder: &Path, window: &mut Window, cx: &mut App);
     /// Where a clone goes unless the user picks another folder.
     fn projects_folder(&self, cx: &App) -> PathBuf;
-    fn choose_folder(&self, chosen: Box<dyn FnOnce(PathBuf, &mut App)>, cx: &mut App);
+    fn choose_folder(&self, chosen: FolderChosen, cx: &mut App);
     /// The program that Git and SSH start to ask for a sign-in.
     fn askpass_helper(&self) -> Option<PathBuf>;
     fn choose_git(&self, window: &mut Window, cx: &mut App);
