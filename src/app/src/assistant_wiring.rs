@@ -14,8 +14,8 @@ use hikari_shell::{
     NoticeSeverity, WorkspaceHandle,
 };
 use hikari_tools_ui::{
-    ORIGINAL_PANEL_NAME, OriginalTextPanelView, SHIFT_TIMES_PANEL_NAME,
-    TIMING_ASSISTANT_COMMAND_ID, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
+    ORIGINAL_PANEL_NAME, OriginalTextPanelView, TIMING_ASSISTANT_COMMAND_ID,
+    TIMING_POSTPROCESSOR_PANEL_NAME, TRANSLATION_MODE_COMMAND_ID, TranslationModeChange,
     TranslationModeHook, open_timing_assistant, translation_mode_on, turn_off_translation_mode_now,
     turn_on_translation_mode,
 };
@@ -261,10 +261,10 @@ pub fn register_assistant_commands(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
             in_main_window(cx, |dock, window, cx| {
-                show_panel(dock, SHIFT_TIMES_PANEL_NAME, window, cx);
+                show_panel(dock, TIMING_POSTPROCESSOR_PANEL_NAME, window, cx);
                 open_timing_assistant(window, cx);
             });
-            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME }))
+            Ok(json!({ "panel": TIMING_POSTPROCESSOR_PANEL_NAME }))
         });
         reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
