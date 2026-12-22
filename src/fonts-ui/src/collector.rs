@@ -328,7 +328,11 @@ impl FontCollectorEntity {
         }
     }
 
+    /// Starts afresh, or shows a run its dialog was closed on.
     pub fn open(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            return;
+        }
         if let Some(ref s) = self.settings {
             let store = s.read(cx);
             self.action =
@@ -339,6 +343,12 @@ impl FontCollectorEntity {
         }
         self.stage = CollectorStage::Options;
         self.visible = true;
+        self.rows.clear();
+        self.log_text.clear();
+        self.summary_text.clear();
+        self.review_text.clear();
+        self.copy_path.clear();
+        self.last_result = None;
         self.staged_mkv = None;
         self.staged_subtitles = None;
         cx.emit(FontCollectorEvent::Opened);

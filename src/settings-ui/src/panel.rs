@@ -112,7 +112,7 @@ pub struct SettingsPanelView {
     pub(crate) active_section: Option<String>,
     expanded_pages: BTreeSet<String>,
     pub(crate) hovered_row: Option<String>,
-    pub(crate) inputs: HashMap<String, Entity<gpui_component::input::InputState>>,
+    pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,
     pub(crate) content_scroll: ScrollHandle,
     search_query: String,

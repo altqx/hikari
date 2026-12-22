@@ -197,8 +197,21 @@ impl BackgroundOpenService {
         }
 
         let completions = self.coordinator.poll_completions();
-        for (_, _, completion) in &completions {
+        for (_, entry_point, completion) in &completions {
             match completion {
+                LoadCompletion::Loaded(staged) if *entry_point == OpenEntryPoint::OpenReference => {
+                    let activated =
+                        cx.try_global::<WorkspaceHandle>()
+                            .map(|h| h.0.clone())
+                            .map(|ws| {
+                                ws.update(cx, |w, cx| {
+                                    w.activate_staged_as_reference(staged.clone(), cx)
+                                })
+                            });
+                    if let Some(Err(err)) = activated {
+                        push_load_error_toast(&staged.path, &err, cx);
+                    }
+                }
                 LoadCompletion::Loaded(staged) => {
                     let encoded = encode_ass(&staged.loaded.document, SaveOptions::default());
                     let activated = cx

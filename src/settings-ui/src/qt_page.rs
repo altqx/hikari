@@ -69,6 +69,20 @@ fn label_text(
     }
 }
 
+pub(crate) struct RowInput {
+    field: Entity<InputState>,
+    shown: Option<String>,
+}
+
+impl RowInput {
+    pub(crate) fn new(field: &Entity<InputState>, shown: &str) -> Self {
+        Self {
+            field: field.clone(),
+            shown: Some(shown.to_owned()),
+        }
+    }
+}
+
 impl SettingsPanelView {
     fn row_control(&self, row: &VisibleSettingRow, cx: &App) -> RowControl {
         let binding = find_options_binding(&row.id);
@@ -161,6 +175,33 @@ impl SettingsPanelView {
         }
     }
 
+    /// The field at `key`, taking `stored` only when that changed since it was last shown: focus
+    /// leaving a field redraws it before `InputEvent::Blur` saves what was typed.
+    pub(crate) fn row_input(
+        &mut self,
+        key: &str,
+        stored: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<InputState>> {
+        let input = self.inputs.get_mut(key)?;
+        let field = input.field.clone();
+        if input.shown.as_deref() != Some(stored) {
+            input.shown = Some(stored.to_owned());
+            if field.read(cx).value().as_ref() != stored {
+                let stored = stored.to_owned();
+                field.update(cx, |field, cx| field.set_value(stored, window, cx));
+            }
+        }
+        Some(field)
+    }
+
+    pub(crate) fn show_stored_value(&mut self, key: &str) {
+        if let Some(input) = self.inputs.get_mut(key) {
+            input.shown = None;
+        }
+    }
+
     pub(crate) fn input_for(
         &mut self,
         setting: &str,
@@ -169,12 +210,7 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(existing) = self.inputs.get(setting).cloned() {
-            let focused = existing.read(cx).focus_handle(cx).is_focused(window);
-            if !focused && existing.read(cx).value().as_ref() != current {
-                let current = current.to_owned();
-                existing.update(cx, |state, cx| state.set_value(current, window, cx));
-            }
+        if let Some(existing) = self.row_input(setting, current, window, cx) {
             return existing;
         }
         let initial = current.to_owned();
@@ -197,11 +233,13 @@ impl SettingsPanelView {
             },
         );
         self.input_subscriptions.push(sub);
-        self.inputs.insert(setting.to_owned(), state.clone());
+        self.inputs
+            .insert(setting.to_owned(), RowInput::new(&state, current));
         state
     }
 
     fn commit_input(&mut self, setting: &str, kind: InputKind, text: &str, cx: &mut Context<Self>) {
+        self.show_stored_value(setting);
         let value = match kind {
             InputKind::Number(spec) => {
                 let digits: String = text
@@ -968,5 +1006,68 @@ fn number_setting_value(setting: &str, n: i64) -> SettingValue {
     match find_setting(setting).map(|definition| definition.setting_type) {
         Some(SettingType::String) => SettingValue::Text(n.to_string()),
         _ => SettingValue::Int(n),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    #[gpui::test]
+    fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let shown = settings.clone();
+        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
+        let field = |panel: &Entity<SettingsPanelView>, setting: &str, cx: &App| {
+            panel.read(cx).inputs[setting].field.clone()
+        };
+        let (kept, every) = (ids::AUTOSAVE_MAX_FILES, ids::AUTOSAVE_INTERVAL_SECONDS);
+        let stored =
+            |setting: &str, cx: &App| number_of(&settings.read(cx).value(setting, WindowId::YOURS));
+
+        cx.update(|window, cx| {
+            window.activate_window();
+            let kept = field(&panel, kept, cx);
+            kept.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.set_value("9", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let every = field(&panel, every, cx);
+            every.update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(stored(kept, cx), 9);
+            assert_eq!(field(&panel, kept, cx).read(cx).value().as_ref(), "9");
+        });
+
+        let before = cx.update(|_, cx| stored(every, cx));
+        let spec = NumberSpec {
+            min: 5,
+            max: 3600,
+            unit_ftl: None,
+        };
+        cx.update(|_, cx| {
+            panel.update(cx, |panel, cx| panel.step_number(every, spec, 1, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let kept = field(&panel, kept, cx);
+            kept.update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(stored(every, cx), before + 1));
     }
 }
