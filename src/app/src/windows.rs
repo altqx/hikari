@@ -294,6 +294,21 @@ fn place_normal(window: &mut Window, place: WindowPlace, cx: &App) {
     }
 }
 
+/// Weston ignores a maximise until the window has drawn its first frame outside full screen.
+fn maximize_after_commit(window: &Window) {
+    let id = window.window_handle().window_id();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| {
+            let wanted = with_windows(cx, |windows| {
+                windows.entry(id).is_some_and(|w| w.place.maximized)
+            });
+            if wanted == Some(true) {
+                window.set_maximized(true);
+            }
+        });
+    });
+}
+
 fn window_title(cx: &App) -> String {
     let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
         return "HikariSub".to_owned();
@@ -526,16 +541,25 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                     return None;
                 }
                 let entry = windows.entry(id)?;
+                let left_full_screen = entry.leaving_full_screen && !full_screen;
                 entry.leaving_full_screen &= full_screen;
                 if !entry.settling {
                     entry.place = noted(entry.place, bounds, maximized, full_screen);
                 } else if maximized {
                     entry.settling = false;
                 }
-                entry.placing.take_if(|_| !maximized && !full_screen)
+                let place = entry.placing.take_if(|_| !maximized && !full_screen)?;
+                Some((place, left_full_screen))
             });
-            if let Some(place) = placing.flatten() {
-                place_normal(window, place, cx);
+            if let Some((place, left_full_screen)) = placing.flatten() {
+                let normal = WindowPlace {
+                    maximized: place.maximized && !left_full_screen,
+                    ..place
+                };
+                place_normal(window, normal, cx);
+                if place.maximized && left_full_screen {
+                    maximize_after_commit(window);
+                }
             }
         })
         .detach();
