@@ -257,12 +257,19 @@ fn mcp_caller_for_sees_every_doc_under_client_name_and_only_apply_writes() {
     assert!(read_caller.all_documents);
     assert!(read_caller.reviewed);
 
-    assert!(server.caller_for(&mcp, "document.apply").is_ok());
-
-    let refused = server
-        .caller_for(&mcp, "commands.run")
-        .expect_err("write refused");
-    assert_eq!(refused.code, api_errors::REFUSED);
+    let reference: Value =
+        serde_json::from_str(include_str!("../../../api/data/reference-v1.json")).unwrap();
+    for op in reference["operations"].as_array().unwrap() {
+        let name = op["name"].as_str().unwrap();
+        let answer = server.caller_for(&mcp, name);
+        if op["access"] == "read" || name == "document.apply" {
+            assert!(answer.is_ok(), "{name}");
+        } else {
+            assert_eq!(answer.unwrap_err().code, api_errors::REFUSED, "{name}");
+        }
+    }
+    let unknown = server.caller_for(&mcp, "documents.replace_everything");
+    assert_eq!(unknown.unwrap_err().code, api_errors::REFUSED);
 
     let no_conn = server
         .caller_for(&json!({}), "lines.list")

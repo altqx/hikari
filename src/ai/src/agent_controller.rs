@@ -1298,13 +1298,14 @@ impl AgentController {
     pub fn select_line(&self, document: u64, line: u64) {
         if let Some(api) = self.host.api() {
             let caller = ApiCaller::new("agent-panel", "Agent panel", true);
-            let _ = api.call(
+            api.submit(
                 &caller,
                 "selection.set",
                 json!({
                     "document": document,
                     "selected": [line],
                 }),
+                Box::new(|_| ()),
             );
         }
     }

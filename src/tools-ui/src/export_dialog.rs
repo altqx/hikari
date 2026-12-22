@@ -31,6 +31,7 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
     FileFilter, I18nHandle, LocaleChanged, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
     WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
+    shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
@@ -44,8 +45,6 @@ use hikari_tools::export_steps::{
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
-
-use crate::translation_matching::shown_lines;
 
 use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
 

@@ -10,7 +10,9 @@ use gpui::{
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{FileStore, WindowId, ids};
 
+use crate::app_log::{LogNoticeRequest, LogSeverity, post_notice};
 use crate::launch::parse_file_url;
+use crate::menu_bar::parse_mnemonic;
 use crate::overlays::{
     DialogButton, DialogButtonRole, DialogSpec, any_dialog_host, dialog_host_of,
 };
@@ -628,11 +630,34 @@ pub trait FileDialogBackend: Send + Sync + 'static {
     );
 }
 
-fn remember_outcome(role: FileDialogRole, outcome: &FileDialogOutcome, is_dir: bool, cx: &mut App) {
-    if let FileDialogOutcome::Selected(paths) = outcome
-        && let Some(first) = paths.first()
-    {
-        remember_picker_folder(role, first, is_dir, cx);
+fn settle_outcome(role: FileDialogRole, outcome: &FileDialogOutcome, is_dir: bool, cx: &mut App) {
+    match outcome {
+        FileDialogOutcome::Selected(paths) => {
+            if let Some(first) = paths.first() {
+                remember_picker_folder(role, first, is_dir, cx);
+            }
+        }
+        FileDialogOutcome::Error(reason) => tell_dialog_failed(reason, cx),
+        FileDialogOutcome::Cancelled => {}
+    }
+}
+
+/// Says that the system's file dialog did not open, with `reason` in the Log. Pickers that ask GPUI
+/// themselves call this; the ones here already do.
+pub fn tell_dialog_failed(reason: &str, cx: &mut App) {
+    let [title, text] = [
+        "documents-file-dialog",
+        "documents-the-file-dialog-did-not-open",
+    ]
+    .map(|id| translated(id, &FluentArgs::new(), cx));
+    let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+    post_notice(cx, notice.details(reason));
+}
+
+fn translated(id: &str, args: &FluentArgs, cx: &App) -> String {
+    match cx.try_global::<I18nHandle>() {
+        Some(i18n) => i18n.0.read(cx).format(id, args),
+        None => I18n::bundled().format(id, args),
     }
 }
 
@@ -662,11 +687,7 @@ pub fn confirm_completed_name(
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned());
     let mut args = FluentArgs::new();
     args.set("arg1", name.unwrap_or_default());
-    let text = "attachments-already-exists-replace-it";
-    let text = match cx.try_global::<I18nHandle>() {
-        Some(i18n) => i18n.0.read(cx).format(text, &args),
-        None => I18n::bundled().format(text, &args),
-    };
+    let text = translated("attachments-already-exists-replace-it", &args, cx);
     let replace = DialogButton {
         id: "replace".into(),
         label_ftl: "attachments-replace".into(),
@@ -681,7 +702,8 @@ pub fn confirm_completed_name(
 }
 
 fn dialog_title(prompt: SharedString) -> Option<SharedString> {
-    Some(prompt).filter(|title| !title.is_empty())
+    let title = parse_mnemonic(&prompt).text.into_owned();
+    (!title.is_empty()).then(|| title.into())
 }
 
 fn prompt_filters(filters: &[FileFilter], cx: &App) -> Vec<PathPromptFilter> {
@@ -746,7 +768,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 Err(_) => FileDialogOutcome::Cancelled,
             };
             cx.update(|cx| {
-                remember_outcome(role, &outcome, false, cx);
+                settle_outcome(role, &outcome, false, cx);
                 on_done(outcome, cx);
             });
             drop(popups_open);
@@ -780,7 +802,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
                 Err(_) => FileDialogOutcome::Cancelled,
             };
             cx.update(|cx| {
-                remember_outcome(role, &outcome, true, cx);
+                settle_outcome(role, &outcome, true, cx);
                 on_done(outcome, cx);
             });
             drop(popups_open);
@@ -814,7 +836,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             let chosen = receiver.await;
             cx.update(|cx| {
                 let done: FileDialogCallback = Box::new(move |outcome, cx| {
-                    remember_outcome(role, &outcome, false, cx);
+                    settle_outcome(role, &outcome, false, cx);
                     on_done(outcome, cx);
                     drop(popups_open);
                 });

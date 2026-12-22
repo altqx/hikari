@@ -495,8 +495,8 @@ fn an_untrusted_read_runs_no_program_the_repository_names() {
         let _ = reader.show(&s(&ws.file("a.ass")), "v1");
         let status = reader.status(&repo).unwrap();
         let _ = reader.log(&repo, None, 5);
-        let _ = reader.file_history_commits(&repo, "season1/a.ass", 5);
-        let _ = reader.read_blob_at_commit(&repo, "v1", "season1/a.ass");
+        let events = b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Line\n";
+        let _ = reader.line_history(&repo, "season1/a.ass", events, 0, 5);
         let _ = reader.index_stages(&repo, "season1/a.ass");
         let _ = reader.remotes(&repo);
         let _ = reader.stashes(&repo);
