@@ -362,11 +362,28 @@ impl EditorFocusEntity {
         let seq = self
             .channel
             .request(line, field, byte_range, space, select_all, reveal_panel);
+        self.publish(cx);
+        seq
+    }
+
+    pub fn select_only(
+        &mut self,
+        line: Option<LineId>,
+        field: EditorField,
+        byte_range: Option<std::ops::Range<usize>>,
+        space: TextOffsetSpace,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let seq = self.channel.select_only(line, field, byte_range, space);
+        self.publish(cx);
+        seq
+    }
+
+    fn publish(&mut self, cx: &mut Context<Self>) {
         if let Some(req) = self.channel.latest().cloned() {
             cx.emit(req);
         }
         cx.notify();
-        seq
     }
 
     pub fn latest(&self) -> Option<&EditorFocusRequest> {
