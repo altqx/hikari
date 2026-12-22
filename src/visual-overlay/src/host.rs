@@ -143,8 +143,7 @@ impl VisualHostState {
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>() {
             let media = media_handle.0.read(cx);
-            let now = std::time::Instant::now();
-            self.video_time_ms = media.position_ms(now);
+            self.video_time_ms = media.clock().anchor_ms();
             self.has_video = media.timeline().video().is_some();
             self.playing = media.is_playing();
             let generation = media.timeline().generation();

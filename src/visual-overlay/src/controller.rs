@@ -1597,6 +1597,7 @@ mod tests {
     use std::collections::HashSet;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use gpui::{App, AppContext as _};
     use hikari_ass::load_ass;
@@ -1839,13 +1840,26 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                         Vec::new(),
                         cx,
                     );
-                    m.seek_ms(5_000, std::time::Instant::now(), cx);
+                    m.seek_ms(5_000, Instant::now(), cx);
                 });
                 activate_family(Family::Position, cx);
                 assert_eq!(
                     ctrl.update(cx, |c, cx| c.warning(cx)),
                     super::LineWarning::NotVisible
                 );
+                media_handle.update(cx, |m, cx| {
+                    let shown_at = Instant::now().checked_sub(Duration::from_secs(5));
+                    m.play_ms(1_000, shown_at.expect("five seconds of uptime"), cx);
+                });
+                assert_eq!(ctrl.update(cx, |c, cx| c.video_time_ms(cx)), 1_000);
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.warning(cx)),
+                    super::LineWarning::None
+                );
+                media_handle.update(cx, |m, cx| {
+                    m.seek_ms(5_000, Instant::now(), cx);
+                    m.pause(Instant::now(), cx);
+                });
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_VISUAL_WARNINGS_OFF, SettingValue::Bool(true), cx)
