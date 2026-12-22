@@ -2474,6 +2474,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs4"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
+dependencies = [
+ "rustix",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "futf"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3810,6 +3820,7 @@ dependencies = [
  "hikari-document",
  "hikari-editor",
  "hikari-editor-core",
+ "hikari-export",
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts-ui",
@@ -4031,6 +4042,7 @@ name = "hikari-editor"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
@@ -4052,6 +4064,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-grid-core",
  "hikari-line-measures",
  "hikari-perf",
  "hikari-seams",
@@ -4360,6 +4373,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",
+ "fs4",
  "hikari-ass",
  "hikari-helper-framing",
  "hikari-helper-host",
