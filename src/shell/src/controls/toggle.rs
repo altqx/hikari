@@ -47,6 +47,7 @@ pub struct CheckBox {
     label: SharedString,
     state: CheckState,
     shape: Shape,
+    wrap: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -63,6 +64,7 @@ impl CheckBox {
             label: label.into(),
             state: CheckState::Unchecked,
             shape: Shape::Check,
+            wrap: false,
             disabled: false,
             tooltip: None,
             focus: None,
@@ -106,6 +108,12 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Breaks a label wider than the check box over several lines instead of eliding it.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
         self
     }
 
@@ -221,14 +229,16 @@ impl RenderOnce for CheckBox {
             .text_color(rgba(label_colour))
             .child(indicator);
         if !self.label.is_empty() {
-            row = row.child(
-                div()
-                    .min_w_0()
+            let label = div().min_w_0();
+            row = row.child(if self.wrap {
+                label.child(self.label)
+            } else {
+                label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label),
-            );
+                    .child(self.label)
+            });
         }
         if let Some(focus) = &focus {
             row = row.track_focus(focus);
@@ -490,6 +500,7 @@ pub struct TabBar {
     id: ElementId,
     tabs: Vec<Tab>,
     current: usize,
+    label: SharedString,
     on_select: Option<IndexHandler>,
 }
 
@@ -501,8 +512,14 @@ impl TabBar {
             id: id.into(),
             tabs,
             current,
+            label: SharedString::default(),
             on_select: None,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -517,6 +534,7 @@ impl RenderOnce for TabBar {
         let mut bar = div()
             .id(self.id.clone())
             .role(accesskit::Role::TabList)
+            .aria_label(self.label.clone())
             .relative()
             .flex()
             .flex_row()

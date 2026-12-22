@@ -1097,6 +1097,7 @@ pub struct SpinBox {
     decimals: u32,
     format: Option<SpinFormat>,
     disabled: bool,
+    aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
     _input_sub: Subscription,
     _locale_sub: Option<Subscription>,
@@ -1119,7 +1120,11 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) -> Self {
         let value = value.clamp(min, max);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(value_text(value, 0), window, cx);
+            input
+        });
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_text(window, cx);
@@ -1134,6 +1139,7 @@ impl SpinBox {
             decimals: 0,
             format: None,
             disabled: false,
+            aria_label: None,
             hovered: None,
             _input_sub: sub,
             _locale_sub: None,
@@ -1187,6 +1193,11 @@ impl SpinBox {
 
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
+        cx.notify();
+    }
+
+    pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.aria_label = Some(label.into());
         cx.notify();
     }
 
@@ -1300,7 +1311,11 @@ impl Render for SpinBox {
             .min_w(px(60.0))
             .pl(px(8.0))
             .pr(px(20.0))
-            .child(input)
+            .child(input);
+        if let Some(label) = self.aria_label.clone() {
+            frame = frame.aria_label(label);
+        }
+        frame = frame
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1,

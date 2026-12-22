@@ -62,8 +62,89 @@ fn keeps_the_last_three_generations() {
     assert_eq!(left[0].generations, vec![2, 3, 4]);
     assert_eq!(text_of(&left[0].latest), "v4");
     assert_eq!(left[0].latest.title, "Episode 1.ass");
-    assert!(!dir.path().join("doc").join("1.sub").exists());
+    assert!(!dir.path().join("doc").join("1").exists());
     assert_eq!(text_of(&later.read("doc", 2).expect("read gen 2")), "v2");
+}
+
+fn qt_field(out: &mut Vec<u8>, name: &str, value: &[u8]) {
+    out.extend_from_slice(format!("{name} {}\n", value.len()).as_bytes());
+    out.extend_from_slice(value);
+    out.push(b'\n');
+}
+
+fn qt_fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(1_469_598_103_934_665_603, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(1_099_511_628_211)
+    })
+}
+
+fn qt_meta(bytes: &[u8], written_ms: u64) -> Vec<u8> {
+    let mut meta = Vec::new();
+    qt_field(&mut meta, "format", b"hikari-recovery 1");
+    qt_field(&mut meta, "extension", b"ass");
+    qt_field(&mut meta, "title", b"Episode 1.ass");
+    qt_field(&mut meta, "original", b"/subs/Episode 1.ass");
+    qt_field(&mut meta, "written", written_ms.to_string().as_bytes());
+    qt_field(&mut meta, "size", bytes.len().to_string().as_bytes());
+    qt_field(&mut meta, "hash", qt_fnv1a(bytes).to_string().as_bytes());
+    meta
+}
+
+fn qt_manifest(session: &str, generations: &str) -> Vec<u8> {
+    let mut manifest = Vec::new();
+    qt_field(&mut manifest, "format", b"hikari-recovery 1");
+    qt_field(&mut manifest, "session", session.as_bytes());
+    qt_field(&mut manifest, "generations", generations.as_bytes());
+    manifest
+}
+
+#[test]
+fn bundles_match_qt_final_recovery_store_byte_for_byte() {
+    let dir = TempDir::new("qt-layout");
+    let bundle = dir.path().join("qt-doc");
+    for (generation, text, written) in [(1, "q1", 1_000u64), (2, "q2", 2_000)] {
+        let gen_dir = bundle.join(generation.to_string());
+        std::fs::create_dir_all(&gen_dir).expect("qt generation dir");
+        std::fs::write(gen_dir.join("content"), text).expect("qt content");
+        std::fs::write(gen_dir.join("meta"), qt_meta(text.as_bytes(), written)).expect("qt meta");
+    }
+    std::fs::write(bundle.join("manifest"), qt_manifest("crashed", "1 2")).expect("qt manifest");
+    let rust = RecoveryStore::new(dir.path().to_path_buf(), "second".into(), 3);
+    let left = rust.leftovers(|_| true);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].generations, vec![1, 2]);
+    assert_eq!(text_of(&left[0].latest), "q2");
+    assert_eq!(text_of(&rust.read("qt-doc", 1).expect("qt gen 1")), "q1");
+
+    let store = RecoveryStore::new(dir.path().to_path_buf(), "first".into(), 3);
+    store.write("doc", &content("v1", 1_000)).expect("write 1");
+    store.write("doc", &content("v2", 2_000)).expect("write 2");
+    let ours = dir.path().join("doc");
+    assert_eq!(
+        std::fs::read(ours.join("manifest")).expect("manifest"),
+        qt_manifest("first", "1 2")
+    );
+    assert_eq!(
+        std::fs::read(ours.join("2").join("meta")).expect("meta"),
+        qt_meta(b"v2", 2_000)
+    );
+    assert_eq!(
+        std::fs::read(ours.join("2").join("content")).expect("content"),
+        b"v2"
+    );
+
+    std::fs::rename(ours.join("2").join("meta"), ours.join("2.meta")).expect("move meta");
+    std::fs::rename(ours.join("2").join("content"), ours.join("2.sub")).expect("move sub");
+    std::fs::remove_dir(ours.join("2")).expect("drop gen dir");
+    std::fs::write(ours.join("manifest"), qt_manifest("first", "1,2")).expect("beta.7 manifest");
+    let beta7 = rust.read("doc", 2).expect("beta.7 generation");
+    assert_eq!(text_of(&beta7), "v2");
+    let listed = rust.leftovers(|_| true);
+    let doc = listed
+        .iter()
+        .find(|e| e.key == "doc")
+        .expect("beta.7 bundle");
+    assert_eq!(doc.generations, vec![1, 2]);
 }
 
 #[test]
@@ -142,7 +223,8 @@ fn a_corrupt_generation_falls_back_to_the_previous_one() {
     store
         .write("doc", &content("newer", 2_000))
         .expect("write 2");
-    std::fs::write(dir.path().join("doc").join("2.sub"), b"torn").expect("corrupt gen 2");
+    std::fs::write(dir.path().join("doc").join("2").join("content"), b"torn")
+        .expect("corrupt gen 2");
 
     let left = RecoveryStore::new(dir.path().to_path_buf(), "second".into(), 3).leftovers(|_| true);
     assert_eq!(left.len(), 1);

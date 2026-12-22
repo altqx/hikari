@@ -1,3 +1,4 @@
+mod colour_picker_tests;
 mod hotkeys_shell_tests;
 mod i18n_shell;
 mod menu_keys_tests;

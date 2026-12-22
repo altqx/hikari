@@ -44,6 +44,7 @@ impl WorkspaceEntity {
                 last_save: None,
             },
         );
+        self.document_windows.insert(id, self.active_window);
         self.end_reference();
         self.reference = Some(id);
         cx.emit(WorkspaceChanged::Reference(self.reference));
@@ -74,7 +75,7 @@ impl WorkspaceEntity {
         true
     }
 
-    fn end_reference(&mut self) {
+    pub(super) fn end_reference(&mut self) {
         let Some(id) = self.reference.take() else {
             return;
         };

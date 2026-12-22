@@ -709,7 +709,9 @@ fn open_message_window(
         return;
     }
     let shown = view.clone();
+    let owner = view.read(cx).opener.map(|opener| opener.window_id());
     let opened = cx.open_window(options, move |window, cx| {
+        crate::shell_windows::adopt_window(window, owner, cx);
         let closer = shown.clone();
         window.on_window_should_close(cx, move |_, cx| {
             closer.update(cx, |view, cx| view.press_escape(cx));
