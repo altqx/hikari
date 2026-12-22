@@ -90,6 +90,13 @@ fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
     assert_eq!(repo.read("[v2] ep01.ass"), "old");
     assert_eq!(repo.read("v ep01.ass"), "new");
 
+    repo.commit(&["v ep01.ass"]);
+    let commits = |name| {
+        let history = repo.engine.file_history_commits(&repo.root, name, 9);
+        history.unwrap().len()
+    };
+    assert_eq!((commits("[v2] ep01.ass"), commits("v ep01.ass")), (1, 2));
+
     repo.write("[v2] raw.ass", "");
     repo.write("v raw.ass", "");
     repo.engine
@@ -242,4 +249,46 @@ fn an_untrusted_folder_refuses_every_guard_that_writes() {
         .output()
         .unwrap();
     assert!(staged.stdout.is_empty());
+}
+
+/// A linked worktree keeps its index and refs outside its own folder.
+#[test]
+fn a_commit_made_elsewhere_reaches_the_watcher_of_a_linked_worktree() {
+    let repo = Repo::new();
+    repo.write("a.ass", "old");
+    repo.commit(&["a.ass"]);
+    let linked = repo.root.with_extension("linked");
+    let git = |folder: &Path, args: &[&str]| {
+        let done = Command::new(find_git_executable(None, None).unwrap())
+            .args(args)
+            .current_dir(folder)
+            .status()
+            .unwrap();
+        assert!(done.success());
+    };
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+
+    let (changed, changes) = std::sync::mpsc::channel();
+    let watcher = repo
+        .engine
+        .watch(&linked, move || changed.send(()).unwrap_or_default())
+        .unwrap();
+    git(
+        &linked,
+        &["commit", "-q", "--allow-empty", "-m", "Elsewhere"],
+    );
+    let told = changes.recv_timeout(std::time::Duration::from_secs(30));
+    drop(watcher);
+    fs::remove_dir_all(&linked).unwrap();
+    assert_eq!(told, Ok(()));
 }

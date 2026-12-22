@@ -415,6 +415,7 @@ impl GitEngine {
         limit: usize,
     ) -> Result<Vec<FileCommitRecord>, VcsFailure> {
         let args = svec(&[
+            "--literal-pathspecs",
             "log",
             "--follow",
             "--no-show-signature",

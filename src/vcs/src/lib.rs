@@ -15,6 +15,7 @@ pub mod porcelain;
 pub mod progress;
 pub mod runner;
 pub mod types;
+pub mod watch;
 
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
@@ -54,3 +55,4 @@ pub use types::{
     RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
     VcsPort, VcsRef, VcsRefs,
 };
+pub use watch::RepoWatcher;

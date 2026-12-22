@@ -16,6 +16,7 @@ hikari-ass.workspace = true
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true
 hikari-tool-process.workspace = true
+notify = "=9.0.0"
 serde.workspace = true
 serde_json.workspace = true
 

@@ -5050,6 +5050,7 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "notify",
  "serde",
  "serde_json",
 ]
