@@ -23,7 +23,6 @@ const ROW_HEIGHT: f32 = 26.0;
 const INDEX_WIDTH: f32 = 22.0;
 const CURRENT_STRIPE: f32 = 3.0;
 
-/// Dockable undo history: one row per step, the current one striped, double-click or Enter jumps.
 pub struct HistoryPanelView {
     workspace: Entity<WorkspaceEntity>,
     active_session: Option<Entity<DocumentSessionEntity>>,
@@ -413,7 +412,6 @@ impl Render for HistoryPanelView {
     }
 }
 
-/// [`PanelRegistration`] for the History panel (Qt `HistoryPanel.qml`, minimum body 220×160).
 pub struct HistoryPanelRegistration;
 
 impl PanelRegistration for HistoryPanelRegistration {

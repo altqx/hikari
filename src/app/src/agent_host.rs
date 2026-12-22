@@ -16,7 +16,6 @@ struct WorkspaceSnapshot {
     tabs: Vec<(u64, String, Option<PathBuf>)>,
 }
 
-/// Agent view of the open tabs, mirrored from [`WorkspaceEntity`] on every tab change.
 pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
     urls: UnboundedSender<String>,
@@ -108,7 +107,6 @@ struct AgentHostSync {
 
 impl Global for AgentHostSync {}
 
-/// Keeps `host` in step with the workspace and opens the URLs the agent asks for.
 pub(crate) fn bind_agent_host(
     host: Arc<AppAgentWorkspaceHost>,
     mut urls: UnboundedReceiver<String>,

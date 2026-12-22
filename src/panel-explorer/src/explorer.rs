@@ -1191,8 +1191,6 @@ fn row_menu_shortcut(id: &str) -> Option<&'static str> {
     }
 }
 
-/// GPUI view of the project Explorer (Qt `ExplorerPanel.qml`): folder tree, row menu, inline
-/// rename/new file, trash confirmation. Activations open files through the app commands.
 pub struct ExplorerPanelView {
     controller: ExplorerPanelController,
     focus_handle: FocusHandle,
@@ -1895,12 +1893,10 @@ fn icon_text_button(
         .flex_row_reverse()
 }
 
-/// Live Explorer view of the main window, for commands such as Open folder.
 pub struct ExplorerPanelHandle(pub Entity<ExplorerPanelView>);
 
 impl Global for ExplorerPanelHandle {}
 
-/// Puts the Explorer's own actions at the top of its panel menu.
 pub fn register_explorer_menu(cx: &mut App) {
     cx.global_mut::<CommandRegistry>()
         .register(CommandDescriptor::custom(
@@ -1984,7 +1980,6 @@ fn row_menu_row(item: ExplorerMenuItem) -> MenuItem {
         .into()
 }
 
-/// [`PanelRegistration`] for the Explorer (Qt minimum body 180×160, opens in the end side bar).
 pub struct ExplorerPanelRegistration;
 
 impl PanelRegistration for ExplorerPanelRegistration {

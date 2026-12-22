@@ -327,7 +327,6 @@ impl SegmentedButtons {
         self
     }
 
-    /// The narrowest the strip can be drawn in `window`'s current text style.
     pub fn least_width(&self, window: &Window) -> f32 {
         let cell = self
             .segments

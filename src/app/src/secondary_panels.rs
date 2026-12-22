@@ -18,7 +18,6 @@ use crate::panels::{self, PRESET_EDITING};
 
 const MAIN: WindowId = WindowId(0);
 
-/// Registers the History and Explorer panels and `panel.show`.
 pub(crate) fn install(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(HistoryPanelRegistration);
@@ -47,7 +46,6 @@ pub(crate) fn install(cx: &mut App) {
     }
 }
 
-/// Wires the agent commands that need the live [`AgentController`].
 pub(crate) fn register_agent_commands(controller: AgentController, cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(CMD_NEW_AI_THREAD, move |_, _, cx| {

@@ -15,7 +15,6 @@ const NEAREST: &str = "reference.nearest";
 const PREVIOUS: &str = "reference.previous_match";
 const NEXT: &str = "reference.next_match";
 
-/// The command of each header button, for the rows of [`ReferenceToolbar::hidden_buttons`].
 pub const TOOLBAR_COMMANDS: [(&str, ReferenceAction); 5] = [
     (INDEPENDENT, ReferenceAction::SetLinked(false)),
     (LINKED, ReferenceAction::SetLinked(true)),
