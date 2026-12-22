@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::{
@@ -19,7 +19,7 @@ use hikari_shell::{
 };
 
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{body_text_px, input_look, sized_input};
+use crate::qt_page::{RowInput, body_text_px, input_look, sized_input};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -853,12 +853,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let key = format!("project:{setting}");
-        if let Some(existing) = self.inputs.get(&key).cloned() {
-            let focused = existing.read(cx).focus_handle(cx).is_focused(window);
-            if !focused && existing.read(cx).value().as_ref() != current {
-                let current = current.to_owned();
-                existing.update(cx, |state, cx| state.set_value(current, window, cx));
-            }
+        if let Some(existing) = self.row_input(&key, current, window, cx) {
             return existing;
         }
         let initial = current.to_owned();
@@ -868,11 +863,13 @@ impl SettingsPanelView {
                 .placeholder(placeholder)
         });
         let id = setting.to_owned();
+        let shown_key = key.clone();
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |_, state, event: &InputEvent, _window, cx| {
+            move |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.show_stored_value(&shown_key);
                     let raw = state.read(cx).value().to_string();
                     let text = if trim { raw.trim().to_owned() } else { raw };
                     let before = project_values(WINDOW, cx)
@@ -887,7 +884,7 @@ impl SettingsPanelView {
             },
         );
         self.input_subscriptions.push(sub);
-        self.inputs.insert(key, state.clone());
+        self.inputs.insert(key, RowInput::new(&state, current));
         state
     }
 }

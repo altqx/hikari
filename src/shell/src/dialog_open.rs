@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, Focusable, Global,
-    IntoElement, ParentElement as _, Render, Styled, Window, WindowId, div, px,
+    IntoElement, ParentElement as _, Render, Styled, Window, WindowId, div, px, size,
 };
 
 use crate::controls::focus_as_tab;
@@ -130,12 +130,25 @@ fn open_in<V: AppDialog>(
 }
 
 /// Dialog content that is `natural_width` wide when the dialog opens, whatever its text wants, and
-/// fills the dialog after that.
+/// fills the dialog after that. The dialog grows when its content no longer fits, as qt-final's does.
 pub fn dialog_body(natural_width: f32, content: impl Styled + IntoElement) -> impl IntoElement {
     div()
+        .relative()
         .flex()
         .flex_col()
         .flex_grow_1()
+        .min_h_0()
         .min_w(px(natural_width))
+        .child(div().absolute().inset_0())
         .child(content.w_0().min_w_full().flex_grow_1())
+        .on_children_prepainted(|children, window, _| {
+            let [room, content] = children[..] else {
+                return;
+            };
+            let missing = content.bottom() - room.bottom();
+            if missing >= px(1.0) {
+                let now = window.viewport_size();
+                window.resize(size(now.width, now.height + missing));
+            }
+        })
 }
