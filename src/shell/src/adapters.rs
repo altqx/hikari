@@ -994,7 +994,8 @@ impl DocumentSessionEntity {
         self.active_load.as_ref().map(|l| l.handle.clone())
     }
 
-    pub fn replace_session(&mut self, session: DocumentSession, cx: &mut Context<Self>) {
+    pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
+        session.set_protected(self.session.is_protected());
         self.session = session;
         let events = self.session.drain_events();
         cx.emit(DocumentSessionChanged {

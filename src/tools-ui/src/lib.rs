@@ -69,14 +69,15 @@ pub(crate) fn with_app_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
 
 pub use export_dialog::{
     BASE_DIALOG_HEIGHT_PX, BeforeExportState, EXPORT_COMMAND_ID, EXPORT_ENCODINGS, EXPORT_FORMATS,
-    EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportLineScope,
-    ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote, ExportReportLossRow,
-    FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX, REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe,
-    Srv3ColourPopoverState, Srv3ColourSlot, Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry,
-    deserialize_recipe, encode_text_for_export, export_filters_to_save, format_meta,
-    format_meta_by_id, format_takes_encoding, format_uses_frames, is_ttml_format,
-    is_valid_language_tag, loss_description, loss_description_with, loss_kind_label,
-    loss_kind_label_with, open_export_window, save_export_recipe_to_settings, serialize_recipe,
+    EncodedBytes, ExportDialogEvent, ExportDialogView, ExportFormatMeta, ExportFrameTimes,
+    ExportLineScope, ExportQuestion, ExportQuestionKind, ExportReport, ExportReportLineNote,
+    ExportReportLossRow, FOOTER_BUTTON_GAP_PX, NOTHING_LOST_BANNER_HEIGHT_PX,
+    REPORT_EXTRA_HEIGHT_PX, SavedExportRecipe, Srv3ColourPopoverState, Srv3ColourSlot,
+    Srv3StyleRowState, Srv3StyleUse, TextEncodingEntry, deserialize_recipe, encode_text_for_export,
+    export_filters_to_save, format_meta, format_meta_by_id, format_takes_encoding,
+    format_uses_frames, is_ttml_format, is_valid_language_tag, loss_description,
+    loss_description_with, loss_kind_label, loss_kind_label_with, open_export_window,
+    save_export_recipe_to_settings, serialize_recipe,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
@@ -561,7 +562,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
         let cancel = AtomicBool::new(false);
         let ctx = ExportStepsContext {
-            timecodes: None,
+            timecodes: export_dialog::export_frame_times(cx),
             filters: None,
             started: None,
         };
@@ -606,7 +607,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     };
     export_dialog::write_export(&dest, &bytes)
-        .map_err(|err| CommandError::Execution(format!("failed to write export: {err}")))?;
+        .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
         "path": path_str,
