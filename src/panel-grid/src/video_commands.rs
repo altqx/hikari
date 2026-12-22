@@ -2,10 +2,8 @@ use std::collections::HashSet;
 
 use gpui::App;
 use hikari_document::{DraftChange, Selection};
-use hikari_settings::{WindowId, ids};
-use hikari_shell::{
-    CommandError, MediaSessionHandle, SettingsHandle, WorkspaceHandle, document_settings_window,
-};
+use hikari_settings::ids;
+use hikari_shell::{CommandError, MediaSessionHandle, SettingsHandle};
 use hikari_subtitle::{DocumentTime, Line, LineId, TimeField};
 use hikari_video::timing::{
     AudioLineSpan, KeyframeSnapContext, legacy_keyframe_snap, line_at_video_time,
@@ -13,7 +11,7 @@ use hikari_video::timing::{
 };
 use serde_json::{Value, json};
 
-use crate::commands::{require_session, timebase, video_position_ms};
+use crate::commands::{active_window, require_session, timebase, video_position_ms};
 
 fn ms(time: &TimeField) -> i32 {
     i32::try_from(time.value.microseconds() / 1_000).unwrap_or(i32::MAX)
@@ -31,15 +29,9 @@ fn inactive_lines_mode(cx: &App) -> i32 {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return 0;
     };
-    let window = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).active_document())
-        .map_or(WindowId(0), |document| {
-            document_settings_window(document, cx)
-        });
     let mode = settings
         .read(cx)
-        .integer(ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE, window);
+        .integer(ids::AUDIO_INACTIVE_LINES_DISPLAY_MODE, active_window(cx));
     i32::try_from(mode).unwrap_or(0)
 }
 

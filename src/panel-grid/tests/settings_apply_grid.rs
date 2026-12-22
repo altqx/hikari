@@ -523,7 +523,7 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
         });
         cx.set_global(WorkspaceHandle(ws.clone()));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         (ws, doc_a, doc_b, panel)
     });
     cx.run_until_parked();
@@ -663,7 +663,7 @@ fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext)
         });
         cx.set_global(MediaSessionHandle(media.clone()));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         (session, media, panel, ids)
     });
     cx.run_until_parked();
@@ -727,7 +727,7 @@ fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppConte
     });
     let (panel, cx) = cx.add_window_view(|_, cx| {
         let i18n = cx.new(|_| I18nEntity::bundled());
-        GridPanelView::new(&i18n, cx)
+        GridPanelView::new(&i18n, WindowId(0), cx)
     });
     let texts = |cx: &gpui::VisualTestContext| -> Vec<String> {
         cx.read(|cx| {
@@ -784,7 +784,7 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
         let session = ws.read(cx).active_session_entity().expect("active document");
         cx.set_global(WorkspaceHandle(ws));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         let grid = panel.read(cx).grid().clone();
         grid.update(cx, |grid, cx| {
             grid.set_size(900.0, 400.0);
@@ -897,7 +897,7 @@ fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
         });
         cx.set_global(MediaSessionHandle(media.clone()));
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
         (session, media, panel)
     });
     cx.run_until_parked();
@@ -966,4 +966,60 @@ fn the_filter_field_shares_the_header_and_leaves_when_it_does_not_fit() {
     ] {
         assert_eq!(filter_field_width(room, beside), width, "{room} {beside}");
     }
+}
+
+#[gpui::test]
+fn each_window_has_its_own_grid_and_commands_act_in_the_active_one(cx: &mut TestAppContext) {
+    let (first, second) = (WindowId(0), WindowId(1));
+    let (workspace, first_grid, second_grid) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| {
+            w.create_unsaved(sample_doc(), cx);
+            w.activate_window(second, cx);
+            w.create_unsaved(sample_doc(), cx);
+        });
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let [first_grid, second_grid] =
+            [first, second].map(|window| cx.new(|cx| GridPanelView::new(&i18n, window, cx)));
+        (workspace, first_grid, second_grid)
+    });
+    cx.run_until_parked();
+    let rows = |panel: &gpui::Entity<GridPanelView>, cx: &mut TestAppContext| {
+        cx.read(|cx| panel.read(cx).grid().read(cx).model.row_count())
+    };
+    let remove_first_line = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let session = workspace
+                .read(cx)
+                .active_session_entity()
+                .expect("document");
+            let line = session.read(cx).document().lines().next().unwrap().id;
+            session.update(cx, |s, cx| s.set_selection(Selection::single(line), cx));
+            let args = serde_json::Value::Null;
+            CommandRegistry::dispatch_global("GLOBAL_REMOVE_LINES", &args, None, cx)
+                .expect("remove");
+            CommandRegistry::dispatch_global("GRID_HIDE_LAYER", &args, None, cx)
+                .expect("the active window's grid");
+        });
+        cx.run_until_parked();
+    };
+    let all = rows(&first_grid, cx);
+    assert_eq!(all, 2);
+    assert_eq!(rows(&second_grid, cx), all);
+
+    remove_first_line(cx);
+    assert_eq!(
+        [rows(&first_grid, cx), rows(&second_grid, cx)],
+        [all, all - 1]
+    );
+
+    workspace.update(cx, |w, cx| {
+        w.discard_window(second, first, cx);
+    });
+    drop(second_grid);
+    cx.run_until_parked();
+    remove_first_line(cx);
+    assert_eq!(rows(&first_grid, cx), all - 1);
 }

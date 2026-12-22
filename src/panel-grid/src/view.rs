@@ -37,9 +37,9 @@ use hikari_shell::{
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    StatusBarHandle, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
+    shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
@@ -57,6 +57,7 @@ use crate::colors::{
     GridPalette, collect_gutter_row_marks, colour_to_hsla, comparison_background, number_label_ink,
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
+use crate::commands::{active_grid, active_window};
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
 use crate::context_menu::{self, GridMenuToggles, grid_group_menu, grid_row_menu};
 use crate::folds::{
@@ -197,7 +198,7 @@ pub struct GridView {
     original_columns: OriginalColumns,
     last_doc: Option<SubtitleDocument>,
     settings: Option<Entity<SettingsEntity>>,
-    settings_window: WindowId,
+    window: WindowId,
     _settings_sub: Option<Subscription>,
     settings_managed: bool,
     syncing_settings: bool,
@@ -267,7 +268,7 @@ impl GridView {
             original_columns: OriginalColumns::new(),
             last_doc: None,
             settings: None,
-            settings_window: WindowId(0),
+            window: WindowId(0),
             _settings_sub: None,
             settings_managed: false,
             syncing_settings: false,
@@ -282,7 +283,7 @@ impl GridView {
         window: WindowId,
         cx: &mut Context<Self>,
     ) {
-        self.settings_window = window;
+        self.window = window;
         let snapshot = settings.read(cx);
         let initial = GridPreferences::from_settings(snapshot, window);
         self.apply_preferences(initial, false, cx);
@@ -1636,7 +1637,7 @@ impl GridView {
     fn menu_bool(&self, id: &str, cx: &App) -> bool {
         self.settings
             .as_ref()
-            .is_some_and(|s| s.read(cx).boolean(id, self.settings_window))
+            .is_some_and(|s| s.read(cx).boolean(id, self.window))
     }
 
     fn menu_spec(
@@ -1662,7 +1663,9 @@ impl GridView {
             bake_animations: self.menu_bool(ids::GRID_SPLIT_FRAMES_BAKE_ANIMATIONS, cx),
             keep_layout: self.menu_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx),
             align_to_video_frame: self.menu_bool(ids::GRID_ALIGN_TO_VIDEO_FRAME, cx),
-            has_aegisub_folds: Self::active_has_aegisub_folds(cx),
+            has_aegisub_folds: self
+                .own_session(cx)
+                .is_some_and(|session| has_aegisub_folds(&session, cx)),
         };
         let selected = self.selected_count();
         let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
@@ -1670,15 +1673,9 @@ impl GridView {
         show_context_menu(window, cx, spec);
     }
 
-    pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn own_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         cx.try_global::<WorkspaceHandle>()
-            .and_then(|ws| ws.0.read(cx).active_session_entity())
-    }
-
-    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
-        Self::active_session(cx).is_some_and(|session| {
-            hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
-        })
+            .and_then(|ws| ws.0.read(cx).active_session_in(self.window))
     }
 
     fn group_header_at(&self, proxy_row: usize) -> Option<LineId> {
@@ -1696,7 +1693,9 @@ impl GridView {
         cx: &mut Context<Self>,
     ) {
         let selected = self.selected_count();
-        let has_folds = Self::active_has_aegisub_folds(cx);
+        let has_folds = self
+            .own_session(cx)
+            .is_some_and(|session| has_aegisub_folds(&session, cx));
         let items = self.with_menu_i18n(cx, |i18n| grid_group_menu(i18n, selected, has_folds));
         let weak = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
@@ -1716,7 +1715,7 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session) = Self::active_session(cx) else {
+        let Some(session) = self.own_session(cx) else {
             return false;
         };
         let edit =
@@ -3314,8 +3313,12 @@ fn change_states(session: &DocumentSession) -> hikari_grid_core::ChangeStateFn {
     })
 }
 
+pub(crate) fn has_aegisub_folds(session: &Entity<DocumentSessionEntity>, cx: &App) -> bool {
+    hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
+}
+
 fn bind_spelling(grid: &Entity<GridView>, cx: &mut App) {
-    let checker = window_spell_checker(WindowId(0), cx);
+    let checker = window_spell_checker(grid.read(cx).window, cx);
     if !checker.is_noop() {
         grid.update(cx, |g, cx| {
             g.model.set_spelling(spell_marks_adapter(checker));
@@ -3330,6 +3333,7 @@ pub struct GridPanelView {
     title: SharedString,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
+    window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
     shown_document: Option<DocumentId>,
     scroll_restore_pending: bool,
@@ -3344,7 +3348,8 @@ pub struct GridPanelView {
 impl EventEmitter<PanelEvent> for GridPanelView {}
 
 impl GridPanelView {
-    pub fn new(i18n: &Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
+    /// `window` is the shell window whose document, settings and spelling the panel shows.
+    pub fn new(i18n: &Entity<I18nEntity>, window: WindowId, cx: &mut Context<Self>) -> Self {
         let title = SharedString::from(i18n.read(cx).get("grid-grid").into_owned());
         let grid = cx.new(GridView::new);
         let announcements = cx
@@ -3352,12 +3357,13 @@ impl GridPanelView {
             .map(|h| h.0.clone());
         let settings = cx.try_global::<SettingsHandle>().map(|h| h.0.clone());
         grid.update(cx, |g, cx| {
+            g.window = window;
             g.set_i18n(i18n.clone(), cx);
             if let Some(host) = announcements {
                 g.set_announcements(host);
             }
             if let Some(settings) = settings {
-                g.bind_settings(settings, WindowId(0), cx);
+                g.bind_settings(settings, window, cx);
             }
         });
         let focus_handle = cx.focus_handle();
@@ -3393,6 +3399,7 @@ impl GridPanelView {
             title,
             i18n: i18n.clone(),
             focus_handle,
+            window,
             active_session: None,
             shown_document: None,
             scroll_restore_pending: false,
@@ -3474,14 +3481,22 @@ impl GridPanelView {
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             let (initial_doc, initial) = {
                 let ws = ws.read(cx);
-                (ws.active_document(), ws.active_session_entity())
+                (ws.active_in(window), ws.active_session_in(window))
             };
             panel.bind_session(initial_doc, initial, cx);
             subs.push(
-                cx.subscribe(&ws, |this, _, event: &ActiveDocumentChanged, cx| {
-                    this.bind_session(event.current, event.session.clone(), cx);
+                cx.subscribe(&ws, |this, _, event: &WindowDocumentChanged, cx| {
+                    if event.window == this.window {
+                        this.bind_session(event.current, event.session.clone(), cx);
+                    }
                 }),
             );
+            subs.push(cx.subscribe(&ws, |this, _, _: &ActiveDocumentChanged, cx| {
+                this.publish_selection_counts(cx);
+                if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+                    this.sync_playing_frame(&media, cx);
+                }
+            }));
         }
 
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
@@ -3531,7 +3546,7 @@ impl GridPanelView {
 
         panel._subs = subs;
         panel.register_perf_commands(cx);
-        crate::commands::register_grid_commands(grid.downgrade(), cx);
+        crate::commands::register_grid_commands(window, grid.downgrade(), cx);
         panel
     }
 
@@ -3543,7 +3558,7 @@ impl GridPanelView {
     pub fn accessible_description(&self, cx: &App) -> SharedString {
         let filename = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
             let ws = ws.0.read(cx);
-            let doc_id = ws.active_document()?;
+            let doc_id = ws.active_in(self.window)?;
             ws.destination(doc_id)
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
@@ -3633,7 +3648,7 @@ impl GridPanelView {
     fn comparison_table(&self, cx: &App) -> Option<Arc<[LineComparison]>> {
         let document = cx
             .try_global::<WorkspaceHandle>()
-            .and_then(|ws| ws.0.read(cx).active_document());
+            .and_then(|ws| ws.0.read(cx).active_in(self.window));
         grid_comparison(document, cx)
     }
 
@@ -3713,16 +3728,20 @@ impl GridPanelView {
         let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
             return;
         };
-        let window = self.shown_document.map_or(WindowId(0), |document| {
-            document_settings_window(document, cx)
-        });
         let on = settings
             .read(cx)
-            .boolean(ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL, window);
+            .boolean(ids::TRANSLATION_AUTO_MOVE_TAGS_FROM_ORIGINAL, self.window);
         self.grid.update(cx, |g, cx| g.set_run_marks(on, cx));
     }
 
+    fn in_active_window(&self, cx: &App) -> bool {
+        active_window(cx) == self.window
+    }
+
     fn publish_selection_counts(&self, cx: &mut Context<Self>) {
+        if !self.in_active_window(cx) {
+            return;
+        }
         let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) else {
             return;
         };
@@ -3758,6 +3777,9 @@ impl GridPanelView {
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
     fn sync_playing_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        if !self.in_active_window(cx) {
+            return;
+        }
         if !self.grid.read(cx).preferences().mark_current_frame {
             self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
             return;
@@ -3928,13 +3950,9 @@ impl GridPanelView {
         if !cx.has_global::<CommandRegistry>() {
             return;
         }
-        let grid_scroll = self.grid.downgrade();
-        let grid_select = self.grid.downgrade();
-        let grid_ignore = self.grid.downgrade();
-        let grid_ignore_checked = self.grid.downgrade();
         cx.update_global::<CommandRegistry, _>(|reg, _| {
             reg.register_handler("grid.scroll", move |args, _window, cx| {
-                let Some(grid) = grid_scroll.upgrade() else {
+                let Some(grid) = active_grid(cx) else {
                     return Err(CommandError::Execution("grid panel closed".to_owned()));
                 };
                 let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -3951,7 +3969,7 @@ impl GridPanelView {
                 Ok(json!({ "content_y": new_y }))
             });
             reg.register_handler("grid.select", move |args, _window, cx| {
-                let Some(grid) = grid_select.upgrade() else {
+                let Some(grid) = active_grid(cx) else {
                     return Err(CommandError::Execution("grid panel closed".to_owned()));
                 };
                 let row = args
@@ -3980,7 +3998,7 @@ impl GridPanelView {
             reg.register_handler(
                 "GRID_FILTER_IGNORE_IN_ACTIONS",
                 move |_args, _window, cx| {
-                    let Some(grid) = grid_ignore.upgrade() else {
+                    let Some(grid) = active_grid(cx) else {
                         return Err(CommandError::Execution("grid panel closed".to_owned()));
                     };
                     let next = grid.update(cx, |g, cx| g.toggle_ignore_filtering(cx));
@@ -3988,9 +4006,7 @@ impl GridPanelView {
                 },
             );
             reg.set_checked("GRID_FILTER_IGNORE_IN_ACTIONS", move |cx| {
-                grid_ignore_checked
-                    .upgrade()
-                    .is_some_and(|grid| grid.read(cx).ignore_filtering())
+                active_grid(cx).is_some_and(|grid| grid.read(cx).ignore_filtering())
             });
         });
     }
@@ -4149,11 +4165,12 @@ impl PanelRegistration for GridPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let mut meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(|cx| GridPanelView::new(i18n, cx));
+        let shell = shell_window_of(window.window_handle().window_id(), cx).unwrap_or(WindowId(0));
+        let entity = cx.new(|cx| GridPanelView::new(i18n, shell, cx));
         meta.min_size = entity.read(cx).grid().read(cx).min_body_size();
         DockPanelEntry::new(meta, entity)
     }
