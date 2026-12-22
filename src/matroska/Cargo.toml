@@ -19,7 +19,9 @@ hikari-helper-host.workspace = true
 hikari-helper-messages.workspace = true
 hikari-media-protocol.workspace = true
 hikari-subtitle.workspace = true
+hikari-tool-process.workspace = true
 quick-xml = "=0.41.0"
+same-file = "=1.0.6"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

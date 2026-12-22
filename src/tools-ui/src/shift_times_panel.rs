@@ -758,7 +758,7 @@ impl Panel for ShiftTimesPanelView {
         SharedString::from(
             self.i18n
                 .read(cx)
-                .get("main-window-shift-times")
+                .get("time-shift-shift-times")
                 .into_owned(),
         )
     }
@@ -789,9 +789,9 @@ impl PanelRegistration for ShiftTimesPanelRegistration {
         PanelDescriptor {
             icon: Some("shift-times".into()),
             preferred_placement: DockPlacement::Right,
-            minimum_body_hint: size(px(280.0), px(220.0)),
+            minimum_body_hint: size(px(280.0), px(160.0)),
             toggle_command: Some(SHOW_SHIFT_TIMES_COMMAND_ID.into()),
-            ..PanelDescriptor::new(SHIFT_TIMES_PANEL_NAME, "main-window-shift-times")
+            ..PanelDescriptor::new(SHIFT_TIMES_PANEL_NAME, "time-shift-shift-times")
         }
     }
 

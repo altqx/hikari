@@ -2,15 +2,118 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, Pixels, SharedString, Size,
-    Window, WindowId, px, size,
+    AnyView, App, Context, Entity, FocusHandle, Global, Pixels, SharedString, Size, Window,
+    WindowId, px, size,
 };
 use gpui_component::Placement;
 pub use gpui_component::dock::{
-    BasePanel, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, DockState,
-    InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent, PanelId, PanelInfo,
-    PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle, register_panel,
+    BasePanel, BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement,
+    DockSkin, DockState, InsertTarget, NodeId, PaneTree, Panel, PanelBuildContext, PanelEvent,
+    PanelId, PanelInfo, PanelRegistry, PanelState, PanelView, RootKind, TabGroup, panel_handle,
+    register_panel,
 };
+
+/// qt-final's `Panel` body margin on every side, whether the panel is docked, floating or in a side bar.
+pub const PANEL_BODY_MARGIN: f32 = 4.0;
+
+#[derive(Default)]
+pub(crate) struct PanelMinimums(pub(crate) HashMap<String, Size<Pixels>>);
+
+impl Global for PanelMinimums {}
+
+pub(crate) fn panel_least_for_body(body: Size<Pixels>) -> Size<Pixels> {
+    Size {
+        width: body.width + px(2.0 * PANEL_BODY_MARGIN),
+        height: body.height + px(2.0 * PANEL_BODY_MARGIN + crate::header::DOCK_HEADER_HEIGHT),
+    }
+}
+
+fn least_sized(handle: Arc<dyn BasePanelView>, meta: &DockPanelMeta) -> Arc<dyn BasePanelView> {
+    Arc::new(least::LeastSized {
+        inner: handle,
+        name: meta.name.clone(),
+        body: meta.min_size,
+    })
+}
+
+mod least {
+    use std::any::Any;
+    use std::sync::Arc;
+
+    use gpui::{AnyView, App, FocusHandle, Pixels, Size, WeakEntity, Window};
+
+    use super::{
+        BasePanelView, PanelId, PanelMinimums, PanelState, TabGroup, panel_least_for_body,
+    };
+
+    pub(super) struct LeastSized {
+        pub(super) inner: Arc<dyn BasePanelView>,
+        pub(super) name: String,
+        pub(super) body: Size<Pixels>,
+    }
+
+    impl BasePanelView for LeastSized {
+        fn panel_name(&self, cx: &App) -> &'static str {
+            self.inner.panel_name(cx)
+        }
+
+        fn panel_id(&self, cx: &App) -> PanelId {
+            self.inner.panel_id(cx)
+        }
+
+        fn closable(&self, cx: &App) -> bool {
+            self.inner.closable(cx)
+        }
+
+        fn zoomable(&self, cx: &App) -> bool {
+            self.inner.zoomable(cx)
+        }
+
+        fn visible(&self, cx: &App) -> bool {
+            self.inner.visible(cx)
+        }
+
+        fn min_size(&self, cx: &App) -> Option<Size<Pixels>> {
+            let body = cx
+                .try_global::<PanelMinimums>()
+                .and_then(|minimums| minimums.0.get(&self.name).copied())
+                .unwrap_or(self.body);
+            Some(panel_least_for_body(body))
+        }
+
+        fn set_active(&self, active: bool, window: &mut Window, cx: &mut App) {
+            self.inner.set_active(active, window, cx);
+        }
+
+        fn set_zoomed(&self, zoomed: bool, window: &mut Window, cx: &mut App) {
+            self.inner.set_zoomed(zoomed, window, cx);
+        }
+
+        fn on_added_to(&self, group: WeakEntity<TabGroup>, window: &mut Window, cx: &mut App) {
+            self.inner.on_added_to(group, window, cx);
+        }
+
+        fn on_removed(&self, window: &mut Window, cx: &mut App) {
+            self.inner.on_removed(window, cx);
+        }
+
+        fn view(&self) -> AnyView {
+            self.inner.view()
+        }
+
+        fn focus_handle(&self, cx: &App) -> FocusHandle {
+            self.inner.focus_handle(cx)
+        }
+
+        fn dump(&self, cx: &App) -> PanelState {
+            self.inner.dump(cx)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self.inner.as_any()
+        }
+    }
+}
 
 type RemoveFn = Arc<dyn Fn(&mut DockArea, &mut Window, &mut Context<DockArea>) + Send + Sync>;
 type FocusFn = Arc<dyn Fn(&App) -> FocusHandle + Send + Sync>;
@@ -61,7 +164,7 @@ impl DockPanelMeta {
 #[derive(Clone)]
 pub struct DockPanelEntry {
     meta: DockPanelMeta,
-    handle: Arc<dyn PanelView>,
+    handle: Arc<dyn BasePanelView>,
     remove_fn: RemoveFn,
     focus_fn: FocusFn,
 }
@@ -73,13 +176,25 @@ impl DockPanelEntry {
             area.remove_panel(entity_for_remove.clone(), window, cx);
         });
         let entity_for_focus = entity.clone();
-        let focus_fn: FocusFn = Arc::new(move |cx| entity_for_focus.focus_handle(cx));
+        let focus_fn: FocusFn =
+            Arc::new(move |cx| gpui::Focusable::focus_handle(&entity_for_focus, cx));
+        let handle = least_sized(panel_handle(entity), &meta);
         Self {
             meta,
-            handle: Arc::new(entity),
+            handle,
             remove_fn,
             focus_fn,
         }
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.meta.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_title(mut self, title: impl Into<SharedString>) -> Self {
+        self.meta.title = title.into();
+        self
     }
 
     pub fn meta(&self) -> &DockPanelMeta {
@@ -98,7 +213,7 @@ impl DockPanelEntry {
         self.meta.icon.as_ref()
     }
 
-    pub fn panel_view(&self) -> Arc<dyn PanelView> {
+    pub fn panel_view(&self) -> Arc<dyn BasePanelView> {
         self.handle.clone()
     }
 
@@ -145,6 +260,14 @@ impl PanelCatalog {
     pub fn insert(&self, entry: DockPanelEntry) {
         if let Ok(mut guard) = self.entries.write() {
             guard.insert(entry.meta.name.clone(), entry);
+        }
+    }
+
+    pub fn set_title(&self, name: &str, title: SharedString) {
+        if let Ok(mut guard) = self.entries.write()
+            && let Some(entry) = guard.get_mut(name)
+        {
+            entry.meta.title = title;
         }
     }
 
@@ -231,7 +354,7 @@ pub fn window_catalog(window_id: WindowId, cx: &App) -> Option<PanelCatalog> {
 /// [`DockArea::load`] resolves them to their live [`DockPanelEntry`] handles.
 pub fn register_catalog_panels(
     catalog: &PanelCatalog,
-    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn PanelView>>
+    fallback: impl Fn(&str, PanelBuildContext, &mut Window, &mut App) -> Option<Arc<dyn BasePanelView>>
     + Send
     + Sync
     + 'static,

@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    Keystroke, Pixels, Point, Render, SharedString, Size, Subscription, Window, accesskit, div,
-    prelude::*, px,
+    Keystroke, Pixels, Render, SharedString, Subscription, Window, accesskit, div, prelude::*, px,
 };
 use hikari_hotkeys::{HotkeyAnswer, HotkeyConflict};
 use hikari_i18n::FluentArgs;
@@ -16,7 +15,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::RECORDS_KEYS_CONTEXT;
 use crate::keymap::{
     HotkeyCapture, HotkeyWindow, capture_hotkey, capture_refusal_text, display_shortcut,
-    hotkey_label, hotkey_name, hotkey_symbol,
+    hotkey_label, hotkey_name, hotkey_symbol, pressed_keystroke,
 };
 use crate::overlays::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
@@ -41,7 +40,7 @@ pub fn split_key_parts(text: &str) -> Vec<&str> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyCaptureMode {
-    Anchored(Point<Pixels>),
+    Anchored(Bounds<Pixels>),
     Window,
 }
 
@@ -123,7 +122,7 @@ impl HotkeyCapturePopup {
             let taken = popup
                 .update(cx, |popup, cx| {
                     popup.keys_focus.is_focused(window)
-                        && popup.handle_keystroke(&event.keystroke, cx)
+                        && popup.handle_keystroke(&event.keystroke, window, cx)
                 })
                 .unwrap_or(false);
             if taken {
@@ -408,7 +407,12 @@ impl HotkeyCapturePopup {
     }
 
     /// Handles a key press while the capture box is focused.
-    pub fn handle_keystroke(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub fn handle_keystroke(
+        &mut self,
+        ks: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.opened {
             return false;
         }
@@ -435,8 +439,9 @@ impl HotkeyCapturePopup {
         self.on_answer = None;
         self.conflict = None;
 
+        let pressed = pressed_keystroke(ks, window);
         if let Some(validator) = self.custom_validator.as_ref()
-            && let Some(message) = validator(ks, self.selected_window, self.command_id)
+            && let Some(message) = validator(&pressed, self.selected_window, self.command_id)
         {
             self.refusal = message;
             self.keys.clear();
@@ -444,7 +449,7 @@ impl HotkeyCapturePopup {
             return true;
         }
 
-        match capture_hotkey(ks, self.selected_window, self.command_id) {
+        match capture_hotkey(&pressed, self.selected_window, self.command_id) {
             HotkeyCapture::Ignored => true,
             HotkeyCapture::Refused(refusal) => {
                 self.refusal =
@@ -517,8 +522,7 @@ impl Render for HotkeyCapturePopup {
         }
         match self.mode {
             HotkeyCaptureMode::Window => self.form(WINDOW_FORM_WIDTH, window, cx),
-            HotkeyCaptureMode::Anchored(origin) => {
-                let anchor = Bounds::new(origin, Size::default());
+            HotkeyCaptureMode::Anchored(anchor) => {
                 let popover = Popover::new("hotkey-capture-popover", Some(anchor), self.title(cx))
                     .show_title(true)
                     .initial_focus(&self.keys_focus)
