@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollWheelEvent, SharedString, Size,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
     StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
     px,
 };
@@ -930,7 +930,7 @@ fn watch_mouse_during_alt(bar: &Entity<MenuBarHost>) -> impl IntoElement + use<>
                     bar.alt_used_with_mouse |= window.modifiers().alt
                 });
             });
-            window.on_mouse_event(move |_: &ScrollWheelEvent, _, window, cx| {
+            window.on_mouse_event(move |_: &ScrollEvent, _, window, cx| {
                 let _ = wheel_bar.update(cx, |bar, _| {
                     bar.alt_used_with_mouse |= window.modifiers().alt
                 });
