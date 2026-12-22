@@ -419,6 +419,8 @@ automation-its-validation-function-stopped-with = Its validation function stoppe
 
 automation-the-last-run-s-macro = The last run’s macro is no longer loaded, so it can’t be repeated.
 
+automation-new-or-changed-scripts-not-loaded = Not loaded, because these scripts are new or changed: { $arg1 }. Refresh the autoload scripts yourself to load them.
+
 automation-repeated-with-the-last-answers = Repeated with the last answers
 
 automation-repeat-last-run-329cb4df = Repeat last run

@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, SharedString};
 use hikari_automation::build_service_handler;
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
-    FileDialogService, FileFilter, I18nHandle, LastDirMemory, MenuContributions, MenuItem,
-    MenuOpenHooks, MenuRowExtras, OpenFileRequest, PanelRegistrationStore, ServiceRegistryGlobal,
-    ToastAction, ToastHandle, ToastLevel,
+    CommandAvailability, CommandCaller, CommandError, CommandRegistry, FileDialogOutcome,
+    FileDialogRole, FileDialogService, FileFilter, I18nHandle, LastDirMemory, MenuContributions,
+    MenuItem, MenuOpenHooks, MenuRowExtras, OpenFileRequest, PanelRegistrationStore,
+    ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel,
 };
 use serde_json::{Value, json};
 
@@ -116,13 +116,35 @@ fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
         .ok_or_else(|| CommandError::Execution("automation runtime is not installed".to_owned()))
 }
 
+/// Runs a macro of the script `script` names; an API caller can't run one the user hasn't let in.
+fn run_script(
+    cx: &mut App,
+    script: impl FnOnce(&AutomationRuntime) -> Option<String>,
+    run: impl FnOnce(&mut AutomationRuntime, &mut Context<AutomationRuntime>) -> bool,
+) -> Result<Value, CommandError> {
+    let entity = runtime(cx)?;
+    let rt = entity.read(cx);
+    if CommandCaller::current(cx) == CommandCaller::Api
+        && script(rt).is_some_and(|path| !rt.may_run_for_api(&path))
+    {
+        return Err(CommandError::Execution(
+            "the script isn't loaded, or its file changed after it was loaded".to_owned(),
+        ));
+    }
+    Ok(json!({ "ran": entity.update(cx, run) }))
+}
+
 fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|registry, _| {
         registry.register_handler(COMMAND_LOAD_SCRIPT, |args, _window, cx| {
-            if let Some(file) = args.get("file").and_then(Value::as_str) {
+            let picked = args
+                .get("file")
+                .and_then(Value::as_str)
+                .filter(|_| CommandCaller::current(cx) == CommandCaller::User);
+            if let Some(file) = picked {
                 let rt = runtime(cx)?;
                 rt.update(cx, |rt, cx| rt.load_script(std::path::Path::new(file), cx));
                 return Ok(json!({ "path": file }));
@@ -131,20 +153,24 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_RELOAD_AUTOLOAD, |_, _, cx| {
-            runtime(cx)?.update(cx, |rt, cx| rt.reload_autoload(cx));
+            let caller = CommandCaller::current(cx);
+            runtime(cx)?.update(cx, |rt, cx| rt.reload_autoload(caller, cx));
             Ok(Value::Null)
         });
         registry.register_handler(COMMAND_LOAD_LAST_SCRIPT, |_, _, cx| {
-            let ran = runtime(cx)?.update(cx, |rt, cx| rt.run_last_loaded(cx));
-            Ok(json!({ "ran": ran }))
+            run_script(cx, AutomationRuntime::last_loaded_script, |rt, cx| {
+                rt.run_last_loaded(cx)
+            })
         });
         registry.register_handler(COMMAND_RERUN_LAST, |_, _, cx| {
-            let ran = runtime(cx)?.update(cx, |rt, cx| rt.rerun_last(cx));
-            Ok(json!({ "ran": ran }))
+            run_script(cx, AutomationRuntime::last_macro_script, |rt, cx| {
+                rt.rerun_last(cx)
+            })
         });
         registry.register_handler(COMMAND_REPEAT_LAST, |_, _, cx| {
-            let ran = runtime(cx)?.update(cx, |rt, cx| rt.repeat_last(cx));
-            Ok(json!({ "ran": ran }))
+            run_script(cx, AutomationRuntime::last_run_script, |rt, cx| {
+                rt.repeat_last(cx)
+            })
         });
         registry.register_handler(COMMAND_CANCEL_MACRO, |_, _, cx| {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
@@ -304,8 +330,11 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                 }
                 let run_path = path.clone();
                 registry.register_handler(&id, move |_, _, cx| {
-                    let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&run_path, ordinal, cx));
-                    Ok(json!({ "ran": ran }))
+                    run_script(
+                        cx,
+                        |_| Some(run_path.clone()),
+                        |rt, cx| rt.run(&run_path, ordinal, cx),
+                    )
                 });
                 let (avail_path, row_path) = (path.clone(), path.clone());
                 registry.set_availability(&id, move |cx| {
@@ -478,4 +507,62 @@ fn first_meaningful_line(text: &str) -> String {
         .or(parts.first())
         .map(|l| (*l).to_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn an_api_caller_loads_and_runs_only_scripts_the_user_let_in(cx: &mut TestAppContext) {
+        let user = std::env::temp_dir().join(format!("hikari-api-scripts-{}", std::process::id()));
+        let autoload = user.join("automation").join("Autoload");
+        std::fs::create_dir_all(&autoload).unwrap();
+        let script = |name: &str| autoload.join(name).to_string_lossy().into_owned();
+        let (known, edited, added) = (script("known.lua"), script("edited.lua"), script("new.lua"));
+        std::fs::write(&known, "-- 1").unwrap();
+        std::fs::write(&edited, "-- 1").unwrap();
+
+        let runtime = cx.update(|cx| {
+            cx.set_global(CommandRegistry::new());
+            let config = AutomationRuntimeConfig {
+                helper_path: user.join("no-helper"),
+                shipped_dir: user.join("shipped"),
+                user_dir: Some(user.clone()),
+            };
+            register_automation_runtime(config, Arc::new(|_, _| {}), cx)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let loaded = |cx: &App| -> Vec<String> {
+                let scripts = runtime.read(cx).scripts().iter();
+                scripts.map(|script| script.path.clone()).collect()
+            };
+            let picked = json!({ "file": edited });
+            CommandRegistry::dispatch_global(COMMAND_LOAD_SCRIPT, &picked, None, cx).unwrap();
+            assert!(CommandRegistry::dispatch_for_api(COMMAND_LOAD_LAST_SCRIPT, None, cx).is_ok());
+
+            std::fs::write(&edited, "-- 2").unwrap();
+            std::fs::write(&added, "-- 1").unwrap();
+            assert!(CommandRegistry::dispatch_for_api(COMMAND_LOAD_LAST_SCRIPT, None, cx).is_err());
+            CommandRegistry::dispatch_for_api(COMMAND_RELOAD_AUTOLOAD, None, cx).unwrap();
+            assert!(!loaded(cx).contains(&added));
+            assert!(runtime.read(cx).may_run_for_api(&known));
+            assert!(!runtime.read(cx).may_run_for_api(&edited));
+
+            cx.set_global(CommandCaller::Api);
+            let picked = json!({ "file": added });
+            let _ = CommandRegistry::dispatch_global(COMMAND_LOAD_SCRIPT, &picked, None, cx);
+            assert!(!loaded(cx).contains(&added));
+
+            cx.set_global(CommandCaller::User);
+            CommandRegistry::dispatch_global(COMMAND_RELOAD_AUTOLOAD, &Value::Null, None, cx)
+                .unwrap();
+            assert!(loaded(cx).contains(&added));
+            assert!(runtime.read(cx).may_run_for_api(&edited));
+        });
+        std::fs::remove_dir_all(&user).unwrap();
+    }
 }

@@ -66,9 +66,9 @@ pub use clash_review::{
 pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
-    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
-    CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext, MenuRowExtras,
-    floating_panel_key_handler,
+    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    MenuRowExtras, floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use dialog_frame::{

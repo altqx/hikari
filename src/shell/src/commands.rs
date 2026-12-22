@@ -22,6 +22,24 @@ pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
 pub type MenuRowProbe = Arc<dyn Fn(&App) -> MenuRowExtras + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
 
+/// Who asked for the command that is running now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommandCaller {
+    /// A menu, key or button, or Hikari itself.
+    #[default]
+    User,
+    /// A plugin, an AI agent or a script, through the Hikari API.
+    Api,
+}
+
+impl Global for CommandCaller {}
+
+impl CommandCaller {
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyDispatchContext {
     pub scope: HotkeyWindow,
@@ -429,6 +447,20 @@ impl CommandRegistry {
         for obs in &observers {
             obs(id, args, &result);
         }
+        result
+    }
+
+    /// Runs `id` for a Hikari API caller, which can't pass arguments; the handler sees
+    /// [`CommandCaller::Api`].
+    pub fn dispatch_for_api(
+        id: &str,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        let before = CommandCaller::current(cx);
+        cx.set_global(CommandCaller::Api);
+        let result = Self::dispatch_global(id, &Value::Null, window, cx);
+        cx.set_global(before);
         result
     }
 

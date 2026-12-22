@@ -21,8 +21,8 @@ use hikari_lua_protocol::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle, SharedSessionHandle,
-    WorkspaceHandle, document_project,
+    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle,
+    SharedSessionHandle, WorkspaceHandle, document_project,
 };
 
 use crate::dialog_memory::{
@@ -309,10 +309,13 @@ impl AutomationRuntime {
         self.refresh(cx);
     }
 
-    pub fn reload_autoload(&mut self, cx: &mut Context<Self>) {
+    /// Loads the autoload folders again. For an API caller new and changed scripts stay out, since
+    /// the user hasn't let them run.
+    pub fn reload_autoload(&mut self, caller: CommandCaller, cx: &mut Context<Self>) {
         if self.running() {
             return;
         }
+        let mut left_out = Vec::new();
         if !self.manager.reload(BUILTIN_KARAOKE_TEMPLATER)
             && self.manager.host(BUILTIN_KARAOKE_TEMPLATER).is_none()
         {
@@ -322,13 +325,42 @@ impl AutomationRuntime {
             if !self.autoload_enabled(&script, cx) {
                 continue;
             }
-            if self.manager.host(&script).is_some() {
+            if caller == CommandCaller::Api && !self.may_run_for_api(&script) {
+                left_out.push(script_file_name(&script).to_owned());
+            } else if self.manager.host(&script).is_some() {
                 self.manager.reload(&script);
             } else {
                 self.manager.load(&script);
             }
         }
+        if !left_out.is_empty() {
+            cx.emit(AutomationRuntimeEvent::Notice {
+                error: false,
+                message: tr_args(
+                    cx,
+                    "automation-new-or-changed-scripts-not-loaded",
+                    &[("arg1", left_out.join(", "))],
+                ),
+            });
+        }
         self.refresh(cx);
+    }
+
+    /// Whether a plugin or AI agent may run `path`: it is loaded, and its file hasn't changed since.
+    pub fn may_run_for_api(&self, path: &str) -> bool {
+        self.manager.unchanged_since_load(path)
+    }
+
+    pub fn last_macro_script(&self) -> Option<String> {
+        self.last_macro.as_ref().map(|(path, _)| path.clone())
+    }
+
+    pub fn last_run_script(&self) -> Option<String> {
+        self.repeat.last_run().map(|run| run.script_path.clone())
+    }
+
+    pub fn last_loaded_script(&self) -> Option<String> {
+        self.last_loaded.clone()
     }
 
     /// Loads a script picked by the user; it belongs to the open document rather than autoload.
