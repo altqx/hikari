@@ -1280,7 +1280,8 @@ impl TemplateEditorController {
         self.drain_preview_inbox(session);
     }
 
-    /// Commits the pending edit and tells whether the templater may run on the document now.
+    /// Commits the pending edit and tells whether the templater may run on the document now. The
+    /// user's click on Apply trusts the document as it is at that moment.
     pub fn ready_to_apply(&mut self, selected_only: bool, session: &mut DocumentSession) -> bool {
         self.commit(session);
         if self.preview_timer_active {
@@ -1292,7 +1293,11 @@ impl TemplateEditorController {
         } else {
             self.can_apply(session)
         };
-        allowed && self.pending.is_none()
+        let ready = allowed && self.pending.is_none();
+        if ready {
+            self.trust.borrow_mut().trust(session);
+        }
+        ready
     }
 
     pub fn applied(
@@ -1407,7 +1412,6 @@ impl TemplateEditorController {
         if obj.get("mode").and_then(|v| v.as_str()) != Some("selected") {
             self.take_baseline(session);
         }
-        self.trust.borrow_mut().trust(session);
         self.apply_revision = rev;
         self.replaced.clear();
         self.matched.clear();
@@ -2470,6 +2474,31 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
             },
         );
         session.run(edit).expect("edits");
+    }
+
+    #[test]
+    fn a_run_that_reports_late_does_not_trust_what_others_changed_meanwhile() {
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        ctrl.set_templater(Some(Rc::new(RefCell::new(CountingTemplater::default()))));
+        ctrl.refresh(&mut session);
+        assert!(ctrl.ready_to_apply(false, &mut session));
+        assert!(ctrl.trusted(&session));
+
+        let code = ctrl.templates(&session)[0].id;
+        rewrite(&mut session, code, b"x = 2");
+        ctrl.refresh(&mut session);
+        let document = session.serial();
+        ctrl.applied(
+            r#"{"report":"karaoke-templater","generated":1}"#,
+            Some(document),
+            &mut session,
+        );
+        assert!(ctrl.last_apply().is_some());
+        assert!(!ctrl.trusted(&session));
+
+        assert!(session.undo());
+        assert!(ctrl.trusted(&session));
     }
 
     #[test]
