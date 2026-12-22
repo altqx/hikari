@@ -172,6 +172,7 @@ pub struct GridView {
     fitted_widths_key: Option<HeaderFitKey>,
     unplaced_runs: HashMap<LineId, bool>,
     own_menus: bool,
+    muted_number_and_times: bool,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
     announcements: Option<Entity<AnnouncementHost>>,
@@ -233,6 +234,7 @@ impl GridView {
             fitted_widths_key: None,
             unplaced_runs: HashMap::new(),
             own_menus: true,
+            muted_number_and_times: false,
             a11y_state,
             a11y_strings: None,
             announcements: None,
@@ -634,6 +636,15 @@ impl GridView {
     /// With `false`, right-click and the menu key leave the menu to the parent view, as an embedded read-only grid needs.
     pub fn set_own_menus(&mut self, on: bool) {
         self.own_menus = on;
+    }
+
+    /// Draws the number and time columns in the small fixed-width font, and the times muted.
+    pub fn set_muted_number_and_times(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.muted_number_and_times != on {
+            self.muted_number_and_times = on;
+            self.cache.clear();
+            cx.notify();
+        }
     }
 
     pub fn reset_original_columns(&mut self) {
@@ -2104,14 +2115,17 @@ impl Element for SubtitleGridElement {
         let t_prepaint = std::time::Instant::now();
         let theme = active_theme(cx);
         let palette = GridPalette::from_theme(&theme);
-        let (font_family, font_size_px, focused) = {
+        let (font_family, font_size_px, muted_font_size, muted_columns, focused) = {
             let view = self.view.read(cx);
             (
                 view.prefs.font_family.clone(),
                 view.prefs.font_size_px(),
+                px(view.prefs.muted_font_size_px()),
+                view.muted_number_and_times,
                 view.focus_handle.is_focused(window),
             )
         };
+        let muted_font = font(UiFont::mono_family(cx));
         let ui_font: Font = if font_family.trim().is_empty() {
             font(UiFont::current(cx).family)
         } else {
@@ -2227,7 +2241,7 @@ impl Element for SubtitleGridElement {
                 let mut spell_spans = Vec::new();
                 let mut current_spell_span = None;
                 let background = row_background(&palette, proxy_row, comment, selected, on_frame);
-                let comment_ink = if !(comment || untranslated) {
+                let comment_ink = if !(comment || untranslated || muted_columns) {
                     palette.text
                 } else if palette
                     .muted
@@ -2258,24 +2272,31 @@ impl Element for SubtitleGridElement {
                         theme_gen,
                     };
                     let untranslated_text = col == GridColumn::Text && untranslated;
+                    let muted_cell = muted_columns
+                        && matches!(
+                            col,
+                            GridColumn::Number | GridColumn::Start | GridColumn::End
+                        );
                     let ink = colour_to_hsla(if col == GridColumn::Number {
                         number_label_ink(label_bg, &theme.roles)
-                    } else if comment || untranslated_text {
+                    } else if comment || untranslated_text || muted_cell {
                         comment_ink
                     } else {
                         palette.text
                     });
-                    let cell_font = if untranslated_text {
-                        &italic_ui_font
+                    let (cell_font, cell_font_size) = if muted_cell {
+                        (&muted_font, muted_font_size)
+                    } else if untranslated_text {
+                        (&italic_ui_font, font_size)
                     } else {
-                        &ui_font
+                        (&ui_font, font_size)
                     };
                     let shaped = view.cache.get_or_shape(key, || {
                         let text = view.model.display_text(src, col);
                         if text.is_empty() {
                             return ShapedLine::default();
                         }
-                        shape_one_line(&text_system, &text, cell_font, ink, font_size)
+                        shape_one_line(&text_system, &text, cell_font, ink, cell_font_size)
                     });
 
                     if col == GridColumn::Text && comp_kind == ComparisonKind::Mismatch {
@@ -2323,7 +2344,7 @@ impl Element for SubtitleGridElement {
                             &shaped,
                             room,
                             cell_font,
-                            font_size,
+                            cell_font_size,
                             ink,
                             &text_system,
                         ))

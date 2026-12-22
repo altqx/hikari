@@ -402,6 +402,14 @@ impl GridPreferences {
         grid_font_size_px(self.font_size)
     }
 
+    /// Size of the muted number and time columns: 12/13 of the grid's, at least 8 pt.
+    pub fn muted_font_size_px(&self) -> f32 {
+        let pt = self
+            .font_size
+            .clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
+        points_to_px((pt * 12.0 / 13.0).max(8.0))
+    }
+
     pub fn row_height_px(&self) -> f32 {
         grid_row_height_for_font_size(self.font_size_px())
     }
