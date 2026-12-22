@@ -13,6 +13,8 @@ pub use gpui_component::dock::{
     register_panel,
 };
 
+use crate::freed_space::sizes_without;
+
 /// qt-final's `Panel` body margin on every side, whether the panel is docked, floating or in a side bar.
 pub const PANEL_BODY_MARGIN: f32 = 4.0;
 
@@ -239,7 +241,27 @@ impl DockPanelEntry {
         window: &mut Window,
         cx: &mut Context<DockArea>,
     ) {
+        let left = sizes_without(area, self.panel_id(cx), self.name(), cx);
         (self.remove_fn)(area, window, cx);
+        if let Some((split, sizes)) = left {
+            area.set_split_sizes(split, sizes, window, cx);
+        }
+        remove_empty_docks(area, window, cx);
+    }
+}
+
+fn remove_empty_docks(area: &mut DockArea, window: &mut Window, cx: &mut Context<DockArea>) {
+    for placement in [
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ] {
+        let empty = area
+            .layout(placement)
+            .is_some_and(|tree| tree.panels().next().is_none());
+        if empty {
+            area.remove_dock(placement, window, cx);
+        }
     }
 }
 

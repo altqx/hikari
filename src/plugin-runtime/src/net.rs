@@ -401,7 +401,7 @@ impl HttpTransport for UreqTransport {
                 headers.insert(name.as_str().to_ascii_lowercase(), s.to_owned());
             }
         }
-        let limit = request.max_response_bytes.min(MAX_BODY_BYTES);
+        let limit = request.max_response_bytes;
         let mut body = Vec::new();
         let mut reader = response
             .into_body()
@@ -559,7 +559,7 @@ impl PluginHttpRelay {
     }
 }
 
-fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> {
+pub(crate) fn resolve_redirect_url(base: &str, location: &str) -> Result<String, NetError> {
     if location.contains("://") {
         return Ok(location.to_owned());
     }
