@@ -1,13 +1,14 @@
 #![forbid(unsafe_code)]
 
 use gpui::{
-    App, AppContext as _, Entity, EntityInputHandler as _, TestAppContext, VisualTestContext,
+    App, AppContext as _, Entity, EntityInputHandler as _, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_editor::{
-    EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines, bind_ass_input_keys,
-    register_editor_commands, register_editor_panel,
+    EditorFocusField, EditorPanel, RememberedRemoveTagsOptions, RemoveTagsLines,
+    bind_ass_input_keys, register_editor_commands, register_editor_panel,
 };
 use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
@@ -497,6 +498,28 @@ fn moved_shortcuts_apply_in_the_line_text(cx: &mut TestAppContext) {
     });
     assert_eq!(press("shift-enter", vcx), "sign");
     assert_eq!(press("ctrl-home", vcx), "si\\Ngn");
+}
+
+#[gpui::test]
+fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    for (field, key) in [
+        (EditorFocusField::StyleChoice, "down"),
+        (EditorFocusField::Comment, "space"),
+    ] {
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.focus_field(field, Some(window), cx));
+        });
+        vcx.simulate_keystrokes(key);
+        let keystroke = Keystroke::parse(key).expect("key name");
+        vcx.simulate_event(KeyUpEvent { keystroke });
+    }
+    vcx.update(|_, cx| {
+        let state = panel.read(cx).state();
+        assert_eq!(state.style(), "Sign");
+        assert!(state.comment());
+    });
 }
 
 #[gpui::test]

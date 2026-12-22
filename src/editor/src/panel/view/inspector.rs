@@ -20,6 +20,18 @@ impl EditorPanel {
             .children(key.map(|k| self.label(k, cx)))
     }
 
+    pub(super) fn holding_focus(
+        &self,
+        field: EditorFocusField,
+        control: Stateful<Div>,
+    ) -> Stateful<Div> {
+        if self.focused_field == field {
+            control.track_focus(&self.controls_focus)
+        } else {
+            control
+        }
+    }
+
     fn time_box(
         &self,
         role: TimeFieldRole,
@@ -247,7 +259,11 @@ impl EditorPanel {
         let tip = self.tr("editor-line-style", cx);
         let value = SharedString::from(self.state.style().to_owned());
         let anchor = self.anchors.style.clone();
-        let el = field_background("styleChoice", look, roles.raised(), cx)
+        let el = self
+            .holding_focus(
+                EditorFocusField::StyleChoice,
+                field_background("styleChoice", look, roles.raised(), cx),
+            )
             .flex_grow(1.0)
             .min_w(px(STYLE_MINIMUM))
             .map(|el| {
@@ -430,8 +446,8 @@ impl EditorPanel {
                     &ControlColours::active(cx),
                 ))
             });
-        let el = div()
-            .id("commentBox")
+        let el = self
+            .holding_focus(EditorFocusField::Comment, div().id("commentBox"))
             .flex()
             .flex_row_for(self.layout_dir)
             .flex_none()
@@ -502,17 +518,20 @@ impl EditorPanel {
                 .gap(px(BOX_SPACING))
                 .child(self.style_combo(window, cx))
                 .child(
-                    tool_button(
-                        "styleEditButton",
-                        "edit",
-                        edit_style,
-                        edit_tip,
-                        ToolState {
-                            enabled: self.state.has_line() && self.state.ass_fields(),
-                            checked: false,
-                        },
-                        window,
-                        cx,
+                    self.holding_focus(
+                        EditorFocusField::StyleEdit,
+                        tool_button(
+                            "styleEditButton",
+                            "edit",
+                            edit_style,
+                            edit_tip,
+                            ToolState {
+                                enabled: self.state.has_line() && self.state.ass_fields(),
+                                checked: false,
+                            },
+                            window,
+                            cx,
+                        ),
                     )
                     .on_click(cx.listener(
                         |this, _: &ClickEvent, window, cx| {

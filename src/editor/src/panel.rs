@@ -4138,6 +4138,11 @@ impl Render for EditorPanel {
             .id("editor-panel")
             .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.controls_focus.is_focused(window) {
+                    this.handle_key_down(event, window, cx);
+                }
+            }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .size_full()
             .overflow_hidden()
