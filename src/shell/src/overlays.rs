@@ -42,6 +42,7 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
+use crate::popup_kit::{NoticeSeverity, message_body};
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -535,6 +536,10 @@ pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
+    /// Smaller, muted text under the message.
+    pub detail: Option<SharedString>,
+    /// The icon beside the message, as qt-final's `MessageBox` severity.
+    pub severity: NoticeSeverity,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
     pub button_state: Option<DialogButtonState>,
@@ -552,6 +557,8 @@ impl DialogSpec {
             id: id.into(),
             title_ftl: title_ftl.into(),
             message: None,
+            detail: None,
+            severity: NoticeSeverity::default(),
             body: None,
             buttons: Vec::new(),
             button_state: None,
@@ -574,6 +581,16 @@ impl DialogSpec {
 
     pub fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn severity(mut self, severity: NoticeSeverity) -> Self {
+        self.severity = severity;
         self
     }
 
@@ -1218,7 +1235,16 @@ impl DialogHost {
         match &dialog.body {
             DialogBody::Spec { spec, button_focus } => {
                 if let Some(msg) = &spec.message {
-                    card = card.body(div().max_w(px(420.0)).child(msg.clone()));
+                    let dir = self.i18n.read(cx).direction();
+                    card = card.body(message_body(
+                        spec.severity,
+                        msg.clone(),
+                        spec.detail.clone(),
+                        None,
+                        dir,
+                        window,
+                        cx,
+                    ));
                 }
                 if let Some(body) = &spec.body {
                     card = card.body(body.clone());
