@@ -1167,4 +1167,18 @@ main-window-weekday-fri = Fri
 
 main-window-weekday-sat = Sat
 
+main-window-sunday = Sunday
+
+main-window-monday = Monday
+
+main-window-tuesday = Tuesday
+
+main-window-wednesday = Wednesday
+
+main-window-thursday = Thursday
+
+main-window-friday = Friday
+
+main-window-saturday = Saturday
+
 main-window-long-date = { $weekday }, { $month } { $day }, { $year }
