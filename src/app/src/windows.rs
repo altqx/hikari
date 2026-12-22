@@ -162,14 +162,18 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
-/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
-/// saved position except on Wayland, then maximised if it was.
+/// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: out of full screen, the
+/// saved size, the saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
     hold_place(window, place, cx);
-    if is_wayland(cx) && window.is_maximized() {
+    let full_screen = window.is_fullscreen();
+    if full_screen {
+        leave_full_screen(window, cx);
+    }
+    if is_wayland(cx) && (full_screen || window.is_maximized()) {
         window.set_maximized(false);
         let id = window.window_handle().window_id();
-        // Wayland un-maximises on the compositor's next configure, which restores the old size.
+        // Wayland leaves both states on the compositor's next configure, which restores the old size.
         let waits = with_windows(cx, |windows| {
             windows.entry(id).map(|w| w.placing = Some(place))
         });
@@ -178,6 +182,19 @@ pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) 
         }
     }
     place_normal(window, place, cx);
+}
+
+// MUST KILL: gpui can only toggle full screen, and X11 reports the change later, so a second toggle would bring it back.
+fn leave_full_screen(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let leaving = with_windows(cx, |windows| {
+        windows
+            .entry(id)
+            .map(|w| std::mem::replace(&mut w.leaving_full_screen, true))
+    });
+    if leaving.flatten() != Some(true) {
+        window.toggle_fullscreen();
+    }
 }
 
 // MUST KILL: bounds events during a placement report the window manager's interim normal geometry; Qt keeps the placed one.
@@ -276,6 +293,7 @@ struct OpenShellWindow {
     place: WindowPlace,
     placing: Option<WindowPlace>,
     settling: bool,
+    leaving_full_screen: bool,
 }
 
 #[derive(Default)]
@@ -428,6 +446,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
             place,
             placing: None,
             settling: false,
+            leaving_full_screen: false,
         });
         windows.last_active = Some(id);
     });
@@ -441,12 +460,13 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                     return None;
                 }
                 let entry = windows.entry(id)?;
+                entry.leaving_full_screen &= full_screen;
                 if !entry.settling {
                     entry.place = noted(entry.place, bounds, maximized, full_screen);
                 } else if maximized {
                     entry.settling = false;
                 }
-                entry.placing.take_if(|_| !maximized)
+                entry.placing.take_if(|_| !maximized && !full_screen)
             });
             if let Some(place) = placing.flatten() {
                 place_normal(window, place, cx);
@@ -658,6 +678,7 @@ mod tests {
                     place: WindowPlace::default(),
                     placing: None,
                     settling: false,
+                    leaving_full_screen: false,
                 });
             })
         });
