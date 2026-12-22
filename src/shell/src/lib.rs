@@ -55,6 +55,7 @@ pub mod popup_window;
 pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
+pub mod quick_input;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -244,6 +245,10 @@ pub use projects::{
     ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, window_project,
+};
+pub use quick_input::{
+    InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
+    pick_from,
 };
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
