@@ -218,7 +218,18 @@ pub fn open_kind_of(path: &str, single: bool, more_subtitles: &[String]) -> Open
     }
     if matches!(
         ext.as_str(),
-        "ass" | "ssa" | "txt" | "srt" | "sub" | "lrc" | "ttml" | "krc" | "qrc" | "ytt" | "srv3"
+        "hss"
+            | "ass"
+            | "ssa"
+            | "txt"
+            | "srt"
+            | "sub"
+            | "lrc"
+            | "ttml"
+            | "krc"
+            | "qrc"
+            | "ytt"
+            | "srv3"
     ) {
         return OpenKind::Subtitles;
     }
