@@ -1839,7 +1839,7 @@ impl TemplateEditorController {
         true
     }
 
-    fn pending_texts(&self) -> BTreeMap<LineId, Vec<u8>> {
+    fn pending_texts(&self, session: &DocumentSession) -> BTreeMap<LineId, Vec<u8>> {
         let mut out = BTreeMap::new();
         if let Some(ref p) = self.pending
             && let Some(ref text) = p.text
@@ -1893,7 +1893,8 @@ impl TemplateEditorController {
             return;
         }
         let source_id = self.source.expect("source checked above");
-        let Some(snapshot) = template_preview_snapshot(&seen, source_id, &self.pending_texts())
+        let Some(snapshot) =
+            template_preview_snapshot(&seen, source_id, &self.pending_texts(session))
         else {
             return;
         };
@@ -2192,7 +2193,8 @@ impl TemplateEditorController {
         }
         let source_id = self.source.expect("source checked above");
         let doc = self.pending_document(session);
-        let Some(mut snapshot) = template_preview_snapshot(&doc, source_id, &self.pending_texts())
+        let Some(mut snapshot) =
+            template_preview_snapshot(&doc, source_id, &self.pending_texts(session))
         else {
             return;
         };
