@@ -371,7 +371,7 @@ impl VisualSubBar {
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(column);
 
-        root = root.children(self.scrub_tracker(cx));
+        root = root.child(self.scrub_tracker(cx));
         match self.popup.clone() {
             Some(Popup::Choice { name, at }) => {
                 if let Some(opt) = options.iter().find(|o| o.name == name) {
