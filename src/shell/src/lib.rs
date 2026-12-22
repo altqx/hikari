@@ -64,6 +64,7 @@ pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
@@ -280,6 +281,7 @@ pub use text_menu::{
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,

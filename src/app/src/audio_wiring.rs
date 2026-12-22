@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
+use gpui::{App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window};
 use hikari_audio_core::{AudioBox, AudioCacheSettings, DisplayAudio, PlayMode, SharedAudioPeaks};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioLoading, AudioMinBodySink, AudioPanelShared, AudioPanelVideo,
@@ -16,7 +16,7 @@ use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelRegistrationStore,
+    MediaSessionHandle, PanelRegistrationStore, TimingKeys,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +24,7 @@ use crate::audio_open::{
     AudioOpen, AudioSources, AudioStep, cache_settings, open_and_wait, open_in_background,
 };
 use crate::media_tabs::{audio_of_video, audio_settled};
+use crate::panels::{PRESET_TIMING, current_preset};
 
 const SCRUB_READ_FRAMES: i64 = 512;
 const MAX_PEAK_BUCKETS: usize = 65_536;
@@ -57,6 +58,7 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>, sources:
         });
     }
     cx.set_global(AudioPanelVideoHandle(Rc::new(ActiveVideo)));
+    cx.set_global(TimingKeys(Rc::new(run_in_audio_panel)));
     cx.set_global(AppAudioHandle {
         shared,
         peaks,
@@ -65,6 +67,32 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>, sources:
         opening: None,
         dock: None,
     });
+}
+
+fn run_in_audio_panel(
+    event: &KeyDownEvent,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(panel) = active_audio_panel(cx) else {
+        return false;
+    };
+    let timing_layout = current_preset(cx).as_deref() == Some(PRESET_TIMING);
+    let action = panel
+        .read(cx)
+        .timing_key_action(&event.keystroke, typing, timing_layout, cx);
+    let Some(action) = action else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        panel.update(cx, |panel, cx| {
+            if !panel.repeats_too_soon(&action) {
+                panel.run_key_action(&action, window, cx);
+            }
+        });
+    });
+    true
 }
 
 /// The active Video panel, as the Audio panel moves and pauses it.
