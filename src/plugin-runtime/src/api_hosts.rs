@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use hikari_api::folder::path_inside;
 use hikari_api::host::{ApiHost, DocumentHost, FileHost, ProgramCall, ProgramHost};
-use hikari_api::problems::ProblemStore;
 use hikari_api::registry::{Api, ApiResult, Caller, fail, fail_with};
+use hikari_api::{AppPlaces, Problems};
 use hikari_plugin_protocol::manifest::Manifest;
 use serde_json::{Value, json};
 
@@ -16,9 +16,11 @@ use crate::programs::{
 
 const PLACE_DATA: &str = "data";
 
-struct DiskFiles;
+struct DiskFiles<'a> {
+    app_places: &'a dyn Fn() -> AppPlaces,
+}
 
-impl FileHost for DiskFiles {
+impl FileHost for DiskFiles<'_> {
     fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -34,6 +36,10 @@ impl FileHost for DiskFiles {
             .parent()
             .is_none_or(|parent| fs::create_dir_all(parent).is_ok())
             && fs::write(path, bytes).is_ok()
+    }
+
+    fn app_places(&self) -> AppPlaces {
+        (self.app_places)()
     }
 }
 
@@ -133,10 +139,11 @@ pub struct PluginApiSession {
 }
 
 /// What a call may reach besides the plugin's own files and programs.
-#[derive(Default)]
 pub struct PluginApiReach<'a> {
+    /// Where the plugin can't write, whatever folders it was granted; asked only before a write.
+    pub app_places: &'a dyn Fn() -> AppPlaces,
     pub documents: Option<&'a mut dyn DocumentHost>,
-    pub problems: Option<&'a mut ProblemStore>,
+    pub problems: Option<&'a mut Problems>,
 }
 
 impl PluginApiSession {
@@ -168,7 +175,9 @@ impl PluginApiSession {
         operation: &str,
         params: &Value,
     ) -> ApiResult {
-        let mut files = DiskFiles;
+        let mut files = DiskFiles {
+            app_places: reach.app_places,
+        };
         let mut programs = Programs(programs);
         let mut host = ApiHost {
             files: Some(&mut files),

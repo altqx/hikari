@@ -50,6 +50,8 @@ use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, Pro
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
 use serde_json::{Map, Value, json};
 
+use crate::api_host::app_places;
+
 use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project_plugins};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -250,8 +252,9 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let api_shared = global.shared.clone();
     let api_programs = global.programs.clone();
     cx.default_global::<PluginApiFallback>().set(Rc::new(
-        move |_cx: &mut App, plugin: &str, call: ServiceCall| {
-            plugin_api::serve(&api_shared, &api_programs, plugin, call)
+        move |cx: &mut App, plugin: &str, call: ServiceCall| {
+            let places = || app_places(cx);
+            plugin_api::serve(&api_shared, &api_programs, plugin, call, &places)
         },
     ));
     if !cx.has_global::<ExternalProblemsHandle>() {

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use hikari_api::AppPlaces;
 use hikari_api::registry::ApiResult;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::Manifest;
@@ -17,6 +18,7 @@ use serde_json::{Map, Value};
 pub struct HarnessFiles {
     session: PluginApiSession,
     programs: Arc<PluginPrograms>,
+    places: AppPlaces,
 }
 
 /// Where downloaded plugin programs are kept between test runs.
@@ -52,6 +54,11 @@ impl HarnessFiles {
             cache_dir: data_dir.join(".cache"),
             settings: Map::new(),
         };
+        let places = AppPlaces {
+            own: vec![package_dir.to_path_buf()],
+            plugin_data: vec![data_dir.clone()],
+            ..AppPlaces::default()
+        };
         let plugin_id = manifest.id.clone();
         let programs = PluginPrograms::new(
             move |id| (id == plugin_id).then(|| context.clone()),
@@ -68,6 +75,7 @@ impl HarnessFiles {
         Ok(Self {
             session: PluginApiSession::new(manifest, data_dir),
             programs: Arc::new(programs),
+            places,
         })
     }
 
@@ -80,8 +88,12 @@ impl HarnessFiles {
     }
 
     pub fn api_call(&mut self, operation: &str, params: &Value) -> ApiResult {
-        self.session
-            .call(&self.programs, PluginApiReach::default(), operation, params)
+        let reach = PluginApiReach {
+            app_places: &|| self.places.clone(),
+            documents: None,
+            problems: None,
+        };
+        self.session.call(&self.programs, reach, operation, params)
     }
 
     /// Answers `files.open` for the plugin's data folder or a granted folder, without a dialog.

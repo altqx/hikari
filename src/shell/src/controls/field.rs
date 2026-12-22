@@ -14,7 +14,10 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
+use crate::text_menu::TextMenu;
+
 use super::focus::{control_focus, tab_focused, tab_key_focused};
+use super::range::requested_number;
 use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
@@ -131,6 +134,7 @@ pub struct TextField {
     id: ElementId,
     state: Entity<InputState>,
     label: Option<SharedString>,
+    description: Option<SharedString>,
     disabled: bool,
     error: bool,
     invalid: bool,
@@ -143,6 +147,7 @@ pub struct TextField {
     right_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
+    text_menu: Option<TextMenu<InputState>>,
 }
 
 impl TextField {
@@ -151,6 +156,7 @@ impl TextField {
             id: id.into(),
             state: state.clone(),
             label: None,
+            description: None,
             disabled: false,
             error: false,
             invalid: false,
@@ -163,6 +169,7 @@ impl TextField {
             right_padding: 8.0,
             leading: None,
             trailing: None,
+            text_menu: None,
         }
     }
 
@@ -183,6 +190,12 @@ impl TextField {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Qt's `Accessible.description`, such as the expected format.
+    pub fn aria_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -234,6 +247,13 @@ impl TextField {
         self
     }
 
+    /// Uses `menu`, which the caller opens, and leaves the right click to the caller, as qt-final's
+    /// `TimeField` does to tell a click from a drag. The Menu key still opens it.
+    pub fn text_menu(mut self, menu: &TextMenu<InputState>) -> Self {
+        self.text_menu = Some(menu.clone());
+        self
+    }
+
     /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
@@ -244,8 +264,12 @@ impl TextField {
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let opened_by_caller = self.text_menu.is_some();
+        let menu = self
+            .text_menu
+            .unwrap_or_else(|| TextMenu::new(&self.state, window, cx));
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -291,7 +315,17 @@ impl RenderOnce for TextField {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
+        if let Some(description) = self.description {
+            input = input.aria_description(description);
+        }
         let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = if opened_by_caller {
+                menu.attach_keys(frame, cx)
+            } else {
+                menu.attach(frame, cx)
+            };
+        }
         if let Some(height) = self.height {
             frame = frame.h(px(height));
         }
@@ -409,8 +443,9 @@ impl TextArea {
 impl RenderOnce for TextArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -426,6 +461,7 @@ impl RenderOnce for TextArea {
             .appearance(false)
             .bordered(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .text_size(px(size))
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         if let Some(family) = family {
@@ -437,7 +473,11 @@ impl RenderOnce for TextArea {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
-        let frame = field_frame(look, &c).id(self.id).items_start();
+        let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = menu.attach(frame, cx);
+        }
+        let frame = frame.id(self.id).items_start();
         match self.height {
             Some(height) => frame.h(px(height)).child(input.h_full()),
             None => frame.h_auto().child(input),
@@ -631,6 +671,28 @@ impl ComboBox {
     }
 }
 
+/// Lets a screen reader open and close a list through `set_open`, given whether it is open.
+fn popup_actions(
+    face: Stateful<Div>,
+    open: bool,
+    set_open: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let set_open = Rc::new(set_open);
+    [
+        (accesskit::Action::Expand, true),
+        (accesskit::Action::Collapse, false),
+        (accesskit::Action::Click, !open),
+    ]
+    .into_iter()
+    .fold(face, |face, (action, opens)| {
+        let set_open = Rc::clone(&set_open);
+        face.on_a11y_action(action, move |_, window, cx| {
+            set_open(opens, window, cx);
+            window.refresh();
+        })
+    })
+}
+
 fn step_index(current: Option<usize>, delta: isize, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
@@ -726,6 +788,14 @@ impl RenderOnce for ComboBox {
             face = face.track_focus(focus);
         }
         if enabled {
+            let opened = popup.clone();
+            let face_focus = focus.clone();
+            face = popup_actions(face, open, move |open, window, cx| {
+                opened.update(cx, |p, _| p.open = open);
+                if !open && let Some(face_focus) = &face_focus {
+                    window.focus(face_focus, cx);
+                }
+            });
             let toggler = popup.clone();
             face = face.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 toggler.update(cx, |p, cx| {
@@ -892,12 +962,13 @@ impl RenderOnce for EditableComboBox {
             .items
             .iter()
             .position(|item| item.trim() == text.trim());
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = enabled && (open || focus.is_focused(window));
+        let editing = enabled && (open || focus.is_focused(window)) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: !enabled,
             editing,
-            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            keyboard_focus: editing && focus.is_focused(window) && tab_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
         };
@@ -913,7 +984,7 @@ impl RenderOnce for EditableComboBox {
         if let Some((family, _)) = self.font {
             input = input.font_family(family);
         }
-        if let Some(label) = self.label {
+        if let Some(label) = self.label.clone() {
             input = input.aria_label(label);
         }
         let chevron = rgba(if enabled { c.muted } else { c.disabled });
@@ -968,14 +1039,30 @@ impl RenderOnce for EditableComboBox {
                 window.refresh();
             });
         }
-        let face = field_frame(look, &c)
+        let mut frame = field_frame(look, &c);
+        if enabled {
+            frame = menu.attach(frame, cx);
+        }
+        let mut face = frame
             .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
+            .a11y_combobox(self.label.unwrap_or_default(), text.clone(), open)
+            .role(accesskit::Role::EditableComboBox)
             .pl(px(COMBO_TEXT_LEFT))
             .pr(px(COMBO_TEXT_RIGHT))
             .child(face_bounds)
             .child(input)
             .child(opener);
+        if enabled {
+            let opened = popup.clone();
+            let field_focus = focus.clone();
+            face = popup_actions(face, open, move |open, window, cx| {
+                opened.update(cx, |p, _| p.open_on = open.then(|| text.clone()));
+                if !open {
+                    window.focus(&field_focus, cx);
+                }
+            });
+        }
 
         let mut root = div().relative().child(face);
         if open && let Some(anchor) = popup.read(cx).bounds {
@@ -1303,7 +1390,7 @@ impl SpinBox {
     ) -> Self {
         let value = value.clamp(min, max);
         let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
+            let mut input = InputState::new(window, cx).context_menu(false);
             input.set_value(value_text(value, 0), window, cx);
             input
         });
@@ -1401,6 +1488,11 @@ impl SpinBox {
         if !self.disabled {
             self.set_value(self.value.saturating_add(steps * self.step), window, cx);
         }
+    }
+
+    fn step_typed(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_text(window, cx);
+        self.step_by(steps, window, cx);
     }
 
     /// Takes the typed text as the value, as QtQuick's `SpinBox` does when its dialog accepts.
@@ -1544,12 +1636,14 @@ impl Render for SpinBox {
             .text_size(px(BODY_TEXT))
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        let shown = |value| shown_number(value, self.decimals);
         let mut frame = field_frame(look, &c)
             .id("hikari-spin-box")
             .role(accesskit::Role::SpinButton)
-            .aria_numeric_value(self.value as f64)
-            .aria_min_numeric_value(self.min as f64)
-            .aria_max_numeric_value(self.max as f64)
+            .aria_numeric_value(shown(self.value))
+            .aria_min_numeric_value(shown(self.min))
+            .aria_max_numeric_value(shown(self.max))
+            .aria_numeric_value_step(shown(self.step))
             .h(px(height))
             .min_w(px(60.0))
             .pl(px(8.0))
@@ -1566,11 +1660,27 @@ impl Render for SpinBox {
                 "pagedown" => -10,
                 _ => return,
             };
-            this.commit_text(window, cx);
-            this.step_by(steps, window, cx);
+            this.step_typed(steps, window, cx);
             cx.stop_propagation();
         }));
         if !self.disabled {
+            for (action, steps) in [
+                (accesskit::Action::Increment, 1),
+                (accesskit::Action::Decrement, -1),
+            ] {
+                let spin = cx.entity().downgrade();
+                frame = frame.on_a11y_action(action, move |_, window, cx| {
+                    let _ = spin.update(cx, |this, cx| this.step_typed(steps, window, cx));
+                });
+            }
+            let spin = cx.entity().downgrade();
+            frame = frame.on_a11y_action(accesskit::Action::SetValue, move |data, window, cx| {
+                if let Some(number) = requested_number(data) {
+                    let _ = spin.update(cx, |this, cx| {
+                        this.set_value(stored_number(number, this.decimals), window, cx);
+                    });
+                }
+            });
             frame = frame
                 .child(self.arrow(SpinArrow::Up, height, &c, cx))
                 .child(self.arrow(SpinArrow::Down, height, &c, cx));
@@ -1585,12 +1695,19 @@ pub fn spin_box_height(window: &Window, cx: &App) -> f32 {
     CONTROL_HEIGHT.max(label_height(window, cx) + 8.0)
 }
 
+fn shown_number(value: i64, decimals: u32) -> f64 {
+    value as f64 / 10f64.powi(decimals as i32)
+}
+
+fn stored_number(shown: f64, decimals: u32) -> i64 {
+    (shown * 10f64.powi(decimals as i32)).round() as i64
+}
+
 fn value_text(value: i64, decimals: u32) -> String {
     if decimals == 0 {
         return value.to_string();
     }
-    let scaled = value as f64 / 10f64.powi(decimals as i32);
-    format!("{scaled:.prec$}", prec = decimals as usize)
+    format!("{:.*}", decimals as usize, shown_number(value, decimals))
 }
 
 fn parse_value(text: &str, decimals: u32) -> Option<i64> {
@@ -1606,12 +1723,12 @@ fn parse_value(text: &str, decimals: u32) -> Option<i64> {
         return kept.parse().ok();
     }
     let number: f64 = kept.parse().ok()?;
-    Some((number * 10f64.powi(decimals as i32)).round() as i64)
+    Some(stored_number(number, decimals))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldInput, int_input, parse_value, value_text};
+    use super::{FieldInput, int_input, parse_value, shown_number, stored_number, value_text};
 
     #[test]
     fn int_input_keeps_partial_values_like_qt_int_validator() {
@@ -1638,7 +1755,9 @@ mod tests {
         assert_eq!(value_text(250, 2), "2.50");
         assert_eq!(value_text(-5, 2), "-0.05");
         assert_eq!(value_text(42, 0), "42");
+        assert_eq!(shown_number(250, 2), 2.5);
         for value in [0, 7, 250, 5000, 3_600_000] {
+            assert_eq!(stored_number(shown_number(value, 2), 2), value);
             assert_eq!(parse_value(&value_text(value, 2), 2), Some(value));
         }
         assert_eq!(parse_value("1,25", 2), Some(125));

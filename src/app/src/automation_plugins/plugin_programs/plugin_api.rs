@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_api::host::{DocumentHost, WorkspaceDocument};
-use hikari_api::problems::{ProblemFilter, ProblemStore};
+use hikari_api::{AppPlaces, ProblemField, ProblemSeverity, Problems};
 use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
     LanguageProblemsSink as _, ProblemEdit,
@@ -99,6 +99,7 @@ pub(super) fn serve(
     programs: &PluginPrograms,
     plugin: &str,
     call: ServiceCall,
+    app_places: &dyn Fn() -> AppPlaces,
 ) -> ServiceReply {
     match call {
         ServiceCall::SettingGet { id } => match lock(&shared.plugins)
@@ -111,7 +112,14 @@ pub(super) fn serve(
         ServiceCall::ApiCall {
             operation,
             params_json,
-        } => api_call(shared, programs, plugin, &operation, &params_json),
+        } => api_call(
+            shared,
+            programs,
+            plugin,
+            &operation,
+            &params_json,
+            app_places,
+        ),
         ServiceCall::FilesCall {
             operation,
             params_json,
@@ -131,7 +139,14 @@ pub(super) fn serve(
         ServiceCall::FilesCall {
             operation,
             params_json,
-        } => api_call(shared, programs, plugin, &operation, &params_json),
+        } => api_call(
+            shared,
+            programs,
+            plugin,
+            &operation,
+            &params_json,
+            app_places,
+        ),
         _ => ServiceReply {
             ok: false,
             payload_json: None,
@@ -167,6 +182,7 @@ fn api_call(
     plugin: &str,
     operation: &str,
     params_json: &str,
+    app_places: &dyn Fn() -> AppPlaces,
 ) -> ServiceReply {
     let Ok(params) = serde_json::from_str::<Value>(params_json) else {
         return refusal("invalid_params", "params aren't JSON");
@@ -175,10 +191,11 @@ fn api_call(
     let Some(session) = session_of(shared, &mut state, plugin) else {
         return refusal("unavailable", "Plugin is not running.");
     };
-    let mut problems = ProblemStore::new();
+    let mut problems = Problems::new();
     let result = if reaches_documents(operation) {
         let mut snapshots = lock(&shared.snapshots);
         let reach = PluginApiReach {
+            app_places,
             documents: Some(&mut *snapshots),
             problems: Some(&mut problems),
         };
@@ -200,7 +217,12 @@ fn api_call(
         }
         result
     } else {
-        session.call(programs, PluginApiReach::default(), operation, &params)
+        let reach = PluginApiReach {
+            app_places,
+            documents: None,
+            problems: None,
+        };
+        session.call(programs, reach, operation, &params)
     };
     match result {
         Ok(value) => answer(&value),
@@ -216,12 +238,12 @@ fn set_of(params: &Value) -> Option<&str> {
     params.get("set").and_then(Value::as_str)
 }
 
-fn severity_of(name: &str) -> DiagnosticSeverity {
-    match name {
-        "error" => DiagnosticSeverity::Error,
-        "warning" => DiagnosticSeverity::Warning,
-        "info" => DiagnosticSeverity::Info,
-        _ => DiagnosticSeverity::Hint,
+fn severity_of(severity: ProblemSeverity) -> DiagnosticSeverity {
+    match severity {
+        ProblemSeverity::Error => DiagnosticSeverity::Error,
+        ProblemSeverity::Warning => DiagnosticSeverity::Warning,
+        ProblemSeverity::Info => DiagnosticSeverity::Info,
+        ProblemSeverity::Hint => DiagnosticSeverity::Hint,
     }
 }
 
@@ -231,46 +253,39 @@ fn take_problems(
     plugin: &str,
     params: &Value,
     document: u64,
-    store: &ProblemStore,
+    given: &Problems,
 ) {
     let set = set_of(params).unwrap_or("default");
     let source = source_of(plugin, set);
     let mut by_field: BTreeMap<&'static str, Vec<LanguageProblem>> =
         [("text", Vec::new()), ("translation", Vec::new())].into();
-    let filter = ProblemFilter {
-        include_stale: true,
-        ..ProblemFilter::default()
-    };
-    for listed in store.list(document, &filter) {
-        let field = match listed.field {
-            "text" => LanguageField::Text,
-            "translation" => LanguageField::Translation,
-            _ => continue,
-        };
-        let Some(stored) = store.find_by_id(document, &format!("p{}", listed.id)) else {
-            continue;
+    for held in given.of(document) {
+        let field = match held.problem.field {
+            ProblemField::Text => LanguageField::Text,
+            ProblemField::Translation => LanguageField::Translation,
         };
         let problem = LanguageProblem {
-            line: LineId(listed.line),
+            line: held.problem.line,
             field,
-            from: listed.from,
-            to: listed.to,
-            severity: severity_of(listed.severity),
-            code: listed.code.to_owned(),
-            message: listed.message.to_owned(),
-            against: stored.against.to_vec(),
-            fixes: stored
+            from: held.problem.from,
+            to: held.problem.to,
+            severity: severity_of(held.problem.severity),
+            code: held.problem.code,
+            message: held.problem.message,
+            against: held.problem.against,
+            fixes: held
+                .problem
                 .fixes
-                .iter()
-                .map(|f| LanguageProblemFix {
-                    title: f.title.clone(),
-                    edits: f
+                .into_iter()
+                .map(|fix| LanguageProblemFix {
+                    title: fix.title,
+                    edits: fix
                         .edits
-                        .iter()
-                        .map(|e| ProblemEdit {
-                            from: e.from,
-                            to: e.to,
-                            text: e.insert.clone(),
+                        .into_iter()
+                        .map(|edit| ProblemEdit {
+                            from: edit.from,
+                            to: edit.to,
+                            text: edit.insert,
                         })
                         .collect(),
                 })

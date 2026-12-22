@@ -11,7 +11,7 @@ pub mod viewport;
 pub use clock::{PlaybackClock, PlaybackRangeUs};
 pub use editor::{EditorField, EditorFocusChannel, EditorFocusRequest, TextOffsetSpace};
 pub use problems::{
-    ComparisonSnapshot, LineComparisonMarks, ProblemCounts, ProblemFix, ProblemMarker,
+    ComparisonSnapshot, LineComparisonMarks, MarkColour, ProblemCounts, ProblemFix, ProblemMarker,
     ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark, RowMarkKind,
     RowMarksSnapshot, RowMarksStore,
 };

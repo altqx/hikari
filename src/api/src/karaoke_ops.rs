@@ -252,8 +252,8 @@ pub(crate) fn op_karaoke_split(host: &ApiHost<'_>, caller: &Caller, params: &Val
     let setting_bool = |key: &str| {
         host.settings
             .as_deref()
-            .and_then(|s| s.get(key, true))
-            .and_then(|v| v.as_bool())
+            .and_then(|settings| settings.find(key))
+            .and_then(|setting| setting.value.as_bool())
             .unwrap_or(false)
     };
     let rules = KaraokeSplitRules {
