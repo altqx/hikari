@@ -16,7 +16,6 @@ use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as 
 
 use crate::adapters::I18nEntity;
 use crate::commands::{CommandAvailability, CommandRegistry};
-use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
 use crate::menu_bar::{
@@ -80,6 +79,8 @@ pub enum MenuKeyOutcome {
     Handled,
     Activate(MenuItem),
     Dismiss,
+    /// Up with no row above the highlight: leaves a menu bar's menu, does nothing in a context menu.
+    PastFirstRow,
     PreviousMenu,
     NextMenu,
     Unhandled,
@@ -180,8 +181,11 @@ impl MenuNav {
             return false;
         };
         let current = self.deepest_highlight();
+        if current.is_none() && delta < 0 {
+            return false;
+        }
         let next = step_selectable(items, current, delta, cx);
-        if next == current {
+        if next.is_none() || next == current {
             return false;
         }
         self.highlight_deepest(next);
@@ -301,8 +305,11 @@ impl MenuNav {
                 MenuKeyOutcome::Handled
             }
             "up" => {
-                self.move_highlight(root, -1, cx);
-                MenuKeyOutcome::Handled
+                if self.move_highlight(root, -1, cx) {
+                    MenuKeyOutcome::Handled
+                } else {
+                    MenuKeyOutcome::PastFirstRow
+                }
             }
             "home" | "pageup" => {
                 self.set_deepest(root, |items| step_selectable(items, None, 1, cx));
@@ -578,8 +585,8 @@ fn step_selectable(
             selectable.last().copied()
         };
     };
-    let len = selectable.len() as isize;
-    Some(selectable[(cur as isize + delta).rem_euclid(len) as usize])
+    let next = cur.checked_add_signed(delta)?;
+    selectable.get(next).copied()
 }
 
 /// Callbacks a view hosting a menu popup implements so the shared renderer can drive it.
@@ -1538,14 +1545,7 @@ pub(crate) fn capture_shortcut(
 ) {
     match item {
         MenuItem::Command { command_id, .. } => {
-            open_shortcut_gesture(
-                command_id,
-                None,
-                true,
-                HotkeyCaptureMode::Compact,
-                Some(window),
-                cx,
-            );
+            open_shortcut_gesture(command_id, window, cx);
         }
         MenuItem::Literal(lit) => {
             if let Some((hotkey_window, _)) = lit.gesture {

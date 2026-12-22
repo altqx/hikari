@@ -222,6 +222,11 @@ fn microdvd_c01_fps_isolation_rates_are_per_document() {
         DocumentTime::from_microseconds(960_000)
     );
     assert_eq!(
+        encode_line_format(b.parts()),
+        approved_fixture("rate-B.sub"),
+        "resolving times from frames is not an edit"
+    );
+    assert_eq!(
         a.lines().next().unwrap().start.value,
         DocumentTime::from_microseconds(1_000_000)
     );

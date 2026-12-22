@@ -878,7 +878,7 @@ MarginL, MarginR, MarginV, Encoding\r\n",
             }
         }
         for patched in updates {
-            document.replace_line(patched);
+            document.restore_line(patched);
         }
     } else {
         for id in loaded_ids {

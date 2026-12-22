@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
@@ -8,8 +9,8 @@ use gpui::{
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
-    Subscription, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*, px,
-    relative, size,
+    Subscription, Task, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*,
+    px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::core::{LivePoliteness, ViewportWindow};
@@ -43,6 +44,7 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
+use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
 
 use crate::a11y::{
@@ -68,6 +70,7 @@ use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
+const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
@@ -1607,7 +1610,7 @@ impl GridView {
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
 
-    fn active_has_aegisub_folds(cx: &App) -> bool {
+    pub(crate) fn active_has_aegisub_folds(cx: &App) -> bool {
         Self::active_session(cx).is_some_and(|session| {
             hikari_grid_core::fold_conversion(session.read(cx).session().document()).converted > 0
         })
@@ -3118,6 +3121,8 @@ pub struct GridPanelView {
     active_session: Option<Entity<DocumentSessionEntity>>,
     shown_document: Option<DocumentId>,
     scroll_restore_pending: bool,
+    marked_while_playing: bool,
+    delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -3185,6 +3190,8 @@ impl GridPanelView {
             active_session: None,
             shown_document: None,
             scroll_restore_pending: false,
+            marked_while_playing: false,
+            delayed_frame_marks: None,
             filter_input: None,
             _subs: Vec::new(),
             _session_sub: None,
@@ -3258,7 +3265,7 @@ impl GridPanelView {
             subs.push(
                 cx.subscribe(&media, |this, media, event: &MediaSessionChanged, cx| {
                     if event.timeline_changed || event.clock_changed {
-                        this.sync_playing_frame(&media, cx);
+                        this.follow_shown_frame(&media, cx);
                     }
                 }),
             );
@@ -3419,6 +3426,11 @@ impl GridPanelView {
         if refresh {
             cx.notify();
         }
+        if (ev.diff.document || ev.diff.draft)
+            && let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone())
+        {
+            self.sync_playing_frame(&media, cx);
+        }
         if ev.diff.selection || ev.diff.document {
             self.publish_selection_counts(cx);
         }
@@ -3433,6 +3445,29 @@ impl GridPanelView {
             (grid.selected_count(), grid.hidden_selected_count())
         };
         status_bar.update(cx, |bar, cx| bar.set_selection_counts(selected, hidden, cx));
+    }
+
+    fn follow_shown_frame(&mut self, media: &Entity<MediaSessionEntity>, cx: &mut Context<Self>) {
+        let playing = media.read(cx).is_playing();
+        let kept_playing = std::mem::replace(&mut self.marked_while_playing, playing) && playing;
+        if !kept_playing {
+            self.delayed_frame_marks = None;
+            self.sync_playing_frame(media, cx);
+            return;
+        }
+        if self.delayed_frame_marks.is_some() {
+            return;
+        }
+        let media = media.clone();
+        self.delayed_frame_marks = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(PLAYING_FRAME_MARKS_INTERVAL)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.delayed_frame_marks = None;
+                this.sync_playing_frame(&media, cx);
+            });
+        }));
     }
 
     /// Computes lines active at the player's reported frame (`PlayingFrameTests::featuresReadThePlayersFrameWhilePlaying`).
@@ -3455,20 +3490,14 @@ impl GridPanelView {
             self.grid.update(cx, |g, cx| g.set_lines_on_frame(&[], cx));
             return;
         };
-        let on_frame: Vec<LineId> = {
-            let Some(session) = &self.active_session else {
-                return;
-            };
-            let doc = session.read(cx).document();
-            let pts_us = ms.saturating_mul(1_000);
-            doc.lines()
-                .filter(|line| {
-                    !line.comment
-                        && line.start.value.microseconds() <= pts_us
-                        && pts_us < line.end.value.microseconds()
-                })
-                .map(|line| line.id)
-                .collect()
+        let Some(session) = &self.active_session else {
+            return;
+        };
+        let on_frame = {
+            let session = session.read(cx);
+            let draft = session.draft_record();
+            let ms = i32::try_from(ms).unwrap_or(i32::MAX);
+            lines_shown_on_video(session.document(), |_| true, draft.as_ref(), ms)
         };
         self.grid
             .update(cx, |g, cx| g.set_lines_on_frame(&on_frame, cx));

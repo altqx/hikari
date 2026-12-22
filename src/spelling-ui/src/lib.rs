@@ -8,7 +8,7 @@ pub mod settings_page;
 pub use controller::{
     AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
     SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState,
+    SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
 };
 pub use grammar::{
     GRAMMAR_MAX_LINE_UTF16, GrammarBackend, GrammarDialect, GrammarFindingView, GrammarGroupInfo,
@@ -17,7 +17,7 @@ pub use grammar::{
 };
 pub use panel::{
     AddedWordsDialogState, CheckPanelMode, SPELLCHECKER_PANEL_NAME, SpellCheckerPanel,
-    SpellCheckerPanelRegistration, register_spellchecker_panel,
+    SpellCheckerPanelRegistration, open_spellchecker, register_spellchecker_panel,
 };
 pub use settings_page::{
     GettingStartedGrammarControl, HARPER_VERSION, SPELLING_SETTINGS_PAGE_ID,

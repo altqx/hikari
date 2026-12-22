@@ -190,6 +190,7 @@ fn an_applied_change_waits_per_line_and_undo_restores_the_exact_line() {
     let restored = line(&f.sessions.session, f.l2);
     assert!(same_line_fields(restored, &original));
     assert_eq!(restored.change_version, original.change_version);
+    assert_eq!(restored.edited, original.edited);
     assert_eq!(
         f.sessions.session.history_steps().last().unwrap().name,
         b"Undo AI change to Line 2"
