@@ -390,7 +390,7 @@ impl KeptFiles {
 pub struct HandedOn {
     /// To finish once the files are open, passed on or saved again.
     pub to_open: KeptFiles,
-    /// Files that [`HANDED_ON_MAX_TRIES`] starts died with. To finish once the user has been told.
+    /// Files that [`HANDED_ON_MAX_TRIES`] starts ended before opening. To finish once the user has been told.
     pub given_up: KeptFiles,
 }
 
@@ -660,23 +660,37 @@ struct WaitingRequests {
 #[derive(Default)]
 struct WaitingList {
     next_id: u64,
-    open: Vec<(u64, SingleInstanceRequest)>,
+    open: Vec<WaitingRequest>,
+}
+
+struct WaitingRequest {
+    id: u64,
+    deadline: Instant,
+    request: SingleInstanceRequest,
 }
 
 impl WaitingRequests {
-    fn add(&self, request: SingleInstanceRequest) -> u64 {
+    fn add(&self, request: SingleInstanceRequest, deadline: Instant) -> u64 {
         let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         let id = list.next_id;
         list.next_id += 1;
-        list.open.push((id, request));
+        list.open.push(WaitingRequest {
+            id,
+            deadline,
+            request,
+        });
         id
     }
 
-    fn take_all(&self) -> Vec<SingleInstanceRequest> {
+    fn take_in_time(&self) -> Vec<SingleInstanceRequest> {
         let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let open = std::mem::take(&mut list.open);
+        let now = Instant::now();
+        let in_time: Vec<WaitingRequest> = list
+            .open
+            .extract_if(.., |waiting| now < waiting.deadline)
+            .collect();
         self.changed.notify_all();
-        open.into_iter().map(|(_, request)| request).collect()
+        in_time.into_iter().map(|waiting| waiting.request).collect()
     }
 
     fn wake_all(&self) {
@@ -684,13 +698,14 @@ impl WaitingRequests {
         self.changed.notify_all();
     }
 
-    /// Whether `id` was taken before `deadline` or `stop`; if not, it can't be taken any more.
-    fn wait_taken(&self, id: u64, deadline: Instant, stop: &AtomicBool) -> bool {
+    /// Whether `id` was taken before its deadline or `stop`; if not, it can't be taken any more.
+    fn wait_taken(&self, id: u64, stop: &AtomicBool) -> bool {
         let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let Some(at) = list.open.iter().position(|(open, _)| *open == id) else {
+            let Some(at) = list.open.iter().position(|open| open.id == id) else {
                 return true;
             };
+            let deadline = list.open[at].deadline;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.load(Ordering::Acquire) {
                 list.open.remove(at);
@@ -750,7 +765,7 @@ struct ServerState {
 
 impl ServerState {
     fn offer(&self, request: SingleInstanceRequest, deadline: Instant) -> bool {
-        let id = self.waiting.add(request);
+        let id = self.waiting.add(request, deadline);
         let cb = self
             .callback
             .lock()
@@ -759,7 +774,7 @@ impl ServerState {
         if let Some(cb) = cb {
             cb();
         }
-        self.waiting.wait_taken(id, deadline, &self.stop)
+        self.waiting.wait_taken(id, &self.stop)
     }
 }
 
@@ -845,7 +860,7 @@ impl SingleInstance {
     /// Accepts all waiting requests. The caller must open their files: only now are the later starts told
     /// that they were taken. A request that isn't accepted in time stays with the start that sent it.
     pub fn drain_requests(&self) -> Vec<SingleInstanceRequest> {
-        self.state.waiting.take_all()
+        self.state.waiting.take_in_time()
     }
 
     /// Attempts to claim primary ownership, or forward `request` to the running primary within `timeout`.
@@ -2384,5 +2399,28 @@ mod platform {
                 Err(io::Error::last_os_error())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_past_its_deadline_is_never_taken_or_reported_as_taken() {
+        let waiting = WaitingRequests::default();
+        let named = |file: &str| SingleInstanceRequest {
+            files: vec![file.into()],
+            ..SingleInstanceRequest::default()
+        };
+        let now = Instant::now();
+        let late = waiting.add(named("/late.ass"), now);
+        let in_time = waiting.add(named("/in-time.ass"), now + Duration::from_secs(3600));
+
+        assert_eq!(waiting.take_in_time(), [named("/in-time.ass")]);
+        let stop = AtomicBool::new(false);
+        assert!(waiting.wait_taken(in_time, &stop));
+        assert!(!waiting.wait_taken(late, &stop));
+        assert_eq!(waiting.take_in_time(), []);
     }
 }

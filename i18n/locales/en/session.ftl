@@ -236,4 +236,4 @@ session-tab-has-the-wrong-type = Tab { $arg1 }: “{ $arg2 }” has the wrong ty
 session-files-not-opened = Files not opened
 
 # { $arg1 }: the file names
-session-closed-twice-while-opening = HikariSub closed unexpectedly twice while opening these files, so it didn’t try again: { $arg1 }
+session-closed-twice-while-opening = HikariSub closed twice before these files were open, so it didn’t try again: { $arg1 }

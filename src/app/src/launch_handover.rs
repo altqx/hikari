@@ -189,7 +189,7 @@ fn finish_opened(cx: &mut App) {
     }
 }
 
-/// Names the files that aren't opened because the last two starts ended while opening them.
+/// Names the files that aren't opened because the last two starts ended before they were open.
 pub fn tell_given_up(cx: &mut App) {
     let Some(handover) = cx.try_global::<Handover>() else {
         return;
