@@ -341,3 +341,51 @@ fn event_buffer_stays_bounded_and_drains_cleanly() {
     ));
     assert!(session.drain_events().is_empty());
 }
+
+#[test]
+fn every_edit_marks_its_lines_changed_unless_the_command_keeps_their_marks() {
+    let mut session = DocumentSession::from_loaded(load_ass(sample_script()));
+    let ids = line_ids(&session);
+    let edit = |id: LineId, text: &'static [u8], revision: u64| {
+        Command::new("Edit", revision, BTreeSet::from([id]), false, move |doc| {
+            let Some(mut line) = doc.line(id).cloned() else {
+                return false;
+            };
+            line.make_mut().text = text.to_vec();
+            line.refresh_meta();
+            doc.replace_line(line)
+        })
+    };
+    let states = |session: &DocumentSession| -> Vec<ChangeState> {
+        let lines = session.document().lines();
+        lines.map(|line| session.change_state(line)).collect()
+    };
+    use ChangeState::{Modified, Saved, Unchanged};
+
+    let revision = session.revision();
+    session.run(edit(ids[0], b"new", revision)).expect("edit");
+    let revision = session.revision();
+    session
+        .run_keeping_marks(edit(ids[1], b"moved", revision))
+        .expect("edit that keeps marks");
+    assert_eq!(states(&session), [Modified, Unchanged, Unchanged]);
+
+    let snapshot = session.prepare_save().expect("save");
+    session.mark_saved(snapshot.content);
+    let copied = session.document().line(ids[0]).cloned().expect("line");
+    let revision = session.revision();
+    session
+        .run(Command::new(
+            "Duplicate",
+            revision,
+            BTreeSet::new(),
+            false,
+            |doc| doc.append_line(&copied).is_some() && doc.replace_line(copied),
+        ))
+        .expect("duplicate");
+    assert_eq!(states(&session), [Saved, Unchanged, Unchanged, Modified]);
+    session.undo();
+    session.undo();
+    session.undo();
+    assert_eq!(states(&session), [Unchanged; 3]);
+}
