@@ -886,6 +886,14 @@ pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
     hosts.values().find_map(WeakEntity::upgrade)
 }
 
+/// Whether any window has a modal dialog over it.
+pub fn is_modal_dialog_open(cx: &gpui::App) -> bool {
+    cx.try_global::<DialogHosts>().is_some_and(|hosts| {
+        let mut open = hosts.0.values().filter_map(WeakEntity::upgrade);
+        open.any(|host| host.read(cx).is_modal_open())
+    })
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
 /// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
 /// measures the dialog before its window opens. `None` when there is no host.
