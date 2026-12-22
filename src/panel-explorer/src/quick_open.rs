@@ -1235,6 +1235,7 @@ impl Render for QuickOpenPopupView {
                 }])
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(hikari_shell::covers_web_views())
             .child(field)
             .child(div().h(px(6.0)).flex_none())
             .child(list);

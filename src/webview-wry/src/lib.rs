@@ -3,6 +3,8 @@
 #[cfg(target_os = "windows")]
 mod engine;
 mod failure;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod keyboard;
 mod snapshot;
 mod text_menu;
 
@@ -137,7 +139,7 @@ impl WebViewBackend for WryWebViewBackend {
         };
 
         #[cfg(target_os = "linux")]
-        let webview = {
+        let (webview, keyboard) = {
             gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
             let xid = match parent {
                 RawWindowHandle::Xcb(h) => h.window.get() as std::ffi::c_ulong,
@@ -154,11 +156,16 @@ impl WebViewBackend for WryWebViewBackend {
                 .map_err(|e| format!("wry build_as_child failed: {e}"))?;
             apply_webkit_limits(&webview)?;
             failure::report(&webview, on_failure);
-            webview
+            let keyboard = {
+                use wry::WebViewExtUnix as _;
+                let app = u32::try_from(xid).map_err(|e| e.to_string())?;
+                keyboard::Keyboard::of(&webview.webview(), app).map_err(|e| e.to_string())?
+            };
+            (webview, keyboard)
         };
 
         #[cfg(target_os = "windows")]
-        let webview = {
+        let (webview, app) = {
             let hwnd = match parent {
                 RawWindowHandle::Win32(h) => h.hwnd,
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
@@ -174,7 +181,7 @@ impl WebViewBackend for WryWebViewBackend {
             }
             text_menu::install(&webview)?;
             failure::report(&webview, on_failure)?;
-            webview
+            (webview, hwnd)
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -186,6 +193,10 @@ impl WebViewBackend for WryWebViewBackend {
         Ok(Box::new(WryWebViewHandle {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
+            #[cfg(target_os = "linux")]
+            keyboard,
+            #[cfg(target_os = "windows")]
+            app,
             #[cfg(target_os = "windows")]
             _engine: engine,
         }))
@@ -202,6 +213,7 @@ impl WebViewBackend for WryWebViewBackend {
                 while gtk::events_pending() {
                     gtk::main_iteration_do(false);
                 }
+                keyboard::follow_focus();
             }
         }
     }
@@ -245,6 +257,10 @@ fn windows_browser_args() -> String {
 struct WryWebViewHandle {
     webview: Option<WebView>,
     last_bounds: LogicalRect,
+    #[cfg(target_os = "linux")]
+    keyboard: std::rc::Rc<keyboard::Keyboard>,
+    #[cfg(target_os = "windows")]
+    app: std::num::NonZeroIsize,
     #[cfg(target_os = "windows")]
     _engine: Option<std::rc::Rc<engine::Engine>>,
 }
@@ -286,11 +302,19 @@ impl WebViewHandle for WryWebViewHandle {
     }
 
     fn focus(&self) -> Result<(), String> {
-        self.inner()?.focus().map_err(|e| e.to_string())
+        self.inner()?.focus().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        self.keyboard.give_to_page().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     fn focus_parent(&self) -> Result<(), String> {
-        self.inner()?.focus_parent().map_err(|e| e.to_string())
+        self.inner()?;
+        #[cfg(target_os = "linux")]
+        self.keyboard.give_to_app().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        keyboard::give_to_app(windows::Win32::Foundation::HWND(self.app.get() as _))?;
+        Ok(())
     }
 
     fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone) {

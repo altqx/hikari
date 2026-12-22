@@ -20,6 +20,7 @@ pub fn popover_surface(colours: &ControlColours) -> Div {
         .border_color(rgba(colours.line))
         .rounded(px(RADIUS))
         .shadow(popover_shadow())
+        .child(crate::covers_web_views())
 }
 
 /// The surface of a combo box list or menu: panel colour, line border, radius 6.

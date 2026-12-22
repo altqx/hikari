@@ -1,19 +1,13 @@
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
 
-use gpui::{App, AsyncApp, Bounds, Context, Entity, EventEmitter, Pixels, WindowId};
-
-/// Default fallback deadline for [`OverlayOcclusion::prepare_and_run`] when a hook stays pending.
-pub const DEFAULT_OCCLUSION_PREPARE_TIMEOUT: Duration = Duration::from_millis(60);
+use gpui::{
+    App, Bounds, Context, EventEmitter, Global, IntoElement, Pixels, Styled as _, Window, WindowId,
+    canvas,
+};
 
 /// Identifier for one active shell overlay occlusion entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OcclusionId(pub u64);
-
-/// Token handed to a pending prepare hook to signal completion via [`OverlayOcclusion::complete_prepare`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PrepareToken(pub u64);
 
 /// Window-local area occluded by an open menu, dialog, sheet, or inline overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,24 +26,11 @@ impl OcclusionRegion {
     }
 }
 
-/// Immediate or deferred result returned by an [`OcclusionPrepareHook`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PrepareOutcome {
-    Ready,
-    Pending,
-}
-
 /// Event emitted by [`OverlayOcclusion`] whenever active occlusion entries change for a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayOcclusionEvent {
     Changed { window_id: WindowId },
 }
-
-/// Hook invoked before showing an overlay so native-window hosts (such as embedded webviews) can snapshot and park.
-pub type OcclusionPrepareHook =
-    Arc<dyn Fn(WindowId, OcclusionRegion, PrepareToken, &mut App) -> PrepareOutcome + Send + Sync>;
-
-type ReadyCallback = Box<dyn FnOnce(&mut App) + 'static>;
 
 #[derive(Debug, Clone, Copy)]
 struct OcclusionEntry {
@@ -57,20 +38,10 @@ struct OcclusionEntry {
     region: OcclusionRegion,
 }
 
-struct PendingPrepare {
-    id: u64,
-    remaining_tokens: Vec<PrepareToken>,
-    on_ready: Option<ReadyCallback>,
-}
-
 /// Tracks active GPUI overlays per window so native child views avoid punch-through (Q1147).
 pub struct OverlayOcclusion {
     entries: HashMap<OcclusionId, OcclusionEntry>,
-    prepare_hooks: Vec<(String, OcclusionPrepareHook)>,
-    pending_prepares: Vec<PendingPrepare>,
     next_id: u64,
-    next_token: u64,
-    next_batch: u64,
 }
 
 impl EventEmitter<OverlayOcclusionEvent> for OverlayOcclusion {}
@@ -85,11 +56,7 @@ impl OverlayOcclusion {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
-            prepare_hooks: Vec::new(),
-            pending_prepares: Vec::new(),
             next_id: 1,
-            next_token: 1,
-            next_batch: 1,
         }
     }
 
@@ -162,160 +129,43 @@ impl OverlayOcclusion {
         }
         removed
     }
+}
 
-    pub fn register_prepare_hook(&mut self, key: impl Into<String>, hook: OcclusionPrepareHook) {
-        let key = key.into();
-        if let Some((_, existing)) = self.prepare_hooks.iter_mut().find(|(k, _)| k == &key) {
-            *existing = hook;
-        } else {
-            self.prepare_hooks.push((key, hook));
-        }
-    }
+/// Where popups are in the frame that is being drawn.
+#[derive(Default)]
+struct PopupsInFrame(HashMap<WindowId, Vec<Bounds<Pixels>>>);
 
-    pub fn unregister_prepare_hook(&mut self, key: &str) -> bool {
-        let before = self.prepare_hooks.len();
-        self.prepare_hooks.retain(|(k, _)| k != key);
-        self.prepare_hooks.len() != before
-    }
+impl Global for PopupsInFrame {}
 
-    pub fn prepare_hook_count(&self) -> usize {
-        self.prepare_hooks.len()
-    }
-
-    /// Runs registered pre-show hooks and invokes `on_ready` immediately on the 0 ms zero-alloc fast path
-    /// when no hooks are registered or all return [`PrepareOutcome::Ready`], or once all pending hooks
-    /// call [`Self::complete_prepare`] (bounded by `timeout`).
-    pub fn prepare_and_run(
-        entity: &Entity<Self>,
-        window_id: WindowId,
-        region: OcclusionRegion,
-        timeout: Duration,
-        cx: &mut App,
-        on_ready: impl FnOnce(&mut App) + 'static,
-    ) {
-        if entity.read(cx).prepare_hooks.is_empty() {
-            on_ready(cx);
-            return;
-        }
-
-        let (batch_id, hooks): (u64, Vec<(PrepareToken, OcclusionPrepareHook)>) =
-            entity.update(cx, |this, _| {
-                let batch_id = this.next_batch;
-                this.next_batch = this.next_batch.wrapping_add(1).max(1);
-                let hooks: Vec<(PrepareToken, OcclusionPrepareHook)> = this
-                    .prepare_hooks
-                    .iter()
-                    .map(|(_, hook)| {
-                        let token = PrepareToken(this.next_token);
-                        this.next_token = this.next_token.wrapping_add(1).max(1);
-                        (token, Arc::clone(hook))
-                    })
-                    .collect();
-                let remaining_tokens: Vec<PrepareToken> =
-                    hooks.iter().map(|(token, _)| *token).collect();
-                this.pending_prepares.push(PendingPrepare {
-                    id: batch_id,
-                    remaining_tokens,
-                    on_ready: None,
-                });
-                (batch_id, hooks)
-            });
-
-        for (token, hook) in hooks {
-            if hook(window_id, region, token, cx) == PrepareOutcome::Ready {
-                entity.update(cx, |this, _| {
-                    let _ = this.resolve_token(token);
+/// Add this to anything that is drawn over the panels: a web view is a native window above all that
+/// the app draws, so its panel moves it away from here.
+pub fn covers_web_views() -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            let id = window.window_handle().window_id();
+            let popups = &mut cx.default_global::<PopupsInFrame>().0;
+            let is_first = !popups.contains_key(&id);
+            popups.entry(id).or_default().push(bounds);
+            if is_first {
+                window.defer(cx, move |_, cx| {
+                    cx.default_global::<PopupsInFrame>().0.remove(&id);
                 });
             }
-        }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
 
-        let mut on_ready_slot: Option<ReadyCallback> = Some(Box::new(on_ready));
-        let ready_now = entity.update(cx, |this, _| {
-            if let Some(pos) = this
-                .pending_prepares
-                .iter()
-                .position(|batch| batch.id == batch_id)
-            {
-                if this.pending_prepares[pos].remaining_tokens.is_empty() {
-                    this.pending_prepares.swap_remove(pos);
-                    true
-                } else {
-                    this.pending_prepares[pos].on_ready = on_ready_slot.take();
-                    false
-                }
-            } else {
-                true
-            }
-        });
-
-        if ready_now {
-            if let Some(cb) = on_ready_slot.take() {
-                cb(cx);
-            }
-            return;
-        }
-
-        let weak = entity.downgrade();
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            cx.background_executor().timer(timeout).await;
-            cx.update(|cx| {
-                let Some(entity) = weak.upgrade() else {
-                    return;
-                };
-                let cb = entity.update(cx, |this, _| this.take_pending_batch(batch_id));
-                if let Some(on_ready) = cb {
-                    on_ready(cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Marks `token` finished and schedules the associated `on_ready` callback when it was the last pending hook.
-    pub fn complete_prepare(&mut self, token: PrepareToken, cx: &mut Context<Self>) -> bool {
-        let Some((matched, cb)) = self.resolve_token(token) else {
-            return false;
-        };
-        if let Some(on_ready) = cb {
-            cx.defer(move |cx| on_ready(cx));
-        }
-        matched
-    }
-
-    /// Synchronous variant of [`Self::complete_prepare`] running `on_ready` immediately after releasing the entity borrow.
-    pub fn complete_prepare_now(entity: &Entity<Self>, token: PrepareToken, cx: &mut App) -> bool {
-        let Some((matched, cb)) = entity.update(cx, |this, _| this.resolve_token(token)) else {
-            return false;
-        };
-        if let Some(on_ready) = cb {
-            on_ready(cx);
-        }
-        matched
-    }
-
-    fn resolve_token(&mut self, token: PrepareToken) -> Option<(bool, Option<ReadyCallback>)> {
-        let idx = self
-            .pending_prepares
-            .iter()
-            .position(|batch| batch.remaining_tokens.contains(&token))?;
-        let batch = &mut self.pending_prepares[idx];
-        batch.remaining_tokens.retain(|&t| t != token);
-        if batch.remaining_tokens.is_empty() {
-            let mut finished = self.pending_prepares.swap_remove(idx);
-            Some((true, finished.on_ready.take()))
-        } else {
-            Some((true, None))
-        }
-    }
-
-    fn take_pending_batch(&mut self, batch_id: u64) -> Option<ReadyCallback> {
-        let idx = self
-            .pending_prepares
-            .iter()
-            .position(|batch| batch.id == batch_id)?;
-        let mut expired = self.pending_prepares.swap_remove(idx);
-        expired.on_ready.take()
-    }
+/// Whether a popup is over `area`. Only known while the window is painted.
+pub fn is_under_popup(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<PopupsInFrame>()
+        .and_then(|popups| popups.0.get(&id))
+        .is_some_and(|popups| popups.iter().any(|popup| popup.intersects(&area)))
 }
 
 pub(crate) fn acquire_global_occlusion(

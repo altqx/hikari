@@ -199,8 +199,8 @@ pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
-    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
-    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+    OcclusionId, OcclusionRegion, OverlayOcclusion, OverlayOcclusionEvent, covers_web_views,
+    is_under_popup,
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,

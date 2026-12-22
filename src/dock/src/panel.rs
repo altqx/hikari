@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, RwLock};
 
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Global, Pixels, SharedString, Size, Window,
@@ -28,10 +28,22 @@ pub(crate) fn panel_least_for_body(body: Size<Pixels>) -> Size<Pixels> {
     }
 }
 
+/// The dock library takes only static names, but plugins name their own panels.
+fn shared_name(name: &str) -> &'static str {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = names.get(name) {
+        return known;
+    }
+    let name: &'static str = Box::leak(name.into());
+    names.insert(name);
+    name
+}
+
 fn least_sized(handle: Arc<dyn BasePanelView>, meta: &DockPanelMeta) -> Arc<dyn BasePanelView> {
     Arc::new(least::LeastSized {
         inner: handle,
-        name: meta.name.clone(),
+        name: shared_name(&meta.name),
         body: meta.min_size,
     })
 }
@@ -48,13 +60,13 @@ mod least {
 
     pub(super) struct LeastSized {
         pub(super) inner: Arc<dyn BasePanelView>,
-        pub(super) name: String,
+        pub(super) name: &'static str,
         pub(super) body: Size<Pixels>,
     }
 
     impl BasePanelView for LeastSized {
-        fn panel_name(&self, cx: &App) -> &'static str {
-            self.inner.panel_name(cx)
+        fn panel_name(&self, _: &App) -> &'static str {
+            self.name
         }
 
         fn panel_id(&self, cx: &App) -> PanelId {
@@ -76,7 +88,7 @@ mod least {
         fn min_size(&self, cx: &App) -> Option<Size<Pixels>> {
             let body = cx
                 .try_global::<PanelMinimums>()
-                .and_then(|minimums| minimums.0.get(&self.name).copied())
+                .and_then(|minimums| minimums.0.get(self.name).copied())
                 .unwrap_or(self.body);
             Some(panel_least_for_body(body))
         }

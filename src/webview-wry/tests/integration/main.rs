@@ -167,6 +167,13 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     let SessionEvent::PanelMessage(report) = panel.next_event() else {
         panic!("the limits were checked twice");
     };
+    #[cfg(target_os = "linux")]
+    {
+        panel.session.focus_webview().unwrap();
+        assert_ne!(window::focused(), window::id_of(parent));
+        panel.session.focus_parent().unwrap();
+        assert_eq!(window::focused(), window::id_of(parent));
+    }
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
 
@@ -237,6 +244,19 @@ mod window {
         connection.map_window(id).unwrap().check().unwrap();
         std::mem::forget(connection);
         RawWindowHandle::Xlib(XlibWindowHandle::new(id.into()))
+    }
+
+    pub fn id_of(window: RawWindowHandle) -> u32 {
+        match window {
+            RawWindowHandle::Xlib(window) => window.window.try_into().unwrap(),
+            other => panic!("not an X11 window: {other:?}"),
+        }
+    }
+
+    pub fn focused() -> u32 {
+        let (connection, _) = x11rb::connect(None).unwrap();
+        let focus = connection.get_input_focus().unwrap();
+        focus.reply().unwrap().focus
     }
 
     pub fn pump() {}

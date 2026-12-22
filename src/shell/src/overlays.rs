@@ -2632,6 +2632,7 @@ impl Render for ToastHost {
                     .flex_row_for(dir)
                     .items_center()
                     .gap(px(8.0))
+                    .child(crate::covers_web_views())
                     .child(div().flex_1().text_color(rgba(colours.muted)).child(more))
                     .child(
                         Button::new("hikari-toast-more-log", open_log)

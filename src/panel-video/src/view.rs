@@ -3500,6 +3500,7 @@ impl VideoPanelView {
         let mut menu = div()
             .id("video-zoom-menu")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .flex()
             .flex_col()
             .min_w(px(180.0))

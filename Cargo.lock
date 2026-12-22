@@ -5305,6 +5305,7 @@ name = "hikari-webview-wry"
 version = "0.1.0"
 dependencies = [
  "dpi",
+ "gdkx11",
  "gtk",
  "hikari-plugin-protocol",
  "hikari-webview-core",
