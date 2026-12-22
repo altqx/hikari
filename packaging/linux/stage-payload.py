@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
-REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
+REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass", "libva", "ffnvcodec")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
 VSFILTERMOD_LIBRARY = "vsfiltermod.so"
 

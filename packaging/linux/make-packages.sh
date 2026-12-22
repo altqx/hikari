@@ -66,7 +66,7 @@ cp -a "$payload/." "$tree/"
 for bin in hikarisub hikari-media-helper hikari-plugin-host hikari-lua-helper; do
     [ -x "$tree/$bin" ] || { echo "error: the staged payload lacks executable $bin" >&2; exit 1; }
 done
-for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/libass/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so; do
+for f in LICENSE bundled-files.txt bundled-files.sha256 licenses/hikari-ffms2/LICENSE licenses/ffmpeg/LICENSE licenses/zlib/LICENSE licenses/luajit/LICENSE licenses/pcre2/LICENSE licenses/clipper2/LICENSE licenses/curl/LICENSE licenses/libass/LICENSE licenses/libva/LICENSE licenses/ffnvcodec/LICENSE licenses/dejavu/LICENSE licenses/vsfiltermod/LICENSE licenses/vsfiltermod/NOTICE.txt licenses/vsfiltermod/CSRI.txt Csri/vsfiltermod.so; do
     [ -f "$tree/$f" ] || { echo "error: the staged payload lacks $f" >&2; exit 1; }
 done
 for d in Automation/automation automation-native; do
