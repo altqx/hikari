@@ -68,11 +68,12 @@ fn folder_find_skips_symlink_loops_and_symlink_files(cx: &mut TestAppContext) {
             p.set_find_text("needle", cx);
             p.set_replace_text("replaced", cx);
             p.set_scope(FindScope::Folder, cx);
-            p.click_folder_arrow_and_type(&dir.to_string_lossy(), cx);
-            p.click_filters_arrow_and_type("*.ass", cx);
+            p.set_folder(&dir.to_string_lossy(), cx);
+            p.set_filters("*.srt; *.ass", cx);
+            p.set_subfolders(true, cx);
             p.find_all(cx);
             let match_rows: Vec<_> = p.results().iter().filter(|r| !r.header).collect();
-            assert_eq!(match_rows.len(), 1);
+            assert_eq!(match_rows.len(), 1, "only real.ass, once");
             p.replace_all(cx);
             assert!(p.busy(), "replacing in files asks first");
             p.answer(FindAnswer::Yes, cx);

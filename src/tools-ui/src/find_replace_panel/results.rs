@@ -96,6 +96,15 @@ impl FindReplacePanelView {
             .count()
     }
 
+    /// How many files the results are in, or `None` when they are in open documents.
+    pub(super) fn files_in_results(&self) -> Option<usize> {
+        let results = self.engine.results();
+        let in_files = results
+            .iter()
+            .any(|result| !result.header && result.document.is_none());
+        in_files.then(|| results.iter().filter(|result| result.header).count())
+    }
+
     fn toggle_result(&mut self, row: usize, cx: &mut Context<Self>) {
         self.engine.toggle_checked(row);
         cx.notify();
@@ -157,7 +166,7 @@ impl FindReplacePanelView {
         cx.notify();
     }
 
-    pub(super) fn results_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn results_pane(&self, below_controls: bool, cx: &mut Context<Self>) -> AnyElement {
         let roles = active_theme(cx).roles;
         let tr = |key: &str| SharedString::from(self.i18n.read(cx).get(key).into_owned());
         let summary = summary(self.engine.results(), self.i18n.read(cx).runtime());
@@ -226,14 +235,17 @@ impl FindReplacePanelView {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
-            .child(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .flex_none()
-                    .bg(colour_to_rgba(roles.line())),
-            )
+            .when(below_controls, |pane| {
+                pane.child(
+                    div()
+                        .h(px(1.0))
+                        .w_full()
+                        .flex_none()
+                        .bg(colour_to_rgba(roles.line())),
+                )
+            })
             .child(header)
             .child(self.results_rows(cx))
             .child(footer)
