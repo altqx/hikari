@@ -3757,7 +3757,7 @@ mod tests {
         AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         PlatformInput, TestAppContext, VisualTestContext,
     };
-    use hikari_settings::{Defaults, SettingValue, ids};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
         SettingsEntity, SettingsHandle, install_shell_globals,
