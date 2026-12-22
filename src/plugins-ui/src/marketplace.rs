@@ -600,7 +600,7 @@ mod tests {
                 .find(|v| v.version == version)
                 .unwrap();
             let manifest = format!(
-                r#"{{"id": "{ID}", "name": "Hello", "version": "{version}", "api": 1, "main": "lua/main.lua", "authors": ["Ana"], "publicKey": "{}"{extra}}}"#,
+                r#"{{"id": "{ID}", "name": "Hello", "version": "{version}", "api": 1, "wasm": "plugin.wasm", "authors": ["Ana"], "publicKey": "{}"{extra}}}"#,
                 KEY.text()
             );
             let file = |path: &str, data: &str| PackageFile {
@@ -611,7 +611,7 @@ mod tests {
                 .review_listed(
                     vec![
                         file("hikari-plugin.json", &manifest),
-                        file("lua/main.lua", ""),
+                        file("plugin.wasm", ""),
                     ],
                     listing,
                     listed,

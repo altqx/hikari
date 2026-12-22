@@ -46,6 +46,7 @@ pub enum InstallRefusalKind {
     Registry,
     Listing,
     NeedsNewerHikari,
+    OldCode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +106,16 @@ impl InstallRefusal {
             signature: None,
             needed_hikari: None,
             detail,
+        }
+    }
+
+    fn old_code() -> Self {
+        Self {
+            kind: InstallRefusalKind::OldCode,
+            package: None,
+            signature: None,
+            needed_hikari: None,
+            detail: String::new(),
         }
     }
 
@@ -325,6 +336,10 @@ impl Installer {
         self.folders.data.join(self.key_of(id))
     }
 
+    pub fn has_data(&self, id: &str) -> bool {
+        fs::read_dir(self.data_folder(id)).is_ok_and(|mut entries| entries.next().is_some())
+    }
+
     pub fn cache_folder(&self, id: &str) -> PathBuf {
         self.folders.cache.join(self.key_of(id))
     }
@@ -360,6 +375,9 @@ impl Installer {
             && !min_ver.satisfied_by(&self.app_version)
         {
             return Err(InstallRefusal::needs_newer_hikari(min_ver));
+        }
+        if package.manifest.has_only_old_code() {
+            return Err(InstallRefusal::old_code());
         }
         let registry = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let installed = registry.get(&package.manifest.id);
@@ -445,6 +463,9 @@ impl Installer {
         let files = read_plugin_folder(folder).map_err(InstallRefusal::from_package)?;
         let package = open_package(files, self.api_version, &self.content_checks)
             .map_err(InstallRefusal::from_package)?;
+        if package.manifest.has_only_old_code() {
+            return Err(InstallRefusal::old_code());
+        }
         let stored = load_registry(&self.folders.registry).map_err(InstallRefusal::registry)?;
         let mut change = Change::Install;
         let mut installed_version = String::new();

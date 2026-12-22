@@ -380,6 +380,13 @@ impl PluginRuntimeState {
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
     }
 
+    /// Forgets a plugin whose files are about to change or go.
+    pub fn remove_plugin(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
+        self.unregister_plugin_contributions(bridge, plugin_id);
+        self.plugins.remove(plugin_id);
+        self.shortcuts.resolve(&self.built_in_hotkeys);
+    }
+
     pub fn render_widget_panel(&mut self, dock_id: &str, tree: Value) -> Result<(), String> {
         if let Some(problem) = panel_tree_problem(&tree) {
             return Err(problem);

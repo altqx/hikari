@@ -532,6 +532,11 @@ impl Manifest {
         self.main.is_empty() && self.wasm.is_empty() && self.main_program.is_empty()
     }
 
+    /// Whether its code was written for HikariSub 1.x, which ran Lua and programs in place of WebAssembly.
+    pub fn has_only_old_code(&self) -> bool {
+        self.wasm.is_empty() && !self.data_only()
+    }
+
     pub fn has_qml_panels(&self) -> bool {
         self.panels
             .iter()
