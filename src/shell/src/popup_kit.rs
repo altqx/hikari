@@ -474,6 +474,7 @@ impl MessageBoxView {
         let mut column = div()
             .flex_1()
             .min_w_0()
+            .self_center()
             .mt(px(4.0))
             .text_align_for(dir)
             .flex()
