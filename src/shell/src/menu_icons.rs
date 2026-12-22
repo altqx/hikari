@@ -10,6 +10,7 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("EDITBOX_SPLIT_AT_CURSOR_ESTIMATE", "split-characters"),
     ("EDITBOX_SPLIT_AT_CURSOR_KEEP", "split-lines"),
     ("EDITBOX_SPLIT_AT_CURSOR_VIDEO", "split-at-video"),
+    ("EDIT_TURN_ON_AI", "ai-assistant"),
     ("GLOBAL_ABOUT", "about"),
     ("GLOBAL_ADD_LEAD_IN", "lead-in"),
     ("GLOBAL_ADD_LEAD_OUT", "lead-out"),
