@@ -79,15 +79,16 @@ impl AutomationPanelView {
         ];
         let at = clicked.unwrap_or_else(|| self.below_row(index, window));
         let path = path.to_owned();
-        let run = move |this: &mut Self, command: &str, _: &mut Window, cx: &mut Context<Self>| {
-            match command {
-                "reload" => this.runtime.update(cx, |rt, cx| {
-                    rt.reload(&path, cx);
-                }),
-                "unload" => this.runtime.update(cx, |rt, cx| rt.unload(&path, cx)),
-                _ => crate::runtime::edit_script(&path, cx),
-            }
-        };
+        let run =
+            move |this: &mut Self, command: &str, window: &mut Window, cx: &mut Context<Self>| {
+                match command {
+                    "reload" => this.runtime.update(cx, |rt, cx| {
+                        rt.reload(&path, cx);
+                    }),
+                    "unload" => this.runtime.update(cx, |rt, cx| rt.unload(&path, cx)),
+                    _ => crate::runtime::edit_script(&path, window.modifiers().shift, cx),
+                }
+            };
         Self::show_menu(items, at, run, window, cx);
     }
 

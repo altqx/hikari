@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task, WeakEntity};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity,
+};
 use hikari_automation::{
     AutomationManager, BUILTIN_KARAOKE_TEMPLATER, DialogReply, MacroRef, Resolution, RunLineLevel,
     RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
@@ -21,7 +23,7 @@ use hikari_lua_protocol::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsHandle,
+    CommandCaller, DocumentSessionEntity, I18nEntity, I18nHandle, SettingsChanged, SettingsHandle,
     SharedSessionHandle, WorkspaceHandle, active_settings_window, document_project,
 };
 
@@ -38,11 +40,14 @@ use crate::script_dialog::{
     open_script_dialog,
 };
 
+mod editor;
 mod listed;
 mod requested;
 mod runs;
 mod services;
 
+pub use editor::edit_script;
+pub(crate) use editor::show_unapproved;
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
 use requested::add_to_log;
@@ -182,6 +187,7 @@ pub struct AutomationRuntime {
     card_tick: Option<(Instant, Task<()>)>,
     checks: BTreeMap<String, MacroChecks>,
     _pump: Task<()>,
+    _trace_setting: Option<Subscription>,
 }
 
 impl EventEmitter<AutomationRuntimeEvent> for AutomationRuntime {}
@@ -213,6 +219,20 @@ impl AutomationRuntime {
                 let _ = service_tx.unbounded_send(Wake::Service(request, reply));
             }
         })));
+        read_trace_level(&mut manager, cx);
+        let trace_setting = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
+        let trace_setting = trace_setting.map(|settings| {
+            cx.subscribe(
+                &settings,
+                |rt: &mut Self, _, event: &SettingsChanged, cx| {
+                    if event.full_reload || event.changed_ids.contains(&ids::AUTOMATION_TRACE_LEVEL)
+                    {
+                        read_trace_level(&mut rt.manager, cx);
+                        rt.refresh(cx);
+                    }
+                },
+            )
+        });
         for folder in config.folders().made {
             let _ = std::fs::create_dir_all(folder);
         }
@@ -250,6 +270,7 @@ impl AutomationRuntime {
             card_tick: None,
             checks: BTreeMap::new(),
             _pump: pump,
+            _trace_setting: trace_setting,
         }
     }
 
@@ -911,32 +932,12 @@ fn tr(cx: &App, id: &str) -> String {
         .unwrap_or_else(|| hikari_i18n::I18n::bundled().get(id).into_owned())
 }
 
-/// Opens `path` in the editor named by `automation.scriptEditor`, or the system's default app.
-pub fn edit_script(path: &str, cx: &mut App) {
-    if !open_in_script_editor(path, cx) {
-        cx.open_with_system(Path::new(path));
+fn read_trace_level(manager: &mut AutomationManager, cx: &App) {
+    if let Some(settings) = cx.try_global::<SettingsHandle>() {
+        let level = settings
+            .0
+            .read(cx)
+            .integer(ids::AUTOMATION_TRACE_LEVEL, WindowId(0));
+        manager.set_trace_level(i32::try_from(level).unwrap_or(i32::MAX));
     }
-}
-
-/// Shows a file that isn't approved: the system's default app could run it.
-pub(crate) fn show_unapproved(path: &str, cx: &mut App) {
-    if !open_in_script_editor(path, cx) {
-        cx.reveal_path(Path::new(path));
-    }
-}
-
-fn open_in_script_editor(path: &str, cx: &App) -> bool {
-    let editor = cx
-        .try_global::<SettingsHandle>()
-        .map(|s| {
-            s.0.read(cx)
-                .text(ids::AUTOMATION_SCRIPT_EDITOR, WindowId(0))
-        })
-        .unwrap_or_default();
-    let editor = editor.trim();
-    if editor.is_empty() {
-        return false;
-    }
-    let _ = std::process::Command::new(editor).arg(path).spawn();
-    true
 }

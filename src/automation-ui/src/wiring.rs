@@ -16,6 +16,7 @@ use hikari_shell::{
     LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
     ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastHandle, ToastLevel, ask_message,
+    register_panel_menu,
 };
 use serde_json::{Value, json};
 
@@ -35,6 +36,9 @@ use crate::runtime::{
 pub const COMMAND_LOAD_LAST_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_LAST_SCRIPT";
 pub const COMMAND_CANCEL_MACRO: &str = "GLOBAL_AUTOMATION_CANCEL_MACRO";
 pub const COMMAND_SHOW_PANEL: &str = "GLOBAL_AUTOMATION_SHOW_PANEL";
+/// Opens the macros' rows in Settings; the app registers it because it owns the Settings window.
+pub const COMMAND_SHORTCUTS_IN_SETTINGS: &str = "automation.shortcuts_in_settings";
+const COMMAND_CLEAR_RUNS: &str = "automation.clear_runs";
 pub const MACRO_COMMAND_PREFIX: &str = "automation.macro:";
 const AUTOMATION_MENU: &str = "automation";
 
@@ -60,6 +64,7 @@ pub fn register_automation_runtime(
         });
     }
     register_commands(Arc::clone(&show_panel), cx);
+    register_panel_menu(cx, PANEL_AUTOMATION, panel_rows);
 
     pin_progress_card(&runtime, show_panel, cx);
     cx.subscribe(
@@ -269,6 +274,29 @@ pub(crate) fn script_guard(
     }
 }
 
+fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
+    let row = |command, label, icon| {
+        MenuItem::literal(command, tr(cx, label, &[]))
+            .icon(icon)
+            .into()
+    };
+    vec![
+        row(COMMAND_LOAD_SCRIPT, "automation-load-script", "automation"),
+        row(
+            COMMAND_RELOAD_AUTOLOAD,
+            "automation-refresh-autoload-scripts",
+            "refresh",
+        ),
+        row(
+            COMMAND_SHORTCUTS_IN_SETTINGS,
+            "automation-shortcuts-in-settings",
+            "hotkeys",
+        ),
+        MenuItem::Separator,
+        row(COMMAND_CLEAR_RUNS, "automation-clear-runs", "remove"),
+    ]
+}
+
 fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
@@ -324,6 +352,14 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             runtime(cx)?.update(cx, |rt, cx| rt.cancel_run(cx));
             Ok(Value::Null)
         });
+        registry.register_handler(COMMAND_CLEAR_RUNS, |_, _, cx| {
+            runtime(cx)?.update(cx, |rt, cx| {
+                rt.progress_mut().clear_runs();
+                cx.emit(AutomationRuntimeEvent::Changed);
+                cx.notify();
+            });
+            Ok(Value::Null)
+        });
         let show = Arc::clone(&show_panel);
         registry.register_handler(COMMAND_SHOW_PANEL, move |_, _, cx| {
             show(PANEL_AUTOMATION, cx);
@@ -336,6 +372,10 @@ fn register_commands(show_panel: ShowPanelHook, cx: &mut App) {
             }
         };
         registry.set_availability(COMMAND_RELOAD_AUTOLOAD, probe(|rt| when(!rt.running())));
+        registry.set_availability(
+            COMMAND_CLEAR_RUNS,
+            probe(|rt| when(rt.progress().runs().count() > usize::from(rt.running()))),
+        );
         registry.set_availability(COMMAND_LOAD_LAST_SCRIPT, probe(|rt| when(!rt.running())));
         registry.set_availability(COMMAND_RERUN_LAST, probe(|rt| when(rt.can_rerun())));
         registry.set_availability(COMMAND_REPEAT_LAST, probe(|rt| when(rt.can_repeat())));

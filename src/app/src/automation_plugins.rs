@@ -5,18 +5,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, WindowHandle};
-use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
+use hikari_automation_ui::{
+    AutomationRuntimeConfig, COMMAND_SHORTCUTS_IN_SETTINGS, register_automation_runtime,
+};
+use hikari_hotkeys::HotkeyFilterMode;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugins_ui::{
     PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
     ProjectPluginSettingsGlobal, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
+use hikari_settings_ui::open_shortcut_settings;
 use hikari_shell::{
-    DialogSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle, request_panel,
-    shell_window_of,
+    CommandRegistry, DialogSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
+    request_panel, shell_window_of,
 };
 use hikari_webview_panel::register_webview_panel;
+use serde_json::Value;
 
 use crate::ShellWindow;
 
@@ -63,6 +68,12 @@ pub(crate) fn install(
         user_folder.map(Path::to_path_buf),
     );
     register_automation_runtime(config, Arc::new(show_panel), cx);
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(COMMAND_SHORTCUTS_IN_SETTINGS, |_, _, cx| {
+            open_shortcut_settings(HotkeyFilterMode::Automation, cx);
+            Ok(Value::Null)
+        });
+    });
     let unsandboxed = !OsSandbox.system_coverage(false).complete();
     cx.set_global(PluginsUnsandboxed(unsandboxed));
     register_plugins_wiring(Arc::new(show_panel), Arc::new(ask), cx);

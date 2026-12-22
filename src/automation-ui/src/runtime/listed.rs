@@ -770,7 +770,7 @@ impl AutomationRuntime {
         let message = tr_args(cx, id, &[("arg1", name)]);
         cx.emit(AutomationRuntimeEvent::Notice { error, message });
         if error {
-            cx.defer(move |cx| edit_script(&script, cx));
+            cx.defer(move |cx| edit_script(&script, false, cx));
         }
     }
 

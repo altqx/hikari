@@ -86,5 +86,6 @@ pub use template_presets::{
 };
 pub use template_state::{TemplateEditor, TemplateEditorEvent, set_up_template_editor};
 pub use wiring::{
-    MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id, register_automation_runtime,
+    COMMAND_SHORTCUTS_IN_SETTINGS, MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id,
+    register_automation_runtime,
 };

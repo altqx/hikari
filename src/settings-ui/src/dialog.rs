@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_settings::SettingLink;
 use hikari_shell::controls::{Button, ControlColours, rgba};
+use hikari_shell::keymap_data::HotkeyFilterMode;
 use hikari_shell::{
     AppDialog, DialogAction, DialogContent, DialogWindowSpec, I18nHandle, Modality, SettingsHandle,
     SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
@@ -201,6 +202,14 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
             panel.set_tab(tab, cx);
             panel.select_page(&page_id, cx);
         })),
+        cx,
+    );
+}
+
+/// Opens Settings (or raises it) on the Shortcuts page, listing only the shortcuts of `mode`.
+pub fn open_shortcut_settings(mode: HotkeyFilterMode, cx: &mut App) {
+    open_settings_with(
+        Some(Rc::new(move |panel, cx| panel.show_shortcuts(mode, cx))),
         cx,
     );
 }
