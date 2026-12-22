@@ -2586,9 +2586,7 @@ impl VideoPanelView {
         if self.jump_to.is_visible() {
             return;
         }
-        let pointer = self.stage.borrow().last_pointer;
-        let anchor = gpui::point(px(pointer.x as f32), px(pointer.y as f32));
-        self.show_context_menu_at(anchor, window, cx);
+        self.show_context_menu_at(window.mouse_position(), window, cx);
     }
 
     pub fn handle_key_down(
