@@ -116,25 +116,36 @@ fn active_document(cx: &App) -> Option<DocumentId> {
 }
 
 fn show_association_offer(cx: &mut App) {
-    let prompt = active_document(cx)
-        .and_then(|document| cx.global::<PendingOffers>().0.get(&document))
-        .map(|offer| offer_prompt(offer, cx));
+    let asks =
+        active_document(cx).is_some_and(|id| cx.global::<PendingOffers>().0.contains_key(&id));
     let window = cx.active_window().or_else(|| cx.windows().first().copied());
-    if let (true, Some(dock), Some(window)) = (prompt.is_some(), main_dock(cx), window) {
+    if let (true, Some(dock), Some(window)) = (asks, main_dock(cx), window) {
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 ensure_video_panel_visible(&dock, window, cx);
             });
-            set_panel_offer(prompt, cx);
+            show_offer_in_panel(cx);
         });
     } else {
-        set_panel_offer(prompt, cx);
+        show_offer_in_panel(cx);
     }
 }
 
-fn set_panel_offer(prompt: Option<AssociationOfferPrompt>, cx: &mut App) {
+fn show_offer_in_panel(cx: &mut App) {
+    let prompt = active_document(cx)
+        .and_then(|document| cx.global::<PendingOffers>().0.get(&document))
+        .map(|offer| offer_prompt(offer, cx));
     if let Some(panel) = active_video_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_association_offer(prompt, cx));
+    }
+}
+
+/// Drops the shown tab's offer, as the user opens a video another way.
+pub(crate) fn withdraw_offer(cx: &mut App) {
+    let withdrawn = active_document(cx)
+        .and_then(|document| cx.default_global::<PendingOffers>().0.remove(&document));
+    if withdrawn.is_some() {
+        show_association_offer(cx);
     }
 }
 

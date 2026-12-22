@@ -1006,19 +1006,24 @@ mod tests {
             assert_eq!(video, std::path::absolute("/v/b.mkv").unwrap());
         });
 
-        let lyrics = dir.path().join("song.lrc");
-        fs::write(&lyrics, "[00:01.00]la\n").unwrap();
-        fs::write(dir.path().join("song.mkv"), b"").unwrap();
-        service.update(cx, |s, cx| {
-            s.open_file(lyrics, OpenEntryPoint::FileOpen, cx)
-        });
-        pool.wait_idle();
-        service.update(cx, |s, cx| s.poll(cx));
-        let from_folder = json!({ "answer": 1 });
-        let answered = cx.update(|cx| {
-            CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
-        });
-        assert_eq!(answered.expect("answer")["loaded"], true);
+        for (song, opens_another) in [("one", false), ("two", true)] {
+            let lyrics = dir.path().join(song).with_extension("lrc");
+            fs::write(&lyrics, "[00:01.00]la\n").unwrap();
+            fs::write(lyrics.with_extension("mkv"), b"").unwrap();
+            service.update(cx, |s, cx| {
+                s.open_file(lyrics, OpenEntryPoint::FileOpen, cx)
+            });
+            pool.wait_idle();
+            service.update(cx, |s, cx| s.poll(cx));
+            let from_folder = json!({ "answer": 1 });
+            let answered = cx.update(|cx| {
+                if opens_another {
+                    crate::video_open::open_video("/v/other.mkv".into(), cx);
+                }
+                CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+            });
+            assert_eq!(answered.expect("answer")["loaded"], !opens_another);
+        }
     }
 
     #[gpui::test]
