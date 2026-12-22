@@ -4,8 +4,8 @@ use hikari_spelling::fake::{FakeSpelling, FakeSpellingLog, ascii_spelling_text};
 use hikari_spelling::{
     PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellCheckWalk, SpellChecker,
     SpellMarks, SpellScratch, SpellStatus, SpellingText, WalkOptions, WordTier,
-    append_to_word_list, available_dictionaries, line_words, merge_dictionary_folder,
-    read_user_dictionary, read_word_list, user_dictionary_entries,
+    append_to_project_words, append_to_word_list, available_dictionaries, line_words,
+    merge_dictionary_folder, read_user_dictionary, read_word_list, user_dictionary_entries,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_task_pool::TaskPool;
@@ -266,6 +266,30 @@ fn a_project_word_list_is_made_on_the_first_add() {
     assert_eq!(read_word_list(&list), vec!["Gdańsk"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_projects_words_never_reach_a_file_outside_it() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("project-links");
+    let (project, outside) = (dir.path.join("show"), dir.path.join("outside"));
+    let list = project.join(".hikari/dictionary.txt");
+    let theirs = outside.join("dictionary.txt");
+    write_file(&theirs, b"secret\n");
+    fs::create_dir(&project).unwrap();
+
+    symlink(&outside, project.join(".hikari")).unwrap();
+    assert!(!append_to_project_words(&list, "Hikaru"));
+    fs::remove_file(project.join(".hikari")).unwrap();
+    fs::create_dir(project.join(".hikari")).unwrap();
+    symlink(&theirs, &list).unwrap();
+    assert!(!append_to_project_words(&list, "Hikaru"));
+    assert_eq!(read_bytes(&theirs), b"secret\n");
+
+    fs::remove_file(&list).unwrap();
+    assert!(append_to_project_words(&list, "Hikaru"));
+    assert_eq!(read_bytes(&list), b"Hikaru\n");
+}
+
 #[test]
 fn the_walk_adds_to_the_chosen_tier() {
     let mut f = Fixture::new("walk-tier");
@@ -275,6 +299,7 @@ fn the_walk_adds_to_the_chosen_tier() {
         .join("show")
         .join(".hikari")
         .join("dictionary.txt");
+    fs::create_dir(f.dir.path.join("show")).unwrap();
     f.checker.set_project_words(project.clone());
     assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
     let mut session = load_session(&format!(

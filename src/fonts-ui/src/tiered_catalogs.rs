@@ -145,6 +145,7 @@ impl CatalogStore {
         if self.file.flush() {
             Ok(())
         } else {
+            self.dirty = true;
             Err(NotSaved(self.file.path()))
         }
     }
@@ -422,8 +423,10 @@ impl TieredCatalogs {
         })
     }
 
-    /// Copies or moves a catalogue to the other tier. Nothing changes when that tier can't be
-    /// saved, so a move never leaves a catalogue in neither. `Ok(None)` when it was skipped, or is gone.
+    /// Copies or moves a catalogue to the other tier. Nothing changes when that tier can't be saved.
+    /// A move takes it from its old place only once the new file is written, so while another
+    /// program keeps that file's folder locked it stays in both. `Ok(None)` when it was skipped, or
+    /// is gone.
     pub fn transfer(
         &mut self,
         key: &CatalogKey,
@@ -457,12 +460,16 @@ impl TieredCatalogs {
             (store.catalogs, store.dirty) = before;
             return Err(not_saved);
         }
-        if transfer == TierTransfer::Move {
+        let written = match transfer {
+            TierTransfer::Move => store.finish(),
+            TierTransfer::Copy => Ok(()),
+        };
+        if transfer == TierTransfer::Move && written.is_ok() {
             self.remove(key);
         }
         self.show();
         let _retried_on_the_next_save = self.save();
-        Ok(Some(landed))
+        written.map(|()| Some(landed))
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -531,6 +538,8 @@ fn report_to(news: &Arc<News>) -> ListReport {
 mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    use hikari_settings::FolderLock;
 
     use super::*;
 
@@ -622,5 +631,24 @@ mod tests {
         assert!(catalogs.find(&mine).is_none());
         assert!(TieredCatalogs::open(&folder.at("mine")).rows().is_empty());
         assert_eq!(folder.open("two").rows().len(), 1);
+    }
+
+    #[test]
+    fn a_move_into_a_locked_folder_keeps_the_catalogue_in_its_old_file() {
+        let folder = Folder::new();
+        let mut catalogs = folder.open("one");
+        let mine = catalogs.create("Anime", Tier::Mine).unwrap();
+        catalogs.finish().unwrap();
+        let other_program = FolderLock::try_lock(&folder.at("one/.hikari/catalogs"))
+            .unwrap()
+            .unwrap();
+
+        let moved = catalogs.transfer(&mine, &ClashChoice::default(), TierTransfer::Move);
+        assert!(moved.is_err());
+        assert_eq!(TieredCatalogs::open(&folder.at("mine")).rows().len(), 1);
+
+        drop(other_program);
+        catalogs.finish().unwrap();
+        assert_eq!(folder.open("one").rows().len(), 2);
     }
 }
