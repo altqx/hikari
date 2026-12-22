@@ -256,13 +256,13 @@ pub fn write_file_atomically(
     write_res
 }
 
-/// [`write_file_atomically`] for a file of the project at `root`. Refuses a `path` that leaves the
-/// project, by its own parts or through a linked folder on the way, before creating anything there.
-pub fn write_in_project(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Where `path` of the project at `root` really is. Refuses a `path` that leaves the project, by its
+/// own parts or through a linked folder on the way.
+pub fn resolve_in_project(root: &Path, path: &Path) -> io::Result<PathBuf> {
     let outside = || {
         io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "refusing to write outside the project",
+            "refusing to leave the project",
         )
     };
     let inside = path.strip_prefix(root).map_err(|_| outside())?;
@@ -281,7 +281,13 @@ pub fn write_in_project(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
             }
         }
     }
-    write_file_atomically(&folder.join(name), bytes, None)
+    Ok(folder.join(name))
+}
+
+/// [`write_file_atomically`] for a file of the project at `root`, placed by [`resolve_in_project`]
+/// before anything is created there.
+pub fn write_in_project(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_file_atomically(&resolve_in_project(root, path)?, bytes, None)
 }
 
 /// Loads `path` through `parse`; if parsing or reading fails, moves the file aside to `<path>.broken`.

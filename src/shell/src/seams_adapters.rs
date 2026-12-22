@@ -25,7 +25,10 @@ use crate::status_bar::StatusBarHost;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaSessionChanged {
     pub clock_changed: bool,
+    /// Anything on the timeline but the shown frame.
     pub timeline_changed: bool,
+    /// What the video shows, and the clock with it: comes for every frame while it plays.
+    pub frame_changed: bool,
     pub preview_changed: bool,
     pub fonts_changed: bool,
     pub clock_generation: u64,
@@ -108,6 +111,7 @@ impl MediaSessionEntity {
         cx.emit(MediaSessionChanged {
             clock_changed: true,
             timeline_changed: false,
+            frame_changed: false,
             preview_changed: false,
             fonts_changed: false,
             clock_generation: after,
@@ -131,6 +135,7 @@ impl MediaSessionEntity {
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: true,
+            frame_changed: false,
             preview_changed: false,
             fonts_changed: false,
             clock_generation: self.clock.generation(),
@@ -190,7 +195,45 @@ impl MediaSessionEntity {
     }
 
     pub fn set_current_frame(&mut self, frame: Option<i64>, cx: &mut Context<Self>) -> bool {
-        self.update_timeline(|timeline| timeline.set_current_frame(frame), cx)
+        if self.timeline.current_frame() == frame {
+            return false;
+        }
+        self.timeline.set_current_frame(frame);
+        self.emit_frame_changed(cx);
+        true
+    }
+
+    /// Takes over what the Video panel shows: the frame, its time and whether it plays. The clock is
+    /// anchored at `pts_us`, the frame's start, also when paused.
+    pub fn show_video_frame(
+        &mut self,
+        frame: i64,
+        pts_us: i64,
+        playing: bool,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        if playing {
+            self.clock.play_us(pts_us, now);
+        } else {
+            self.clock.pause(now);
+            self.clock.seek_us(pts_us, now);
+        }
+        self.timeline.set_current_frame(Some(frame));
+        self.emit_frame_changed(cx);
+    }
+
+    fn emit_frame_changed(&self, cx: &mut Context<Self>) {
+        cx.emit(MediaSessionChanged {
+            clock_changed: false,
+            timeline_changed: false,
+            frame_changed: true,
+            preview_changed: false,
+            fonts_changed: false,
+            clock_generation: self.clock.generation(),
+            timeline_generation: self.timeline.generation(),
+        });
+        cx.notify();
     }
 
     pub fn set_video(
@@ -256,6 +299,7 @@ impl MediaSessionEntity {
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: false,
+            frame_changed: false,
             preview_changed: true,
             fonts_changed: false,
             clock_generation: self.clock.generation(),
@@ -273,6 +317,7 @@ impl MediaSessionEntity {
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: false,
+            frame_changed: false,
             preview_changed: false,
             fonts_changed: true,
             clock_generation: self.clock.generation(),
