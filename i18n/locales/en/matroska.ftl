@@ -54,7 +54,7 @@ matroska-mux-tab-output = Output
 matroska-mux-tab-attachments = Attachments
 matroska-mux-tab-chapters = Chapters
 matroska-mux-chapters-hss = .hss chapters
-matroska-mux-chapters-video = Video chapters
+matroska-mux-chapters-video = The video’s chapters
 matroska-mux-chapters-none = None
 matroska-mux-state-pending = Pending
 matroska-mux-state-running = Running
@@ -75,7 +75,7 @@ matroska-mux-select-track = Select a track to edit its properties
 matroska-mux-attachments-count = Attachments
 matroska-mux-error-no-video = No video
 matroska-mux-error-choose-output = Choose an output file
-matroska-mux-error-output-replaces-input = Output would replace an input.
+matroska-mux-error-output-replaces-input = The output would replace an input.
 
 matroska-mux-fonts-all-found =
     { $count ->
@@ -136,3 +136,101 @@ matroska-mux-output-new-file = { $arg1 } · new file
 matroska-mux-error-hss-forbidden = A .hss can’t go in the MKV. Add it as subtitles to mux its compiled ASS.
 
 matroska-mux-no-title = (no title)
+
+matroska-mux-window-title-of = Mux to MKV · { $arg1 }
+matroska-mux-reading = Reading { $file }…
+matroska-mux-choose-video = Choose a video
+matroska-mux-choose-output = Save the MKV as
+matroska-mux-choose-mkvtoolnix = Choose the MKVToolNix folder
+matroska-mux-mkv-files = MKV files
+matroska-mux-locate = Locate MKVToolNix…
+matroska-mux-close = Close
+matroska-mux-replace = Replace
+matroska-mux-stop = Stop
+matroska-mux-stop-question = Stop muxing? The unfinished file is deleted.
+matroska-mux-keep-muxing = Keep muxing
+matroska-mux-back = Back
+matroska-mux-show-in-folder = Show in folder
+matroska-mux-checking = Checking the file…
+matroska-mux-done = { $file } is ready
+matroska-mux-done-with-warnings = { $file } is ready, with warnings from MKVToolNix
+matroska-mux-failed = { $file } was not made
+matroska-mux-partial-kept = The unfinished file was kept, and nothing was replaced.
+matroska-mux-fonts-not-checked = Fonts weren’t checked. The MKV keeps the fonts the video already has.
+matroska-mux-from-this-file = This file
+matroska-mux-from-an-earlier-mux = From an earlier mux · replaced
+matroska-mux-chapters-need-hss = Convert to .hss to keep chapters with the subtitles
+matroska-mux-video-has-no-chapters = The video has no chapters
+matroska-mux-field-track = Track
+matroska-mux-field-file = File
+matroska-mux-field-title = Title
+matroska-mux-field-type = Type
+matroska-mux-field-codec = Codec
+matroska-mux-type-video = Video
+matroska-mux-type-audio = Audio
+matroska-mux-type-subtitles = Subtitles
+matroska-mux-type-buttons = Buttons
+matroska-mux-flag-enabled = Enabled
+matroska-mux-flag-hearing-impaired = Hearing impaired
+matroska-mux-flag-visual-impaired = Visual impaired
+matroska-mux-flag-text-descriptions = Text descriptions
+matroska-mux-flag-original = Original
+matroska-mux-flag-on = on
+matroska-mux-flag-off = off
+
+matroska-mux-subtitle-tracks =
+    { $count ->
+        [one] { $count } subtitle track
+       *[other] { $count } subtitle tracks
+    }
+
+matroska-mux-error-language = “{ $tag }” is not a language code
+matroska-mux-error-tool-missing = MKVToolNix 54.0 or newer is needed to mux. Install it, or locate it if it is installed.
+matroska-mux-error-tool-too-old = MKVToolNix { $found } is too old. This needs { $needed } or newer.
+matroska-mux-error-tool-not-started = { $tool } could not be started: { $reason }
+matroska-mux-error-tool-failed = { $tool } failed: { $said }
+matroska-mux-error-tool-timed-out = { $tool } didn’t answer in time.
+matroska-mux-error-output-exists = { $file } already exists.
+matroska-mux-error-not-enough-space = Not enough disk space: the MKV needs { $needed } GB and { $free } GB is free.
+matroska-mux-error-unsupported-source = MKVToolNix can’t read { $file }.
+matroska-mux-error-unreadable = { $file } could not be read: { $reason }
+matroska-mux-error-not-writable = { $file } could not be written: { $reason }
+matroska-mux-error-unknown-name-part = Unknown name part { $part }
+matroska-mux-error-no-splitting = Splitting the output isn’t supported yet.
+matroska-mux-error-other = The mux could not be started: { $reason }
+
+matroska-mux-check-not-possible = The new file could not be checked: { $reason }
+matroska-mux-check-title = Title: expected “{ $expected }”, found “{ $found }”.
+matroska-mux-check-track-count = Tracks: expected { $expected }, found { $found }.
+matroska-mux-check-edition-count = Chapter editions: expected { $expected }, found { $found }.
+matroska-mux-check-track = Track { $number }, { $what }: expected “{ $expected }”, found “{ $found }”.
+matroska-mux-check-attachment-missing = The attachment { $name } is missing.
+matroska-mux-check-attachment-differs = The attachment { $name } has another type or size than planned.
+matroska-mux-check-attachment-not-left-out = The attachment { $name } should have been left out.
+matroska-mux-check-edition = Chapter edition { $number } has other names, times or titles than planned.
+matroska-mux-check-input-hash = The mark that tells whether the inputs changed is missing.
+
+matroska-mux-language-ar = Arabic
+matroska-mux-language-de = German
+matroska-mux-language-en = English
+matroska-mux-language-es = Spanish
+matroska-mux-language-es-419 = Spanish (Latin America)
+matroska-mux-language-fr = French
+matroska-mux-language-hi = Hindi
+matroska-mux-language-id = Indonesian
+matroska-mux-language-it = Italian
+matroska-mux-language-ja = Japanese
+matroska-mux-language-ko = Korean
+matroska-mux-language-ms = Malay
+matroska-mux-language-nl = Dutch
+matroska-mux-language-pl = Polish
+matroska-mux-language-pt = Portuguese
+matroska-mux-language-pt-br = Portuguese (Brazil)
+matroska-mux-language-ru = Russian
+matroska-mux-language-ta = Tamil
+matroska-mux-language-th = Thai
+matroska-mux-language-tr = Turkish
+matroska-mux-language-uk = Ukrainian
+matroska-mux-language-vi = Vietnamese
+matroska-mux-language-zh-hans = Chinese (Simplified)
+matroska-mux-language-zh-hant = Chinese (Traditional)

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 mod autosave;
 mod crash_window;
-mod dialog_window;
+pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 mod local_time;

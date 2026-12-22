@@ -153,6 +153,11 @@ const RISKY_SETTINGS: &[RiskyName] = &[
         reason: "It changes the program that opens Automation scripts.",
     },
     RiskyName {
+        name: "mux.mkvToolNixFolder",
+        risk: Risk::Programs,
+        reason: "It changes the programs that Mux to MKV runs.",
+    },
+    RiskyName {
         name: "automation.lastScript",
         risk: Risk::Programs,
         reason: "It changes the script that Run last script runs.",
@@ -733,6 +738,7 @@ mod tests {
         }
         for setting in [
             "automation.scriptEditor",
+            "mux.mkvToolNixFolder",
             "automation.lastScript",
             "automation.disabledAutoload",
             "updater.autoInstall",

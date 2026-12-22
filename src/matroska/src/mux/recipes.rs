@@ -118,7 +118,7 @@ pub fn build_plan_from_preset(
                 from.codec.clone(),
             )
         };
-        if from.track_type == TrackType::Subtitles && track.flags.default.is_none() {
+        if from.track_type == TrackType::Subtitles {
             track.flags.default = Some(false);
         }
         apply_first_matching_rule(&preset.rule, &mut track);

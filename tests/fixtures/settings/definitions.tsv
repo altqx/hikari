@@ -418,3 +418,4 @@ video.untaggedMatrixWarning		Bool	profile	Mapped	0	bool:true	0	0
 video.hdrWarning		Bool	profile	Mapped	0	bool:true	0	0
 autosave.intervalSeconds		Int	profile	Mapped	0	int:20	0	0
 autosave.savedCopies		Int	profile	Mapped	0	int:3	0	0
+mux.mkvToolNixFolder		String	profile	Mapped	0	str:	0	0

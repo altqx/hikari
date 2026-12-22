@@ -443,4 +443,5 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("video.hdrWarning", "", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(true)),
     setting("autosave.intervalSeconds", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(20)),
     setting("autosave.savedCopies", "", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(3)),
+    setting("mux.mkvToolNixFolder", "", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text("")),
 ];

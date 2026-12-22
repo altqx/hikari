@@ -33,6 +33,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_SAVE_ALL_SUBS", "main-window-save-a-ll"),
                 MenuItem::command("GLOBAL_SAVE_TRANSLATION", "main-window-save-translation"),
                 MenuItem::command("GLOBAL_EXPORT_SUBS_AS", "main-window-export-as"),
+                MenuItem::command("GLOBAL_MUX_TO_MKV", "main-window-mux-to-mkv"),
                 MenuItem::command(
                     "GLOBAL_SAVE_WITH_VIDEO_NAME",
                     "main-window-name-new-files-after-the",

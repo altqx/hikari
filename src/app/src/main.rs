@@ -17,6 +17,7 @@ mod file_bars;
 mod lifecycle;
 mod media_association;
 mod media_commands;
+mod mux;
 mod panels;
 mod project_garbage;
 mod projects;
@@ -720,6 +721,7 @@ fn install_standard_globals(
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    mux::register(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
