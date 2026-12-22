@@ -11,6 +11,7 @@ use hikari_subtitle::{
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
+use crate::source_rows::{SourceKind, SourceRow, SourceRows, StripSyllable};
 use crate::tags::{GridTagsMode, format_grid_text};
 use crate::timebase::LegacyTimebase;
 use hikari_line_measures::{MeasureOptions, legacy_cps, measure_line};
@@ -24,18 +25,20 @@ pub enum GridColumn {
     End = 3,
     Style = 4,
     Actor = 5,
-    MarginLeft = 6,
-    MarginRight = 7,
-    MarginVertical = 8,
-    Effect = 9,
-    Cps = 10,
-    Wraps = 11,
-    Text = 12,
-    Translation = 13,
+    Speaker = 6,
+    MarginLeft = 7,
+    MarginRight = 8,
+    MarginVertical = 9,
+    Effect = 10,
+    Status = 11,
+    Cps = 12,
+    Wraps = 13,
+    Text = 14,
+    Translation = 15,
 }
 
 impl GridColumn {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 16;
 
     pub const ALL: [Self; Self::COUNT] = [
         Self::Number,
@@ -44,10 +47,12 @@ impl GridColumn {
         Self::End,
         Self::Style,
         Self::Actor,
+        Self::Speaker,
         Self::MarginLeft,
         Self::MarginRight,
         Self::MarginVertical,
         Self::Effect,
+        Self::Status,
         Self::Cps,
         Self::Wraps,
         Self::Text,
@@ -67,6 +72,8 @@ impl GridColumn {
             Self::Effect => 256,
             Self::Cps => 512,
             Self::Wraps => 8192,
+            Self::Speaker => 1 << 16,
+            Self::Status => 1 << 17,
             Self::Number | Self::Text | Self::Translation => 0,
         }
     }
@@ -506,11 +513,41 @@ fn minimap_marks(line: &Line) -> (DocumentTime, DocumentTime, bool, bool) {
     )
 }
 
+fn strip_text(syllables: &[StripSyllable]) -> String {
+    let mut text = String::new();
+    for syllable in syllables {
+        text.push_str(&syllable.text);
+        if syllable.word_break_after && !text.ends_with(' ') {
+            text.push(' ');
+        }
+    }
+    text.truncate(text.trim_end().len());
+    text
+}
+
 fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
     if translation_mode && !line.translation.is_empty() {
         &line.translation
     } else {
         &line.text
+    }
+}
+
+/// What the shown Lines of a `.hss` have, so the Grid makes room for it.
+#[derive(Debug, Clone, Copy, Default)]
+struct SourceUse {
+    speaker: bool,
+    status: bool,
+    notes: bool,
+    karaoke: bool,
+}
+
+impl SourceUse {
+    fn add(&mut self, source: &SourceRow) {
+        self.speaker |= source.speaker.is_some();
+        self.status |= source.status.is_some();
+        self.notes |= !source.open_notes.is_empty();
+        self.karaoke |= matches!(source.kind, Some(SourceKind::Karaoke(_)));
     }
 }
 
@@ -534,6 +571,11 @@ pub struct LineTableModel {
     run_marks: Option<UnplacedRunsRule>,
     unplaced_runs: Option<UnplacedRunsFn>,
     filtered: bool,
+    source_rows: Option<SourceRows>,
+    source_use: SourceUse,
+    karaoke_blocks: HashMap<usize, usize>,
+    karaoke_parts: HashMap<usize, usize>,
+    unfolded_blocks: HashSet<LineId>,
     runs: Vec<GeneratedRun>,
     fold_generated: bool,
     unfolded: HashSet<LineId>,
@@ -592,6 +634,11 @@ impl LineTableModel {
             run_marks: None,
             unplaced_runs: None,
             filtered: false,
+            source_rows: None,
+            source_use: SourceUse::default(),
+            karaoke_blocks: HashMap::new(),
+            karaoke_parts: HashMap::new(),
+            unfolded_blocks: HashSet::new(),
             runs: Vec::new(),
             fold_generated: false,
             unfolded: HashSet::new(),
@@ -715,10 +762,12 @@ impl LineTableModel {
             GridColumn::End => "End",
             GridColumn::Style => "Style",
             GridColumn::Actor => "Actor",
+            GridColumn::Speaker => "Speaker",
             GridColumn::MarginLeft => "Left",
             GridColumn::MarginRight => "Right",
             GridColumn::MarginVertical => "Vert.",
             GridColumn::Effect => "Effect",
+            GridColumn::Status => "Status",
             GridColumn::Cps => "CPS",
             GridColumn::Wraps => "Wraps",
             GridColumn::Text => {
@@ -825,6 +874,8 @@ impl LineTableModel {
                     return false;
                 }
             }
+            GridColumn::Speaker if !self.source_use.speaker => return false,
+            GridColumn::Status if !self.source_use.status => return false,
             GridColumn::Translation => return self.show_original,
             _ => {}
         }
@@ -953,6 +1004,15 @@ impl LineTableModel {
         let Some(row) = self.row_of(first) else {
             return;
         };
+        if self.karaoke_blocks.contains_key(&row) {
+            let changed = if folded {
+                self.unfolded_blocks.remove(&first)
+            } else {
+                self.unfolded_blocks.insert(first)
+            };
+            self.structure_gen += u64::from(changed);
+            return;
+        }
         if !self.fold_generated
             || self.run_first_row(row) != Some(row)
             || self.run_folded(row) == folded
@@ -978,9 +1038,34 @@ impl LineTableModel {
             && !self.unfolded.contains(&self.rows[first_row].line.id)
     }
 
+    fn karaoke_block_folded(&self, block: usize) -> bool {
+        self.karaoke_blocks.contains_key(&block)
+            && !self.unfolded_blocks.contains(&self.rows[block].line.id)
+    }
+
+    /// The row whose fold `row` belongs to: the first of its generated run, or its karaoke block.
+    pub fn fold_first_row(&self, row: usize) -> Option<usize> {
+        if self.karaoke_blocks.contains_key(&row) {
+            return Some(row);
+        }
+        self.karaoke_parts
+            .get(&row)
+            .copied()
+            .or_else(|| self.run_first_row(row))
+    }
+
     pub fn folded_member(&self, row: usize) -> bool {
-        self.run_first_row(row)
-            .is_some_and(|first| first != row && self.run_folded(first))
+        self.fold_first_row(row).is_some_and(|first| {
+            first != row && (self.run_folded(first) || self.karaoke_block_folded(first))
+        })
+    }
+
+    fn fold_rows(&self, first_row: usize) -> Range<usize> {
+        let count = match self.karaoke_blocks.get(&first_row) {
+            Some(parts) => 1 + parts,
+            None => self.run_size(first_row),
+        };
+        first_row..first_row + count
     }
 
     pub fn run_size(&self, first_row: usize) -> usize {
@@ -992,25 +1077,26 @@ impl LineTableModel {
             .map_or(0, |idx| self.runs[idx].count)
     }
 
+    /// The Lines of the generated run or karaoke block that starts at `first_row`.
     pub fn run_lines(&self, first_row: usize) -> Vec<LineId> {
-        if self.run_first_row(first_row) != Some(first_row) {
-            return Vec::new();
-        }
-        let Some(idx) = self.rows[first_row].run_index else {
-            return Vec::new();
-        };
-        let run = &self.runs[idx];
-        (run.first..run.first + run.count)
+        self.fold_rows(first_row)
             .map(|r| self.rows[r].line.id)
             .collect()
     }
 
+    /// First rows of the folded generated runs and karaoke blocks.
     pub fn folded_runs(&self) -> Vec<usize> {
-        self.runs
+        let runs = self
+            .runs
             .iter()
-            .filter(|run| self.run_folded(run.first))
             .map(|run| run.first)
-            .collect()
+            .filter(|&first| self.run_folded(first));
+        let blocks = self
+            .karaoke_blocks
+            .keys()
+            .copied()
+            .filter(|&block| self.karaoke_block_folded(block));
+        runs.chain(blocks).collect()
     }
 
     pub fn any_run_folded(&self) -> bool {
@@ -1065,7 +1151,11 @@ impl LineTableModel {
                     .iter()
                     .filter(|&id| self.selection.selected.contains(id))
                     .count();
-                (active_inside || (picked > 0 && picked < lines.len())).then_some(lines[0])
+                let block_alone = self.karaoke_blocks.contains_key(&row)
+                    && picked == 1
+                    && self.selection.selected.contains(&lines[0]);
+                (active_inside || (picked > 0 && picked < lines.len() && !block_alone))
+                    .then_some(lines[0])
             })
             .collect();
         for &first in &partly_selected {
@@ -1229,7 +1319,11 @@ impl LineTableModel {
         let mut empty = AUTO_HIDE_BITS;
         let mut translated = 0usize;
         let mut translatable = 0usize;
+        let mut source_use = SourceUse::default();
         for line in document.lines() {
+            if let Some(source) = self.source_row_of(line.id) {
+                source_use.add(source);
+            }
             if !line.comment {
                 translatable += 1;
                 if !line.translation.is_empty() {
@@ -1245,6 +1339,7 @@ impl LineTableModel {
         self.translated_lines = translated;
         self.translatable_lines = translatable;
         self.empty_columns = empty;
+        self.source_use = source_use;
         self.filtered = is_filtered(document);
 
         let n = self.rows.len();
@@ -1284,11 +1379,12 @@ impl LineTableModel {
             self.rows[r].group_closed = group_closed;
         }
 
+        self.find_karaoke_blocks();
         self.runs.clear();
         let mut unfolded = HashSet::new();
         let mut raw_runs: Vec<(usize, usize)> = Vec::new();
         for (r, row) in self.rows.iter().enumerate() {
-            if !is_foldable_generated_line(&row.line) {
+            if !is_foldable_generated_line(&row.line) || self.source_kind(row.line.id).is_some() {
                 continue;
             }
             if let Some(last) = raw_runs.last_mut()
@@ -1399,6 +1495,72 @@ impl LineTableModel {
         self.content_gen += 1;
         self.minimap_gen += 1;
         self.minimap_marks_gen += 1;
+    }
+
+    fn find_karaoke_blocks(&mut self) {
+        self.karaoke_blocks.clear();
+        self.karaoke_parts.clear();
+        let Some(source_rows) = &self.source_rows else {
+            return;
+        };
+        let mut open: Option<(LineId, usize)> = None;
+        for (row, id) in self.rows.iter().map(|row| row.line.id).enumerate() {
+            match source_rows.get(&id).and_then(|source| source.kind.as_ref()) {
+                Some(SourceKind::Karaoke(_)) => open = Some((id, row)),
+                Some(SourceKind::KaraokePart { block, .. }) => match open {
+                    Some((id, first)) if id == *block => {
+                        self.karaoke_parts.insert(row, first);
+                        *self.karaoke_blocks.entry(first).or_default() += 1;
+                    }
+                    _ => open = None,
+                },
+                _ => open = None,
+            }
+        }
+    }
+
+    /// What a `.hss` says about its Lines; `None` for every other format. Shown by the next [`Self::set_document`].
+    pub fn set_source_rows(&mut self, rows: Option<SourceRows>) {
+        self.source_rows = rows;
+        self.prev_doc = None;
+    }
+
+    pub fn fold_all_karaoke_blocks(&mut self) {
+        self.structure_gen += u64::from(!self.unfolded_blocks.is_empty());
+        self.unfolded_blocks.clear();
+    }
+
+    pub fn has_source_rows(&self) -> bool {
+        self.source_rows.is_some()
+    }
+
+    fn source_row_of(&self, id: LineId) -> Option<&SourceRow> {
+        self.source_rows.as_ref()?.get(&id)
+    }
+
+    fn source_kind(&self, id: LineId) -> Option<&SourceKind> {
+        self.source_row_of(id)?.kind.as_ref()
+    }
+
+    pub fn source_row(&self, row: usize) -> Option<&SourceRow> {
+        self.source_rows.as_ref()?;
+        self.source_row_of(self.line_at(row)?)
+    }
+
+    pub fn has_karaoke_blocks(&self) -> bool {
+        self.source_use.karaoke
+    }
+
+    pub fn source_note_counts(&self) -> impl Iterator<Item = usize> {
+        self.source_rows
+            .iter()
+            .flat_map(|rows| rows.values())
+            .map(|source| source.open_notes.len())
+            .filter(|&count| count > 0)
+    }
+
+    pub fn has_source_notes(&self) -> bool {
+        self.source_use.notes
     }
 
     pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
@@ -1623,6 +1785,13 @@ impl LineTableModel {
         if self.run_folded(row) {
             return RowKind::FoldedRun;
         }
+        match self.source_kind(r.line.id) {
+            Some(SourceKind::Included { .. }) => return RowKind::IncludedLine,
+            Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. }) => {
+                return RowKind::KaraokeBlock;
+            }
+            None => {}
+        }
         if r.line.group == GroupMarker::Description {
             return RowKind::GroupHeader;
         }
@@ -1639,6 +1808,13 @@ impl LineTableModel {
         let Some(r) = self.shown_row(row) else {
             return FoldState::NotRunFirst;
         };
+        if self.karaoke_blocks.contains_key(&row) {
+            return if self.karaoke_block_folded(row) {
+                FoldState::Folded
+            } else {
+                FoldState::Unfolded
+            };
+        }
         if !self.fold_generated {
             return FoldState::NotRunFirst;
         }
@@ -1756,7 +1932,11 @@ impl LineTableModel {
             generation: self.measures_gen,
             ..CachedMeasures::default()
         };
-        if !r.line.comment {
+        let karaoke = matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::Karaoke(_) | SourceKind::KaraokePart { .. })
+        );
+        if !r.line.comment && !karaoke {
             let text_bytes = if self.translation_mode && !r.line.translation.is_empty() {
                 &r.line.translation
             } else {
@@ -1815,6 +1995,9 @@ impl LineTableModel {
         {
             return cached.text.clone();
         }
+        if let Some(SourceKind::Karaoke(syllables)) = self.source_kind(r.line.id) {
+            return strip_text(syllables);
+        }
         let src = if !self.show_original && self.translation_mode && !r.line.translation.is_empty()
         {
             &r.line.translation
@@ -1839,6 +2022,12 @@ impl LineTableModel {
         let Some(r) = self.shown_row(row) else {
             return Vec::new();
         };
+        if matches!(
+            self.source_kind(r.line.id),
+            Some(SourceKind::Karaoke(_) | SourceKind::Included { .. })
+        ) {
+            return Vec::new();
+        }
         if let Some(cached) = r.spell_marks.borrow().as_ref()
             && cached.generation == self.spell_gen
         {
@@ -1972,6 +2161,11 @@ impl LineTableModel {
             GridColumn::End => self.end_text(&r.line),
             GridColumn::Style => String::from_utf8_lossy(&r.line.style).into_owned(),
             GridColumn::Actor => String::from_utf8_lossy(&r.line.actor).into_owned(),
+            GridColumn::Speaker => match self.source_row(row).and_then(|s| s.speaker.as_ref()) {
+                Some(speaker) => speaker.clone(),
+                None => String::from_utf8_lossy(&r.line.actor).into_owned(),
+            },
+            GridColumn::Status => String::new(),
             GridColumn::MarginLeft => r.line.margin_left.value.to_string(),
             GridColumn::MarginRight => r.line.margin_right.value.to_string(),
             GridColumn::MarginVertical => r.line.margin_vertical.value.to_string(),
@@ -2016,6 +2210,10 @@ impl LineTableModel {
         has_without_tags(&line.text)
             || (self.translation_mode && has_without_tags(&line.translation))
             || has(&line.actor)
+            || self
+                .source_row(row)
+                .and_then(|source| source.speaker.as_ref())
+                .is_some_and(|speaker| has(speaker.as_bytes()))
             || has(&line.effect)
             || has(&line.style)
     }
@@ -2109,7 +2307,7 @@ impl LineFilterModel {
         }
         let flipped = model.last_updated_rows().iter().any(|&row| {
             let check = if model.folded_member(row) {
-                model.run_first_row(row).unwrap_or(row)
+                model.fold_first_row(row).unwrap_or(row)
             } else {
                 row
             };
@@ -2153,9 +2351,8 @@ impl LineFilterModel {
         if model.folded_member(source_row) {
             return false;
         }
-        if model.run_folded(source_row) {
-            let end = source_row + model.run_size(source_row);
-            return (source_row..end).any(|r| self.passes(model, r));
+        if model.fold_state(source_row) == FoldState::Folded {
+            return model.fold_rows(source_row).any(|r| self.passes(model, r));
         }
         self.passes(model, source_row)
     }

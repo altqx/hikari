@@ -11,6 +11,7 @@ pub mod jump;
 pub mod minimap;
 pub mod model;
 pub mod selection;
+pub mod source_rows;
 pub mod split;
 pub mod tags;
 pub mod timebase;
@@ -58,6 +59,7 @@ pub use model::{
     cps_severity, is_foldable_generated_line, label_slot, line_state, script_reading_limits,
 };
 pub use selection::GridSelection;
+pub use source_rows::{SourceKind, SourceNote, SourceRow, SourceRows, StripSyllable};
 pub use split::{
     CursorSplit, FrameAnimations, SplitText, SplitTimes, SplitUnit, TextExtents, TextMeasurePort,
     WordSegments, append_float_text, default_word_segments, float_text, legacy_split_by_char,

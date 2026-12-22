@@ -11,6 +11,8 @@ pub mod context_menu;
 mod folds;
 pub mod geometry;
 mod group_description;
+mod hss_rows;
+mod karaoke_strip;
 pub mod minimap;
 mod run_marks;
 mod selection_facts;

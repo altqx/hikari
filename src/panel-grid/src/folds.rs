@@ -5,8 +5,9 @@ use gpui::{
     App, Bounds, Context, Edges, PathBuilder, Pixels, SharedString, Window, fill, outline, point,
     px, size,
 };
-use hikari_grid_core::{FoldState, GridColumn, HiddenBlockKind, LineTableModel};
-use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_grid_core::{FoldState, GridColumn, HiddenBlockKind, LineTableModel, SourceKind};
+use hikari_hss::LineStatus;
+use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_subtitle::LineId;
 use hikari_theme::Colour;
 
@@ -23,26 +24,90 @@ pub enum GridToggleRequested {
     HiddenBlock(Option<usize>),
 }
 
-/// "3 generated lines" by line count, for the runs shown so far.
-pub(crate) type FoldLabels = HashMap<usize, SharedString>;
+/// The interface language's words in the shown rows.
+#[derive(Default)]
+pub(crate) struct RowLabels {
+    /// "3 generated lines" by line count, for the runs shown so far.
+    folded_runs: HashMap<usize, SharedString>,
+    source: Option<SourceLabels>,
+}
+
+impl RowLabels {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+struct SourceLabels {
+    kanji: SharedString,
+    translation: SharedString,
+    draft: SharedString,
+    translated: SharedString,
+    edited: SharedString,
+    checked: SharedString,
+    finished: SharedString,
+}
+
+impl SourceLabels {
+    fn new(i18n: &I18n) -> Self {
+        let text = |id: &str| SharedString::from(i18n.get(id).into_owned());
+        Self {
+            kanji: text("grid-karaoke-kanji"),
+            translation: text("grid-translation"),
+            draft: text("grid-status-draft"),
+            translated: text("grid-status-translated"),
+            edited: text("grid-status-edited"),
+            checked: text("grid-status-checked"),
+            finished: text("grid-status-final"),
+        }
+    }
+
+    fn status(&self, status: LineStatus) -> &SharedString {
+        match status {
+            LineStatus::Draft => &self.draft,
+            LineStatus::Translated => &self.translated,
+            LineStatus::Edited => &self.edited,
+            LineStatus::Checked => &self.checked,
+            LineStatus::Final => &self.finished,
+        }
+    }
+}
 
 pub(crate) fn shown_text(
     model: &LineTableModel,
-    labels: &FoldLabels,
+    labels: &RowLabels,
     row: usize,
     column: GridColumn,
 ) -> String {
     if column == GridColumn::Text
         && model.run_folded(row)
-        && let Some(label) = labels.get(&model.run_size(row))
+        && let Some(label) = labels.folded_runs.get(&model.run_size(row))
     {
         return label.to_string();
     }
-    model.display_text(row, column)
+    let text = model.display_text(row, column);
+    let (Some(source), Some(words)) = (model.source_row(row), &labels.source) else {
+        return text;
+    };
+    match (column, source.status, &source.kind) {
+        (GridColumn::Status, Some(status), _) => words.status(status).to_string(),
+        (GridColumn::Style, _, Some(SourceKind::KaraokePart { translation, .. })) => {
+            let part = if *translation {
+                &words.translation
+            } else {
+                &words.kanji
+            };
+            format!("{part} · {text}")
+        }
+        _ => text,
+    }
 }
 
 impl GridView {
-    pub(crate) fn label_folded_runs(&mut self, proxy_rows: Range<usize>, cx: &App) {
+    pub(crate) fn label_rows(&mut self, proxy_rows: Range<usize>, cx: &App) {
+        if self.model.has_source_rows() && self.row_labels.source.is_none() {
+            self.row_labels.source = Some(self.with_menu_i18n(cx, SourceLabels::new));
+        }
         if !self.model.fold_generated() {
             return;
         }
@@ -50,7 +115,7 @@ impl GridView {
             .filter_map(|row| self.filter.source_row(row))
             .filter(|&row| self.model.run_folded(row))
             .map(|row| self.model.run_size(row))
-            .filter(|count| !self.fold_labels.contains_key(count))
+            .filter(|count| !self.row_labels.folded_runs.contains_key(count))
             .collect();
         if missing.is_empty() {
             return;
@@ -65,7 +130,7 @@ impl GridView {
                 })
                 .collect()
         });
-        self.fold_labels.extend(labels);
+        self.row_labels.folded_runs.extend(labels);
     }
 
     pub fn toggle_fold(&mut self, first: LineId, cx: &mut Context<Self>) {

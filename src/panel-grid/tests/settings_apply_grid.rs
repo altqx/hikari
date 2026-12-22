@@ -9,8 +9,10 @@ use hikari_document::{
     Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
 };
 use hikari_grid_core::{
-    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
+    GridColumn, GridTagsMode, PasteConversion, ReadingLimits, RowKind, SplitUnit, column,
 };
+use hikari_hss::{IncludeError, IncludeResolver};
+use hikari_hss_session::{IncludeSource, open_hss};
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
     GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
@@ -896,6 +898,144 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
     session.update(cx, |s, cx| s.set_selection(Selection::single(ids[5]), cx));
     cx.run_until_parked();
     assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+}
+
+struct Opening;
+
+impl IncludeResolver for Opening {
+    fn load(&self, _rel_path: &str) -> Result<Vec<u8>, IncludeError> {
+        Ok(b"HikariSub Source 1\n\n@b2b3c4d5 0 1\nstyle: Default\n> La la\n".to_vec())
+    }
+}
+
+fn load_hss(text: &str) -> SubtitleDocument {
+    let includes = IncludeSource {
+        root_path: "ep.hss",
+        resolver: &Opening,
+        unsaved: true,
+    };
+    Document::new(open_hss(text.as_bytes(), Some(includes)).document)
+}
+
+#[gpui::test]
+fn an_hss_shows_what_its_lines_are_and_an_ass_stays_as_it_was(cx: &mut TestAppContext) {
+    const EPISODE: &str = "HikariSub Source 1
+seed: q4m7d2xa
+include: op.hss
+
+[style Default]
+font: 48 Arial
+
+@k3m5x2qa 1 2
+style: Default
+actor: Phil
+speaker: Ellie
+status: draft
+> Hello
+
+@x2b6t7mq 3 4
+style: Default
+actor: Phil
+> Hi
+
+[karaoke r6m2q4za] 5 8
+style: Default
+~ 0 ki|き
+~ 100 mi
+/
+~ 200 no
+kanji-style: Default
+kanji:
+  3 君の
+translation: Your
+
+[note n7c4k2pd]
+line: x2b6t7mq
+kind: review
+> Too short?
+";
+    let grid = cx.update(|cx| cx.new(GridView::new));
+    let show = |doc: SubtitleDocument, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            grid.update(cx, |grid, cx| {
+                grid.set_document(doc, None, cx);
+                grid.set_size(1200.0, 400.0);
+                grid.a11y_source(cx);
+            });
+        });
+    };
+    let cells = |column: GridColumn, cx: &mut TestAppContext| -> Option<Vec<String>> {
+        cx.read(|cx| {
+            let grid = grid.read(cx);
+            let column = grid.layout.index_of(column)?;
+            let rows = 0..grid.row_count();
+            Some(rows.map(|row| grid.cell_text(row, column)).collect())
+        })
+    };
+
+    show(load_hss(EPISODE), cx);
+    let kinds: Vec<RowKind> =
+        cx.read(|cx| (0..6).map(|r| grid.read(cx).model.row_kind(r)).collect());
+    use RowKind::{Dialogue, IncludedLine, KaraokeBlock};
+    assert_eq!(
+        kinds,
+        [
+            IncludedLine,
+            Dialogue,
+            Dialogue,
+            KaraokeBlock,
+            KaraokeBlock,
+            KaraokeBlock
+        ]
+    );
+    assert_eq!(
+        cells(GridColumn::Text, cx).unwrap(),
+        ["La la", "Hello", "Hi", "kimi no"]
+    );
+    assert_eq!(
+        cells(GridColumn::Speaker, cx).unwrap(),
+        ["", "Ellie", "Phil", ""]
+    );
+    assert_eq!(
+        cells(GridColumn::Status, cx).unwrap(),
+        ["", "Draft", "", ""]
+    );
+    assert_eq!(cells(GridColumn::Cps, cx).unwrap()[3], "");
+    let notes: Vec<usize> = cx.read(|cx| {
+        let model = &grid.read(cx).model;
+        let count = |row| {
+            model
+                .source_row(row)
+                .map_or(0, |source| source.open_notes.len())
+        };
+        (0..4).map(count).collect()
+    });
+    assert_eq!(notes, [0, 0, 1, 0]);
+
+    cx.update(|cx| {
+        grid.update(cx, |grid, cx| {
+            let block = grid.model.line_at(3).unwrap();
+            grid.toggle_fold(block, cx);
+        });
+    });
+    assert_eq!(
+        cells(GridColumn::Text, cx).unwrap()[3..],
+        ["kimi no", "君の", "Your"]
+    );
+    assert_eq!(
+        cells(GridColumn::Style, cx).unwrap()[4..],
+        ["Kanji · Default", "Translation · Default"]
+    );
+
+    show(load_hss(&EPISODE.replace("status: draft\n", "")), cx);
+    assert_eq!(cells(GridColumn::Status, cx), None);
+    assert_eq!(cells(GridColumn::Text, cx).unwrap().len(), 6);
+    cx.update(|cx| grid.update(cx, |grid, _| grid.start_document()));
+    show(load_hss(EPISODE), cx);
+    assert_eq!(cells(GridColumn::Text, cx).unwrap().len(), 4);
+    show(sample_doc(), cx);
+    assert_eq!(cells(GridColumn::Speaker, cx), None);
+    assert!(!cx.read(|cx| grid.read(cx).model.has_source_rows()));
 }
 
 #[gpui::test]

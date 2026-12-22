@@ -32,8 +32,10 @@ pub(crate) struct GridA11yStrings {
     pub(crate) runs_not_placed: SharedString,
     pub(crate) folded: SharedString,
     pub(crate) unfolded: SharedString,
+    pub(crate) read_only: SharedString,
     marked_by: SharedString,
     qc_notes: HashMap<usize, SharedString>,
+    notes: HashMap<usize, SharedString>,
     pub(crate) generation: u64,
 }
 
@@ -52,31 +54,53 @@ impl GridA11yStrings {
             runs_not_placed: text("grid-runs-not-placed"),
             folded: text("grid-folded"),
             unfolded: text("grid-unfolded"),
+            read_only: text("grid-read-only"),
             marked_by: i18n.format("grid-marked-by", &marker).into(),
             qc_notes: HashMap::new(),
+            notes: HashMap::new(),
             generation,
         }
     }
 
     pub(crate) fn add_qc_notes(&mut self, i18n: &I18n, counts: impl Iterator<Item = usize>) {
         for count in counts {
-            self.qc_notes.entry(count).or_insert_with(|| {
-                let mut args = FluentArgs::new();
-                args.set("count", FluentValue::from(count as i64));
-                i18n.format("grid-qc-note-s", &args).into()
-            });
+            self.qc_notes
+                .entry(count)
+                .or_insert_with(|| counted(i18n, "grid-qc-note-s", count));
+        }
+    }
+
+    pub(crate) fn add_notes(&mut self, i18n: &I18n, counts: impl Iterator<Item = usize>) {
+        for count in counts {
+            self.notes
+                .entry(count)
+                .or_insert_with(|| counted(i18n, "grid-note-s", count));
         }
     }
 
     pub(crate) fn qc_notes(&self, count: usize) -> String {
-        self.qc_notes
-            .get(&count)
-            .map_or_else(|| count.to_string(), SharedString::to_string)
+        shown_count(&self.qc_notes, count)
+    }
+
+    pub(crate) fn notes(&self, count: usize) -> String {
+        shown_count(&self.notes, count)
     }
 
     pub(crate) fn marked_by(&self, note: &str) -> String {
         self.marked_by.replace(MARK_NOTE, note)
     }
+}
+
+fn counted(i18n: &I18n, id: &str, count: usize) -> SharedString {
+    let mut args = FluentArgs::new();
+    args.set("count", FluentValue::from(count as i64));
+    i18n.format(id, &args).into()
+}
+
+fn shown_count(words: &HashMap<usize, SharedString>, count: usize) -> String {
+    words
+        .get(&count)
+        .map_or_else(|| count.to_string(), SharedString::to_string)
 }
 
 pub(crate) fn format_selection_announcement(i18n: &I18n, shown: usize, hidden: usize) -> String {

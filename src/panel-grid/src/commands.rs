@@ -4,14 +4,14 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere,
-    JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
-    TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows, copy_rows_extradata,
-    default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
-    filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
-    make_continuous, make_groups, move_lines, paste_rows, set_fps_from_video, sort_lines,
-    split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
-    translation_mode, turn_off_filtering,
+    FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridColumn, GridTagsMode,
+    InsertWhere, JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText,
+    TextExtents, TextMeasurePort, can_move_lines, convert_folds_to_groups, copy_rows,
+    copy_rows_extradata, default_word_segments, delete_lines, delete_text, delete_text_keep_tags,
+    duplicate_lines, filter_by, filter_lines, hide_selected_lines, insert_line,
+    insert_with_frame_times, join_lines, make_continuous, make_groups, move_lines, paste_rows,
+    set_fps_from_video, sort_lines, split_at_video_time, split_by_karaoke, split_by_text,
+    split_into_frames, swap_lines, translation_mode, turn_off_filtering,
 };
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
@@ -43,6 +43,21 @@ const COLUMN_TOGGLES: [(&str, u32, &str, bool); 11] = [
     ("GRID_HIDE_EFFECT", 256, "grid-effect", true),
     ("GRID_HIDE_CPS", 512, "grid-characters-per-second", false),
     ("GRID_HIDE_WRAPS", 8192, "grid-line-wraps", false),
+];
+
+const HSS_COLUMN_TOGGLES: [(&str, GridColumn, &str, &str); 2] = [
+    (
+        "grid.toggle_speaker_column",
+        GridColumn::Speaker,
+        "grid-speaker",
+        "GRID_HIDE_ACTOR",
+    ),
+    (
+        "grid.toggle_status_column",
+        GridColumn::Status,
+        "grid-status",
+        "GRID_HIDE_EFFECT",
+    ),
 ];
 
 const TOGGLE_FILTER_STYLE: &str = "grid.toggle_filter_style";
@@ -97,10 +112,16 @@ fn grid_panel_menu_items(cx: &mut App) -> Vec<MenuItem> {
 
 /// Column show/hide rows shared by the panel ⋯ Columns submenu and the header right-click menu.
 pub fn column_menu_items() -> Vec<MenuItem> {
-    let mut columns: Vec<MenuItem> = COLUMN_TOGGLES
-        .iter()
-        .map(|&(id, _, label, _)| MenuItem::command(id, label))
-        .collect();
+    let mut columns: Vec<MenuItem> = Vec::new();
+    for (id, _, label, _) in COLUMN_TOGGLES {
+        columns.push(MenuItem::command(id, label));
+        columns.extend(
+            HSS_COLUMN_TOGGLES
+                .iter()
+                .filter(|(.., after)| *after == id)
+                .map(|&(id, _, label, _)| MenuItem::command(id, label)),
+        );
+    }
     columns.extend([
         MenuItem::Separator,
         MenuItem::command("grid.toggle_hide_empty_columns", "grid-hide-empty-columns"),
@@ -860,6 +881,23 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
                     (!ass_only || active_is_ass(cx))
                         && (id != "GRID_HIDE_END" || active_has_end_times(cx)),
                 )
+            });
+        }
+        for (id, column, ..) in HSS_COLUMN_TOGGLES {
+            let bit = column.hide_bit();
+            reg.register_handler(id, move |_args, _window, cx| {
+                update_active_grid(cx, |g, cx| g.toggle_column(bit, cx))?;
+                Ok(json!({ "toggled": bit }))
+            });
+            reg.set_checked(id, move |cx| {
+                active_grid(cx).is_some_and(|g| g.read(cx).hidden_columns() & bit == 0)
+            });
+            reg.set_availability(id, |cx| {
+                if active_grid(cx).is_some_and(|g| g.read(cx).model.has_source_rows()) {
+                    CommandAvailability::Enabled
+                } else {
+                    CommandAvailability::Hidden
+                }
             });
         }
         for id in ["GRID_FILTER_BY_DIALOGUES", "GRID_FILTER_AFTER_SUBS_LOAD"] {

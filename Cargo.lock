@@ -4215,6 +4215,7 @@ version = "0.1.0"
 dependencies = [
  "hikari-ass",
  "hikari-document",
+ "hikari-hss",
  "hikari-line-measures",
  "hikari-override-tags",
  "hikari-subtitle",
@@ -4628,6 +4629,8 @@ dependencies = [
  "hikari-document",
  "hikari-editor-core",
  "hikari-grid-core",
+ "hikari-hss",
+ "hikari-hss-session",
  "hikari-i18n",
  "hikari-perf",
  "hikari-seams",

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use gpui::{App, Bounds, Pixels, Point, Size, point, px, size};
-use hikari_grid_core::{FoldState, GridColumn, LineFilterModel, LineTableModel};
+use hikari_grid_core::{FoldState, GridColumn, LineFilterModel, LineTableModel, SourceKind};
 use hikari_theme::UiFont;
+
+use crate::karaoke_strip::KARAOKE_GUTTER;
 
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
@@ -94,9 +96,10 @@ pub fn default_column_width(col: GridColumn) -> f32 {
         GridColumn::Number => 44.0,
         GridColumn::Layer => 30.0,
         GridColumn::Start | GridColumn::End => 88.0,
-        GridColumn::Style | GridColumn::Actor => 90.0,
+        GridColumn::Style | GridColumn::Actor | GridColumn::Speaker => 90.0,
         GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 38.0,
         GridColumn::Effect => 60.0,
+        GridColumn::Status => 72.0,
         GridColumn::Cps => 36.0,
         GridColumn::Wraps => 46.0,
         GridColumn::Text | GridColumn::Translation => MIN_TEXT_COLUMN_WIDTH,
@@ -109,7 +112,14 @@ pub(crate) fn text_indent(model: &LineTableModel, row: usize) -> f32 {
     } else {
         FOLD_INDENT
     };
-    fold + GROUP_INDENT * model.group_depth_at(row) as f32
+    let part = match model
+        .source_row(row)
+        .and_then(|source| source.kind.as_ref())
+    {
+        Some(SourceKind::KaraokePart { .. }) => FOLD_INDENT + GROUP_INDENT,
+        _ => 0.0,
+    };
+    fold + part + GROUP_INDENT * model.group_depth_at(row) as f32
 }
 
 /// Manages visible columns, user/autofit widths, horizontal/vertical scroll offsets, and cell bounds.
@@ -126,6 +136,7 @@ pub struct ColumnLayout {
     fitted_widths: HashMap<GridColumn, f32>,
     qc_gutter_extra: f32,
     marks_gutter_extra: f32,
+    karaoke_gutter_extra: f32,
     block_strip: f32,
     v_scroll_shown: bool,
     h_scroll_shown: bool,
@@ -145,6 +156,7 @@ impl ColumnLayout {
             fitted_widths: HashMap::new(),
             qc_gutter_extra: 0.0,
             marks_gutter_extra: 0.0,
+            karaoke_gutter_extra: 0.0,
             block_strip: 0.0,
             v_scroll_shown: false,
             h_scroll_shown: false,
@@ -153,6 +165,10 @@ impl ColumnLayout {
 
     pub fn marks_gutter(&self) -> f32 {
         self.marks_gutter_extra
+    }
+
+    pub fn karaoke_gutter(&self) -> f32 {
+        self.karaoke_gutter_extra
     }
 
     pub fn qc_gutter(&self) -> f32 {
@@ -267,7 +283,11 @@ impl ColumnLayout {
         }
 
         let room_if = |needed: bool, room: f32| if needed { room } else { 0.0 };
-        self.qc_gutter_extra = room_if(model.has_qc_notes(), QC_GUTTER_EXTRA);
+        self.qc_gutter_extra = room_if(
+            model.has_qc_notes() || model.has_source_notes(),
+            QC_GUTTER_EXTRA,
+        );
+        self.karaoke_gutter_extra = room_if(model.has_karaoke_blocks(), KARAOKE_GUTTER);
         self.marks_gutter_extra = room_if(model.has_row_marks(), ROW_MARKS_GUTTER_EXTRA);
         self.block_strip = room_if(model.is_filtered(), BLOCK_MARK_STRIP_WIDTH);
 
@@ -311,7 +331,7 @@ impl ColumnLayout {
                 .or_else(|| self.fitted_widths.get(&col).copied())
                 .unwrap_or_else(|| default_column_width(col));
             if col == GridColumn::Number {
-                w += self.qc_gutter_extra + self.marks_gutter_extra;
+                w += self.qc_gutter_extra + self.marks_gutter_extra + self.karaoke_gutter_extra;
             }
             if col == GridColumn::Text {
                 text_idx = Some(idx);
