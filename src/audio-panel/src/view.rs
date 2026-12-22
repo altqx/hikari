@@ -22,15 +22,16 @@ use hikari_audio_core::{
     line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
-use hikari_document::{DocumentSession, LineId, Selection, SessionDiff};
+use hikari_document::{DocumentId, DocumentSession, LineId, Selection, SessionDiff};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
+    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture, panel_in,
     show_context_menu, shown_keys,
 };
 use hikari_theme::ThemeRole;
@@ -267,6 +268,11 @@ pub fn active_audio_panel(cx: &App) -> Option<Entity<AudioPanelView>> {
         .and_then(WeakEntity::upgrade)
 }
 
+/// The Audio panel of the shell window `window`, shown or not.
+pub fn audio_panel_in(window: WindowId, cx: &App) -> Option<Entity<AudioPanelView>> {
+    panel_in(window, cx)
+}
+
 fn set_active_audio_panel(panel: &Entity<AudioPanelView>, cx: &mut App) {
     cx.set_global(ActiveAudioPanel(Some(panel.downgrade())));
 }
@@ -344,6 +350,7 @@ pub struct AudioPanelView {
 /// Snapshot of the workspace's active document read by the audio display between session events.
 #[derive(Default)]
 struct LiveSession {
+    document: Option<DocumentId>,
     spans: Vec<AudioLineSpan>,
     active_idx: i32,
     active_id: Option<LineId>,
@@ -754,6 +761,41 @@ impl AudioPanelView {
         true
     }
 
+    /// Shows the selection's start, or its end, when the waveform scrolls by itself.
+    pub fn scroll_to_line(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        if self.display_options.auto_scroll {
+            let ms = if to_end {
+                self.selection_end_ms
+            } else {
+                self.selection_start_ms
+            };
+            self.view.centre_on(ms, SCROLLBAR_THICKNESS);
+            cx.notify();
+        }
+    }
+
+    /// Takes over the line that is active now, then plays its selection.
+    pub fn play_shown_line(&mut self, cx: &mut Context<Self>) {
+        self.on_workspace_session_changed(cx);
+        self.play_selection(cx);
+    }
+
+    /// Scrolls `ms` to the middle of the waveform, and puts the mark there when `mark` is set.
+    pub fn show_time(&mut self, ms: i32, mark: bool, cx: &mut Context<Self>) {
+        let samples = i64::from(self.view.samples());
+        if !self.view.has_source() || samples <= 0 {
+            return;
+        }
+        if mark {
+            self.timing.set_mark(ms);
+        }
+        let column =
+            self.view.sample_at_ms(i64::from(ms)) / samples - i64::from(self.view.width() / 2);
+        self.view
+            .update_position(column, false, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
     pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
         self.selection_start_ms = start_ms.max(0);
         self.selection_end_ms = end_ms.max(self.selection_start_ms);
@@ -980,6 +1022,9 @@ impl AudioPanelView {
     }
 
     pub fn commit_timing(&mut self, next_line: bool, cx: &mut Context<Self>) -> bool {
+        if !self.has_audio() {
+            return false;
+        }
         let karaoke_text = if self.karaoke_mode && self.karaoke.count() > 0 {
             let text_u16 = self.karaoke.text(self.selection_start_ms);
             Some(String::from_utf16_lossy(&text_u16).into_bytes())
@@ -1022,6 +1067,7 @@ impl AudioPanelView {
         self.refresh_live_session(cx);
         self.modified = false;
         if outcome.next.is_some() {
+            note_line_advanced(cx);
             self.load_active_line_timing();
             self.on_active_line_changed(cx);
         }
@@ -1038,14 +1084,9 @@ impl AudioPanelView {
             if target < 0 || target as usize >= ids.len() {
                 return None;
             }
-            let id = ids[target as usize];
-            session.set_selection(Selection {
-                active: Some(id),
-                anchor: Some(id),
-                extent: Some(id),
-                selected: BTreeSet::from([id]),
-            });
-            Some(pos)
+            session
+                .move_selection(Selection::single(ids[target as usize]))
+                .then_some(pos)
         });
         let Some(Some(previous)) = moved else {
             return false;
@@ -1082,9 +1123,9 @@ impl AudioPanelView {
             active_idx: -1,
             ..LiveSession::default()
         };
-        let entity = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity());
+        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+        live.document = workspace.and_then(|workspace| workspace.active_document());
+        let entity = workspace.and_then(|workspace| workspace.active_session_entity());
         if let Some(entity) = entity {
             let session = entity.read(cx).session();
             live.active_id = session.selection().active;
@@ -1107,13 +1148,14 @@ impl AudioPanelView {
     }
 
     fn on_workspace_session_changed(&mut self, cx: &mut Context<Self>) {
-        let previous = self.live.active_id;
+        let previous = (self.live.document, self.live.active_id);
         let previous_idx = self.live.active_idx;
         self.refresh_live_session(cx);
-        if self.live.active_id != previous {
-            self.previous_active_index = (previous_idx >= 0).then_some(previous_idx);
+        if (self.live.document, self.live.active_id) != previous {
+            self.previous_active_index =
+                (previous_idx >= 0 && self.live.document == previous.0).then_some(previous_idx);
             self.load_active_line_timing();
-            if self.display_options.auto_scroll {
+            if self.display_options.auto_scroll && self.live.active_id.is_some() {
                 self.view
                     .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
             }
@@ -1364,6 +1406,7 @@ impl AudioPanelView {
                 cx.notify();
                 true
             }
+            "AUDIO_LEAD_IN" | "AUDIO_LEAD_OUT" if !self.has_audio() => true,
             "AUDIO_LEAD_IN" => {
                 let (s, e) = legacy_add_lead(
                     self.selection_start_ms,
@@ -1431,6 +1474,12 @@ impl AudioPanelView {
         ctrl: bool,
         cx: &mut Context<Self>,
     ) {
+        if !self.has_audio() {
+            if self.timing.holding() {
+                self.timing.reset();
+            }
+            return;
+        }
         if self.karaoke_mode && self.audio_settings.onset_snap {
             self.ensure_vocal_onsets();
         }
@@ -1439,11 +1488,12 @@ impl AudioPanelView {
             end_ms: self.selection_end_ms,
             modified: self.modified,
         };
-        let keyframes: Vec<i32> = self
+        let ints = |ms: &[i64]| -> Vec<i32> { ms.iter().map(|&ms| ms as i32).collect() };
+        let (keyframes, keyframe_snap) = self
             .shared
             .timeline
             .lock()
-            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
+            .map(|tl| (ints(tl.keyframes_ms()), ints(&tl.keyframe_snap_ms())))
             .unwrap_or_default();
         let (spans, active_idx) = self.session_line_spans();
         let video_frame = self.current_video_frame();
@@ -1454,7 +1504,7 @@ impl AudioPanelView {
             draw_keyframes: self.display_options.draw_keyframes,
             inactive_lines: self.display_options.inactive_lines,
             keyframes_ms: &keyframes,
-            keyframe_snap_ms: &keyframes,
+            keyframe_snap_ms: &keyframe_snap,
             lines: &spans,
             active: active_idx,
             video_frame,
@@ -1587,7 +1637,8 @@ impl AudioPanelView {
         };
         let lx = f32::from(event.position.x - bounds.origin.x);
         let ly = f32::from(event.position.y - bounds.origin.y);
-        self.pointer_over = lx >= 0.0
+        self.pointer_over = self.has_audio()
+            && lx >= 0.0
             && ly >= 0.0
             && lx < f32::from(bounds.size.width)
             && ly < self.view.height() as f32;

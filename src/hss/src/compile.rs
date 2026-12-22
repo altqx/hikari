@@ -1,11 +1,13 @@
 use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
-use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, resolve_includes};
+use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
     AssBlock, EffectBlock, EffectKind, GraphBlock, HssBlock, HssDocument, HssHeader, KaraokeBlock,
     KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplaterKind, TextDirection,
 };
+use crate::script_paths::script_paths_value;
+use crate::srv3::srv3_property;
 use crate::time::format_hss_number;
 use crate::writer::encode_hss;
 use hikari_ass::{
@@ -145,6 +147,8 @@ pub struct CompileOptions<'a> {
     pub no_sdh: bool,
     pub app_version: &'a str,
     pub root_path: &'a str,
+    /// The path from the output's folder to the source's folder, empty when they are the same.
+    pub source_folder: &'a str,
     pub include_limits: IncludeLimits,
     pub embedded_fonts: &'a [(String, Vec<u8>)],
     pub embedded_graphics: &'a [(String, Vec<u8>)],
@@ -159,6 +163,7 @@ impl Default for CompileOptions<'_> {
             no_sdh: false,
             app_version: "0.0.0",
             root_path: "script.hss",
+            source_folder: "",
             include_limits: IncludeLimits::default(),
             embedded_fonts: &[],
             embedded_graphics: &[],
@@ -174,6 +179,10 @@ pub struct CompiledAss {
     pub input_hash: String,
     pub output_hash: String,
     pub diagnostics: Vec<HssDiagnostic>,
+    /// The template, graph, effect and motion blocks that no provider ran, in file order.
+    pub not_run: Vec<HssId>,
+    /// The styles in effect: the included ones, then the file's own.
+    pub styles: Vec<StyleBlock>,
 }
 
 /// Result of verifying a previously compiled ASS file against a `.hss` source document.
@@ -255,7 +264,7 @@ pub fn compile_to_ass(
 
     let mut effect_by_source: HashMap<HssId, &EffectBlock> = HashMap::new();
     let mut motion_by_source: HashMap<HssId, &MotionBlock> = HashMap::new();
-    let mut ass_block: Option<&AssBlock> = None;
+    let mut ass_blocks: Vec<&AssBlock> = Vec::new();
 
     for b in &blocks {
         match b {
@@ -269,23 +278,23 @@ pub fn compile_to_ass(
                     motion_by_source.entry(src.clone()).or_insert(m);
                 }
             }
-            HssBlock::Ass(a) if ass_block.is_none() => {
-                ass_block = Some(a);
-            }
+            HssBlock::Ass(a) => ass_blocks.push(a),
             _ => {}
         }
     }
 
     let mut ass_data_by_line: HashMap<&HssId, Vec<&crate::model::AssExtraDataEntry>> =
         HashMap::new();
-    if let Some(ass) = ass_block {
-        for entry in &ass.data {
-            ass_data_by_line
-                .entry(&entry.line_id)
-                .or_default()
-                .push(entry);
-        }
+    for entry in ass_blocks.iter().flat_map(|ass| &ass.data) {
+        ass_data_by_line
+            .entry(&entry.line_id)
+            .or_default()
+            .push(entry);
     }
+    let ass_block = doc.blocks.iter().find_map(|b| match b {
+        HssBlock::Ass(a) => Some(a),
+        _ => None,
+    });
 
     let doc_seed = doc
         .header
@@ -294,6 +303,7 @@ pub fn compile_to_ass(
         .unwrap_or_else(|| HssId::parse("aaaaaaaa").expect("valid default seed"));
 
     let mut events: Vec<PlannedEvent> = Vec::new();
+    let mut not_run: HashSet<HssId> = HashSet::new();
 
     if options.include_sources_for_aegisub {
         for t in &templates {
@@ -361,9 +371,11 @@ pub fn compile_to_ass(
                             generators,
                             options,
                             &mut events,
+                            &mut not_run,
                         )?;
                         continue;
                     }
+                    not_run.insert(effect.id.clone());
                 }
 
                 if let Some(motion) = motion_by_source.get(&line.id) {
@@ -384,6 +396,7 @@ pub fn compile_to_ass(
                         ));
                         continue;
                     }
+                    not_run.insert(motion.id.clone());
                 }
 
                 events.push(PlannedEvent {
@@ -411,6 +424,7 @@ pub fn compile_to_ass(
                     generators,
                     options,
                     &mut events,
+                    &mut not_run,
                 )?;
             }
             HssBlock::Karaoke(kara) => {
@@ -455,6 +469,8 @@ pub fn compile_to_ass(
                             &style_dirs,
                         ));
                         generated_from_templates = true;
+                    } else {
+                        not_run.extend(matching_templates.iter().map(|t| t.id.clone()));
                     }
                 }
 
@@ -479,6 +495,7 @@ pub fn compile_to_ass(
                     generators,
                     options,
                     &mut events,
+                    &mut not_run,
                 )?;
             }
             _ => {}
@@ -526,9 +543,10 @@ pub fn compile_to_ass(
 
     let script_info_records = build_script_info_records(
         &doc.header,
+        &styles,
         ass_block,
         &templates,
-        options.include_sources_for_aegisub,
+        options,
         &input_hash,
         &output_hash,
     );
@@ -539,7 +557,7 @@ pub fn compile_to_ass(
         records: Chunked::from(script_info_records),
     });
 
-    let garbage_records = build_garbage_records(&doc.header);
+    let garbage_records = build_garbage_records(&doc.header, options.source_folder);
     if !garbage_records.is_empty() {
         sections.push(Section {
             kind: SectionKind::Unknown,
@@ -666,6 +684,7 @@ pub fn compile_to_ass(
         extradata: extradata_table,
         next_line_id,
         frame_rate: None,
+        native: None,
     };
 
     let ass_bytes = encode_ass(&document, SaveOptions::default());
@@ -676,6 +695,13 @@ pub fn compile_to_ass(
         input_hash,
         output_hash,
         diagnostics: include_diags,
+        not_run: blocks
+            .iter()
+            .filter_map(HssBlock::id)
+            .filter(|id| not_run.contains(*id))
+            .cloned()
+            .collect(),
+        styles,
     })
 }
 
@@ -950,9 +976,11 @@ fn build_ass_line(
 
     let mut extradata: Vec<Extradata> = ass_data
         .iter()
-        .map(|entry| Extradata {
-            key: entry.key.as_bytes().to_vec(),
-            value: entry.encoded_value.as_bytes().to_vec(),
+        .map(|entry| {
+            entry.decode().unwrap_or_else(|| Extradata {
+                key: entry.key.as_bytes().to_vec(),
+                value: entry.encoded_value.as_bytes().to_vec(),
+            })
         })
         .collect();
     if let Some(order) = &line.run_order {
@@ -1080,6 +1108,7 @@ fn append_matching_graphs(
     generators: &dyn GeneratorProvider,
     options: &CompileOptions<'_>,
     events: &mut Vec<PlannedEvent>,
+    not_run: &mut HashSet<HssId>,
 ) -> Result<(), CompileError> {
     for g in graphs {
         if let Some(target_style) = &g.style
@@ -1103,6 +1132,8 @@ fn append_matching_graphs(
                 source_id,
                 style_dirs,
             ));
+        } else {
+            not_run.insert(g.id.clone());
         }
     }
     Ok(())
@@ -1377,7 +1408,13 @@ fn graph_as_comment_line(g: &GraphBlock) -> Line {
         end: time_field(DocumentTime::from_microseconds(0)),
         style: sanitize_ass_str(g.style.as_deref().unwrap_or("Default")),
         effect: sanitize_ass_str(&format!("graph {}", g.name)),
-        text: g.body.join("\n").into_bytes(),
+        text: g
+            .body
+            .iter()
+            .map(|line| line.trim_start())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into_bytes(),
         edited: true,
         inserted: true,
         ..Line::default()
@@ -1396,9 +1433,10 @@ fn push_prop(records: &mut Vec<Record<Line>>, key: &str, value: impl Into<String
 
 fn build_script_info_records(
     h: &HssHeader,
+    styles: &[StyleBlock],
     ass_block: Option<&AssBlock>,
     templates: &[&TemplateBlock],
-    include_sources: bool,
+    options: &CompileOptions<'_>,
     input_hash: &str,
     output_hash: &str,
 ) -> Vec<Record<Line>> {
@@ -1467,14 +1505,24 @@ fn build_script_info_records(
         push_prop(&mut records, "Hikari Max Lines", v.to_string());
     }
     if let Some(v) = &h.honya {
-        push_prop(&mut records, "Honya Project", v.clone());
+        push_prop(
+            &mut records,
+            "Honya Project",
+            path_from(options.source_folder, v),
+        );
     }
-    if include_sources
+    if options.include_sources_for_aegisub
         && templates
             .iter()
             .any(|t| t.templater == TemplaterKind::Karaok)
     {
         push_prop(&mut records, "Karaoke Templater", "karaok");
+    }
+    let srv3 = styles
+        .iter()
+        .filter_map(|s| srv3_property(&s.name.replace(',', ";"), s.srv3.as_deref()?));
+    for (i, value) in srv3.enumerate() {
+        push_prop(&mut records, &format!("Hikari srv3 {}", i + 1), value);
     }
     if let Some(ass) = ass_block {
         for raw in &ass.info {
@@ -1496,26 +1544,28 @@ fn build_script_info_records(
     records
 }
 
-fn build_garbage_records(h: &HssHeader) -> Vec<Record<Line>> {
+fn build_garbage_records(h: &HssHeader, source_folder: &str) -> Vec<Record<Line>> {
+    let from_output = |path: &String| path_from(source_folder, path);
     let mut records = Vec::new();
     if let Some(v) = &h.video {
-        push_prop(&mut records, "Video File", v.clone());
+        push_prop(&mut records, "Video File", from_output(v));
     }
     if let Some(v) = &h.audio {
-        push_prop(&mut records, "Audio File", v.clone());
+        push_prop(&mut records, "Audio File", from_output(v));
     }
     if let Some(v) = &h.keyframes {
-        push_prop(&mut records, "Keyframes File", v.clone());
+        push_prop(&mut records, "Keyframes File", from_output(v));
     }
     if let Some(v) = &h.timecodes {
-        push_prop(&mut records, "Timecodes File", v.clone());
+        push_prop(&mut records, "Timecodes File", from_output(v));
     }
     if let Some(aspect) = h.video_aspect {
         push_prop(&mut records, "Video AR Mode", "4");
         push_prop(&mut records, "Video AR Value", format_hss_number(aspect));
     }
     if !h.automation.is_empty() {
-        push_prop(&mut records, "Automation Scripts", h.automation.join("|"));
+        let value = script_paths_value(&h.automation, source_folder);
+        push_prop(&mut records, "Automation Scripts", value);
     }
     if !h.export_steps.is_empty() {
         push_prop(&mut records, "Export Filters", h.export_steps.join("|"));

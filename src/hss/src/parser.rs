@@ -512,17 +512,15 @@ impl<'a> Parser<'a> {
             return;
         }
 
-        if !attached_comments.is_empty() {
-            header
-                .meta
-                .field_comments
-                .push((key.to_owned(), attached_comments));
-        }
-
         let repeatable = matches!(
             key,
             "requires" | "automation" | "export-step" | "font-file" | "graphic-file" | "include"
         );
+        if repeatable {
+            record_repeated_comments(&mut header.meta, key, attached_comments);
+        } else {
+            record_comments(&mut header.meta, key, attached_comments);
+        }
         if !repeatable && !seen.insert(key.to_owned()) {
             self.push_diag(
                 HssSeverity::Warning,
@@ -2834,11 +2832,11 @@ impl<'a> Parser<'a> {
                             }
                         }
                         "style" => {
-                            record_comments(&mut meta, key, comments);
+                            record_repeated_comments(&mut meta, key, comments);
                             tpl.styles.push(val.to_owned());
                         }
                         "actor" => {
-                            record_comments(&mut meta, key, comments);
+                            record_repeated_comments(&mut meta, key, comments);
                             tpl.actors.push(val.to_owned());
                         }
                         "fx" => {
@@ -2858,7 +2856,7 @@ impl<'a> Parser<'a> {
                             tpl.unless_cond = Some(val.to_owned());
                         }
                         "loop" => {
-                            record_comments(&mut meta, key, comments);
+                            record_repeated_comments(&mut meta, key, comments);
                             match parse_template_loop(val) {
                                 Some(lp) => tpl.loops.push(lp),
                                 None => self.push_diag(
@@ -3056,7 +3054,7 @@ impl<'a> Parser<'a> {
                     comments,
                     ..
                 } => {
-                    record_comments(&mut meta, "source", comments);
+                    record_repeated_comments(&mut meta, "source", comments);
                     let val = value.as_deref().unwrap_or("");
                     match HssId::parse(val) {
                         Ok(sid) => eff.sources.push(sid),
@@ -3276,7 +3274,7 @@ impl<'a> Parser<'a> {
                     let val = value.as_deref().unwrap_or("");
                     match key {
                         "source" => {
-                            record_comments(&mut meta, key, comments);
+                            record_repeated_comments(&mut meta, key, comments);
                             match HssId::parse(val) {
                                 Ok(sid) => motion.sources.push(sid),
                                 Err(_) => self.push_diag(
@@ -3920,7 +3918,7 @@ impl<'a> Parser<'a> {
                     comments,
                     ..
                 } => {
-                    record_comments(&mut meta, "info", comments);
+                    record_repeated_comments(&mut meta, "info", comments);
                     ass.info.push(value.unwrap_or_default());
                 }
                 ParsedBlockItem::Field {
@@ -3930,7 +3928,7 @@ impl<'a> Parser<'a> {
                     comments,
                     ..
                 } => {
-                    record_comments(&mut meta, "data", comments);
+                    record_repeated_comments(&mut meta, "data", comments);
                     let val = value.as_deref().unwrap_or("");
                     let mut parts = val.splitn(3, ' ');
                     let (Some(lid), Some(k), Some(enc)) =
@@ -3969,7 +3967,7 @@ impl<'a> Parser<'a> {
                     comments,
                     ..
                 } => {
-                    record_comments(&mut meta, "section", comments);
+                    record_repeated_comments(&mut meta, "section", comments);
                     ass.sections.push(body);
                 }
                 other => self.handle_extension_or_unknown(other, &mut meta),
@@ -4249,6 +4247,10 @@ fn record_comments(meta: &mut BlockMeta, key: &str, comments: Vec<String>) {
     if !comments.is_empty() {
         meta.field_comments.push((key.to_owned(), comments));
     }
+}
+
+fn record_repeated_comments(meta: &mut BlockMeta, key: &str, comments: Vec<String>) {
+    meta.field_comments.push((key.to_owned(), comments));
 }
 
 fn span_of_lines(lines: &[RawLine<'_>]) -> SourceSpan {

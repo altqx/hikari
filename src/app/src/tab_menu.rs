@@ -163,7 +163,12 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
 }
 
 /// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
-pub fn tab_menu_items(tab: Option<DocumentId>, cx: &App) -> Vec<MenuItem> {
+/// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
+pub fn tab_menu_items(
+    tab: Option<DocumentId>,
+    first_visible: Option<DocumentId>,
+    cx: &App,
+) -> Vec<MenuItem> {
     let (open_docs, dirty, destination, switch_rows) = cx
         .try_global::<WorkspaceHandle>()
         .map(|handle| {
@@ -176,10 +181,13 @@ pub fn tab_menu_items(tab: Option<DocumentId>, cx: &App) -> Vec<MenuItem> {
             let switch_rows = open_docs
                 .iter()
                 .filter_map(|&doc_id| {
-                    let label = ws.tab_label(doc_id, cx)?;
+                    let name = ws.tab_name(doc_id, cx)?;
                     Some(MenuItem::Literal(Box::new(
-                        LiteralMenuItem::new(SWITCH_CMD, label)
-                            .args(json!({ "document": doc_id.0 }))
+                        LiteralMenuItem::new(SWITCH_CMD, name)
+                            .args(json!({
+                                "document": doc_id.0,
+                                "first_visible": first_visible.map(|first| first.0),
+                            }))
                             .checked(active == Some(doc_id)),
                     )))
                 })
@@ -308,8 +316,14 @@ pub fn register_tab_menu_commands(cx: &mut App) {
         });
         reg.register_handler(SWITCH_CMD, |args, _, cx| {
             let id = document_arg(args)?;
+            let first_visible = args.get("first_visible").and_then(Value::as_u64);
             let ws = workspace(cx)?;
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
+            ws.update(cx, |ws, cx| {
+                if let Some(first) = first_visible {
+                    ws.swap_tabs(id, DocumentId(first), cx);
+                }
+                ws.set_active(id, cx);
+            });
             Ok(Value::Null)
         });
         reg.register_handler(CLOSE_CMD, |args, window, cx| {

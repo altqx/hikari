@@ -3,12 +3,14 @@ use std::path::Path;
 
 use gpui::{App, Global};
 use hikari_document::DocumentId;
-use hikari_shell::{MediaSessionHandle, WorkspaceChanged, WorkspaceHandle};
+use hikari_shell::{WorkspaceChanged, WorkspaceHandle};
 use hikari_tools::AegisubFrameTimes;
 use hikari_workspace::TabMediaPaths;
 
+use crate::media_tabs::{audio_of_video, media_document};
+use crate::video_wiring::LiveVideoHandle;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum MediaFile {
     Audio,
     Video,
@@ -54,6 +56,38 @@ impl TabMedia {
             timecodes: self.timecodes.clone(),
         }
     }
+
+    pub(crate) fn set_video(&mut self, video: String) {
+        if !video.is_empty() {
+            self.mark_dropped(MediaFile::Video, false);
+        }
+        self.video = video;
+        self.position_ms = 0;
+        self.file_frame = None;
+        self.file_aspect = None;
+    }
+
+    /// Records the audio that is loaded, which may be the video's own.
+    pub(crate) fn set_audio(&mut self, audio: String) {
+        let from_video = !audio.is_empty() && audio == audio_of_video(&self.video);
+        if !audio.is_empty() {
+            self.mark_dropped(MediaFile::Audio, false);
+        }
+        self.audio_from_video &= from_video;
+        self.audio = if from_video {
+            String::new()
+        } else {
+            audio.clone()
+        };
+        self.opened_audio = audio;
+    }
+
+    pub(crate) fn mark_dropped(&mut self, file: MediaFile, dropped: bool) {
+        self.dropped.retain(|&kept| kept != file);
+        if dropped {
+            self.dropped.push(file);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -80,7 +114,6 @@ pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
 }
 
 /// The files to show for a document; audio that comes from the video has the video's path.
-#[allow(dead_code)]
 pub(crate) fn tab_media_paths(document: DocumentId, cx: &App) -> TabMediaPaths {
     tab_media(document, cx)
         .map(TabMedia::paths)
@@ -124,14 +157,13 @@ pub(crate) fn carry_tab_media(old: DocumentId, replacement: DocumentId, cx: &mut
 
 /// Where the loaded video stands, if it is this document's.
 pub(crate) fn shown_video_position(document: DocumentId, cx: &App) -> Option<i64> {
-    let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    if workspace.active_document() != Some(document) {
+    if media_document(cx) != Some(document) {
         return None;
     }
-    let media = tab_media(document, cx)?;
-    let timeline = cx.try_global::<MediaSessionHandle>()?.0.read(cx).timeline();
-    if timeline.video_path()? != Path::new(&media.video) {
+    let live = &cx.try_global::<LiveVideoHandle>()?.0;
+    if live.path()? != Path::new(&tab_media(document, cx)?.video) {
         return None;
     }
-    timeline.timecodes().ms_at_frame(timeline.current_frame()?)
+    let (timebase, _, frame) = live.timing_snapshot()?;
+    Some(i64::from(timebase.ms_at(i32::try_from(frame).ok()?)))
 }

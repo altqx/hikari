@@ -282,7 +282,7 @@ pub fn default_menu_bar() -> MenuBarModel {
             "video",
             "main-window-video",
             vec![
-                MenuItem::command("GLOBAL_OPEN_VIDEO", "main-window-open-video-35879ba2"),
+                MenuItem::command("GLOBAL_OPEN_VIDEO", "main-window-open-video-b48333f4"),
                 MenuItem::submenu(
                     "video-recently-opened-videos",
                     "main-window-recently-opened-videos",

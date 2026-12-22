@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -15,13 +16,16 @@ use hikari_shell::{
     command_window, commit_pending_edits, discard_unapplied_work, has_unapplied_work,
     next_shell_window, shell_window_of,
 };
+use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
 
 use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
-use super::saving::{confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as};
+use super::saving::{
+    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, tab_title,
+};
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
 use crate::tab_media::carry_tab_media;
 
@@ -41,17 +45,82 @@ enum CloseKind {
 
 /// The `UnsavedChanges.qml` wording for a review another command asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Wording {
+pub(crate) enum Wording {
     All,
     Files,
     Open,
     Tab,
 }
 
-/// The command `documents.review_close` runs once its review lets the close through.
-struct PendingCommand(String);
+type Step = Box<dyn FnOnce(&mut App)>;
 
-impl Global for PendingCommand {}
+/// What a review for something other than closing runs once it lets that through.
+struct PendingStep(Step);
+
+impl Global for PendingStep {}
+
+#[derive(Default)]
+struct WaitingSteps(VecDeque<Step>);
+
+impl Global for WaitingSteps {}
+
+fn is_reviewing(cx: &App) -> bool {
+    cx.has_global::<PendingStep>()
+        || super::dialog_window::is_open(QUESTION, cx)
+        || super::dialog_window::is_open(REVIEW, cx)
+}
+
+/// Runs `step` now, or once the open question about unsaved files is answered.
+pub(crate) fn after_review(step: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_reviewing(cx) {
+        let waiting = &mut cx.default_global::<WaitingSteps>().0;
+        waiting.push_back(Box::new(step));
+    } else {
+        step(cx);
+    }
+}
+
+fn run_waiting(cx: &mut App) {
+    cx.defer(|cx| {
+        while !is_reviewing(cx) {
+            let Some(step) = cx.default_global::<WaitingSteps>().0.pop_front() else {
+                return;
+            };
+            step(cx);
+        }
+    });
+}
+
+/// Asks about the listed documents with unsaved changes, then runs `then`; Cancel drops it.
+/// Gives how many it asks about.
+pub(crate) fn review_then(
+    listed: &[DocumentId],
+    wording: Wording,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> usize {
+    let docs: Vec<Unsaved> = unsaved_documents(cx)
+        .into_iter()
+        .filter(|doc| listed.contains(&doc.id))
+        .collect();
+    let count = docs.len();
+    if count == 0 {
+        then(cx);
+    } else {
+        cx.set_global(PendingStep(Box::new(then)));
+        review(CloseKind::Command(wording), docs, cx);
+    }
+    count
+}
+
+#[cfg(test)]
+pub(crate) fn answer_review(lets_through: bool, cx: &mut App) {
+    if lets_through {
+        finish_close(CloseKind::Command(Wording::Open), cx);
+    } else {
+        cancel_close(cx);
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Unsaved {
@@ -164,13 +233,6 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
     }
 }
 
-pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
-    destination
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
-}
-
 /// The open documents Save all writes.
 pub(super) fn edited_documents(cx: &mut App) -> Vec<Unsaved> {
     commit_pending_edits(cx);
@@ -212,7 +274,7 @@ fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
             let destination = ws.destination(id);
             Unsaved {
                 id,
-                title: document_title(destination, cx),
+                title: tab_title(id, cx),
                 folder: destination
                     .and_then(|p| p.parent())
                     .map(|p| p.display().to_string())
@@ -288,9 +350,10 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::New(id) => replace_with_new(id, cx),
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
-            CloseKind::Command(_) => run_pending_command(cx),
+            CloseKind::Command(_) => run_pending_step(cx),
             CloseKind::Quit => cx.quit(),
         }
+        run_waiting(cx);
     });
 }
 
@@ -302,13 +365,10 @@ fn discard_window(shell: WindowId, cx: &mut App) {
     crate::windows::remove(shell, cx);
 }
 
-fn run_pending_command(cx: &mut App) {
-    if !cx.has_global::<PendingCommand>() {
-        return;
-    }
-    let then = cx.remove_global::<PendingCommand>().0;
-    if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
-        save_failed(&err, cx);
+fn run_pending_step(cx: &mut App) {
+    if cx.has_global::<PendingStep>() {
+        let PendingStep(step) = cx.remove_global::<PendingStep>();
+        step(cx);
     }
 }
 
@@ -320,10 +380,15 @@ fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         .filter(|t| !t.is_empty())
         .ok_or_else(|| CommandError::Execution("review_close needs a \"then\" command".into()))?
         .to_owned();
-    let listed: Vec<u64> = args
+    let listed: Vec<DocumentId> = args
         .get("documents")
         .and_then(Value::as_array)
-        .map(|ids| ids.iter().filter_map(Value::as_u64).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_u64)
+                .map(DocumentId)
+                .collect()
+        })
         .unwrap_or_default();
     let wording = match args.get("kind").and_then(Value::as_str) {
         Some("all") => Wording::All,
@@ -331,24 +396,36 @@ fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         Some("tab" | "close") => Wording::Tab,
         _ => Wording::Open,
     };
-    let docs: Vec<Unsaved> = unsaved_documents(cx)
-        .into_iter()
-        .filter(|doc| listed.contains(&doc.id.0))
-        .collect();
-    let count = docs.len();
-    cx.set_global(PendingCommand(then));
-    if count == 0 {
-        run_pending_command(cx);
-    } else {
-        review(CloseKind::Command(wording), docs, cx);
+    let run = move |cx: &mut App| {
+        if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
+            save_failed(&err, cx);
+        }
+    };
+    if is_reviewing(cx) {
+        after_review(
+            move |cx| {
+                review_then(&listed, wording, run, cx);
+            },
+            cx,
+        );
+        return Ok(json!({ "waiting": true }));
     }
-    Ok(json!({ "unsaved": count }))
+    Ok(json!({ "unsaved": review_then(&listed, wording, run, cx) }))
+}
+
+/// Whether the question about unsaved files before a quit is open.
+pub(crate) fn is_quit_review_open(cx: &App) -> bool {
+    use super::dialog_window::hosted_view;
+    hosted_view::<CloseQuestion>(QUESTION, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
+        || hosted_view::<CloseReview>(REVIEW, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
 }
 
 fn cancel_close(cx: &mut App) {
-    if cx.has_global::<PendingCommand>() {
-        cx.remove_global::<PendingCommand>();
+    crate::launch_handover::quit_cancelled(cx);
+    if cx.has_global::<PendingStep>() {
+        cx.remove_global::<PendingStep>();
     }
+    run_waiting(cx);
     if let Some(ui) = super::updates_ui::updates(cx) {
         ui.update(cx, |ui, cx| ui.cancel_restart(cx));
     }
@@ -962,6 +1039,21 @@ pub(crate) fn register(cx: &mut App) {
             );
             Ok(json!({ "picker": true }))
         });
+        reg.register_handler("GLOBAL_SAVE_TRANSLATION", |_, window, cx| {
+            let id = document_to_save(window.as_deref(), cx)?;
+            let picker = turn_off_translation_mode_of(id, cx);
+            if picker {
+                save_as(id, Box::new(|_| {}), cx);
+            }
+            Ok(json!({ "picker": picker }))
+        });
+        reg.set_availability("GLOBAL_SAVE_TRANSLATION", |cx| {
+            if translation_mode_on(cx) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
         reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
         reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
             Ok(request_close(CloseKind::Quit, cx))
@@ -1020,17 +1112,121 @@ pub(crate) fn register(cx: &mut App) {
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gpui::{Entity, TestAppContext};
-    use hikari_document::DocumentSession;
+    use hikari_ass::load_ass;
+    use hikari_document::{DocumentSession, SubtitleDocument};
     use hikari_shell::{
-        DocumentSessionEntity, I18nEntity, I18nHandle, UnappliedWork, WorkspaceEntity,
-        install_shell_globals, register_unapplied_work,
+        DocumentSessionEntity, FileDialogBackend, FileDialogCallback, FileDialogOutcome,
+        FileDialogService, I18nEntity, I18nHandle, OpenFileRequest, OpenFolderRequest,
+        SaveFileRequest, UnappliedWork, WorkspaceEntity, install_shell_globals,
+        register_unapplied_work,
     };
 
     use super::*;
+
+    struct Picks(Option<PathBuf>);
+
+    impl FileDialogBackend for Picks {
+        fn open_files(
+            &self,
+            _: OpenFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no file");
+        }
+
+        fn open_folders(
+            &self,
+            _: OpenFolderRequest,
+            _: PathBuf,
+            _: SharedString,
+            _: &mut App,
+            _: FileDialogCallback,
+        ) {
+            unreachable!("saving opens no folder");
+        }
+
+        fn save_file(
+            &self,
+            _: SaveFileRequest,
+            _: PathBuf,
+            _: SharedString,
+            cx: &mut App,
+            done: FileDialogCallback,
+        ) {
+            let outcome = match &self.0 {
+                Some(path) => FileDialogOutcome::Selected(vec![path.clone()]),
+                None => FileDialogOutcome::Cancelled,
+            };
+            done(outcome, cx);
+        }
+    }
+
+    const TRANSLATED: &str = "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Style: O\n\n\
+        [Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,Gate\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Brama\n";
+
+    fn save_translation(cx: &mut App) -> Result<Value, CommandError> {
+        CommandRegistry::dispatch_global("GLOBAL_SAVE_TRANSLATION", &Value::Null, None, cx)
+    }
+
+    #[gpui::test]
+    fn save_translation_writes_a_new_file_and_leaves_the_original(cx: &mut TestAppContext) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-save-translation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).expect("create the test folder");
+        let (original, new) = (folder.join("both.ass"), folder.join("pl.ass"));
+        fs::write(&original, TRANSLATED).expect("write the original");
+        let read = |path: &Path| fs::read_to_string(path).expect("read a saved file");
+
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register(cx);
+            let document = SubtitleDocument::new(load_ass(TRANSLATED.as_bytes()).document);
+            ws.update(cx, |ws, cx| {
+                let id = ws.create_unsaved(document, cx);
+                ws.set_destination(id, Some(original.clone()), cx);
+            });
+            let session = ws.read(cx).active_session_entity().expect("a session");
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(None))));
+            save_translation(cx).expect("asks where to save");
+            assert!(!translation_mode_on(cx));
+            assert_eq!(read(&original), TRANSLATED);
+            assert!(!new.exists());
+            assert!(
+                save_translation(cx).is_err(),
+                "greyed outside Translation mode"
+            );
+
+            session.update(cx, |doc, cx| {
+                doc.update_session(cx, |session| assert!(session.undo()));
+            });
+            assert!(translation_mode_on(cx));
+
+            cx.set_global(FileDialogService::new(Arc::new(Picks(Some(new.clone())))));
+            save_translation(cx).expect("saves the translation");
+        });
+
+        assert_eq!(read(&original), TRANSLATED);
+        let saved = read(&new);
+        assert!(saved.contains("Default,,0,0,0,,Brama"));
+        assert!(!saved.contains("Gate") && !saved.contains("TLMode"));
+        let _ = fs::remove_dir_all(&folder);
+    }
 
     fn type_into_first_line(session: &mut DocumentSession, text: &[u8]) {
         let line = session.document().lines().next().expect("a line").id;

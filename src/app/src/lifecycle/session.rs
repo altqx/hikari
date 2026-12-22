@@ -28,7 +28,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::dialog_window::{tr, tr_args, tr_count};
-use crate::tab_media::{TabMedia, shown_video_position, tab_media, update_tab_media};
+use crate::media_tabs::reopen_tab_media;
+use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
 use crate::windows::{self, WindowPlace};
 
 const LAST_SESSION: &str = "last-session.json";
@@ -502,11 +503,7 @@ fn forget_arrangement(tab: &mut TabJson) {
 /// The media `document` is saved with: its own, or the file the restored session named and that is
 /// still missing.
 fn save_media(document: DocumentId, tab: &mut TabJson, unresolved: &[Unresolved], cx: &App) {
-    // MUST KILL: opening a file doesn't record its media yet, so a tab without a record keeps the
-    // media its file was last saved with.
-    let Some(media) = tab_media(document, cx).cloned() else {
-        return;
-    };
+    let media = tab_media(document, cx).cloned().unwrap_or_default();
     let or_missing = |own: &str, kind: &str| {
         let missing = unresolved
             .iter()
@@ -776,7 +773,6 @@ fn restore_media(document: DocumentId, tab: &TabJson, cx: &mut App) {
     let audio = found("audio", tab.audio.as_deref().unwrap_or_default());
     let position_ms = if video.is_empty() { 0 } else { tab.position };
     update_tab_media(document, cx, |media| {
-        // MUST KILL: the timecodes file isn't read here; frame_times stays empty until W5 reads it.
         *media = TabMedia {
             video,
             position_ms,
@@ -896,36 +892,34 @@ fn retry_restore(row: usize, cx: &mut App) -> bool {
         }
         select_row(entry.document, entry.active_line, cx);
     } else {
-        update_tab_media(entry.document, cx, |media| {
+        let file = update_tab_media(entry.document, cx, |media| {
             let path = entry.path.clone();
             match entry.kind {
-                "video" => (media.video, media.position_ms) = (path, entry.position),
-                "audio" => media.audio = path,
-                "keyframes" => media.keyframes = path,
-                _ => media.timecodes = path,
+                "video" => {
+                    media.set_video(path);
+                    media.position_ms = entry.position;
+                    MediaFile::Video
+                }
+                "audio" => {
+                    media.audio = path;
+                    MediaFile::Audio
+                }
+                "keyframes" => {
+                    media.keyframes = path;
+                    MediaFile::Keyframes
+                }
+                _ => {
+                    media.timecodes = path;
+                    MediaFile::Timecodes
+                }
             }
         });
-        open_if_shown(&entry, cx);
+        reopen_tab_media(entry.document, file, cx);
     }
     cx.global_mut::<SessionState>().unresolved.remove(row);
     save_last_session(false, cx);
     unresolved_changed(cx);
     true
-}
-
-fn open_if_shown(entry: &Unresolved, cx: &mut App) {
-    let shown = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_document());
-    if shown == Some(entry.document) {
-        let command = match entry.kind {
-            "video" => "GLOBAL_OPEN_VIDEO",
-            "audio" => "GLOBAL_OPEN_AUDIO",
-            "keyframes" => "GLOBAL_OPEN_KEYFRAMES",
-            _ => "GLOBAL_OPEN_TIMECODES",
-        };
-        let _ = CommandRegistry::dispatch_global(command, &json!({ "file": entry.path }), None, cx);
-    }
 }
 
 /// Qt's `relinkRestore`: the user finds the file, then it is retried from there.
@@ -1263,8 +1257,14 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
 fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_LOAD_LAST_SESSION", |_, _, cx| load_last_session(cx));
-        reg.register_handler("GLOBAL_LOAD_EXTERNAL_SESSION", |_, _, cx| {
-            load_session_from_file(cx)
+        reg.register_handler("GLOBAL_LOAD_EXTERNAL_SESSION", |args, _, cx| {
+            match args.get("file").and_then(Value::as_str) {
+                Some(file) if !file.is_empty() => {
+                    load_session_file(Path::new(file), cx);
+                    Ok(json!({ "file": file }))
+                }
+                _ => load_session_from_file(cx),
+            }
         });
         reg.register_handler("GLOBAL_SAVE_EXTERNAL_SESSION", |_, _, cx| {
             save_session_to_file(cx)

@@ -293,6 +293,19 @@ impl AudioBox {
         }
     }
 
+    /// The silence or noise a dummy audio name stands for.
+    pub fn dummy_audio(name: &str) -> Option<DisplayAudio> {
+        if !Self::is_dummy_name(name) {
+            return None;
+        }
+        let samples = Self::dummy_samples(name);
+        Some(if name.contains("noise") {
+            DisplayAudio::noise(Self::DUMMY_RATE, samples)
+        } else {
+            DisplayAudio::silence(Self::DUMMY_RATE, samples)
+        })
+    }
+
     pub fn new(port: Arc<dyn DisplayAudioPort>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
@@ -370,13 +383,7 @@ impl AudioBox {
             s.from_video = false;
             s.video_new_index = false;
             s.video_index_file.clear();
-            if Self::is_dummy_name(path) {
-                let samples = Self::dummy_samples(path);
-                let audio = if path.contains("noise") {
-                    DisplayAudio::noise(Self::DUMMY_RATE, samples)
-                } else {
-                    DisplayAudio::silence(Self::DUMMY_RATE, samples)
-                };
+            if let Some(audio) = Self::dummy_audio(path) {
                 s.audio = Some(Arc::new(audio));
                 s.progress = 1.0;
                 s.state = AudioBoxState::Ready;

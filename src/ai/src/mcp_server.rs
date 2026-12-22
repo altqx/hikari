@@ -114,6 +114,13 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+// Closing alone can leave the port busy: a process another thread is starting holds a copy of the
+// socket until its `exec`.
+#[cfg(unix)]
+fn stop_listening(listener: &TcpListener) {
+    let _ = rustix::net::shutdown(listener, rustix::net::Shutdown::Both);
+}
+
 pub type SidecarFor = Arc<dyn Fn() -> Option<WeakSidecarHost> + Send + Sync>;
 pub type SkillsFor = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
@@ -382,6 +389,8 @@ impl McpServer {
                     Err(_) => break,
                 }
             }
+            #[cfg(unix)]
+            stop_listening(&listener);
         });
         self.inner.lock().expect("mcp server mutex").http_join = Some(join);
         Ok(bound_port)

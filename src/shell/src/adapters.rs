@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
-use hikari_document::document_files::{ProjectGarbageEdit, select_saved_active_line};
+use hikari_document::document_files::{
+    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+};
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
@@ -23,6 +25,7 @@ use hikari_settings::{
 };
 use hikari_task_pool::TaskPool;
 
+use crate::I18nHandle;
 use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
@@ -772,6 +775,7 @@ impl SharedSessionEntity {
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
+        let other_document = self.active_document != doc_id;
         self.active_document = doc_id;
         self.active_session = session.clone();
         self._session_sub = session.as_ref().map(|entity| {
@@ -795,7 +799,7 @@ impl SharedSessionEntity {
             }
             None => (Selection::default(), PlaybackCursor::default()),
         };
-        self.sync_fields(selection, playback, false, cx);
+        self.sync_fields(selection, playback, other_document, cx);
     }
 
     fn sync_fields(
@@ -1009,8 +1013,9 @@ impl DocumentSessionEntity {
         cx.notify();
     }
 
+    /// See [`DocumentSession::move_selection`].
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_selection(selection))
+        self.mutate(cx, |s| s.move_selection(selection))
     }
 
     pub fn navigate_to(&mut self, line: LineId, cx: &mut Context<Self>) -> bool {
@@ -1346,6 +1351,13 @@ pub struct WindowDocumentChanged {
     pub session: Option<Entity<DocumentSessionEntity>>,
 }
 
+/// A tab's name and, with unsaved changes, its place in the undo history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabText {
+    pub name: String,
+    pub unsaved_step: Option<usize>,
+}
+
 struct DocumentMeta {
     destination: Option<PathBuf>,
     imported_from: Option<PathBuf>,
@@ -1417,6 +1429,22 @@ impl WorkspaceEntity {
         self.project_garbage_source = Some(source);
     }
 
+    /// The `[Aegisub Project Garbage]` edits a copy of `id` written for `destination` takes.
+    pub fn project_garbage_to_save(
+        &self,
+        id: DocumentId,
+        destination: &Path,
+        cx: &App,
+    ) -> Vec<ProjectGarbageEdit> {
+        let ass = self
+            .session(id, cx)
+            .is_some_and(|s| s.parts().format == SubtitleFormat::Ass);
+        let source = self.project_garbage_source.as_ref().filter(|_| ass);
+        source
+            .map(|source| source(id, destination, self.active == Some(id), cx))
+            .unwrap_or_default()
+    }
+
     pub fn tab_text_max_chars(&self) -> usize {
         self.tab_text_max_chars
     }
@@ -1433,24 +1461,37 @@ impl WorkspaceEntity {
         true
     }
 
-    /// Computes the truncated tab label for `id` using the current `program.tabTextMaxChars` limit.
+    /// The file name, else the title, else the translated "Untitled".
+    pub fn tab_name(&self, id: DocumentId, cx: &App) -> Option<String> {
+        self.meta.get(&id)?;
+        Some(self.name(id).unwrap_or_else(|| {
+            cx.try_global::<I18nHandle>()
+                .map(|i18n| i18n.0.read(cx).get("documents-untitled").into_owned())
+                .unwrap_or_default()
+        }))
+    }
+
+    /// The tab's text, cut to `program.tabTextMaxChars` with the undo step and its star counted in.
+    pub fn tab_text(&self, id: DocumentId, cx: &App) -> Option<TabText> {
+        let name = self.tab_name(id, cx)?;
+        let unsaved_step = self
+            .session(id, cx)
+            .filter(|session| session.is_dirty())
+            .map(|session| session.history_cursor());
+        let mark = unsaved_step.map_or(0, |step| step.to_string().len() + 1);
+        let shown = self.tab_text_max_chars.saturating_sub(mark);
+        Some(TabText {
+            name: name.chars().take(shown).collect(),
+            unsaved_step,
+        })
+    }
+
+    /// [`tab_text`](Self::tab_text) as one string, such as `3*episode.ass`.
     pub fn tab_label(&self, id: DocumentId, cx: &App) -> Option<String> {
-        let meta = self.meta.get(&id)?;
-        let name = meta
-            .destination
-            .as_deref()
-            .and_then(|path| path.file_name())
-            .and_then(|s| s.to_str())
-            .or_else(|| self.titles.get(&id).map(String::as_str))
-            .unwrap_or("Untitled");
-        let full = if let Some(session) = self.session(id, cx)
-            && session.is_dirty()
-        {
-            format!("{}*{name}", session.history_steps().len())
-        } else {
-            name.to_owned()
-        };
-        Some(full.chars().take(self.tab_text_max_chars).collect())
+        self.tab_text(id, cx).map(|text| match text.unsaved_step {
+            Some(step) => format!("{step}*{}", text.name),
+            None => text.name,
+        })
     }
 
     pub fn set_save_options(&mut self, options: SaveOptions) {
@@ -1538,10 +1579,24 @@ impl WorkspaceEntity {
         self.titles.get(&id).map(String::as_str)
     }
 
+    /// The name of the document's file, or its title while it has none.
+    pub fn name(&self, id: DocumentId) -> Option<String> {
+        self.destination(id)
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
+            .or_else(|| self.title(id).map(str::to_owned))
+    }
+
     pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
         self.meta
             .get(&id)
             .and_then(|entry| entry.known_bytes.as_deref())
+    }
+
+    pub fn set_known_bytes(&mut self, id: DocumentId, bytes: Vec<u8>) {
+        if let Some(entry) = self.meta.get_mut(&id) {
+            entry.known_bytes = Some(bytes);
+        }
     }
 
     pub fn generation(&self, id: DocumentId) -> u64 {
@@ -1740,29 +1795,9 @@ impl WorkspaceEntity {
         let snapshot = entity
             .update(cx, |doc, cx| doc.prepare_save_with_flush(cx))
             .map_err(|_| SaveRefusal::InvalidDraft)?;
-        let active_line = {
-            let doc = entity.read(cx);
-            if doc.parts().format == SubtitleFormat::Ass {
-                let row = doc
-                    .selection()
-                    .active
-                    .and_then(|line_id| doc.document().row(line_id))
-                    .unwrap_or(0);
-                Some(row.to_string().into_bytes())
-            } else {
-                None
-            }
-        };
-        let (layout, project_garbage) = if snapshot.parts.format == SubtitleFormat::Ass {
-            let garbage = self
-                .project_garbage_source
-                .clone()
-                .map(|source| source(id, &destination, self.active == Some(id), cx))
-                .unwrap_or_default();
-            (layout, garbage)
-        } else {
-            (None, Vec::new())
-        };
+        let active_line = active_line_to_save(entity.read(cx).session());
+        let layout = layout.filter(|_| snapshot.parts.format == SubtitleFormat::Ass);
+        let project_garbage = self.project_garbage_to_save(id, &destination, cx);
         Ok(SavePlan {
             document: id,
             generation,

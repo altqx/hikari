@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fmt;
 
 const BASE32_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
@@ -55,6 +56,23 @@ impl HssId {
             out.push(BASE32_ALPHABET[(byte & 0x1f) as usize] as char);
         }
         Ok(Self(out.into_boxed_str()))
+    }
+
+    /// An id made from this one that isn't in `taken`, the same on every run.
+    pub(crate) fn derived_apart_from(&self, taken: &HashSet<Self>) -> Self {
+        (0u32..)
+            .map(|attempt| {
+                let digest = Sha256::digest(format!("{self}\0{attempt}"));
+                Self(
+                    digest[..Self::GENERATED_LEN]
+                        .iter()
+                        .map(|byte| BASE32_ALPHABET[(byte & 0x1f) as usize] as char)
+                        .collect::<String>()
+                        .into_boxed_str(),
+                )
+            })
+            .find(|id| !taken.contains(id))
+            .expect("some id is free")
     }
 
     pub fn as_str(&self) -> &str {
