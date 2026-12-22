@@ -128,6 +128,25 @@ fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
 }
 
 #[test]
+fn quitting_or_a_failed_monitor_while_connecting_leaves_no_process() {
+    for how in ["quit-while-connecting", "monitor-ends-early"] {
+        let dir = TempDir::new(how);
+        let ran = Command::new(HELPER_BIN)
+            .arg("monitored")
+            .arg(how)
+            .arg(&dir.0)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run the monitored helper until it and its monitor have closed their output");
+        assert!(ran.status.success(), "{how}: {ran:?}");
+        assert!(
+            !dir.join("monitor-outlived-app.txt").exists(),
+            "{how}: the monitor outlived the app"
+        );
+    }
+}
+
+#[test]
 fn overlapping_watchdogs_keep_stack_handler_installed() {
     let dir = TempDir::new("overlap");
     let rec_a = dir.join("a.txt");
