@@ -5028,9 +5028,11 @@ dependencies = [
  "encoding_rs",
  "gpui",
  "gpui-component",
+ "hikari-a11y",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-export",
  "hikari-i18n",
  "hikari-line-measures",
@@ -5042,8 +5044,12 @@ dependencies = [
  "hikari-text-encoding",
  "hikari-theme",
  "hikari-tools",
+ "hikari-workspace",
+ "image",
  "regex",
  "serde_json",
+ "smallvec",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -5123,7 +5129,9 @@ dependencies = [
  "hikari-a11y",
  "hikari-ass",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-i18n",
+ "hikari-motion-data",
  "hikari-seams",
  "hikari-settings",
  "hikari-shape",
@@ -5131,7 +5139,11 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
+ "hikari-video",
  "hikari-visual-tools",
+ "hikari-workspace",
+ "image",
  "serde_json",
 ]
 
