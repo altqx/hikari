@@ -245,6 +245,7 @@ pub fn window_modal(window: &Window, dialog: impl IntoElement) -> AnyElement {
             div()
                 .id("windowModal")
                 .occlude()
+                .child(crate::covers_web_views())
                 .w(size.width)
                 .h(size.height)
                 .flex()

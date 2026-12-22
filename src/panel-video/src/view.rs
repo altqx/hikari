@@ -29,7 +29,7 @@ use hikari_shell::{
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
     VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
     VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
-    note_window_panel, open_shortcut_gesture,
+    note_window_panel, open_shortcut_gesture, run_timing_key,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2738,6 +2738,10 @@ impl VideoPanelView {
                 return;
             }
         }
+        if run_timing_key(HotkeyWindow::Video, ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let allow_numpad = cx
             .try_global::<ShellPreferences>()
             .is_some_and(|prefs| prefs.allow_numpad_hotkeys);
@@ -3487,6 +3491,7 @@ impl VideoPanelView {
         let mut menu = div()
             .id("video-zoom-menu")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .flex()
             .flex_col()
             .min_w(px(180.0))

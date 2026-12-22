@@ -44,7 +44,7 @@ use hikari_theme::ThemeMetrics;
 
 use crate::assistant_wiring::arrangement_swapped;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
-pub(crate) use layout::{PRESET_EDITING, PRESET_TYPESETTING};
+pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING, PRESET_TYPESETTING};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
@@ -573,8 +573,7 @@ pub(crate) fn current_preset(cx: &App) -> Option<String> {
 }
 
 pub(crate) fn base_preset(cx: &App) -> String {
-    cx.try_global::<Panels>()
-        .map_or_else(|| PRESET_EDITING.to_owned(), |panels| panels.preset.clone())
+    current_preset(cx).unwrap_or_else(|| PRESET_EDITING.to_owned())
 }
 
 pub(crate) fn in_node_effects(cx: &App) -> bool {

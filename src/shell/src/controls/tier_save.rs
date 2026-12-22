@@ -530,6 +530,7 @@ impl RenderOnce for TierSaveMenu {
             .a11y_menu(texts.title.clone())
             .track_focus(&focus)
             .occlude()
+            .child(crate::covers_web_views())
             .min_w(px(Self::MIN_WIDTH))
             .bg(rgba(c.panel))
             .border_1()

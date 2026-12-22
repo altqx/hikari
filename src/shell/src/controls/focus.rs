@@ -150,8 +150,8 @@ pub(crate) fn space_activates(
         })
 }
 
-/// An unstyled radio button for the caller to draw, as qt-final's bare `AbstractButton`s are:
-/// focus, Space, click and accessibility, with whether its focus outline shows.
+/// An unstyled radio button for the caller to draw, as qt-final's bare `AbstractButton`s are,
+/// with whether its focus outline shows.
 pub fn drawn_radio(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -161,27 +161,42 @@ pub fn drawn_radio(
     cx: &mut App,
 ) -> (Stateful<Div>, bool) {
     let id = id.into();
-    let focus = control_focus(&id, None, true, window, cx);
-    let ring = tab_focused(&focus, window, cx);
-    let held = space_held(&id, window, cx);
-    let activate: Activate = Rc::new(on_activate);
-    let clicked = Rc::clone(&activate);
     let button = div()
-        .id(id)
+        .id(id.clone())
         .role(accesskit::Role::RadioButton)
         .aria_label(label.into())
         .aria_toggled(if checked {
             accesskit::Toggled::True
         } else {
             accesskit::Toggled::False
-        })
-        .track_focus(&focus);
-    let button = space_activates(button, held, activate).on_click(move |event, window, cx| {
-        if !is_keyboard_click(event) {
-            clicked(window, cx);
-        }
-    });
-    (button, ring)
+        });
+    pressable(&id, button, on_activate, window, cx)
+}
+
+/// Makes `element` press like qt-final's `AbstractButton`: a Tab stop that the mouse and Space
+/// press, while Enter stays with the dialog. The flag says whether to draw its [`focus_outline`].
+///
+/// [`focus_outline`]: super::focus_outline
+pub fn pressable(
+    id: &ElementId,
+    element: Stateful<Div>,
+    on_press: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let focus = control_focus(id, None, true, window, cx);
+    let ring = tab_focused(&focus, window, cx);
+    let held = space_held(id, window, cx);
+    let on_press: Activate = Rc::new(on_press);
+    let on_space = Rc::clone(&on_press);
+    let element = space_activates(element.track_focus(&focus), held, on_space).on_click(
+        move |event, window, cx| {
+            if !is_keyboard_click(event) {
+                on_press(window, cx);
+            }
+        },
+    );
+    (element, ring)
 }
 
 /// gpui's own Space click, which [`space_activates`] replaces.
