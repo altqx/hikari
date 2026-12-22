@@ -14,7 +14,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     HotkeyWindow, KeymapHandle, LocaleDirectionExt as _, TypeRole, UiFont, UiFontStyled as _,
-    active_theme, colour_to_rgba,
+    active_theme, colour_to_rgba, open_button_shortcut_gesture,
 };
 use hikari_theme::{Colour, IconBridge, IconColours, ResolvedTheme, ThemeMetrics};
 
@@ -491,6 +491,19 @@ impl EditorPanel {
             + self.inspector_layout().height
             + gaps as f32 * COLUMN_SPACING;
         size(px(inspector.max(strip) + 2.0 * COLUMN_MARGIN_X), px(height))
+    }
+
+    fn sets_shortcut(
+        &self,
+        action: &str,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        click.modifiers().shift
+            && self.state.editable()
+            && self.state.has_line()
+            && open_button_shortcut_gesture(action, HotkeyWindow::Editor, false, window, cx)
     }
 
     fn mapped_tip(&self, text: &str, action: &str, cx: &App) -> SharedString {

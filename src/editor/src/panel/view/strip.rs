@@ -42,9 +42,13 @@ impl EditorPanel {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.toggle_format_tag(tag, Some(window), cx);
-                })),
+                .on_click(cx.listener(
+                    move |this, click: &ClickEvent, window, cx| {
+                        if !this.sets_shortcut(action, click, window, cx) {
+                            this.toggle_format_tag(tag, Some(window), cx);
+                        }
+                    },
+                )),
             );
         }
 
@@ -64,8 +68,10 @@ impl EditorPanel {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.choose_font(window, cx);
+                .on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
+                    if !this.sets_shortcut("EDITBOX_CHANGE_FONT", click, window, cx) {
+                        this.choose_font(window, cx);
+                    }
                 })),
             );
             for slot in 1..=4usize {
@@ -87,8 +93,10 @@ impl EditorPanel {
                     )
                     .child(record_bounds(&anchor))
                     .when(editable, |el| {
-                        el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_colour_dialog_with_click(slot as i32, false, cx);
+                        el.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(COLOUR_ACTIONS[slot - 1], click, window, cx) {
+                                this.open_colour_dialog_with_click(slot as i32, false, cx);
+                            }
                         }))
                         .on_mouse_down(
                             MouseButton::Right,
@@ -139,8 +147,10 @@ impl EditorPanel {
                         cx,
                     )
                     .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.run_translation_tool(id, window, cx);
+                        move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(action, click, window, cx) {
+                                this.run_translation_tool(id, window, cx);
+                            }
                         },
                     )),
                 );
@@ -207,7 +217,8 @@ impl EditorPanel {
                 } else {
                     button.tag.clone()
                 };
-                let tip = self.mapped_tip(&tip_text, &format!("EDITBOX_TAG_BUTTON{}", idx + 1), cx);
+                let action = format!("EDITBOX_TAG_BUTTON{}", idx + 1);
+                let tip = self.mapped_tip(&tip_text, &action, cx);
                 let content: AnyElement = if button.icon.is_empty() {
                     div()
                         .text_color(colour_to_rgba(if editable {
@@ -256,8 +267,10 @@ impl EditorPanel {
                     .a11y_button(name)
                     .child(content)
                     .when(editable, |el| {
-                        el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.trigger_tag_button(idx, Some(window), cx);
+                        el.on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                            if !this.sets_shortcut(&action, click, window, cx) {
+                                this.trigger_tag_button(idx, Some(window), cx);
+                            }
                         }))
                     })
                     .on_mouse_up(

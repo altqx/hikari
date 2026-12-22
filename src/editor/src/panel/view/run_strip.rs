@@ -93,8 +93,7 @@ impl EditorPanel {
 
     fn run_tip(&self, run: &TagRunInfo, kinds: &str, cx: &App) -> SharedString {
         let i18n = self.i18n.read(cx).runtime();
-        let keys = (run.number <= SHORTCUTS)
-            .then(|| format!("EDITBOX_PLACE_RUN_{}", run.number))
+        let keys = run_action(run)
             .and_then(|action| shortcut_text(&action, cx))
             .filter(|keys| !keys.is_empty());
         let how = match keys {
@@ -141,6 +140,7 @@ impl EditorPanel {
             )
         };
         let number = usize::try_from(run.number).unwrap_or_default();
+        let action = run_action(run);
         let badge = div()
             .flex()
             .items_center()
@@ -182,8 +182,13 @@ impl EditorPanel {
             .bg(rest)
             .when(editable, |chip| {
                 chip.hover(move |style| style.bg(hovered))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.place_run_in_translation(number, Some(window), cx);
+                    .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                        let sets_shortcut = action
+                            .as_ref()
+                            .is_some_and(|action| this.sets_shortcut(action, click, window, cx));
+                        if !sets_shortcut {
+                            this.place_run_in_translation(number, Some(window), cx);
+                        }
                     }))
             })
             .child(badge)
@@ -206,6 +211,10 @@ impl EditorPanel {
             );
         with_tip(chip, tip)
     }
+}
+
+fn run_action(run: &TagRunInfo) -> Option<String> {
+    (run.number <= SHORTCUTS).then(|| format!("EDITBOX_PLACE_RUN_{}", run.number))
 }
 
 fn run_args(run: &TagRunInfo, kinds: &str) -> FluentArgs<'static> {
