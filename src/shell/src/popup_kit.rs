@@ -1735,6 +1735,7 @@ impl Render for ListChooser {
                 .absolute()
                 .inset_0()
                 .occlude()
+                .child(crate::covers_web_views())
                 .flex()
                 .items_center()
                 .justify_center()
