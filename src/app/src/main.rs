@@ -427,7 +427,7 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     let api_host = api_host::install_api_host(user_folder, cx);
-    ai_ports::sidecar_ports(user_folder, Some(api_host), &mut ports);
+    ai_ports::sidecar_ports(user_folder, Some(Arc::clone(&api_host)), &mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     if has_ai_updater {
@@ -442,7 +442,7 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new(api_host);
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),

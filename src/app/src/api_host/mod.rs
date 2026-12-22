@@ -10,14 +10,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
+use std::thread::{self, ThreadId};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc as async_mpsc;
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
-use hikari_ai::{AiApiHost, ApiCaller, ApiError, api_errors};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
 use hikari_api::folder_skills::{SkillHost, SkillTiers};
 use hikari_api::{
-    Access, Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
+    Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
     FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost, WorkspaceDocument,
 };
 use hikari_document::{DocumentId, SessionGenerations};
@@ -264,7 +265,7 @@ enum Job {
         caller: Caller,
         operation: String,
         params: Value,
-        reply: mpsc::SyncSender<Result<Value, ApiError>>,
+        reply: ApiReply,
     },
     WriteTarget {
         caller: Caller,
@@ -306,30 +307,54 @@ fn unavailable_error() -> ApiError {
 
 struct AppAiApiHost {
     sender: async_mpsc::UnboundedSender<Job>,
+    ui_thread: ThreadId,
 }
 
-impl AiApiHost for AppAiApiHost {
-    fn call(&self, caller: &ApiCaller, method: &str, params: Value) -> Result<Value, ApiError> {
-        let (tx, rx) = mpsc::sync_channel(1);
+impl AppAiApiHost {
+    fn on_ui_thread(&self) -> bool {
+        thread::current().id() == self.ui_thread
+    }
+
+    fn queue_call(&self, caller: &ApiCaller, method: &str, params: Value, reply: ApiReply) {
         let job = Job::Call {
             caller: to_api_caller(caller),
             operation: method.to_owned(),
             params,
-            reply: tx,
+            reply,
         };
-        if self.sender.unbounded_send(job).is_err() {
+        if let Err(unsent) = self.sender.unbounded_send(job)
+            && let Job::Call { reply, .. } = unsent.into_inner()
+        {
+            reply(Err(unavailable_error()));
+        }
+    }
+}
+
+impl AiApiHost for AppAiApiHost {
+    fn call(&self, caller: &ApiCaller, method: &str, params: Value) -> Result<Value, ApiError> {
+        if self.on_ui_thread() {
             return Err(unavailable_error());
         }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let reply = Box::new(move |result| {
+            let _ = tx.send(result);
+        });
+        self.queue_call(caller, method, params, reply);
         rx.recv().unwrap_or_else(|_| Err(unavailable_error()))
     }
 
-    fn is_write_operation(&self, method: &str) -> bool {
-        Registry::global()
-            .find(method)
-            .is_some_and(|op| op.access == Access::Write)
+    fn submit(&self, caller: &ApiCaller, method: &str, params: Value, done: ApiReply) {
+        if self.on_ui_thread() {
+            self.queue_call(caller, method, params, done);
+        } else {
+            done(self.call(caller, method, params));
+        }
     }
 
     fn write_target(&self, caller: &ApiCaller, params: &Value) -> Option<String> {
+        if self.on_ui_thread() {
+            return None;
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let job = Job::WriteTarget {
             caller: to_api_caller(caller),
@@ -453,7 +478,7 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
                                 .map_err(|err| map_error(*err))
                         })
                     });
-                    let _ = reply.send(result);
+                    reply(result);
                 }
                 Job::WriteTarget {
                     caller,
@@ -472,5 +497,8 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
     })
     .detach();
 
-    Arc::new(AppAiApiHost { sender })
+    Arc::new(AppAiApiHost {
+        sender,
+        ui_thread: thread::current().id(),
+    })
 }

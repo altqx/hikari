@@ -161,41 +161,66 @@ pub fn user_only_setting<'a>(operation: &str, params: &'a Value) -> Option<&'a s
     find_setting(id)?.guard().map(|_| setting)
 }
 
-pub const WRITE_OPERATIONS: &[&str] = &[
-    "automation.run",
-    "automation.run_macro",
-    "commands.run",
-    "document.apply",
-    "document.group_begin",
-    "document.group_end",
-    "effects.apply",
-    "effects.save",
-    "files.write",
-    "karaoke.align",
-    "karaoke.apply_template",
-    "marks.clear",
-    "marks.set",
-    "panels.close",
-    "panels.focus",
-    "panels.open",
-    "plugins.install",
-    "plugins.run",
-    "plugins.scaffold",
-    "presence.set_text",
-    "problems.clear",
-    "problems.fix",
-    "problems.set",
-    "programs.run",
-    "programs.send",
-    "programs.start",
-    "programs.stop",
-    "selection.set",
-    "settings.open",
-    "settings.set",
-    "status_items.set",
-    "translation.project_write",
-    "typeset.apply",
-    "video.set_keyframes",
+pub const READ_OPERATIONS: &[&str] = &[
+    "api.version",
+    "audio.info",
+    "audio.peaks",
+    "automation.macros",
+    "commands.list",
+    "documents.get",
+    "documents.list",
+    "effects.edit",
+    "effects.graph",
+    "effects.graphs",
+    "effects.preview",
+    "files.list",
+    "files.read",
+    "formats.list",
+    "info.list",
+    "karaoke.check",
+    "karaoke.furigana",
+    "karaoke.kanji",
+    "karaoke.onsets",
+    "karaoke.snap",
+    "karaoke.split",
+    "karaoke.syllables",
+    "karaoke.template_preview",
+    "karaoke.time",
+    "lines.find",
+    "lines.get",
+    "lines.list",
+    "marks.list",
+    "nodes.catalogue",
+    "nodes.validate",
+    "panels.list",
+    "plugins.list",
+    "plugins.manifest",
+    "plugins.review",
+    "problems.list",
+    "project.info",
+    "selection.get",
+    "settings.get",
+    "settings.list",
+    "skills.list",
+    "skills.read",
+    "styles.list",
+    "translation.project",
+    "typeset.check",
+    "typeset.clip",
+    "typeset.drawing",
+    "typeset.hydra",
+    "typeset.perspective",
+    "typeset.shift",
+    "vcs.refs",
+    "vcs.show",
+    "video.colours",
+    "video.frame",
+    "video.frame_at_time",
+    "video.frames",
+    "video.info",
+    "video.ink_bounds",
+    "video.keyframes",
+    "video.time_of_frame",
 ];
 
 pub const VIEW_WRITES: &[&str] = &[
@@ -392,8 +417,13 @@ where
     RiskCheck::default()
 }
 
+/// Whether an agent's call may change something; an operation unknown here counts as one that does.
+pub fn is_change(operation: &str) -> bool {
+    !READ_OPERATIONS.contains(&operation)
+}
+
 pub fn asks_permission(operation: &str) -> bool {
-    WRITE_OPERATIONS.contains(&operation) && !VIEW_WRITES.contains(&operation)
+    is_change(operation) && !VIEW_WRITES.contains(&operation)
 }
 
 pub fn decide(mode: AgentMode, operation: &str, is_always_ask: bool, allowed: bool) -> Decision {
@@ -559,6 +589,22 @@ mod tests {
 
     fn setting_risk(setting: &str, value: Value) -> Risk {
         risk_of("settings.set", json!({"setting": setting, "value": value}))
+    }
+
+    #[test]
+    fn agent_policy_every_operation_that_writes_is_a_change_and_so_is_an_unknown_one() {
+        let reference: Value =
+            serde_json::from_str(include_str!("../../api/data/reference-v1.json")).unwrap();
+        let operations = reference["operations"].as_array().unwrap();
+        let known: Vec<&str> = operations.iter().map(|op| string_at(op, "name")).collect();
+        for op in operations {
+            let name = string_at(op, "name");
+            assert_eq!(is_change(name), string_at(op, "access") != "read", "{name}");
+        }
+        for listed in READ_OPERATIONS.iter().chain(VIEW_WRITES) {
+            assert!(known.contains(listed), "{listed}");
+        }
+        assert!(asks_permission("documents.replace_everything"));
     }
 
     #[test]

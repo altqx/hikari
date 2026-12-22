@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
+use hikari_ai::ApiCaller;
 use hikari_api::{Caller, errors};
 use hikari_ass::load_ass;
 use hikari_document::{StagedOpen, SubtitleDocument};
@@ -166,6 +167,34 @@ fn the_reference_is_listed_after_the_tabs_and_refuses_edits(cx: &mut TestAppCont
         json!({ "document": reference.0, "revision": 0, "name": "Edit", "edits": [{ "op": "delete_line", "line": 1 }] }),
     );
     assert_eq!(refused.unwrap_err().code, errors::PROTECTED);
+}
+
+#[gpui::test]
+fn a_call_from_the_window_thread_is_answered_later_and_never_waits(cx: &mut TestAppContext) {
+    let workspace = cx.new(|_| WorkspaceEntity::new());
+    let document = workspace.update(cx, |ws, cx| ws.create_new(cx));
+    let host = cx.update(|cx| {
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        install_api_host(None, cx)
+    });
+    let caller = ApiCaller::new("agent-panel", "Agent panel", true);
+
+    let waited = host.call(&caller, "documents.list", json!({}));
+    assert_eq!(waited.unwrap_err().code, errors::UNAVAILABLE);
+
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let answered = Arc::clone(&answers);
+    host.submit(
+        &caller,
+        "documents.list",
+        json!({}),
+        Box::new(move |result| answered.lock().unwrap().push(result.unwrap())),
+    );
+    assert!(answers.lock().unwrap().is_empty());
+    cx.run_until_parked();
+    let answers = answers.lock().unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0]["documents"][0]["document"], json!(document.0));
 }
 
 #[gpui::test]

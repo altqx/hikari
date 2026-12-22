@@ -1,8 +1,8 @@
 use crate::compaction::apply_compaction;
 use crate::policy::{
     AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
-    always_ask, asks_permission, decide, decide_mcp, judge_request, judge_verdict, string_at,
-    user_only_setting,
+    always_ask, asks_permission, decide, decide_mcp, is_change, judge_request, judge_verdict,
+    string_at, user_only_setting,
 };
 pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
@@ -2707,12 +2707,7 @@ impl AgentThreads {
             (t.clone(), caller, run_stopped)
         };
 
-        let is_write = self
-            .state
-            .wiring
-            .api
-            .as_ref()
-            .is_some_and(|a| a.is_write_operation(operation));
+        let is_write = is_change(operation);
 
         if let Some(ref task) = thread.task {
             let outside = if operation == MCP_CALL_OPERATION || operation == PLUGIN_TOOL_OPERATION {

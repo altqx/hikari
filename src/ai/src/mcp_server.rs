@@ -1,3 +1,4 @@
+use crate::policy::is_change;
 use crate::sidecar_host::WeakSidecarHost;
 use crate::{ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
@@ -441,19 +442,6 @@ impl Drop for McpServer {
     }
 }
 
-fn is_mcp_write_op(operation: &str) -> bool {
-    matches!(
-        operation,
-        "document.apply"
-            | "commands.run"
-            | "settings.set"
-            | "workspace.open"
-            | "workspace.close"
-            | "workspace.save"
-            | "project.write"
-    )
-}
-
 fn caller_for_inner(
     inner: &Arc<Mutex<ServerInner>>,
     mcp: &Value,
@@ -469,7 +457,7 @@ fn caller_for_inner(
             "The call names no MCP connection.",
         ));
     };
-    if is_mcp_write_op(operation) && operation != "document.apply" {
+    if is_change(operation) && operation != "document.apply" {
         return Err(ApiError::new(
             api_errors::REFUSED,
             "Through MCP, only document.apply writes; its edits land in the review.",
