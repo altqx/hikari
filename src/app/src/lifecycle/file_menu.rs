@@ -12,9 +12,9 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    Need, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, apply_unapplied_work,
-    command_window, commit_pending_edits, discard_unapplied_work, has_unapplied_work,
-    next_shell_window, shell_window_of,
+    Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
+    apply_unapplied_work, command_window, commit_pending_edits, discard_unapplied_work,
+    has_unapplied_work, next_shell_window, set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
@@ -24,8 +24,9 @@ use super::dialog_window::{
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, tab_title,
+    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
 };
+use super::view_close;
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
 use crate::tab_media::carry_tab_media;
 
@@ -66,6 +67,7 @@ impl Global for WaitingSteps {}
 
 fn is_reviewing(cx: &App) -> bool {
     cx.has_global::<PendingStep>()
+        || view_close::is_asking(cx)
         || super::dialog_window::is_open(QUESTION, cx)
         || super::dialog_window::is_open(REVIEW, cx)
 }
@@ -111,6 +113,34 @@ pub(crate) fn review_then(
         review(CloseKind::Command(wording), docs, cx);
     }
     count
+}
+
+/// [`review_then`] over the documents among `tabs`, after the view tabs among them agreed to close.
+pub(crate) fn review_tabs_then(
+    tabs: &[TabId],
+    wording: Wording,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
+    let views: Vec<ViewTabId> = tabs.iter().filter_map(|tab| tab.view()).collect();
+    let documents: Vec<DocumentId> = tabs.iter().filter_map(|tab| tab.document()).collect();
+    let review = move |cx: &mut App| {
+        review_then(&documents, wording, then, cx);
+    };
+    if view_close::any_changed(&views, cx) {
+        ask_views(views, review, cx);
+    } else {
+        review(cx);
+    }
+}
+
+/// Runs `then` once the view tabs agreed to close; a refusal is a cancelled close.
+fn ask_views(views: Vec<ViewTabId>, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let then = |cx: &mut App| {
+        then(cx);
+        run_waiting(cx);
+    };
+    view_close::ask_views(views, then, cancel_close, cx);
 }
 
 #[cfg(test)]
@@ -285,10 +315,15 @@ fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
         .collect()
 }
 
+fn shown_tab(window: Option<&Window>, cx: &mut App) -> Option<TabId> {
+    let shell = command_window(window, cx)?;
+    let ws = cx.try_global::<WorkspaceHandle>()?;
+    ws.0.read(cx).current_tab(shell)
+}
+
 fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, CommandError> {
-    let shell = command_window(window, cx);
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_in(shell?))
+    shown_tab(window, cx)
+        .and_then(TabId::document)
         .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
@@ -351,18 +386,22 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
             CloseKind::Command(_) => run_pending_step(cx),
-            CloseKind::Quit => cx.quit(),
+            CloseKind::Quit => super::updates_ui::quit(cx),
         }
         run_waiting(cx);
     });
 }
 
 fn discard_window(shell: WindowId, cx: &mut App) {
+    discard_documents_of(shell, cx);
+    crate::windows::remove(shell, cx);
+}
+
+fn discard_documents_of(shell: WindowId, cx: &mut App) {
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         let heir = next_shell_window(shell, cx);
         ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
     }
-    crate::windows::remove(shell, cx);
 }
 
 fn run_pending_step(cx: &mut App) {
@@ -370,47 +409,6 @@ fn run_pending_step(cx: &mut App) {
         let PendingStep(step) = cx.remove_global::<PendingStep>();
         step(cx);
     }
-}
-
-/// `documents.review_close`: Qt's `reviewClose(kind)` over the listed documents, then `then`.
-fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
-    let then = args
-        .get("then")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| CommandError::Execution("review_close needs a \"then\" command".into()))?
-        .to_owned();
-    let listed: Vec<DocumentId> = args
-        .get("documents")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_u64)
-                .map(DocumentId)
-                .collect()
-        })
-        .unwrap_or_default();
-    let wording = match args.get("kind").and_then(Value::as_str) {
-        Some("all") => Wording::All,
-        Some("files") => Wording::Files,
-        Some("tab" | "close") => Wording::Tab,
-        _ => Wording::Open,
-    };
-    let run = move |cx: &mut App| {
-        if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
-            save_failed(&err, cx);
-        }
-    };
-    if is_reviewing(cx) {
-        after_review(
-            move |cx| {
-                review_then(&listed, wording, run, cx);
-            },
-            cx,
-        );
-        return Ok(json!({ "waiting": true }));
-    }
-    Ok(json!({ "unsaved": review_then(&listed, wording, run, cx) }))
 }
 
 /// Whether the question about unsaved files before a quit is open.
@@ -985,56 +983,95 @@ pub(super) fn review_then_load_session(cx: &mut App) {
 }
 
 fn request_close(kind: CloseKind, cx: &mut App) -> Value {
-    let docs = unsaved_documents(cx);
+    let views = view_close::view_tabs(None, cx);
+    if view_close::any_changed(&views, cx) {
+        ask_views(
+            views,
+            move |cx| {
+                close_documents(kind, cx);
+            },
+            cx,
+        );
+        return json!({ "asks_views": true });
+    }
+    json!({ "unsaved": close_documents(kind, cx) })
+}
+
+/// Closes, after asking about unsaved documents if there are any. Gives how many it asks about.
+fn close_documents(kind: CloseKind, cx: &mut App) -> usize {
+    let docs = match kind {
+        CloseKind::Window(shell) => unsaved_documents_in(shell, cx),
+        _ => unsaved_documents(cx),
+    };
     let count = docs.len();
     if count == 0 {
         finish_close(kind, cx);
     } else {
         review(kind, docs, cx);
     }
-    json!({ "unsaved": count })
+    count
+}
+
+/// The documents closing `shell` asks about, a reference outside the tabs included.
+fn unsaved_documents_in(shell: WindowId, cx: &mut App) -> Vec<Unsaved> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return Vec::new();
+    };
+    commit_pending_edits(cx);
+    let unsaved: Vec<DocumentId> = {
+        let ws = ws.read(cx);
+        ws.documents()
+            .into_iter()
+            .filter(|&id| ws.window_of(id) == Some(shell) && would_lose_work(id, cx))
+            .collect()
+    };
+    describe(&unsaved, cx)
 }
 
 /// Qt's `admitClose`: a window with unsaved documents asks before it closes. The last one quits, so
 /// it asks about every document; another one takes its own documents with it.
 pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool {
-    let (kind, docs) = if crate::windows::places(cx).len() > 1 {
-        let (Some(shell), Some(ws)) = (
-            shell_window_of(closing, cx),
-            cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()),
-        ) else {
+    let shell = if crate::windows::places(cx).len() > 1 {
+        let Some(shell) = shell_window_of(closing, cx) else {
             return true;
         };
-        commit_pending_edits(cx);
-        let unsaved: Vec<DocumentId> = {
-            let ws = ws.read(cx);
-            ws.documents()
-                .into_iter()
-                .filter(|&id| ws.window_of(id) == Some(shell) && would_lose_work(id, cx))
-                .collect()
-        };
-        if unsaved.is_empty() {
-            let heir = next_shell_window(shell, cx);
-            ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
-            return true;
-        }
-        (CloseKind::Window(shell), describe(&unsaved, cx))
+        Some(shell)
     } else {
-        (CloseKind::Quit, unsaved_documents(cx))
+        None
     };
-    if docs.is_empty() {
-        return true;
+    let kind = shell.map_or(CloseKind::Quit, CloseKind::Window);
+    let views = view_close::view_tabs(shell, cx);
+    if view_close::any_changed(&views, cx) {
+        ask_views(
+            views,
+            move |cx| {
+                close_documents(kind, cx);
+            },
+            cx,
+        );
+        return false;
     }
-    review(kind, docs, cx);
-    false
+    let docs = match shell {
+        Some(shell) => unsaved_documents_in(shell, cx),
+        None => unsaved_documents(cx),
+    };
+    if !docs.is_empty() {
+        review(kind, docs, cx);
+        return false;
+    }
+    if let Some(shell) = shell {
+        discard_documents_of(shell, cx);
+    }
+    true
 }
 
 pub(crate) fn register(cx: &mut App) {
+    set_save_document(save_then, cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, window, cx| {
             save_as(
                 document_to_save(window.as_deref(), cx)?,
-                Box::new(|_| {}),
+                Box::new(|_, _| {}),
                 cx,
             );
             Ok(json!({ "picker": true }))
@@ -1043,7 +1080,7 @@ pub(crate) fn register(cx: &mut App) {
             let id = document_to_save(window.as_deref(), cx)?;
             let picker = turn_off_translation_mode_of(id, cx);
             if picker {
-                save_as(id, Box::new(|_| {}), cx);
+                save_as(id, Box::new(|_, _| {}), cx);
             }
             Ok(json!({ "picker": picker }))
         });
@@ -1059,15 +1096,16 @@ pub(crate) fn register(cx: &mut App) {
             Ok(request_close(CloseKind::Quit, cx))
         });
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
+            let shown = shown_tab(window.as_deref(), cx);
+            if let Some(TabId::View(_)) = shown {
+                crate::tab_menu::close_tabs(shown.into_iter().collect(), Wording::Tab, cx);
+                return Ok(Value::Null);
+            }
             request_close_active(CloseKind::Tab, window.as_deref(), cx)
         });
-        for id in [
-            "GLOBAL_SAVE_SUBS_AS",
-            "GLOBAL_SAVE_ALL_SUBS",
-            "GLOBAL_CLOSE_PAGE",
-        ] {
-            reg.set_needs(id, &[Need::Document]);
-        }
+        reg.set_needs("GLOBAL_SAVE_SUBS_AS", &[Need::Document]);
+        reg.set_needs("GLOBAL_SAVE_ALL_SUBS", &[Need::OpenDocument]);
+        reg.set_needs("GLOBAL_CLOSE_PAGE", &[Need::Tab]);
         reg.register_handler("GLOBAL_REMOVE_SUBS", |_, window, cx| {
             request_close_active(CloseKind::New, window.as_deref(), cx)
         });
@@ -1102,9 +1140,6 @@ pub(crate) fn register(cx: &mut App) {
                 CommandAvailability::Disabled(Some("main-window-open-a-saved-file-first"))
             }
         });
-        reg.register_handler("documents.review_close", |args, _, cx| {
-            review_close(args, cx)
-        });
     });
 }
 
@@ -1117,14 +1152,14 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use gpui::{Entity, TestAppContext};
+    use gpui::{Entity, Task, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{DocumentSession, SubtitleDocument};
     use hikari_shell::{
         DocumentSessionEntity, FileDialogBackend, FileDialogCallback, FileDialogOutcome,
         FileDialogService, I18nEntity, I18nHandle, OpenFileRequest, OpenFolderRequest,
-        SaveFileRequest, UnappliedWork, WorkspaceEntity, install_shell_globals,
-        register_unapplied_work,
+        SaveFileRequest, TabView, UnappliedWork, ViewTabState, WorkspaceEntity,
+        install_shell_globals, open_view_tab, register_unapplied_work, save_document_then,
     };
 
     use super::*;
@@ -1310,6 +1345,58 @@ mod tests {
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 
+    #[gpui::test]
+    fn a_save_for_another_command_answers_once(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-save-then-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("saved.ass");
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let save = |cx: &mut TestAppContext| {
+            let answers = Rc::clone(&answers);
+            cx.update(|cx| {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                save_document_then(id, move |saved, _| answers.borrow_mut().push(saved), cx);
+                id
+            })
+        };
+
+        save(cx);
+        cx.run_until_parked();
+        assert!(answers.borrow().is_empty(), "still choosing a file");
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "cancelled");
+
+        let closed = save(cx);
+        cx.update(|cx| ws.update(cx, |ws, cx| ws.close(closed, cx)));
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "closed in the meantime");
+        assert!(!path.exists());
+
+        save(cx);
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [true]);
+        assert!(path.exists());
+
+        cx.update(|cx| set_save_document(|_, answer, _| drop(answer), cx));
+        save(cx);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "the question went away unanswered");
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
     #[derive(Clone, Default)]
     struct FakeTimer {
         held: Rc<RefCell<BTreeSet<DocumentId>>>,
@@ -1406,5 +1493,97 @@ mod tests {
         let written = std::fs::read_to_string(&path).expect("saved");
         assert!(written.contains("timed"));
         std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    struct Merge {
+        focus: FocusHandle,
+        agrees: Rc<Cell<bool>>,
+        asked: Rc<Cell<usize>>,
+    }
+
+    impl Render for Merge {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    impl gpui::Focusable for Merge {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl TabView for Merge {
+        fn tab_key(&self) -> SharedString {
+            "merge".into()
+        }
+
+        fn tab_state(&self, _: &App) -> ViewTabState {
+            ViewTabState {
+                changed: true,
+                ..Default::default()
+            }
+        }
+
+        fn may_close(&mut self, _: &mut Window, _: &mut Context<Self>) -> Task<bool> {
+            self.asked.set(self.asked.get() + 1);
+            Task::ready(self.agrees.get())
+        }
+    }
+
+    #[gpui::test]
+    fn a_changed_view_tab_is_asked_before_the_documents_and_can_stop_the_close(
+        cx: &mut TestAppContext,
+    ) {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register(cx);
+        });
+        cx.add_window(|window, cx| {
+            hikari_shell::register_shell_window(window, cx);
+            gpui::Empty
+        });
+        let (agrees, asked) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+        let edited = ws.update(cx, |ws, cx| ws.create_new(cx));
+        let other = ws.update(cx, |ws, cx| ws.create_new(cx));
+        cx.update(|cx| {
+            let session = ws.read(cx).session_entity(edited).expect("open");
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |s| type_into_first_line(s, b"unsaved"));
+            });
+            let merge = cx.new(|cx| Merge {
+                focus: cx.focus_handle(),
+                agrees: agrees.clone(),
+                asked: asked.clone(),
+            });
+            open_view_tab(merge, WindowId(0), cx);
+        });
+        let tabs = ws.read_with(cx, |ws, _| ws.tabs().to_vec());
+        let close_all = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                ws.update(cx, |ws, cx| ws.set_active(other, cx));
+                crate::tab_menu::close_tabs(tabs.clone(), Wording::All, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|cx| (asked.get(), cx.has_global::<PendingStep>()))
+        };
+
+        assert_eq!(close_all(cx), (1, false), "a refusal asks nothing more");
+        assert!(ws.read_with(cx, |ws, _| ws.active_document().is_none()));
+
+        agrees.set(true);
+        assert_eq!(close_all(cx), (2, true), "the unsaved document is next");
+        cx.update(cancel_close);
+        cx.run_until_parked();
+        assert_eq!(ws.read_with(cx, |ws, _| ws.tabs().to_vec()), tabs);
+
+        assert_eq!(close_all(cx), (3, true), "asked again after a cancel");
+        cx.update(|cx| answer_review(true, cx));
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, |ws, _| ws.tabs().is_empty()));
     }
 }

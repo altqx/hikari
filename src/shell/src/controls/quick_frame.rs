@@ -124,6 +124,7 @@ pub(super) fn quick_panel(id: &'static str, width: f32, c: &ControlColours) -> S
         .flex_col()
         .text_size(px(BODY_TEXT))
         .text_color(rgba(c.text))
+        .child(crate::covers_web_views())
         .when(!c.high_contrast, |panel| {
             panel.shadow(vec![BoxShadow {
                 color: rgba(with_opacity(Colour::from_rgb(0, 0, 0), 0.25)).into(),

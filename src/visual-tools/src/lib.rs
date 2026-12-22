@@ -98,11 +98,11 @@ pub use timebase::LegacyTimebase;
 pub use tools::{
     BatchPicker, FAMILY_COUNT, Family, FamilyInfo, Gesture, HandleColours, Key,
     LEGACY_FAMILY_COUNT, LastChange, LineWarning, NamedHandle, Overlay, OverlayCircle, OverlayLine,
-    OverlayPolygon, OverlayText, Pointer, PointerButton, PointerKind, PointerShape, Replacement,
-    Segment, SegmentEdit, ToolNotice, ToolOption, ToolOptionKind, ToolValue, VALUE_LIMIT,
-    ValueEdit, VisualHost, VisualTool, edge_pointer_shape, families, family_info, family_of_hotkey,
-    is_arrow_key, keys, line_warning, named_handle_at, nudge_direction, parse_value, rail_order,
-    translation_mode, unit_of, vector_clip_option_of_hotkey,
+    OverlayPolygon, OverlayText, Pointer, PointerButton, PointerKind, PointerShape, PreviewLines,
+    Replacement, Segment, SegmentEdit, ToolNotice, ToolOption, ToolOptionKind, ToolValue,
+    VALUE_LIMIT, ValueEdit, VisualHost, VisualTool, edge_pointer_shape, families, family_info,
+    family_of_hotkey, is_arrow_key, keys, line_warning, named_handle_at, nudge_direction,
+    parse_value, rail_order, translation_mode, unit_of, vector_clip_option_of_hotkey,
 };
 pub use vector::{
     CLIP_POINT_FORMAT, DEFAULT_SMOOTHING, VectorCallbacks, VectorEditor, VectorFrame, VectorPoint,

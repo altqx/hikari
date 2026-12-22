@@ -1270,10 +1270,10 @@ mod platform {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS, ERROR_SUCCESS,
-        GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree, SetHandleInformation, SetLastError,
-        WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_BAD_ARGUMENTS,
+        ERROR_ILLEGAL_DLL_RELOCATION, ERROR_SUCCESS, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
+        GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+        SetHandleInformation, SetLastError, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -1421,6 +1421,9 @@ mod platform {
             }
         }
     }
+
+    const NOT_RELOCATABLE: &str =
+        "Windows can’t start this program in a sandbox, because its file has no relocation table";
 
     struct ProcThreadAttrList {
         buf: Vec<u8>,
@@ -2421,7 +2424,14 @@ mod platform {
             drop(err_write);
             drop(attr_list);
             if ok == 0 {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                let fixed_address =
+                    error.raw_os_error() == Some(ERROR_ILLEGAL_DLL_RELOCATION as i32);
+                return Err(if has_container && fixed_address {
+                    io::Error::new(io::ErrorKind::Unsupported, NOT_RELOCATABLE)
+                } else {
+                    error
+                });
             }
             let _thread_guard = OwnedHandle::new(pi.hThread);
             let proc_guard = OwnedHandle::new(pi.hProcess).ok_or_else(io::Error::last_os_error)?;

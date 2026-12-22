@@ -18,7 +18,7 @@ use hikari_shell::{
     LastDirMemory, MenuContributions, MenuItem, MenuOpenHooks, MenuRowExtras, MessageBoxSpec,
     MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest, PanelRegistrationStore,
     ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, ToastAction, ToastHandle, ToastLevel,
-    ask_message,
+    ask_message, shell_window_handle,
 };
 use serde_json::{Value, json};
 
@@ -203,15 +203,8 @@ fn question_spec(question: &ScriptQuestion, cx: &App) -> MessageBoxSpec {
     }
 }
 
-/// The shell window that reads its settings as `window`, else the active or first one.
 fn shell_window(window: WindowId, cx: &App) -> Option<AnyWindowHandle> {
-    let projects = cx.try_global::<ProjectsHandle>().map(|h| h.0.read(cx));
-    let windows = cx.windows();
-    let shows = |handle: &&AnyWindowHandle| {
-        projects.is_some_and(|p| p.shell_window(window) == Some(handle.window_id()))
-    };
-    let found = windows.iter().find(shows).copied();
-    found.or_else(|| windows.first().copied())
+    shell_window_handle(window, cx).or_else(|| cx.windows().first().copied())
 }
 
 fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
