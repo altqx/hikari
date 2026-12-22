@@ -701,7 +701,7 @@ impl AutosavesWindow {
             let initial = search.read(cx).focus_handle(cx);
             let i18n = cx.global::<I18nHandle>().0.clone();
             notify_open_autosave(notice, cx);
-            let view = cx.new(|cx| {
+            let view = cx.new(|cx: &mut Context<Self>| {
                 let subscriptions = vec![
                     cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                         if matches!(event, InputEvent::Change) {
