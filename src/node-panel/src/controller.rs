@@ -642,6 +642,7 @@ pub struct NodeEffectsController {
     current: Option<LineId>,
     graph: Option<NodeGraph>,
     pending: bool,
+    edits: u64,
     pending_serial: Option<SessionSerial>,
     pending_base: Option<Vec<u8>>,
     path: Vec<String>,
@@ -727,6 +728,7 @@ impl NodeEffectsController {
             current: None,
             graph: None,
             pending: false,
+            edits: 0,
             pending_serial: None,
             pending_base: None,
             path: Vec::new(),
@@ -933,6 +935,11 @@ impl NodeEffectsController {
 
     pub fn has_pending_edit(&self) -> bool {
         self.pending
+    }
+
+    /// Goes up with every graph edit, so the wait before a commit can start again.
+    pub fn edits(&self) -> u64 {
+        self.edits
     }
 
     fn current_graph(&self) -> Option<&DocumentGraph> {
@@ -2007,6 +2014,7 @@ impl NodeEffectsController {
         }
         self.graph = Some(root);
         self.pending = true;
+        self.edits += 1;
         if self.shown {
             self.run_preview_sync(session);
         }

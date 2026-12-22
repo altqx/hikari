@@ -48,6 +48,7 @@ pub struct NodeEffects {
     mode_on: bool,
     graph_panels: usize,
     commit_task: Option<Task<()>>,
+    timed_edits: u64,
     poll_task: Option<Task<()>>,
     preview_revision: u64,
     preview_pushed: bool,
@@ -106,6 +107,7 @@ impl NodeEffects {
             mode_on: false,
             graph_panels: 0,
             commit_task: None,
+            timed_edits: 0,
             poll_task: None,
             preview_revision: 0,
             preview_pushed: false,
@@ -355,7 +357,9 @@ impl NodeEffects {
 
     fn after_change(&mut self, cx: &mut Context<Self>) {
         if self.controller.has_pending_edit() {
-            if self.commit_task.is_none() {
+            let edits = self.controller.edits();
+            if self.commit_task.is_none() || edits != self.timed_edits {
+                self.timed_edits = edits;
                 self.commit_task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(COMMIT_DELAY).await;
                     let _ = this.update(cx, |this, cx| {
@@ -587,9 +591,14 @@ mod tests {
         assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
         assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
 
-        effects.update(cx, |e, cx| {
-            e.with_document(cx, |c, doc| c.set_seed(815, doc));
-        });
+        for seed in [815, 816] {
+            effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, doc| c.set_seed(seed, doc));
+            });
+            cx.executor().advance_clock(COMMIT_DELAY * 3 / 4);
+            cx.run_until_parked();
+            assert!(effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+        }
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
         assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
