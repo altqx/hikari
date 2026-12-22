@@ -19,9 +19,8 @@ use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, SettingsHandle, active_theme, colour_to_rgba, text_tooltip,
-    type_role_size,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
 use serde_json::Value;
 
 mod recent;
@@ -35,6 +34,13 @@ const WIDE_PAGE: f32 = 1120.0;
 const NARROW_BELOW: f32 = 1000.0;
 const NEWS_WIDTH: f32 = 320.0;
 const NARROW_NEWS_HEIGHT: f32 = 200.0;
+const BORDER: f32 = 1.0;
+pub(crate) const CARD_INSET: f32 = 12.0 - BORDER;
+
+const BRAND: TypeRole = TypeRole::new(20.0, FontWeight::SEMIBOLD);
+const HEADING: TypeRole = TypeRole::new(13.5, FontWeight::SEMIBOLD);
+pub(crate) const TEXT: TypeRole = TypeRole::new(12.5, FontWeight::NORMAL);
+const SMALL: TypeRole = TypeRole::new(11.5, FontWeight::NORMAL);
 
 /// What the Home page asks the window to do.
 #[derive(Clone, Debug, PartialEq)]
@@ -175,12 +181,12 @@ fn key_cap(text: String, cx: &App) -> gpui::Div {
     let roles = active_theme(cx).roles;
     div()
         .flex_none()
-        .px(px(5.0))
-        .py(px(1.0))
+        .px(px(5.0 - BORDER))
+        .py(px(1.0 - BORDER))
         .rounded(px(3.0))
         .border_1()
         .border_color(colour_to_rgba(roles.line()))
-        .text_size(type_role_size(11.5))
+        .type_role(SMALL, cx)
         .text_color(colour_to_rgba(roles.muted()))
         .child(text)
 }
@@ -343,7 +349,7 @@ impl HomePageView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(type_role_size(12.5))
+                    .type_role(TEXT, cx)
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(label),
             )
@@ -362,21 +368,16 @@ impl HomePageView {
             .items_center()
             .gap(px(10.0))
             .w_full()
-            .child(
-                div()
-                    .text_size(type_role_size(20.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("HikariSub"),
-            )
+            .child(div().type_role(BRAND, cx).child("HikariSub"))
             .when(!self.version.is_empty(), |d| {
                 d.child(
                     div()
-                        .px(px(6.0))
-                        .py(px(1.0))
+                        .px(px(6.0 - BORDER))
+                        .py(px(1.0 - BORDER))
                         .rounded_full()
                         .border_1()
                         .border_color(colour_to_rgba(roles.line()))
-                        .text_size(type_role_size(11.5))
+                        .type_role(SMALL, cx)
                         .text_color(colour_to_rgba(roles.muted()))
                         .child(self.version.clone()),
                 )
@@ -440,7 +441,7 @@ impl HomePageView {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .p(px(12.0))
+            .p(px(CARD_INSET))
             .when(!narrow, |d| d.flex_1().flex_basis(px(1.0)).min_w_0())
             .when(narrow, |d| d.flex_none())
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
@@ -481,7 +482,7 @@ impl HomePageView {
             .child(
                 line(div().relative())
                     .w_full()
-                    .text_size(type_role_size(11.5))
+                    .type_role(SMALL, cx)
                     .text_color(colour_to_rgba(roles.muted()))
                     .when(keys.is_empty(), |d| d.opacity(0.0))
                     .child(if keys.is_empty() {
@@ -568,7 +569,7 @@ impl HomePageView {
             .flex()
             .flex_col()
             .gap(px(spacing))
-            .p(px(12.0))
+            .p(px(CARD_INSET))
             .overflow_hidden()
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
             .bg(colour_to_rgba(roles.panel()))
@@ -666,7 +667,7 @@ impl HomePageView {
                             .right_0()
                             .flex()
                             .justify_center()
-                            .text_size(type_role_size(11.5))
+                            .type_role(SMALL, cx)
                             .text_color(gpui::white())
                             .child(caption),
                     ),
@@ -709,7 +710,7 @@ impl HomePageView {
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(item.name))
                             .child(
                                 div()
-                                    .text_size(type_role_size(12.5))
+                                    .type_role(TEXT, cx)
                                     .text_color(colour_to_rgba(roles.muted()))
                                     .child(item.text),
                             ),
@@ -718,7 +719,7 @@ impl HomePageView {
         }
         let all_news = Button::new("whats-new-all", tr("home-all-that-s-new", cx))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AllNews)));
-        card.child(flat_link(all_news, cx).text_size(type_role_size(12.5)))
+        card.child(flat_link(all_news, cx).type_role(TEXT, cx))
     }
 
     fn render_plugins(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -786,14 +787,14 @@ impl HomePageView {
                                 .rounded_full()
                                 .bg(colour_to_rgba(roles.accent()))
                                 .text_color(colour_to_rgba(roles.on_accent()))
-                                .text_size(type_role_size(11.5))
+                                .type_role(SMALL, cx)
                                 .child(updates_text),
                         )
                     }),
             )
             .child(
                 div()
-                    .text_size(type_role_size(12.5))
+                    .type_role(TEXT, cx)
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(parts.join(" ")),
             )
@@ -802,7 +803,7 @@ impl HomePageView {
                     div()
                         .flex()
                         .flex_row_for(direction(cx))
-                        .text_size(type_role_size(12.5))
+                        .type_role(TEXT, cx)
                         .child(
                             LinkButton::new(
                                 "home-plugins-update-checks",
@@ -842,7 +843,7 @@ impl HomePageView {
             ))
             .child(
                 div()
-                    .text_size(type_role_size(12.5))
+                    .type_role(TEXT, cx)
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(tr("home-translation-help-review-and-the", cx)),
             )
@@ -974,7 +975,7 @@ impl Render for HomePageView {
             .size_full()
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .text_size(type_role_size(13.0))
+            .type_role(TypeRole::BODY, cx)
             .child(
                 canvas(
                     move |bounds, _, cx| {

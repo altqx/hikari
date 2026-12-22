@@ -17,13 +17,16 @@ use hikari_shell::menu_bar::{LiteralMenuItem, MenuItem};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, LocaleDirectionExt as _, SettingsHandle, ShowFocusedContextMenu,
-    active_theme, colour_to_rgba, display_shortcut, type_role_size,
+    active_theme, colour_to_rgba, display_shortcut,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFont, UiFontStyled as _};
 use hikari_workspace::{RecentFiles, RecentKind, is_missing_local_file, project_name};
 use serde_json::{Value, json};
 
-use super::{HomeEvent, HomePageView, direction, opened_text, set_setting, setting, tr, tr_with};
+use super::{
+    HEADING, HomeEvent, HomePageView, SMALL, TEXT, direction, opened_text, set_setting, setting,
+    tr, tr_with,
+};
 
 const OPEN: &str = "home.recent.open";
 const SHOW_IN_FOLDER: &str = "home.recent.show_in_folder";
@@ -422,8 +425,7 @@ impl HomePageView {
                     .id("home-recent-heading")
                     .role(accesskit::Role::Heading)
                     .aria_label(title.clone())
-                    .text_size(type_role_size(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .type_role(HEADING, cx)
                     .child(title.clone()),
             );
         if !self.recent.projects.is_empty() {
@@ -512,7 +514,7 @@ impl HomePageView {
                     ))
                     .child(
                         div()
-                            .text_size(type_role_size(12.5))
+                            .type_role(TEXT, cx)
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(tr("home-files-and-projects-you-open", cx)),
                     )
@@ -521,7 +523,7 @@ impl HomePageView {
                             .flex()
                             .flex_row_for(dir)
                             .gap(px(8.0))
-                            .text_size(type_role_size(12.5))
+                            .type_role(TEXT, cx)
                             .child(
                                 Button::new(
                                     "home-empty-import-text",
@@ -557,7 +559,7 @@ impl HomePageView {
                 .format("home-nothing-matches", &args);
             boxed = boxed.items_center().justify_center().child(
                 div()
-                    .text_size(type_role_size(12.5))
+                    .type_role(TEXT, cx)
                     .text_color(colour_to_rgba(roles.muted()))
                     .truncate()
                     .child(text),
@@ -599,6 +601,12 @@ impl HomePageView {
         let keyboard = focused && self.recent.keyboard;
         let show_in_folder = tr("home-show-in-folder", cx);
         let remove_label = tr("home-remove", cx);
+        let ui_font = UiFont::current(cx);
+        let folder_line = px((f32::from(ui_font.mono_line_height)
+            * f32::from(ui_font.role_size(SMALL))
+            / f32::from(ui_font.size))
+        .round());
+        let folder_font = ui_font.mono_family;
         let selected = self.recent.current.min(count - 1);
         let mut list = div()
             .id("home-recent-list")
@@ -620,7 +628,6 @@ impl HomePageView {
             .flex()
             .flex_col()
             .size_full()
-            .p(px(1.0))
             .track_scroll(&self.recent.scroll)
             .overflow_y_scroll();
         for (index, row) in shown.into_iter().enumerate() {
@@ -690,7 +697,13 @@ impl HomePageView {
                     .when(current, |d| d.bg(select))
                     .when(!current, |d| d.hover(move |s| s.bg(hover)))
                     .when(current && keyboard, |d| {
-                        d.border_1().border_color(colour_to_rgba(roles.focus()))
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .border_1()
+                                .border_color(colour_to_rgba(roles.focus())),
+                        )
                     })
                     .when(index + 1 < count, |d| {
                         d.child(
@@ -741,7 +754,7 @@ impl HomePageView {
                                     .when(missing, |d| {
                                         d.child(
                                             div()
-                                                .text_size(type_role_size(11.5))
+                                                .type_role(SMALL, cx)
                                                 .text_color(colour_to_rgba(roles.warning()))
                                                 .child(tr("home-missing-706ad13d", cx)),
                                         )
@@ -749,8 +762,9 @@ impl HomePageView {
                             )
                             .child(
                                 div()
-                                    .font_family("monospace")
-                                    .text_size(type_role_size(11.5))
+                                    .type_role(SMALL, cx)
+                                    .font_family(folder_font.clone())
+                                    .line_height(folder_line)
                                     .text_color(colour_to_rgba(roles.muted()))
                                     .truncate()
                                     .child(row.folder),
@@ -762,7 +776,7 @@ impl HomePageView {
                             .min_w(px(110.0))
                             .flex()
                             .when(!dir.is_rtl(), |d| d.justify_end())
-                            .text_size(type_role_size(12.5))
+                            .type_role(TEXT, cx)
                             .text_color(colour_to_rgba(roles.muted()))
                             .child(opened),
                     )

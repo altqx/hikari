@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
@@ -8,9 +8,11 @@ use hikari_shell::controls::CheckBox;
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, LocaleDirectionExt as _,
-    active_theme, colour_to_rgba, type_role_size,
+    active_theme, colour_to_rgba,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFontStyled as _};
+
+use crate::home_view::{CARD_INSET, TEXT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContinueShows {
@@ -105,7 +107,7 @@ pub(crate) fn render_continue_card(
         });
     let line = div()
         .w_full()
-        .text_size(type_role_size(12.5))
+        .type_role(TEXT, cx)
         .text_color(colour_to_rgba(roles.muted()))
         .when(!crash, |d| d.truncate())
         .child(card.line.clone());
@@ -123,7 +125,7 @@ pub(crate) fn render_continue_card(
         .relative()
         .w_full()
         .flex_none()
-        .p(px(12.0))
+        .p(px(CARD_INSET))
         .overflow_hidden()
         .rounded(radius)
         .bg(colour_to_rgba(roles.panel()))
@@ -168,8 +170,7 @@ pub(crate) fn render_continue_card(
                             div()
                                 .w_full()
                                 .truncate()
-                                .text_size(type_role_size(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .type_role(TypeRole::BODY_STRONG, cx)
                                 .child(card.title.clone()),
                         )
                         .child(line),
