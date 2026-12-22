@@ -15,6 +15,7 @@ use hikari_shell::{SettingsTab, context_menu_for};
 use crate::catalogue_text;
 use crate::column::Anchor;
 use crate::panel::SettingsPanelView;
+use crate::typed_fields::save_on_empty_click;
 
 const FADE: Duration = Duration::from_secs(2);
 const FLASH: Duration = Duration::from_millis(2050);
@@ -28,10 +29,10 @@ pub(crate) struct RowFocus {
 }
 
 impl RowFocus {
-    pub(crate) fn around_controls(&self, controls: Div) -> Div {
+    pub(crate) fn around_controls(&self, controls: Div, cx: &Context<SettingsPanelView>) -> Div {
         controls
             .track_focus(&self.controls)
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_any_mouse_down(save_on_empty_click(cx.weak_entity()))
     }
 
     fn focus_first_control(&self, window: &mut Window, cx: &mut App) {
@@ -221,7 +222,7 @@ impl SettingsPanelView {
             .id(SharedString::from(format!("setting-row-{key}")))
             .relative()
             .track_focus(&focus.row)
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_any_mouse_down(save_on_empty_click(cx.weak_entity()))
             .child(around_row().when(hovered, |el| el.bg(rgba(c.raised))))
             .children(light)
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {

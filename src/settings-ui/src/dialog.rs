@@ -115,7 +115,11 @@ impl Render for SettingsDialogView {
                 let key = &event.keystroke;
                 if key.key == "escape" {
                     cx.stop_propagation();
-                    if !this.clear_search(window, cx) {
+                    let undone = this.clear_search(window, cx)
+                        || this
+                            .panel
+                            .update(cx, |panel, cx| panel.undo_typing(window, cx));
+                    if !undone {
                         this.close(cx);
                     }
                 } else if key.key == "f" && key.modifiers.secondary(cx) {

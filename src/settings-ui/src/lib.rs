@@ -21,6 +21,7 @@ pub mod shortcuts;
 pub mod shortcuts_page;
 pub mod sidebar;
 pub mod sync;
+mod typed_fields;
 
 pub use catalogue_text::catalogue_text;
 pub use dialog::{open_settings_dialog, open_settings_page};

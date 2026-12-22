@@ -635,7 +635,7 @@ impl SettingsPanelView {
                     .gap(px(2.0))
                     .child(header(
                         focus
-                            .around_controls(div().min_w_0().child(check))
+                            .around_controls(div().min_w_0().child(check), cx)
                             .into_any_element(),
                     ))
                     .children(note_el)
@@ -672,6 +672,7 @@ impl SettingsPanelView {
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(control_el),
+                            cx,
                         ),
                     )
             }

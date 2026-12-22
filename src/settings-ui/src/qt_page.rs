@@ -100,9 +100,11 @@ pub(crate) type SaveTyped =
     Rc<dyn Fn(&mut SettingsPanelView, &str, &mut Context<SettingsPanelView>)>;
 
 pub(crate) struct RowInput {
-    field: Entity<InputState>,
+    pub(crate) field: Entity<InputState>,
     shown: Option<String>,
-    save: SaveTyped,
+    /// The text when the field got the focus, for fields where Escape puts it back.
+    pub(crate) before: Option<SharedString>,
+    pub(crate) save: SaveTyped,
 }
 
 impl RowInput {
@@ -114,11 +116,12 @@ impl RowInput {
         Self {
             field: field.clone(),
             shown: Some(shown.to_owned()),
+            before: None,
             save,
         }
     }
 
-    fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
+    pub(crate) fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
         let typed = self.typed(cx);
         let shown = self.shown.as_deref()?;
         (typed.as_ref() != shown).then(|| (Rc::clone(&self.save), typed))
@@ -313,14 +316,19 @@ impl SettingsPanelView {
         let id = setting.to_owned();
         let save: SaveTyped = Rc::new(move |this, text, cx| this.commit_input(&id, kind, text, cx));
         let on_leave = Rc::clone(&save);
+        let key = setting.to_owned();
+        let is_text = kind == InputKind::Text;
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |this, state, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            move |this, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     let text = state.read(cx).value();
                     on_leave(this, &text, cx);
                 }
+                InputEvent::Focus if is_text => this.remember_text(&key, cx),
+                InputEvent::Change if is_text => this.save_text_soon(&key, cx),
+                _ => {}
             },
         );
         self.input_subscriptions.push(sub);

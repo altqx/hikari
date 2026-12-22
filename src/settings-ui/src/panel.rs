@@ -118,6 +118,7 @@ pub struct SettingsPanelView {
     pub(crate) flash: Option<Flash>,
     pub(crate) search_text_due: Option<String>,
     pub(crate) search_announcement: Option<Task<()>>,
+    pub(crate) text_save: Option<Task<()>>,
     pub(crate) search_field: Option<Entity<InputState>>,
     pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
@@ -213,6 +214,7 @@ impl SettingsPanelView {
             flash: None,
             search_text_due: None,
             search_announcement: None,
+            text_save: None,
             search_field: None,
             project_keys: None,
             search_query: String::new(),
@@ -592,7 +594,6 @@ impl SettingsPanelView {
         rows
     }
 
-    /// Opens the file the current page's settings live in with the system's handler.
     /// Opens the file the shown tab writes, or the one `setting` comes from.
     pub fn open_settings_file(&self, setting: Option<&str>, cx: &mut Context<Self>) {
         if self.tab(cx) == SettingsTab::Project {

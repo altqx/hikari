@@ -817,7 +817,7 @@ impl SettingsPanelView {
         let (head, below) = match frame.inline {
             Some(control) => (
                 focus
-                    .around_controls(div().min_w_0().child(control))
+                    .around_controls(div().min_w_0().child(control), cx)
                     .into_any_element(),
                 None,
             ),
@@ -828,7 +828,7 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(frame.label)
                     .into_any_element(),
-                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls)))),
+                Some(focus.around_controls(div().mt(px(4.0)).child(row_of(controls)), cx)),
             ),
         };
         let header = div()
