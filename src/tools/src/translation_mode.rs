@@ -1,3 +1,4 @@
+use hikari_ass::{PasteConversion, line_from_raw};
 use hikari_document::{
     Command, CommandRefusal, DocumentSession, InvalidCommitPolicy, Selection, SubtitleDocument,
 };
@@ -201,26 +202,6 @@ fn pasted_entries(text: &[u8], extension: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
-fn extract_pasted_dialogue(raw: &[u8], extension: &[u8]) -> Line {
-    let mut line = Line::default();
-    if extension == b"ass"
-        && let Some(rest) = raw.strip_prefix(b"Dialogue:")
-    {
-        let rest = rest.strip_prefix(b" ").unwrap_or(rest);
-        let mut parts = rest.splitn(10, |&b| b == b',');
-        let fields: Vec<&[u8]> = (0..10).filter_map(|_| parts.next()).collect();
-        if fields.len() == 10 {
-            line.style = fields[3].to_vec();
-            line.actor = fields[4].to_vec();
-            line.effect = fields[8].to_vec();
-            line.text = trim_right_ws(fields[9]).to_vec();
-            return line;
-        }
-    }
-    line.text = trim_right_ws(raw).to_vec();
-    line
-}
-
 /// Pastes translation lines onto the shown lines (appending leftovers), turning on translator mode with `TLMode Showtl: Yes`.
 pub fn paste_translation(
     session: &mut DocumentSession,
@@ -244,11 +225,12 @@ pub fn paste_translation(
     } else {
         styles[0].name.clone()
     };
+    let conversion = PasteConversion::default();
     let mut translations: Vec<(LineId, Vec<u8>)> = Vec::new();
     let mut appended: Vec<Line> = Vec::new();
     let mut touched = BTreeSet::new();
     for (k, entry) in entries.iter().enumerate() {
-        let mut parsed = extract_pasted_dialogue(entry, extension);
+        let mut parsed = line_from_raw(entry, SubtitleFormat::Ass, &conversion);
         if k < shown.len() {
             translations.push((shown[k], parsed.text));
             touched.insert(shown[k]);
