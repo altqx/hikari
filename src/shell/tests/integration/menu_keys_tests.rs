@@ -18,9 +18,9 @@ use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
-    RECORDS_KEYS_CONTEXT, TopMenu, ensure_theme_initialized, hotkey_id_of, install_shell_globals,
-    keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
-    update_context_menu,
+    RECORDS_KEYS_CONTEXT, ToastHost, ToastLevel, TopMenu, ensure_theme_initialized, hotkey_id_of,
+    install_shell_globals, keep_shell_keys_reachable, open_dialog_window,
+    register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -691,6 +691,95 @@ fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     vcx.simulate_keystrokes("ctrl-s");
     assert_eq!(runs.load(Ordering::SeqCst), 4);
+}
+
+struct NoticeRoot {
+    panels: Vec<FocusHandle>,
+    fallback: FocusHandle,
+    notices: Entity<ToastHost>,
+    _focus_lost: Subscription,
+}
+
+impl Render for NoticeRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full())
+            .child(div().track_focus(&self.fallback))
+            .children(self.panels.iter().map(|panel| div().track_focus(panel)))
+            .child(self.notices.clone())
+    }
+}
+
+#[gpui::test]
+fn tab_leaves_a_notice_and_closing_it_gives_back_only_a_focus_it_held(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        install_shell_globals(cx);
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let fallback = cx.focus_handle();
+        let panel = cx.focus_handle().tab_stop(true);
+        window.focus(&panel, cx);
+        NoticeRoot {
+            panels: vec![panel, cx.focus_handle()],
+            _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
+            fallback,
+            notices: cx.new(|_| ToastHost::new(i18n)),
+        }
+    });
+    vcx.update(|window, _| window.activate_window());
+    let (panel, other, fallback, notices) = root.read_with(vcx, |root, _| {
+        let [panel, other] = &root.panels[..] else {
+            unreachable!()
+        };
+        (
+            panel.clone(),
+            other.clone(),
+            root.fallback.clone(),
+            root.notices.clone(),
+        )
+    });
+    let has_focus = |place: &FocusHandle, vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|window, _| place.is_focused(window))
+    };
+    let notify = |vcx: &mut VisualTestContext| {
+        let id = notices.update(vcx, |notices, cx| {
+            notices.push_notice(ToastLevel::Warning, "Default settings in use", "", cx)
+        });
+        vcx.run_until_parked();
+        id
+    };
+
+    let notice = notify(vcx);
+    for keys in ["tab", "shift-tab"] {
+        vcx.simulate_keystrokes(keys);
+        assert!(!has_focus(&panel, vcx), "{keys} reaches the notice");
+        vcx.simulate_keystrokes(keys);
+        assert!(has_focus(&panel, vcx), "{keys} leaves the notice");
+    }
+    vcx.simulate_keystrokes("tab");
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&panel, vcx));
+
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    vcx.update(|window, cx| {
+        window.focus(&other, cx);
+        notices.update(cx, |notices, cx| notices.dismiss(notice, cx));
+    });
+    assert!(has_focus(&other, vcx), "the user moved on");
+
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    let notice = notify(vcx);
+    vcx.simulate_keystrokes("tab");
+    root.update(vcx, |root, cx| {
+        root.panels.clear();
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    notices.update(vcx, |notices, cx| notices.dismiss(notice, cx));
+    assert!(has_focus(&fallback, vcx), "the old place is gone");
 }
 
 #[gpui::test]

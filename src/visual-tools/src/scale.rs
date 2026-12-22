@@ -41,7 +41,7 @@ static SCALE_OPTIONS: [ScaleOptionDef; 7] = [
     },
     ScaleOptionDef {
         name: "keepAspect",
-        icon: "scale-aspect-ratio",
+        icon: "link",
         tooltip_key: "visual-scale-aspect",
     },
     ScaleOptionDef {
@@ -51,7 +51,7 @@ static SCALE_OPTIONS: [ScaleOptionDef; 7] = [
     },
     ScaleOptionDef {
         name: "customRectangle",
-        icon: "custom-frame-to-scale",
+        icon: "original-frame",
         tooltip_key: "visual-scale-custom-rectangle",
     },
     ScaleOptionDef {

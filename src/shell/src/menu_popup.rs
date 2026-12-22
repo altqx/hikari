@@ -21,7 +21,7 @@ use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_sho
 use crate::menu_bar::{
     LiteralMenuItem, MenuItem, MenuRowColours, RenderedMenuRow, menu_row_colours, parse_mnemonic,
 };
-use crate::menu_help::{menu_help_text, set_menu_help};
+use crate::menu_help::{menu_help_text, show_menu_help};
 use crate::menu_icons::menu_icon_role;
 use crate::menu_placement::MenuHoverMotionGuard;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -629,8 +629,8 @@ pub trait MenuPopupHost: Sized + 'static {
     }
 }
 
-fn clear_menu_help(_: &MouseMoveEvent, window: &mut Window, cx: &mut App) {
-    set_menu_help(window.window_handle().window_id(), None, cx);
+fn leave_menu_rows(_: &MouseMoveEvent, _: &mut Window, cx: &mut App) {
+    show_menu_help(None, cx);
 }
 
 fn hover_row<V: MenuPopupHost>(
@@ -737,7 +737,7 @@ pub fn render_menu_popups<V: MenuPopupHost>(
             }),
         )
         .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
-            set_menu_help(window.window_handle().window_id(), None, cx);
+            show_menu_help(None, cx);
             this.menu_backdrop_move(ev.position, window, cx);
         }));
     let mut layers = div().child(
@@ -1103,7 +1103,7 @@ fn render_level<V: MenuPopupHost>(
                 rows = rows.child(
                     div()
                         .flex_none()
-                        .on_mouse_move(clear_menu_help)
+                        .on_mouse_move(leave_menu_rows)
                         .h(px(SEPARATOR_HEIGHT))
                         .flex()
                         .items_center()
@@ -1120,7 +1120,7 @@ fn render_level<V: MenuPopupHost>(
                 rows = rows.child(
                     div()
                         .flex_none()
-                        .on_mouse_move(clear_menu_help)
+                        .on_mouse_move(leave_menu_rows)
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(2.0))
@@ -1135,9 +1135,9 @@ fn render_level<V: MenuPopupHost>(
                     div()
                         .flex_none()
                         .w_full()
-                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
                             hover_row(this, level, idx, ev.position, cx);
-                            set_menu_help(window.window_handle().window_id(), None, cx);
+                            show_menu_help(None, cx);
                         }))
                         .child(view),
                 );
@@ -1353,10 +1353,10 @@ fn render_row<V: MenuPopupHost>(
         .size_full(),
     );
 
-    let help = content.help.clone();
-    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+    let help = content.help.clone().unwrap_or_default();
+    row.on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
         hover_row(this, level, idx, ev.position, cx);
-        set_menu_help(window.window_handle().window_id(), help.clone(), cx);
+        show_menu_help(Some(help.clone()), cx);
     }))
     .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
         click_row(this, level, idx, ev.modifiers(), window, cx);

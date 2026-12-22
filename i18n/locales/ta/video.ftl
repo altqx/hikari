@@ -269,12 +269,6 @@ video-cannot-create-videosource = VideoSource ஐ உருவாக்க ம�
 
 video-cannot-convert-video-to-rgba = வீடியோவை RGBA ஆக மாற்ற முடியாது
 
-# Play was pressed, but the player cannot open or decode this video; frames still show while paused
-video-this-video-can-t-be = இந்தக் கணினியில் இந்த வீடியோவை இயக்க முடியாது. இடைநிறுத்தியிருக்கும்போது அதன் சட்டகங்கள் தொடர்ந்து தெரியும்; தேடுதலும் சட்டகம் சட்டகமாக நகர்தலும் வேலை செய்யும்.
-
-# Play was pressed, but the player cannot decode this video's codec; %1 is the codec's name, for example AV1
-video-video-can-t-be-played = இந்தக் கணினியில் { $arg1 } வீடியோவை இயக்க முடியாது. இடைநிறுத்தியிருக்கும்போது அதன் சட்டகங்கள் தொடர்ந்து தெரியும்; தேடுதலும் சட்டகம் சட்டகமாக நகர்தலும் வேலை செய்யும்.
-
 # Title of the notice shown when Play cannot play the video
 video-play-video = வீடியோவை இயக்கு
 

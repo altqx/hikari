@@ -214,6 +214,46 @@ const NODES_TEXT: &[NodeTextEntry] = &[
         source_key: "Lua",
         summary: "Lua code run in the automation helper once per line for all its units, only once the user trusts the document’s Lua. Its inputs are globals and it sets its outputs as globals; it gets no random numbers.",
     },
+    NodeTextEntry {
+        node_type: "units.texture_levels",
+        source_key: "Texture levels",
+        summary: "Each unit once per level of a texture, traced over a region into drawings: level k covers where the texture is at or above its threshold (stacked) or only up to the next one (banded). A level with no area gives no unit. Drawings are in script pixels, for \\an7\\pos(0,0).",
+    },
+    NodeTextEntry {
+        node_type: "drawings.trace",
+        source_key: "Trace",
+        summary: "Where a texture is at or above the threshold, traced over a region into one drawing as Texture levels traces a level: for Combine drawings, Array’s path or a \\clip tag. Drawings are in script pixels.",
+    },
+    NodeTextEntry {
+        node_type: "textures.noise",
+        source_key: "Noise",
+        summary: "Seeded noise from 0 to 1: improved gradient noise or value noise, summed over octaves. A Time into time moves it along its third axis. The same graph seed, node and scope give the same texture on every run and platform.",
+    },
+    NodeTextEntry {
+        node_type: "textures.pattern",
+        source_key: "Pattern",
+        summary: "An exact pattern from 0 to 1: stripes, checkers or rings, or a linear or radial gradient from `from` (0) to `to` (1).",
+    },
+    NodeTextEntry {
+        node_type: "textures.sample",
+        source_key: "Sample",
+        summary: "A texture’s value at a point, from 0 to 1.",
+    },
+    NodeTextEntry {
+        node_type: "textures.cells",
+        source_key: "Cells",
+        summary: "Seeded cell noise from 0 to 1: one jittered point per cell, giving the distance to the nearest point, the edges between cells (the second-nearest distance minus the nearest) or one flat value per cell.",
+    },
+    NodeTextEntry {
+        node_type: "textures.mix",
+        source_key: "Mix",
+        summary: "Two textures combined point by point, clamped to 0 to 1: mixed by amount, added, multiplied, or the smaller or larger of the two.",
+    },
+    NodeTextEntry {
+        node_type: "textures.adjust",
+        source_key: "Adjust",
+        summary: "A texture’s values with low mapped to 0 and high to 1, clamped, and inverted if asked.",
+    },
 ];
 
 const FIELDS_TEXT: &[FieldTextEntry] = &[
@@ -822,6 +862,251 @@ const FIELDS_TEXT: &[FieldTextEntry] = &[
         field: "outputs",
         summary: "Its outputs.",
     },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "levels",
+        summary: "How many levels.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "colours",
+        summary: "The levels’ colours as a gradient, as #RRGGBB, at least one.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "region",
+        summary: "What area is traced: the unit’s line’s box, the unit’s own box (both grown by padding) or the whole script resolution.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "padding",
+        summary: "Added to a line or unit box on every side, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "cell",
+        summary: "The sampling grid’s step, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "tolerance",
+        summary: "How far a simplified outline may stray, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "mode",
+        summary: "Traced outlines, or one rectangle per run of same-level cells.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "layers",
+        summary: "Each level on top of the one below, or each pixel in one level only.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "scale",
+        summary: "The drawings’ \\p scale.",
+    },
+    FieldTextEntry {
+        node_type: "units.texture_levels",
+        field: "precision",
+        summary: "Decimal places for generated tag numbers (auto uses per-tag defaults).",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "threshold",
+        summary: "The value from which the texture is inside.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "region",
+        summary: "What area is traced: the unit’s line’s box, the unit’s own box (both grown by padding) or the whole script resolution.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "padding",
+        summary: "Added to a line or unit box on every side, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "cell",
+        summary: "The sampling grid’s step, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "tolerance",
+        summary: "How far a simplified outline may stray, in pixels.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "mode",
+        summary: "Traced outlines, or one rectangle per run of same-level cells.",
+    },
+    FieldTextEntry {
+        node_type: "drawings.trace",
+        field: "scale",
+        summary: "The drawings’ \\p scale.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "time",
+        summary: "Where the noise is along its third axis, in ms.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "offset",
+        summary: "Moves the pattern by this many pixels before sampling.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "kind",
+        summary: "Improved gradient noise, or value noise.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "size",
+        summary: "Pixels per feature.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "octaves",
+        summary: "Octaves summed; 1: plain noise.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "roughness",
+        summary: "Each octave’s strength against the last.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "detail",
+        summary: "Each octave’s frequency against the last.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "period",
+        summary: "The ms one unit of time moves the noise through.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "seed",
+        summary: "Added to the graph’s seed.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "scope",
+        summary: "One pattern for the whole run, per line, per unit or per piece.",
+    },
+    FieldTextEntry {
+        node_type: "textures.noise",
+        field: "space",
+        summary: "Sample at script pixels, so the pattern stays put, or from the unit’s top left, so it travels with the unit.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "offset",
+        summary: "Moves the pattern by this many pixels before sampling.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "shape",
+        summary: "The pattern.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "size",
+        summary: "Pixels per repeat.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "angle",
+        summary: "Degrees counter-clockwise.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "ratio",
+        summary: "The share of each repeat that is 1, for stripes, checkers and rings.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "from",
+        summary: "Where a linear or radial gradient is 0, and the rings’ centre.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "to",
+        summary: "Where a linear or radial gradient is 1.",
+    },
+    FieldTextEntry {
+        node_type: "textures.pattern",
+        field: "space",
+        summary: "Sample at script pixels, so the pattern stays put, or from the unit’s top left, so it travels with the unit.",
+    },
+    FieldTextEntry {
+        node_type: "textures.sample",
+        field: "point",
+        summary: "Where to read the texture, in script pixels.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "offset",
+        summary: "Moves the pattern by this many pixels before sampling.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "size",
+        summary: "Pixels per cell.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "jitter",
+        summary: "How far each point may stray from its cell’s centre; 0: a regular grid.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "output",
+        summary: "The distance to the nearest point, the edges between cells, or one value per cell.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "seed",
+        summary: "Added to the graph’s seed.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "scope",
+        summary: "One pattern for the whole run, per line, per unit or per piece.",
+    },
+    FieldTextEntry {
+        node_type: "textures.cells",
+        field: "space",
+        summary: "Sample at script pixels, so the pattern stays put, or from the unit’s top left, so it travels with the unit.",
+    },
+    FieldTextEntry {
+        node_type: "textures.mix",
+        field: "op",
+        summary: "How to combine them.",
+    },
+    FieldTextEntry {
+        node_type: "textures.mix",
+        field: "amount",
+        summary: "How much of b: 0 gives a, 1 gives b.",
+    },
+    FieldTextEntry {
+        node_type: "textures.adjust",
+        field: "low",
+        summary: "The value that becomes 0.",
+    },
+    FieldTextEntry {
+        node_type: "textures.adjust",
+        field: "high",
+        summary: "The value that becomes 1.",
+    },
+    FieldTextEntry {
+        node_type: "textures.adjust",
+        field: "invert",
+        summary: "Turn 0 into 1 and 1 into 0.",
+    },
 ];
 
 const CATEGORIES_TEXT: &[CategoryTextEntry] = &[
@@ -856,6 +1141,10 @@ const CATEGORIES_TEXT: &[CategoryTextEntry] = &[
     CategoryTextEntry {
         category: "drawings",
         source_key: "Drawings",
+    },
+    CategoryTextEntry {
+        category: "textures",
+        source_key: "Textures",
     },
     CategoryTextEntry {
         category: "text",
@@ -1314,6 +1603,13 @@ fn check_field_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hikari_node_effects::node_catalogue;
+
+    #[test]
+    fn every_node_and_field_in_the_catalogue_has_text() {
+        let missing = untranslated_catalogue_text(node_catalogue(), Some(&I18n::bundled()));
+        assert_eq!(missing, Vec::<String>::new());
+    }
 
     #[test]
     fn every_catalogue_text_entry_resolves_in_nodes_ftl() {

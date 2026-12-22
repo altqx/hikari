@@ -269,12 +269,6 @@ video-cannot-create-videosource = 영상 소스를 만들 수 없음.
 
 video-cannot-convert-video-to-rgba = 영상을 RGBA로 변환할 수 없음
 
-# Play was pressed, but the player cannot open or decode this video; frames still show while paused
-video-this-video-can-t-be = 이 컴퓨터에서는 이 영상을 재생할 수 없습니다. 일시 정지 상태에서는 프레임이 계속 표시되며, 탐색과 프레임 이동은 작동합니다.
-
-# Play was pressed, but the player cannot decode this video's codec; %1 is the codec's name, for example AV1
-video-video-can-t-be-played = 이 컴퓨터에서는 { $arg1 } 영상을 재생할 수 없습니다. 일시 정지 상태에서는 프레임이 계속 표시되며, 탐색과 프레임 이동은 작동합니다.
-
 # Title of the notice shown when Play cannot play the video
 video-play-video = 영상 재생
 
