@@ -796,6 +796,10 @@ node-effects-saved-to-this-project-s = Saved to this project’s library
 
 node-effects-saved-to-your-library = Saved to your library
 
+node-effects-couldn-t-save-to-the = Couldn’t save “{ $arg1 }” to the library.
+
+node-effects-couldn-t-move = Couldn’t move “{ $arg1 }”.
+
 node-effects-another-graph-in-this-library = Another graph in this library has that name.
 
 node-effects-saved-in-this-project-s =

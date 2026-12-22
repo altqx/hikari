@@ -6,6 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -16,8 +17,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::load_subtitle;
 use hikari_document::{
-    AutosaveRequest, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore, SubtitleDocument,
-    start_background_autosave,
+    AutosaveRequest, AutosaveResult, DocumentId, RecoveryContent, RecoveryEntry, RecoveryStore,
+    SubtitleDocument, start_background_autosave,
 };
 use hikari_settings::{MemoryStorage, Settings, WindowId, ids};
 use hikari_settings_import::SettingsImportStore;
@@ -27,7 +28,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceHandle,
+    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
 };
 use hikari_subtitle::LineFields as _;
 use hikari_task_pool::TaskPool;
@@ -56,10 +57,20 @@ struct Autosave {
     lock: Option<(File, PathBuf)>,
     due: HashMap<DocumentId, Instant>,
     written: HashMap<DocumentId, u64>,
+    writing: HashMap<DocumentId, Receiver<AutosaveResult>>,
     pool: Arc<TaskPool>,
 }
 
 impl Global for Autosave {}
+
+impl Autosave {
+    /// Qt's `finishWrites`: waits for the write of `id` that is under way.
+    fn finish_write(&mut self, id: DocumentId) {
+        if let Some(write) = self.writing.remove(&id) {
+            let _ = write.recv();
+        }
+    }
+}
 
 fn setting(id: &str, cx: &App) -> i64 {
     cx.try_global::<SettingsHandle>()
@@ -141,9 +152,18 @@ pub(crate) fn install(user_folder: Option<&Path>, cx: &mut App) {
         lock,
         due: HashMap::new(),
         written: HashMap::new(),
+        writing: HashMap::new(),
         pool,
     });
     register(cx);
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| {
+            if let WorkspaceChanged::Closed(document) = event {
+                discard(*document, cx);
+            }
+        })
+        .detach();
+    }
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(TICK).await;
@@ -244,8 +264,11 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     };
     let version = request.version;
     let (pool, store) = (Arc::clone(&state.pool), Arc::clone(&state.store));
-    drop(start_background_autosave(&pool, store, request, None));
-    cx.global_mut::<Autosave>().written.insert(id, version);
+    let state = cx.global_mut::<Autosave>();
+    state.finish_write(id);
+    let write = start_background_autosave(&pool, store, request, None);
+    state.writing.insert(id, write);
+    state.written.insert(id, version);
 }
 
 /// The file as it was before a save replaced it, when `autosave.savedCopies` keeps any.
@@ -310,6 +333,7 @@ pub(crate) fn document_saved(
 
 fn discard(id: DocumentId, cx: &mut App) {
     let state = cx.global_mut::<Autosave>();
+    state.finish_write(id);
     state.due.remove(&id);
     state.written.remove(&id);
     state.store.discard(&key(&state.session, id));
@@ -1223,6 +1247,39 @@ fn register(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+    use hikari_shell::WorkspaceEntity;
+
+    #[gpui::test]
+    fn closing_a_tab_drops_its_autosave_and_keeps_the_others(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-autosave-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), cx);
+        });
+        let [closed, kept] = cx.update(|cx| {
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            [(); 2].map(|()| {
+                let id = workspace.update(cx, |ws, cx| ws.create_new(cx));
+                write_autosave(id, cx);
+                id
+            })
+        });
+        cx.update(|cx| {
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            workspace.update(cx, |ws, cx| ws.close(closed, cx));
+        });
+        cx.update(|cx| {
+            let state = cx.global_mut::<Autosave>();
+            state.finish_write(kept);
+            let left: Vec<_> = state.store.list().into_iter().map(|b| b.key).collect();
+            assert_eq!(left, [key(&state.session, kept)]);
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn session_lock_marks_the_session_live_until_released() {

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton, Render,
@@ -20,13 +19,13 @@ use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    DraftFlushHook, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    InlineAnchorTarget, InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap,
-    LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, TextMenuAction,
-    TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
-    clipboard_has_text, colour_to_rgba, panel_padding_px, window_spell_checker,
+    EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity, InlineAnchorTarget,
+    InlineOverlayHandle, InlineOverlayPlacement, InlineOverlaySpec, Keymap, LocaleChanged,
+    LocaleDirectionExt as _, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
+    PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, SharedSessionHandle, TextMenuAction, TextMenuCapabilities,
+    WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows, clipboard_has_text,
+    colour_to_rgba, panel_padding_px, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -98,7 +97,6 @@ pub struct EditorPanel {
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
-    flush_hook_id: Option<u64>,
     state: LineEditorState,
     show_tags_pref: bool,
     show_frames_pref: bool,
@@ -202,7 +200,6 @@ impl EditorPanel {
             settings: settings.clone(),
             settings_window,
             active_session: None,
-            flush_hook_id: None,
             state: LineEditorState::new(),
             show_tags_pref: true,
             show_frames_pref: false,
@@ -256,17 +253,6 @@ impl EditorPanel {
         panel.attach_session(initial_session, cx);
         panel.load_settings(cx);
         panel.sync_timebase_from_media(cx);
-
-        cx.on_release(|this, cx| {
-            if let (Some(session), Some(hook_id)) =
-                (this.active_session.take(), this.flush_hook_id.take())
-            {
-                session.update(cx, |doc, _| {
-                    doc.remove_before_history_move_hook(hook_id);
-                });
-            }
-        })
-        .detach();
 
         let sub_ws = cx.subscribe(&workspace, |this, _, event: &ActiveDocumentChanged, cx| {
             this.attach_session(event.session.clone(), cx);
@@ -3186,22 +3172,10 @@ impl EditorPanel {
         session: Option<Entity<DocumentSessionEntity>>,
         cx: &mut Context<Self>,
     ) {
-        if let (Some(prev), Some(hook_id)) = (self.active_session.take(), self.flush_hook_id.take())
-        {
-            prev.update(cx, |doc, _| {
-                doc.remove_before_history_move_hook(hook_id);
-            });
-        }
+        self.active_session = None;
         self._session_sub = None;
 
         if let Some(entity) = session {
-            let flush_hook: DraftFlushHook = Arc::new(|session, _cx| {
-                if session.draft_line().is_some() {
-                    let _ = session.commit_draft();
-                }
-            });
-            let hook_id = entity.update(cx, |doc, _| doc.add_before_history_move_hook(flush_hook));
-            self.flush_hook_id = Some(hook_id);
             self._session_sub = Some(cx.subscribe(
                 &entity,
                 |this, _, _event: &DocumentSessionChanged, cx| {
