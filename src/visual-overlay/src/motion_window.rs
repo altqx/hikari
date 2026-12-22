@@ -64,7 +64,7 @@ fn trim_zeros(s: &str) -> String {
     }
 }
 
-fn general(value: f64, precision: i32) -> String {
+pub(crate) fn general(value: f64, precision: i32) -> String {
     if !value.is_finite() {
         return value.to_string();
     }
@@ -170,23 +170,23 @@ fn extend_problem_text(failure: ExtendFailure, frames: i32, cx: &App) -> String 
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
     Idle,
     Ok,
     Warning,
     Error,
 }
 
-#[derive(Clone)]
-struct Status {
-    kind: Kind,
-    text: String,
-    can_apply: bool,
+#[derive(Clone, Debug)]
+pub(crate) struct Status {
+    pub kind: Kind,
+    pub text: String,
+    pub can_apply: bool,
 }
 
 impl Status {
-    fn new(kind: Kind, text: impl ToString, can_apply: bool) -> Self {
+    pub fn new(kind: Kind, text: impl ToString, can_apply: bool) -> Self {
         Self {
             kind,
             text: text.to_string(),
@@ -194,12 +194,12 @@ impl Status {
         }
     }
 
-    fn idle() -> Self {
+    pub fn idle() -> Self {
         Self::new(Kind::Idle, String::new(), false)
     }
 }
 
-fn status_row(kind: Kind, text: String, window: &Window, cx: &App) -> Div {
+pub(crate) fn status_row(kind: Kind, text: String, window: &Window, cx: &App) -> Div {
     let p = Palette::of(cx);
     let (tint, tint_colour) = match kind {
         Kind::Error => (p.danger, p.roles.danger()),
