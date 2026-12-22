@@ -16,8 +16,8 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole,
     FileDialogService, ForwardedLaunchQueue, ForwardedRequest, I18nHandle, LastDirMemory,
     OpenFolderRequest, OpenProject, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceEntity, WorkspaceHandle, active_settings_window, load_project_tier, path_to_file_url,
-    set_project_trusted,
+    WorkspaceEntity, WorkspaceHandle, document_settings_window, load_project_tier,
+    path_to_file_url, set_project_trusted,
 };
 use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
@@ -366,20 +366,7 @@ fn unbind(window: WindowId, cx: &mut App) {
 }
 
 fn window_documents(window: WindowId, cx: &App) -> Vec<DocumentId> {
-    let Some(ws) = workspace(cx) else {
-        return Vec::new();
-    };
-    let registry = projects(cx);
-    ws.read(cx)
-        .open_documents()
-        .iter()
-        .copied()
-        .filter(|&doc| {
-            registry
-                .as_ref()
-                .is_none_or(|p| p.read(cx).document_window(doc) == window)
-        })
-        .collect()
+    workspace(cx).map_or_else(Vec::new, |ws| ws.read(cx).documents_in(window).collect())
 }
 
 /// qt-final `windowEmpty`: no project, and no tab or one untouched new tab.
@@ -731,7 +718,7 @@ fn offer_project_for(doc: DocumentId, path: &Path, cx: &mut App) {
     let Some(registry) = projects(cx) else {
         return;
     };
-    let window = registry.read(cx).document_window(doc);
+    let window = document_settings_window(doc, cx);
     if registry.read(cx).root(window).is_some() {
         return;
     }
@@ -788,22 +775,12 @@ fn note_documents(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
             .map(|&id| (id, ws.destination(id).map(Path::to_path_buf)))
             .collect()
     };
-    let mut added = Vec::new();
-    let mut gone = Vec::new();
     let mut new_paths = Vec::new();
     cx.update_global::<Projects, _>(|p, _| {
-        p.seen.retain(|id, _| {
-            let open = current.iter().any(|(c, _)| c == id);
-            if !open {
-                gone.push(*id);
-            }
-            open
-        });
+        p.seen
+            .retain(|id, _| current.iter().any(|(open, _)| open == id));
         for (id, path) in &current {
             let before = p.seen.insert(*id, path.clone());
-            if before.is_none() {
-                added.push(*id);
-            }
             if let Some(path) = path
                 && before.as_ref() != Some(&Some(path.clone()))
             {
@@ -811,17 +788,6 @@ fn note_documents(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
             }
         }
     });
-    let window = active_settings_window(cx);
-    if let Some(registry) = projects(cx) {
-        registry.update(cx, |p, _| {
-            for id in &gone {
-                p.forget_document(*id);
-            }
-            for id in &added {
-                p.bind_document(*id, window);
-            }
-        });
-    }
     for (doc, path) in new_paths {
         offer_project_for(doc, &path, cx);
     }
