@@ -1707,13 +1707,13 @@ fn dialog_window_options(
         }),
         kind: match facts.modality {
             Modality::None => WindowKind::Floating,
-            // MUST KILL: gpui has no application modality, so this blocks only the opener
             Modality::Window | Modality::Application => WindowKind::Dialog,
         },
         is_resizable: facts.resizable,
         is_minimizable: false,
         window_min_size: facts.resizable.then_some(placed.minimum),
         window_decorations: Some(frame.decorations()),
+        application_modal: facts.modality == Modality::Application,
         ..Default::default()
     }
 }
