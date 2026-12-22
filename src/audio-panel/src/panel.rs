@@ -574,6 +574,8 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
         .expect("moved shortcut");
     }
 
+    const SILENT: i64 = i64::MIN;
+
     #[derive(Default)]
     struct FakeOutput {
         playing: AtomicBool,
@@ -598,7 +600,8 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
             self.playing.load(Ordering::Relaxed).then_some(1)
         }
         fn position_ms(&self) -> Option<i64> {
-            Some(self.position_ms.load(Ordering::Relaxed))
+            let heard = self.position_ms.load(Ordering::Relaxed);
+            (heard != SILENT).then_some(heard)
         }
     }
 
@@ -636,7 +639,9 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                         let clock = clock.lock().unwrap();
                         (clock.is_playing(), clock.anchor_ms())
                     };
+                    assert_eq!(at(panel, SILENT), (true, 1_000));
                     assert_eq!(at(panel, 2_500), (true, 2_500));
+                    assert_eq!(at(panel, SILENT), (true, 2_500));
                     assert_eq!(at(panel, 3_100), (true, 3_000));
                     assert_eq!(at(panel, 3_200), (false, 3_000));
                     assert!(!output.playing.load(Ordering::Relaxed));

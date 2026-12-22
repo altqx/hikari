@@ -1,17 +1,27 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, Render, SharedString, Subscription, Window,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, Entity, EventEmitter,
+    FocusHandle, Focusable as _, KeyDownEvent, Pixels, Render, SharedString, Subscription, Window,
     div, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::{
     MAX_TAG_BUTTONS, TAG_BUTTON_ICON_ROLES, TagButton, TagButtonProblem, TagButtonType,
     is_known_tag_button_icon, validate_tag_button,
 };
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{
-    I18nEntity, LocaleChanged, LocaleDirectionExt as _, SettingsChanged, SettingsEntity,
-    active_theme, colour_to_rgba,
+use hikari_shell::controls::{
+    Button, ComboBox, ControlColours, FooterRole, ICON, Popover, RADIUS, TextField, ToolButton,
+    control_focus, focus_outline, footer_order, icon_element, rgba, tab_focused,
 };
+use hikari_shell::{I18nEntity, SettingsChanged, SettingsEntity};
+use hikari_theme::IconManifest;
+
+const TAG_PLACEHOLDER: &str = "\\blur2";
+const FIELD_WIDTH: f32 = 220.0;
+const PROBLEM_WIDTH: f32 = 264.0;
+const ICON_COLUMNS: usize = 7;
+const ANCHOR_GAP: f32 = 2.0;
 
 const TAG_BUTTON_KEYS: [&str; MAX_TAG_BUTTONS] = [
     ids::EDITOR_TAG_BUTTON1,
@@ -323,16 +333,23 @@ impl TagButtonsModel {
     }
 }
 
-/// Interactive popover view for adding or editing a custom tag button.
+struct TagButtonFields {
+    name: Entity<InputState>,
+    tag: Entity<InputState>,
+    _subs: [Subscription; 2],
+}
+
+/// qt-final's `TagButtonEditor`: adds or edits a tag button in a popover under its anchor.
 pub struct TagButtonEditorPopover {
     i18n: Entity<I18nEntity>,
+    anchor: Option<Bounds<Pixels>>,
     editing_index: Option<usize>,
-    name: String,
-    tag: String,
+    fields: Option<TagButtonFields>,
+    opened_tag: String,
     kind: TagButtonType,
     icon: String,
-    open: bool,
-    _i18n_sub: Option<Subscription>,
+    touched: bool,
+    return_focus: Option<FocusHandle>,
 }
 
 impl EventEmitter<TagButtonEditorEvent> for TagButtonEditorPopover {}
@@ -341,257 +358,360 @@ impl TagButtonEditorPopover {
     pub fn new(i18n: Entity<I18nEntity>) -> Self {
         Self {
             i18n,
+            anchor: None,
             editing_index: None,
-            name: String::new(),
-            tag: String::new(),
+            fields: None,
+            opened_tag: String::new(),
             kind: TagButtonType::AtCaret,
             icon: String::new(),
-            open: false,
-            _i18n_sub: None,
+            touched: false,
+            return_focus: None,
         }
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.fields.is_some()
     }
 
-    pub fn editing_index(&self) -> Option<usize> {
-        self.editing_index
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn tag(&self) -> &str {
-        &self.tag
-    }
-
-    pub fn kind(&self) -> TagButtonType {
-        self.kind
-    }
-
-    pub fn icon(&self) -> &str {
-        &self.icon
-    }
-
-    pub fn preview_label(&self) -> &str {
-        if self.name.is_empty() {
-            &self.tag
-        } else {
-            &self.name
+    /// Opens under `anchor` (window coordinates) with `editing`'s index and button, or empty to add one.
+    pub fn open(
+        &mut self,
+        anchor: Option<Bounds<Pixels>>,
+        editing: Option<(usize, &TagButton)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let button = editing.map_or_else(TagButton::default, |(_, button)| button.clone());
+        let name = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(button.name, window, cx);
+            input
+        });
+        let tag = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder(TAG_PLACEHOLDER);
+            input.set_value(button.tag.clone(), window, cx);
+            input.select_all(window, cx);
+            input
+        });
+        let subs = [&name, &tag].map(|input| {
+            cx.subscribe_in(
+                input,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.save(window, cx),
+                    InputEvent::Change => {
+                        this.touched |= this.text(|f| &f.tag, cx) != this.opened_tag;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            )
+        });
+        if !self.is_open() {
+            self.return_focus = window.focused(cx);
         }
-    }
-
-    pub fn open_for_add(&mut self, cx: &mut Context<Self>) {
-        self.editing_index = None;
-        self.name.clear();
-        self.tag.clear();
-        self.kind = TagButtonType::AtCaret;
-        self.icon.clear();
-        self.open = true;
-        cx.notify();
-    }
-
-    pub fn open_for_edit(&mut self, index: usize, button: &TagButton, cx: &mut Context<Self>) {
-        self.editing_index = Some(index);
-        self.name = button.name.clone();
-        self.tag = button.tag.clone();
+        self.anchor = anchor;
+        self.editing_index = editing.map(|(index, _)| index);
+        self.fields = Some(TagButtonFields {
+            name,
+            tag,
+            _subs: subs,
+        });
+        self.opened_tag = button.tag;
         self.kind = button.kind;
-        self.icon = button.icon.clone();
-        self.open = true;
+        self.icon = button.icon;
+        self.touched = false;
         cx.notify();
     }
 
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            self.open = false;
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.fields.take().is_some() {
             cx.emit(TagButtonEditorEvent::Cancelled);
             cx.notify();
         }
     }
 
-    pub fn set_name(&mut self, name: impl Into<String>, cx: &mut Context<Self>) {
-        self.name = name.into();
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(cx);
+        self.give_focus_back(window, cx);
+    }
+
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(focus) = self.return_focus.take() {
+            window.focus(&focus, cx);
+        }
+    }
+
+    fn text(&self, field: impl Fn(&TagButtonFields) -> &Entity<InputState>, cx: &App) -> String {
+        self.fields
+            .as_ref()
+            .map(|fields| field(fields).read(cx).value().to_string())
+            .unwrap_or_default()
+    }
+
+    fn problem_ftl(&self, cx: &App) -> Option<&'static str> {
+        match validate_tag_button(&self.text(|f| &f.tag, cx), self.kind) {
+            Err(TagButtonProblem::EmptyText) => Some("editor-enter-the-text-the-button"),
+            Err(TagButtonProblem::EmptyTag) => Some("editor-enter-the-tag-for-example"),
+            Err(TagButtonProblem::ContainsBraces) => Some("editor-leave-out-the-braces-the"),
+            Err(TagButtonProblem::MissingBackslash) => Some("editor-a-tag-starts-with-a"),
+            Ok(()) => {
+                let unnamed = self.text(|f| &f.name, cx).trim().is_empty() && self.icon.is_empty();
+                unnamed.then_some("editor-enter-a-name-or-choose")
+            }
+        }
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.touched = true;
         cx.notify();
-    }
-
-    pub fn set_tag(&mut self, tag: impl Into<String>, cx: &mut Context<Self>) {
-        self.tag = tag.into();
-        cx.notify();
-    }
-
-    pub fn set_kind(&mut self, kind: TagButtonType, cx: &mut Context<Self>) {
-        self.kind = kind;
-        cx.notify();
-    }
-
-    pub fn set_icon(&mut self, icon: impl Into<String>, cx: &mut Context<Self>) {
-        self.icon = icon.into();
-        cx.notify();
-    }
-
-    pub fn problem(&self) -> Option<TagButtonProblem> {
-        validate_tag_button(&self.tag, self.kind).err()
-    }
-
-    pub fn can_save(&self) -> bool {
-        self.problem().is_none()
-    }
-
-    pub fn try_save(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.open || !self.can_save() {
-            return false;
+        if !self.is_open() || self.problem_ftl(cx).is_some() {
+            return;
         }
         let button = TagButton {
-            name: self.name.clone(),
-            tag: self.tag.clone(),
+            name: self.text(|f| &f.name, cx),
+            tag: self.text(|f| &f.tag, cx),
             kind: self.kind,
             icon: self.icon.clone(),
         };
-        let editing_index = self.editing_index;
-        self.open = false;
+        self.fields = None;
+        self.give_focus_back(window, cx);
         cx.emit(TagButtonEditorEvent::Saved {
-            editing_index,
+            editing_index: self.editing_index,
             button,
         });
-        cx.notify();
-        true
+    }
+
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+    }
+
+    fn render_no_icon_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let id = ElementId::from("tagIcon_none");
+        let focus = control_focus(&id, None, true, window, cx);
+        let ring = tab_focused(&focus, window, cx);
+        let label = self.tr("editor-none", cx);
+        div()
+            .id(id)
+            .relative()
+            .track_focus(&focus)
+            .a11y_button(label.clone())
+            .h(px(30.0))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .rounded(px(RADIUS))
+            .when(self.icon.is_empty(), |el| el.bg(rgba(c.select)))
+            .hover(|style| style.bg(rgba(c.hover)))
+            .when(ring, |el| el.child(focus_outline(RADIUS, 0.0, &c)))
+            .child(label)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.icon.clear();
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn render_icons(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows: Vec<AnyElement> = TAG_BUTTON_ICON_ROLES
+            .chunks(ICON_COLUMNS)
+            .map(|roles| {
+                let buttons: Vec<ToolButton> = roles
+                    .iter()
+                    .map(|&role| {
+                        let label = IconManifest::global().label(role).unwrap_or(role);
+                        ToolButton::new(format!("tagIcon_{role}"), role, label)
+                            .checked(self.icon == role)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                role.clone_into(&mut this.icon);
+                                cx.notify();
+                            }))
+                    })
+                    .collect();
+                div()
+                    .flex()
+                    .gap(px(2.0))
+                    .children(buttons)
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(2.0))
+            .child(self.render_no_icon_button(window, cx))
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_footer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let name = self.text(|f| &f.name, cx);
+        let preview = if self.icon.is_empty() {
+            SharedString::from(name).into_any_element()
+        } else {
+            icon_element(&self.icon, ICON, c.text, false, window, cx)
+                .unwrap_or_else(|| Empty.into_any_element())
+        };
+        let blocked = self.touched && self.problem_ftl(cx).is_some();
+        let mut buttons = [
+            Some(
+                Button::new("saveTag", self.tr("editor-save", cx))
+                    .disabled(blocked)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save(window, cx);
+                    })),
+            ),
+            Some(
+                Button::new("cancelTag", self.tr("editor-cancel", cx)).on_click(cx.listener(
+                    |this, _: &ClickEvent, window, cx| {
+                        this.cancel(window, cx);
+                    },
+                )),
+            ),
+        ];
+        let ordered: Vec<Button> = footer_order(&[FooterRole::Accept, FooterRole::Reject])
+            .into_iter()
+            .filter_map(|index| buttons[index].take())
+            .collect();
+        div()
+            .h(px(30.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_color(rgba(c.muted))
+                    .child(self.tr("editor-preview", cx)),
+            )
+            .child(
+                div()
+                    .id("tagPreview")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px(px(6.0))
+                    .child(preview),
+            )
+            .child(div().flex().gap(px(6.0)).children(ordered))
+            .into_any_element()
     }
 }
 
 impl Render for TagButtonEditorPopover {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().id("tag-button-editor-popover-closed");
-        }
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let title = SharedString::from(
-            self.i18n
-                .read(cx)
-                .get("editor-add-a-tag-button")
-                .into_owned(),
-        );
-        let problem = self.problem();
-        let can_save = problem.is_none();
-        let preview = SharedString::from(self.preview_label().to_owned());
-
-        let mut icons_row = div().flex().flex_wrap().gap_1();
-        for &role in TAG_BUTTON_ICON_ROLES {
-            let selected = self.icon == role;
-            let role_str = role.to_owned();
-            icons_row = icons_row.child(
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(fields) = &self.fields else {
+            return Empty.into_any_element();
+        };
+        let (name, tag) = (fields.name.clone(), fields.tag.clone());
+        let c = ControlColours::active(cx);
+        let problem = self
+            .problem_ftl(cx)
+            .filter(|_| self.touched)
+            .map(|id| self.tr(id, cx));
+        let kinds = [
+            "editor-tag-inserted-in-place-of",
+            "editor-insert-tag-at-start-of",
+            "editor-plain-text",
+        ]
+        .map(|id| self.tr(id, cx));
+        let kind_box = ComboBox::new("tagType", kinds.to_vec(), Some(self.kind as usize))
+            .aria_label(self.tr("editor-insertion", cx))
+            .min_width(FIELD_WIDTH)
+            .on_select({
+                let this = cx.weak_entity();
+                move |index, _, cx| {
+                    this.update(cx, |this, cx| {
+                        this.kind = TagButtonType::from_clamped_i32(index as i32);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+        let rows: Vec<(&str, f32, AnyElement)> = vec![
+            (
+                "editor-name",
+                24.0,
+                TextField::new("tagName", &name)
+                    .aria_label(self.tr("editor-button-name", cx))
+                    .into_any_element(),
+            ),
+            (
+                "editor-tag",
+                24.0,
+                TextField::new("tagText", &tag)
+                    .aria_label(self.tr("editor-button-tag", cx))
+                    .into_any_element(),
+            ),
+            ("editor-insert", 24.0, kind_box.into_any_element()),
+            ("editor-icon", 26.0, self.render_icons(window, cx)),
+        ];
+        let labels: Vec<_> = rows
+            .iter()
+            .map(|(id, height, _)| {
                 div()
-                    .id(SharedString::from(format!("tag-icon-{role}")))
-                    .px_1()
-                    .py(px(2.0))
-                    .rounded(px(3.0))
-                    .bg(colour_to_rgba(if selected {
-                        roles.select()
-                    } else {
-                        roles.control()
-                    }))
-                    .a11y_button(role)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_icon(role_str.clone(), cx);
-                        }),
-                    )
-                    .child(role),
-            );
-        }
-
-        div()
-            .id("tag-button-editor-popover")
+                    .h(px(*height))
+                    .flex()
+                    .items_center()
+                    .child(self.tr(id, cx))
+            })
+            .collect();
+        let controls: Vec<_> = rows
+            .into_iter()
+            .map(|(_, _, control)| div().w(px(FIELD_WIDTH)).child(control))
+            .collect();
+        let grid = div()
             .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .rounded(px(6.0))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(div().text_sm().child(title))
-            .child(div().text_xs().child(SharedString::from(self.name.clone())))
-            .child(div().text_xs().child(SharedString::from(self.tag.clone())))
-            .child(icons_row)
+            .gap(px(8.0))
             .child(
                 div()
-                    .id("tag-button-preview")
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(roles.control()))
-                    .child(preview),
-            )
-            .when(problem.is_some(), |this| {
-                this.child(
-                    div()
-                        .id("tag-button-problem")
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.danger()))
-                        .child(SharedString::from(format!("{problem:?}"))),
-                )
-            })
-            .child({
-                if self._i18n_sub.is_none() {
-                    self._i18n_sub =
-                        Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
-                            cx.notify();
-                        }));
-                }
-                let (dir, save_label, cancel_label) = {
-                    let i18n = self.i18n.read(cx);
-                    (
-                        i18n.direction(),
-                        SharedString::from(i18n.get("editor-save").into_owned()),
-                        SharedString::from(i18n.get("editor-cancel").into_owned()),
-                    )
-                };
-                div()
+                    .flex_none()
                     .flex()
-                    .flex_row_for(dir)
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("tag-button-save")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(if can_save {
-                                roles.accent()
-                            } else {
-                                roles.disabled()
-                            }))
-                            .a11y_button(save_label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.try_save(cx);
-                                }),
-                            )
-                            .child(save_label),
-                    )
-                    .child(
-                        div()
-                            .id("tag-button-cancel")
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(colour_to_rgba(roles.control()))
-                            .a11y_button(cancel_label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.close(cx);
-                                }),
-                            )
-                            .child(cancel_label),
-                    )
-            })
+                    .flex_col()
+                    .gap(px(6.0))
+                    .children(labels),
+            )
+            .child(div().flex().flex_col().gap(px(6.0)).children(controls));
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                    this.save(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(grid)
+            .children(problem.map(|text| {
+                div()
+                    .w_full()
+                    .max_w(px(PROBLEM_WIDTH))
+                    .text_color(rgba(c.danger))
+                    .child(text)
+            }))
+            .child(self.render_footer(window, cx));
+        let (outside, escape) = (cx.weak_entity(), cx.weak_entity());
+        let anchor = self.anchor.map(|mut at| {
+            at.size.height -= px(Popover::GAP - ANCHOR_GAP);
+            at
+        });
+        Popover::new(
+            "tagButtonEditor",
+            anchor,
+            self.tr("editor-add-a-tag-button", cx),
+        )
+        .initial_focus(&tag.focus_handle(cx))
+        .on_keep(move |_, cx| {
+            outside.update(cx, |this, cx| this.dismiss(cx)).ok();
+        })
+        .on_revert(move |_, cx| {
+            escape.update(cx, |this, cx| this.dismiss(cx)).ok();
+        })
+        .child(content)
+        .into_any_element()
     }
 }
 
@@ -874,50 +994,5 @@ impl TagButtonSettingsList {
             return false;
         };
         self.remove(cur, cx)
-    }
-
-    pub fn open_add(&mut self, cx: &mut Context<Self>) {
-        if !self.model.is_full() {
-            self.popover.update(cx, |p, cx| p.open_for_add(cx));
-        }
-    }
-}
-
-impl Render for TagButtonSettingsList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let mut list = div().flex().flex_col().gap_1();
-        for (idx, button) in self.model.buttons().iter().enumerate() {
-            let selected = self.current_index == Some(idx);
-            let label = SharedString::from(tag_button_accessible_name(button).to_owned());
-            list = list.child(
-                div()
-                    .id(("settings-tag-button-row", idx))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.0))
-                    .bg(colour_to_rgba(if selected {
-                        roles.select()
-                    } else {
-                        roles.panel()
-                    }))
-                    .a11y_button(label.clone())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_current_index(Some(idx), cx);
-                        }),
-                    )
-                    .child(label),
-            );
-        }
-        div()
-            .id("settings-tag-button-list")
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(list)
-            .child(self.popover.clone())
     }
 }

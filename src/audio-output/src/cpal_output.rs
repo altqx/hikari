@@ -13,6 +13,7 @@ use crate::engine::{
 };
 use crate::simulated::{matches_scoped_device, scoped_device_key};
 
+const ALSA_NULL_DEVICE: &str = "null";
 static OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
 static CACHED_DEVICES: OnceLock<Mutex<Vec<OutputDevice>>> = OnceLock::new();
 
@@ -24,6 +25,8 @@ fn device_cache() -> &'static Mutex<Vec<OutputDevice>> {
 pub struct CpalOptions {
     pub host_api: String,
     pub queue_seconds: f64,
+    /// Lists ALSA's `null` device, which takes samples as fast as they come and so has no clock.
+    pub list_null_device: bool,
 }
 
 impl Default for CpalOptions {
@@ -31,6 +34,7 @@ impl Default for CpalOptions {
         Self {
             host_api: CpalOutput::default_host_api().to_owned(),
             queue_seconds: 0.5,
+            list_null_device: false,
         }
     }
 }
@@ -124,6 +128,9 @@ impl CpalOutput {
                 let Some(key) = device_key(&dev) else {
                     continue;
                 };
+                if key == ALSA_NULL_DEVICE && api == "ALSA" && !self.options.list_null_device {
+                    continue;
+                }
                 let (max_channels, default_sample_rate) = probe_device_caps(&dev, host_id);
                 if max_channels <= 0 {
                     continue;
@@ -601,11 +608,14 @@ mod tests {
         fn open_test_device() -> (Self, String) {
             #[cfg(target_os = "linux")]
             {
-                let mut cpal_out = CpalOutput::default();
+                let mut cpal_out = CpalOutput::new(CpalOptions {
+                    list_null_device: true,
+                    ..Default::default()
+                });
                 let devs = cpal_out.devices();
                 if let Some(null_dev) = devs
                     .into_iter()
-                    .find(|d| d.host_api == "ALSA" && d.name == "null")
+                    .find(|d| d.host_api == "ALSA" && d.name == ALSA_NULL_DEVICE)
                 {
                     return (Self::Cpal(cpal_out), null_dev.id);
                 }
@@ -725,11 +735,12 @@ mod tests {
 
     #[test]
     fn enumerates_scoped_device_ids() {
-        let mut out = CpalOutput::default();
+        let out = CpalOutput::default();
         assert!(out.available());
         let mut ids = HashSet::new();
         let mut defaults = 0usize;
-        for device in out.devices() {
+        for device in out.enumerate_fresh() {
+            assert_ne!(device.id.rsplit('/').next(), Some(ALSA_NULL_DEVICE));
             assert!(
                 device.id.starts_with(&format!("{}/", device.host_api)),
                 "unscoped id: {}",
