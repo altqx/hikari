@@ -24,8 +24,10 @@ on:
       - tests/fixtures/**
       - tests/rust/fixtures/**
       - tests/tools/apt_install_tests.py
+      - tests/tools/oauth_apps_tests.py
       - tests/tools/provision_vcpkg_tests.py
       - tools/ci/apt-install.sh
+      - tools/human/oauth-apps/**
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -52,8 +54,10 @@ on:
       - tests/fixtures/**
       - tests/rust/fixtures/**
       - tests/tools/apt_install_tests.py
+      - tests/tools/oauth_apps_tests.py
       - tests/tools/provision_vcpkg_tests.py
       - tools/ci/apt-install.sh
+      - tools/human/oauth-apps/**
       - tools/rust/**
       - tools/sdk/**
       - .github/workflows/rust.yml
@@ -121,6 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B tests/tools/provision_vcpkg_tests.py
+          python3 -B tests/tools/oauth_apps_tests.py
           python3 tools/sdk/provision-vcpkg.py --sdk-dir out/sdk --install --github-env "$GITHUB_ENV"
 
       - name: Trim stale vcpkg work directories before saving tool cache
@@ -210,6 +215,7 @@ jobs:
 
       - name: nextest (with FFMS2 checks and bit-exact fixtures)
         env:
+          RUST_BACKTRACE: '1'
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: '"$NEXTEST" nextest run --workspace --features hikari-ffms2/vcpkg,hikari-font-sys/vcpkg,hikari-hunspell/vcpkg,hikari-libass/vcpkg,hikari-mecab/vcpkg,hikari-pcre2/vcpkg,hikari-luajit/vcpkg,hikari-lua-helper/vcpkg --frozen --no-fail-fast'
@@ -564,6 +570,7 @@ jobs:
 
       - name: nextest (with FFMS2 checks and bit-exact fixtures)
         env:
+          RUST_BACKTRACE: '1'
           HIKARI_REQUIRE_BITEXACT_FIXTURES: '1'
           HIKARI_REQUIRE_PINNED_FFMPEG: '1'
         run: |

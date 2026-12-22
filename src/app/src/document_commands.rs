@@ -7,39 +7,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
+use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
-    ACTIVE_LINE_KEY, Command, Document, DocumentId, LAYOUT_KEY, LineId, PermitId, SaveCompletion,
-    SaveOptions, SavePlan, SharedLine, SubtitleFormat, atomic_write,
+    Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan,
+    SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity, WorkspaceHandle,
-    command_window, post_notice,
+    CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
+    Need, WorkspaceHandle, command_window, post_notice,
 };
 use serde_json::{Value, json};
 
-use crate::video_wiring::{LiveVideoHandle, open_subtitle_file};
+use crate::video_wiring::{LiveVideoHandle, open_subtitle_file, session_script};
 
 const GENERATOR_URL: &[u8] = b"https://github.com/altqx/hikari";
 const MAX_DUPLICATE_COUNT: usize = 5_000;
 static NEXT_SAVE_PERMIT: AtomicU64 = AtomicU64::new(1);
 
 fn encode_save_plan(plan: &SavePlan) -> Vec<u8> {
-    let mut bytes = if plan.snapshot.parts.format == SubtitleFormat::Ass
-        && (plan.active_line.is_some() || plan.layout.is_some())
-    {
-        let mut doc = Document::new(plan.snapshot.parts.clone());
-        if let Some(ref row) = plan.active_line {
-            doc.set_script_info(ACTIVE_LINE_KEY, row.clone());
-            doc.set_project_garbage(ACTIVE_LINE_KEY, row.clone());
-        }
-        if let Some(ref layout) = plan.layout {
-            doc.set_hikari_property(LAYOUT_KEY, layout.clone());
-        }
-        encode_subtitle(doc.parts(), plan.options)
-    } else {
-        encode_subtitle(&plan.snapshot.parts, plan.options)
+    let mut bytes = match document_with_save_extras(plan) {
+        Some(doc) => encode_subtitle(doc.parts(), plan.options),
+        None => encode_subtitle(&plan.snapshot.parts, plan.options),
     };
 
     if plan.snapshot.parts.format == SubtitleFormat::Ass
@@ -299,6 +288,23 @@ fn undo_or_redo(is_undo: bool, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
+fn step_back_to_last_save(session: &DocumentSession) -> Option<usize> {
+    session
+        .saved_step()
+        .filter(|saved| *saved != session.history_cursor())
+}
+
+fn undo_to_last_save(cx: &mut App) -> Result<Value, CommandError> {
+    let session = workspace_entity(cx)?
+        .read(cx)
+        .active_session_entity()
+        .ok_or_else(|| CommandError::Execution("no active document session".into()))?;
+    let applied = session.update(cx, |s, cx| {
+        step_back_to_last_save(s.session()).is_some_and(|saved| s.go_to(saved, cx))
+    });
+    Ok(json!({ "applied": applied }))
+}
+
 fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let session = ws
@@ -364,14 +370,7 @@ fn sync_live_video_draft(session: &hikari_document::DocumentSession, cx: &App) -
     if live.metadata().is_none() {
         return false;
     }
-    let encoded = if let Some(draft_line) = session.draft_record() {
-        let mut doc = Document::new(session.parts().clone());
-        let _ = doc.replace_line(SharedLine::from(draft_line));
-        encode_ass(doc.parts(), SaveOptions::default())
-    } else {
-        encode_ass(session.parts(), SaveOptions::default())
-    };
-    live.set_subtitles(encoded).is_ok()
+    live.set_subtitles(session_script(session, cx)).is_ok()
 }
 
 fn editor_type(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
@@ -494,6 +493,21 @@ pub fn register_document_commands(cx: &mut App) {
         });
         reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
         reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
+        reg.register_handler("GLOBAL_UNDO_TO_LAST_SAVE", |_args, _window, cx| {
+            undo_to_last_save(cx)
+        });
+        reg.set_availability("GLOBAL_UNDO_TO_LAST_SAVE", |cx| {
+            let session = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).active_session(cx));
+            match session.and_then(step_back_to_last_save) {
+                Some(_) => CommandAvailability::Enabled,
+                None => CommandAvailability::Disabled(None),
+            }
+        });
+        for id in ["GLOBAL_SAVE_SUBS", "GLOBAL_UNDO", "GLOBAL_REDO"] {
+            reg.set_needs(id, &[Need::Document]);
+        }
         reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });
@@ -519,8 +533,10 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
+    use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
-        I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+        I18nEntity, OpenProject, ProjectsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
+        install_shell_globals, put_project_setting, register_shell_window, set_app_log_sink,
     };
     use std::cell::Cell;
     use std::rc::Rc;
@@ -698,6 +714,118 @@ mod tests {
             .expect("window");
         assert!(refused.is_err() && !paths[1].exists());
         assert_eq!(notices.get(), 1, "the user is told nothing was saved");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn undo_to_last_save_commits_the_draft_and_redo_brings_every_step_back(
+        cx: &mut TestAppContext,
+    ) {
+        const TO_LAST_SAVE: &str = "GLOBAL_UNDO_TO_LAST_SAVE";
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+            ws.update(cx, |w, cx| w.create_unsaved(sample_doc("first"), cx));
+            let session = ws.read(cx).active_session_entity().expect("session");
+
+            let run = |id: &str, args: Value, cx: &mut App| {
+                CommandRegistry::dispatch_global(id, &args, None, cx)
+            };
+            let append = |text: &str, commit: bool, cx: &mut App| {
+                run(
+                    "editor.type",
+                    json!({ "append": text, "commit": commit }),
+                    cx,
+                )
+                .expect("type");
+            };
+            let text = |cx: &App| {
+                let line = session.read(cx).document().lines().next().expect("line");
+                String::from_utf8(line.text.clone()).expect("utf-8")
+            };
+            let greyed = |cx: &mut App| {
+                matches!(
+                    run(TO_LAST_SAVE, Value::Null, cx),
+                    Err(CommandError::Disabled { .. })
+                )
+            };
+
+            append("1", true, cx);
+            assert!(greyed(cx), "never saved");
+            session.update(cx, |s, cx| s.mark_saved(s.session().content_id(), cx));
+            append("2", false, cx);
+            assert!(greyed(cx), "a draft alone is no step past the save");
+            append("", true, cx);
+            append("3", false, cx);
+
+            let undone = run(TO_LAST_SAVE, Value::Null, cx).expect("undo to last save");
+            assert_eq!(undone["applied"].as_bool(), Some(true));
+            assert_eq!(text(cx), "first1");
+            assert!(!session.read(cx).is_dirty());
+            assert!(greyed(cx), "already at the save");
+
+            for expected in ["first12", "first123"] {
+                run("GLOBAL_REDO", Value::Null, cx).expect("redo");
+                assert_eq!(text(cx), expected);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_moved_document_is_saved_with_its_new_windows_project(cx: &mut TestAppContext) {
+        let tmp = std::env::temp_dir().join(format!("hikari-save-project-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let path = tmp.join("moved.ass");
+        let [first, second] = [WindowId(0), WindowId(1)];
+
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.set_global(SettingsHandle(settings));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+
+            for (window, name) in [(first, "First"), (second, "Second")] {
+                let root = tmp.join(name);
+                fs::create_dir_all(&root).expect("create project folder");
+                let project = OpenProject {
+                    root,
+                    name: name.to_owned(),
+                    trusted: true,
+                };
+                let projects = cx.global::<ProjectsHandle>().0.clone();
+                projects.update(cx, |p, cx| p.set_project(window, Some(project), cx));
+                for (id, value) in [
+                    (
+                        ids::SCRIPT_PROPERTIES_TITLE,
+                        SettingValue::Text(name.into()),
+                    ),
+                    (ids::SCRIPT_PROPERTIES_TITLE_ON, SettingValue::Bool(true)),
+                ] {
+                    put_project_setting(window, id, Some(value), cx).expect("project setting");
+                }
+            }
+
+            ws.update(cx, |w, cx| {
+                let document = w.create_unsaved_in(first, sample_doc("moved"), cx);
+                w.set_destination(document, Some(path.clone()), cx);
+            });
+            let save = |cx: &mut App| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, None, cx)
+                    .expect("save");
+                fs::read_to_string(&path).expect("saved")
+            };
+            assert!(save(cx).contains("Title: First"));
+
+            ws.update(cx, |w, cx| {
+                let document = w.active_document().expect("open");
+                assert!(w.move_document(document, second, cx));
+            });
+            assert!(save(cx).contains("Title: Second"));
+        });
         let _ = fs::remove_dir_all(&tmp);
     }
 }

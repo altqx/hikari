@@ -1,19 +1,23 @@
 use crate::fs_includes::FsIncludeResolver;
+use crate::info::{InfoPair, lost_info, reconcile_info};
+use crate::media::{LocalPath, Media, unheld_sections};
 use crate::project::{
-    IncludedContent, Origin, effective_styles, info_pairs, karaoke_lines, project, style_records,
+    IncludedContent, Origin, Projection, effective_styles, info_pairs, karaoke_lines, project,
+    projected_line, style_records,
 };
 use crate::reconcile::{
-    Slot, apply_line, arrange_line_blocks, is_line_region, new_line_block, reconcile_info,
-    reconcile_styles, same_line, unused_id,
+    Slot, StyleNames, apply_line, arrange_line_blocks, is_line_region, kept_line, new_line_block,
+    same_line, text, unused_id,
 };
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
+use crate::styles::{lost_styles, reconcile_styles};
 use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
 use hikari_hss::{
     HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError, IncludeLimits,
-    IncludeResolver, ReadOnlyReason, encode_hss, parse_hss, resolve_includes,
+    IncludeResolver, ReadOnlyReason, encode_block, encode_hss, parse_hss, resolve_includes,
 };
-use hikari_subtitle::{Line, LineId, Record, SectionKind, SourceSpan, StyleRecord};
+use hikari_subtitle::{Line, LineId, Record, SectionKind, StyleRecord};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,13 +43,23 @@ pub enum UnsupportedEdit {
     LockedLineRemoved { line: LineId, lock: LockReason },
     GroupMarkers { line: LineId },
     UnknownExtradata { line: LineId, key: Vec<u8> },
+    IncludedLinesMoved,
     IncludedStyleRemoved { name: String },
+    LineNotKept { line: LineId },
+    StyleNotKept { name: String },
+    StyleOrderNotKept,
+    ScriptInfoNotKept { key: String },
+    ProjectKeyNotKept { key: String },
+    AttachmentsNotKept,
+    SectionNotKept { header: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HssSaveRefusal {
     ReadOnly(Vec<ReadOnlyReason>),
     Unsupported(Vec<UnsupportedEdit>),
+    /// The written file wouldn't open again.
+    Unreadable(Vec<HssDiagnostic>),
     IdGeneration(IdError),
 }
 
@@ -61,9 +75,9 @@ pub struct HssBinding {
     pub(crate) hss: HssDocument,
     pub(crate) included: Option<IncludedContent>,
     pub(crate) origins: HashMap<LineId, Origin>,
-    baseline_info: Vec<(Vec<u8>, Vec<u8>)>,
+    baseline_info: Vec<InfoPair>,
     baseline_styles: Vec<StyleRecord>,
-    included_only_styles: HashSet<String>,
+    baseline_media: Media,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
 }
@@ -80,6 +94,7 @@ pub struct HssOpened {
 pub struct HssSave {
     pub bytes: Vec<u8>,
     pub binding: HssBinding,
+    pub local_paths: Vec<LocalPath>,
 }
 
 /// Opens `.hss` bytes. Errors in the file open it read-only, as the format says, so this never fails.
@@ -87,10 +102,12 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> HssOpened 
     let parsed = parse_hss(bytes);
     let (included, include_problem) = resolve(&parsed.document, includes);
     let projection = project(&parsed.document, included.as_ref());
+    let media = Media::of(&SubtitleDocument::new(projection.parts.clone()));
     let binding = HssBinding::new(
         parsed.document,
         included,
         projection.origins,
+        media,
         include_problem,
         parsed.diagnostics,
     );
@@ -139,7 +156,7 @@ fn resolve(
         .collect();
     (
         Some(IncludedContent {
-            styles: resolved.styles,
+            styles: resolved.included_styles,
             blocks,
             diagnostics: resolved.diagnostics,
         }),
@@ -161,9 +178,9 @@ impl BindingSlot {
     }
 }
 
-/// A loader hook that opens `path` as `.hss`, resolving includes beside it, and leaves its binding in `slot`.
-pub fn hss_import_hook(path: &Path, slot: BindingSlot) -> ImportHookFn {
-    let resolver = FsIncludeResolver::beside(path);
+/// A loader hook that opens `path` as `.hss`, with includes from inside `project` only, and leaves its binding in `slot`.
+pub fn hss_import_hook(path: &Path, project: Option<&Path>, slot: BindingSlot) -> ImportHookFn {
+    let resolver = FsIncludeResolver::new(path, project);
     let root = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -184,7 +201,7 @@ pub fn hss_import_hook(path: &Path, slot: BindingSlot) -> ImportHookFn {
     })
 }
 
-fn document_info(document: &SubtitleDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
+fn document_info(document: &SubtitleDocument) -> Vec<InfoPair> {
     document
         .parts()
         .sections
@@ -217,30 +234,17 @@ impl HssBinding {
         hss: HssDocument,
         included: Option<IncludedContent>,
         origins: HashMap<LineId, Origin>,
+        baseline_media: Media,
         include_problem: Option<IncludeProblem>,
         mut diagnostics: Vec<HssDiagnostic>,
     ) -> Self {
-        let own_styles: HashSet<&str> = hss
-            .blocks
-            .iter()
-            .filter_map(|b| match b {
-                HssBlock::Style(s) => Some(s.name.as_str()),
-                _ => None,
-            })
-            .collect();
-        let included_only_styles = included
-            .iter()
-            .flat_map(|i| i.styles.iter())
-            .filter(|s| !own_styles.contains(s.name.as_str()))
-            .map(|s| s.name.clone())
-            .collect();
         if let Some(included) = &included {
             diagnostics.extend(included.diagnostics.iter().cloned());
         }
         Self {
             baseline_info: info_pairs(&hss),
             baseline_styles: style_records(&effective_styles(&hss, included.as_ref())),
-            included_only_styles,
+            baseline_media,
             hss,
             included,
             origins,
@@ -326,6 +330,14 @@ impl HssBinding {
         let mut problems = Vec::new();
         let mut order = Vec::new();
         let mut origins = HashMap::with_capacity(self.origins.len());
+        let included_styles = self.included.as_ref().map_or(&[][..], |i| &i.styles);
+        let names = StyleNames::of(included_styles.iter().chain(
+            self.hss.blocks.iter().filter_map(|b| match b {
+                HssBlock::Style(style) => Some(style),
+                _ => None,
+            }),
+        ));
+        let mut moved_lines = HashMap::new();
 
         for line in document.lines() {
             let line: &Line = line;
@@ -333,10 +345,12 @@ impl HssBinding {
                 Some(Origin::Own(id)) => {
                     let Some(&at) = index.get(id) else { continue };
                     if let HssBlock::Line(block) = &mut hss.blocks[at] {
-                        let mut projected = block.to_subtitle_line(line.id);
-                        projected.span = SourceSpan::default();
-                        if !same_line(&projected, line) {
-                            apply_line(block, line, &mut problems);
+                        let shown = projected_line(block);
+                        if !same_line(&shown, line) {
+                            if shown.style != line.style {
+                                moved_lines.insert(text(&line.style), text(&shown.style));
+                            }
+                            apply_line(block, line, &names, &mut problems);
                         }
                     }
                     order.push(Slot::Existing(at));
@@ -363,6 +377,7 @@ impl HssBinding {
                     order.push(Slot::New(Box::new(new_line_block(
                         id.clone(),
                         line,
+                        &names,
                         &mut problems,
                     ))));
                     origins.insert(line.id, Origin::Own(id));
@@ -385,30 +400,122 @@ impl HssBinding {
         problems.extend(removed_locked);
 
         hss.blocks = arrange_line_blocks(hss.blocks, order);
+        let styles = document_styles(document);
         reconcile_styles(
             &mut hss,
-            &document_styles(document),
+            &styles,
             &self.baseline_styles,
-            &self.included_only_styles,
+            included_styles,
+            &moved_lines,
             &mut problems,
         );
         let info = document_info(document);
         if info != self.baseline_info {
             reconcile_info(&mut hss, &info);
         }
+        let (media, local_paths) = Media::of(document).split_local();
+        media.apply(&self.baseline_media, &mut hss.header);
+        problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
         }
 
         let bytes = encode_hss(&hss);
         let reparsed = parse_hss(&bytes);
+        if reparsed.document.is_read_only() {
+            let unreadable = unreadable_edits(&hss, &origins);
+            return Err(if unreadable.is_empty() {
+                HssSaveRefusal::Unreadable(reparsed.diagnostics)
+            } else {
+                HssSaveRefusal::Unsupported(unreadable)
+            });
+        }
+        let Projection {
+            parts,
+            origins: read_origins,
+        } = project(&reparsed.document, self.included.as_ref());
+        let read = SubtitleDocument::new(parts);
+        let read_media = Media::of(&read);
+        let read_styles: Vec<StyleRecord> = document_styles(&read).into_iter().cloned().collect();
+        problems.extend(lost_lines(document, &origins, &read, &read_origins));
+        problems.extend(lost_styles(&styles, &read_styles));
+        problems.extend(lost_info(&info, &document_info(&read)));
+        problems.extend(media.lost(&read_media));
+        if !problems.is_empty() {
+            return Err(HssSaveRefusal::Unsupported(problems));
+        }
+
         let binding = Self::new(
             reparsed.document,
             self.included.clone(),
             origins,
+            read_media,
             self.include_problem.clone(),
             reparsed.diagnostics,
         );
-        Ok(HssSave { bytes, binding })
+        Ok(HssSave {
+            bytes,
+            binding,
+            local_paths,
+        })
     }
+}
+
+/// The changed Lines and styles that don't read back as one block of their own.
+fn unreadable_edits(hss: &HssDocument, origins: &HashMap<LineId, Origin>) -> Vec<UnsupportedEdit> {
+    let reads_back = |block: &HssBlock| {
+        let mut file = b"HikariSub Source 1\n\n".to_vec();
+        file.extend(encode_block(block));
+        let read = parse_hss(&file).document;
+        !read.is_read_only() && read.blocks.len() == 1
+    };
+    hss.blocks
+        .iter()
+        .filter(|block| block.meta().is_some_and(|m| m.edited) && !reads_back(block))
+        .filter_map(|block| match block {
+            HssBlock::Line(line) => origins
+                .iter()
+                .find(|(_, origin)| origin.id() == &line.id)
+                .map(|(id, _)| UnsupportedEdit::LineNotKept { line: *id }),
+            HssBlock::Style(style) => Some(UnsupportedEdit::StyleNotKept {
+                name: style.name.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Lines of `document` that a file read back as `read` doesn't show the same way, in the same order.
+fn lost_lines(
+    document: &SubtitleDocument,
+    origins: &HashMap<LineId, Origin>,
+    read: &SubtitleDocument,
+    read_origins: &HashMap<LineId, Origin>,
+) -> Vec<UnsupportedEdit> {
+    fn split<'a>(
+        document: &'a SubtitleDocument,
+        origins: &HashMap<LineId, Origin>,
+    ) -> (Vec<&'a Line>, Vec<&'a Line>) {
+        document
+            .lines()
+            .map(|line| -> &Line { line })
+            .partition(|line| matches!(origins.get(&line.id), Some(Origin::Included { .. })))
+    }
+    let (included, own) = split(document, origins);
+    let (read_included, read_own) = split(read, read_origins);
+    let mut lost: Vec<UnsupportedEdit> = own
+        .iter()
+        .enumerate()
+        .filter(|(i, line)| !read_own.get(*i).is_some_and(|r| kept_line(line, r)))
+        .map(|(_, line)| UnsupportedEdit::LineNotKept { line: line.id })
+        .collect();
+    let in_place = included.len() == read_included.len()
+        && included
+            .iter()
+            .zip(&read_included)
+            .all(|(a, b)| kept_line(a, b));
+    if !in_place {
+        lost.push(UnsupportedEdit::IncludedLinesMoved);
+    }
+    lost
 }

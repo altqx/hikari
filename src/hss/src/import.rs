@@ -80,6 +80,11 @@ const VIEW_STATE_KEYS: [&str; 6] = [
     "Video Position",
 ];
 
+/// Whether an ASS key holds view state, which `.hss` never stores.
+pub fn is_view_state_key(key: &str) -> bool {
+    VIEW_STATE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
+}
+
 /// Imports an `.ass` file according to `docs/formats/hss.md#ass-import`.
 ///
 /// Performs no filesystem I/O; decoded `[Fonts]` and `[Graphics]` payloads are returned in
@@ -133,7 +138,7 @@ pub fn import_ass(
                         }
                         if key.eq_ignore_ascii_case("ScriptType")
                             || key.eq_ignore_ascii_case(SOURCE_STAMP_KEY)
-                            || VIEW_STATE_KEYS.iter().any(|k| key.eq_ignore_ascii_case(k))
+                            || is_view_state_key(&key)
                         {
                             continue;
                         }
