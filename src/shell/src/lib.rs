@@ -149,8 +149,8 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context,
-    menu_is_open, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, keep_shell_keys_reachable,
+    key_dispatch_context, menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -226,8 +226,8 @@ pub use popup_kit::{
     ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu, is_leap_year,
 };
 pub use popup_window::{
-    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
-    resize_popup_window,
+    PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
+    open_popup_window, popup_needs_window, popup_window_bounds, resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use projects::{
