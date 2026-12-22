@@ -4,6 +4,7 @@ mod error;
 mod find;
 pub mod identify;
 mod input_hash;
+pub mod presets;
 pub mod recipes;
 pub mod runner;
 mod tool;

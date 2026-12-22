@@ -114,6 +114,7 @@ icu_locale_core = "=2.4.0"
 toml.workspace = true
 ureq.workspace = true
 url.workspace = true
+toml.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }

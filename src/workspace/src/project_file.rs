@@ -211,6 +211,63 @@ impl ProjectFile {
         self.store_path(&path, value)
     }
 
+    /// `[mux]`, with `project.local.toml`'s keys and named presets over `project.toml`'s.
+    pub fn mux(&self) -> toml::Table {
+        let mut merged = toml::Table::new();
+        for file in [ProjectFileKind::Shared, ProjectFileKind::Local] {
+            let Some(mux) = self.tables[file.index()]
+                .get("mux")
+                .and_then(toml::Value::as_table)
+            else {
+                continue;
+            };
+            for (key, node) in mux {
+                match (merged.get_mut(key), node) {
+                    (Some(toml::Value::Table(shared)), toml::Value::Table(local))
+                        if key == "preset" =>
+                    {
+                        shared.extend(local.clone());
+                    }
+                    _ => {
+                        merged.insert(key.clone(), node.clone());
+                    }
+                }
+            }
+        }
+        merged
+    }
+
+    /// Replaces `project.toml`'s `[mux.preset."<name>"]`, or the keys of `[mux]` itself without a
+    /// name.
+    pub fn set_mux_preset(&mut self, name: Option<&str>, preset: &toml::Table) -> bool {
+        let mut place = vec![String::from("mux")];
+        place.extend(
+            name.into_iter()
+                .flat_map(|name| ["preset".into(), name.into()]),
+        );
+        let old = place
+            .iter()
+            .try_fold(
+                &self.tables[ProjectFileKind::Shared.index()],
+                |table, key| table.get(key)?.as_table(),
+            )
+            .cloned()
+            .unwrap_or_default();
+        let is_preset_key =
+            |key: &&String| name.is_some() || !["preset", "files"].contains(&key.as_str());
+        let gone = old
+            .keys()
+            .filter(is_preset_key)
+            .filter(|key| !preset.contains_key(*key))
+            .map(|key| (key, None));
+        let kept = preset.iter().map(|(key, node)| (key, Some(node)));
+        gone.chain(kept).all(|(key, node)| {
+            let mut path = place.clone();
+            path.push(key.clone());
+            self.store_path(&path, node)
+        })
+    }
+
     /// `[export]` as a JSON object, `project.local.toml`'s keys over `project.toml`'s; empty
     /// without the table.
     pub fn export_json(&self) -> String {
