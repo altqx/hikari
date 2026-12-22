@@ -620,39 +620,16 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
 
 #[cfg(test)]
 mod tests {
-    use gpui::AppContext as _;
     use gpui::Keystroke;
-    use hikari_ass::load_ass;
-    use hikari_document::Document;
     use hikari_panel_grid::GridPanelView;
-    use hikari_plugins_ui::PluginRuntimeGlobal;
-    use hikari_shell::SettingsHandle;
 
     use super::*;
-    use crate::{ShellWindow, build_service_registry, install_standard_globals};
+    use crate::panels::tests::open_shell;
 
     #[test]
     fn panel_commands_open_and_focus_their_panel_or_fail() {
         hikari_test_support::run_headless_no_gpu(|session| async move {
-            session.update(|cx| {
-                let plugin_runtime = PluginRuntimeGlobal::new(None);
-                let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, services, plugin_runtime);
-                let settings = cx.global::<SettingsHandle>().0.clone();
-                settings.update(cx, |settings, cx| {
-                    settings
-                        .set(hikari_settings::ids::AI_OFF, false, cx)
-                        .unwrap();
-                });
-                let workspace = cx.global::<WorkspaceHandle>().0.clone();
-                let document = Document::new(load_ass(b"[Script Info]\n").document);
-                workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
-            });
-            let window = session
-                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
-                    cx.new(|cx| ShellWindow::new(window, cx))
-                })
-                .await?;
+            let window = open_shell(&session).await?;
             let run = |id: &'static str| -> gpui::Result<bool> {
                 let ran = session
                     .update(|cx| CommandRegistry::dispatch_global(id, &Value::Null, None, cx));

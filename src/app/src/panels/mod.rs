@@ -36,7 +36,7 @@ use hikari_dock::{
 use hikari_node_panel::NodeEffects;
 use hikari_settings::{Tier, WindowId};
 use hikari_shell::{
-    ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
+    ContextMenuEvent, ContextMenuHost, DialogHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
     SettingsHandle, dispatch_floating_shortcut, install_pointer_focus, resize_edges,
     shell_window_of,
@@ -147,9 +147,11 @@ fn build_entry(
     Some(entry)
 }
 
-/// What each floating window draws over its panels: the edges that resize it, and its menus.
+/// What each floating window draws over its panels: the edges that resize it, its menus and its
+/// dialogs.
 struct FloatOverlay {
     menu: Entity<ContextMenuHost>,
+    dialogs: Entity<DialogHost>,
 }
 
 impl Render for FloatOverlay {
@@ -159,6 +161,7 @@ impl Render for FloatOverlay {
             .inset_0()
             .children(resize_edges(window, cx))
             .child(self.menu.clone())
+            .child(self.dialogs.clone())
     }
 }
 
@@ -170,13 +173,17 @@ fn float_overlay(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
             .map(|handle| handle.0.read(cx).keymap().clone())
             .unwrap_or_else(Keymap::with_defaults);
         let win_id = window.window_handle().window_id();
-        let i18n = i18n.clone();
         let menu = cx.new(|_| {
-            let mut host = ContextMenuHost::new(i18n, keymap);
+            let mut host = ContextMenuHost::new(i18n.clone(), keymap);
             host.bind_window(win_id);
             host
         });
-        cx.new(|_| FloatOverlay { menu }).into()
+        let dialogs = cx.new(|_| {
+            let mut host = DialogHost::new(i18n.clone());
+            host.bind_window(win_id);
+            host
+        });
+        cx.new(|_| FloatOverlay { menu, dialogs }).into()
     }))
 }
 
@@ -1998,7 +2005,71 @@ fn save_now(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use hikari_ass::load_ass;
+    use hikari_document::Document;
+    use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_shell::dialog_host_for;
+    use hikari_test_support::{HeadlessSession, run_headless_no_gpu, viewport};
+
     use super::*;
+    use crate::{ShellWindow, build_service_registry, install_standard_globals};
+
+    pub(super) async fn open_shell(
+        session: &HeadlessSession,
+    ) -> gpui::Result<gpui::WindowHandle<ShellWindow>> {
+        session.update(|cx| {
+            let plugin_runtime = PluginRuntimeGlobal::new(None);
+            let services = build_service_registry(&plugin_runtime, None);
+            install_standard_globals(cx, None, services, plugin_runtime);
+            let settings = cx.global::<SettingsHandle>().0.clone();
+            settings.update(cx, |settings, cx| {
+                settings
+                    .set(hikari_settings::ids::AI_OFF, false, cx)
+                    .unwrap();
+            });
+            let workspace = cx.global::<WorkspaceHandle>().0.clone();
+            let document = Document::new(load_ass(b"[Script Info]\n").document);
+            workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
+        });
+        session
+            .open_window(viewport(1280, 800), |window, cx| {
+                cx.new(|cx| ShellWindow::new(window, cx))
+            })
+            .await
+    }
+
+    #[test]
+    fn a_floated_panel_window_has_its_own_dialog_host_until_it_closes() {
+        run_headless_no_gpu(|session| async move {
+            let main = open_shell(&session).await?;
+            let toggle = || {
+                session.update_window(main, |_, window, cx| {
+                    let dock = dock(cx).expect("the window has a dock");
+                    DockWorkspace::toggle_floating(&dock, ids::VIDEO, window, cx)
+                })
+            };
+            assert!(toggle()?.await.expect("Video floats"));
+            let (floated, float_host, main_host) = session.update(|cx| {
+                let dock = dock(cx).expect("the window has a dock");
+                let host = dock.read(cx).floating_host().read(cx);
+                let floated = host.floating_window(ids::VIDEO).expect("a window");
+                let floated = floated.window_id();
+                (
+                    floated,
+                    dialog_host_for(floated, cx).map(|host| host.entity_id()),
+                    dialog_host_for(main.window_id(), cx).map(|host| host.entity_id()),
+                )
+            });
+            assert!(float_host.is_some());
+            assert_ne!(float_host, main_host);
+
+            assert!(!toggle()?.await.expect("Video docks"));
+            session.draw_window(main)?;
+            assert!(session.update(|cx| dialog_host_for(floated, cx).is_none()));
+            Ok(())
+        })
+        .expect("Video floats and docks in a headless window");
+    }
 
     #[test]
     fn split_resize_clamps_to_minimums_and_shifts_adjacent_siblings() {

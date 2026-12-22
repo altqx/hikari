@@ -1832,7 +1832,9 @@ impl Render for DialogHost {
         }
         self.opener = Some(window.window_handle());
         let host = cx.entity().downgrade();
-        cx.default_global::<DialogHosts>().0.insert(win_id, host);
+        let hosts = &mut cx.default_global::<DialogHosts>().0;
+        hosts.retain(|_, host| host.upgrade().is_some());
+        hosts.insert(win_id, host);
         let layer = div().id("hikari-dialog-layer");
         if self.stack.is_empty() {
             return layer;
