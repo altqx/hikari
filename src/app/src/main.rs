@@ -71,7 +71,7 @@ use hikari_perf::command::{
 };
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
-use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
+use hikari_settings::{Defaults, UserFolder, WindowId};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
@@ -1322,9 +1322,7 @@ fn main() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
-        .root()
-        .to_path_buf();
+    let user_folder = UserFolder::current().root().to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());

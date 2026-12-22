@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+use hikari_package_info::{PackageKind, detect_current_package_kind};
 use sha2::{Digest, Sha256};
 
 use crate::owned_file::write_file_atomically;
@@ -28,8 +29,15 @@ pub struct UserFolderEnv {
 }
 
 impl UserFolderEnv {
-    pub fn current(portable: bool, program_folder: Option<PathBuf>) -> Self {
+    /// This process's environment, knowing by itself whether it is a portable copy.
+    pub fn current() -> Self {
         let var = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+        let program_folder = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        let portable = program_folder
+            .as_deref()
+            .is_some_and(|folder| is_portable_copy(folder, detect_current_package_kind().kind));
         Self {
             user_dir_override: var("HIKARISUB_USER_DIR"),
             xdg_config_home: var("XDG_CONFIG_HOME"),
@@ -43,6 +51,11 @@ impl UserFolderEnv {
             windows: cfg!(windows),
         }
     }
+}
+
+/// A build tree has no package marker either, but only an unpacked copy brings the bundled scripts.
+fn is_portable_copy(program_folder: &Path, kind: PackageKind) -> bool {
+    kind == PackageKind::Portable && program_folder.join("Automation/automation").exists()
 }
 
 /// Pre-rewrite Qt `QStandardPaths` config and data directories for one-way profile import.
@@ -106,38 +119,42 @@ impl UserFolder {
         Self { root, cache }
     }
 
+    /// The folder this process uses; the one entry point for app code.
+    pub fn current() -> Self {
+        Self::locate(&UserFolderEnv::current())
+    }
+
     /// `HIKARISUB_USER_DIR`, else `<program_folder>/user` when portable, else
-    /// `$XDG_CONFIG_HOME/hikarisub` (Linux) or `%APPDATA%\HikariSub` (Windows).
+    /// `$XDG_CONFIG_HOME/hikarisub` (Linux) or `%APPDATA%\HikariSub` (Windows). Caches always go
+    /// to the platform's cache folder.
     pub fn locate(env: &UserFolderEnv) -> Self {
-        if let Some(override_dir) = non_empty(&env.user_dir_override) {
-            let root = PathBuf::from(override_dir);
-            let cache = root.join("cache");
-            return Self { root, cache };
-        }
-        if env.portable
-            && let Some(program) = &env.program_folder
-        {
-            let root = program.join("user");
-            let cache = root.join("cache");
-            return Self { root, cache };
-        }
-        if env.windows {
-            let home = non_empty(&env.home).unwrap_or("");
+        let home = non_empty(&env.home).unwrap_or("");
+        let (platform_root, cache) = if env.windows {
             let root = match non_empty(&env.app_data) {
                 Some(ad) => join_clean(ad, "HikariSub", true),
                 None => join_clean(home, "AppData/Roaming/HikariSub", true),
             };
             let cache = match non_empty(&env.local_app_data) {
                 Some(lad) => join_clean(lad, "HikariSub/cache", true),
-                None => root.join("cache"),
+                None => join_clean(home, "AppData/Local/HikariSub/cache", true),
             };
-            return Self { root, cache };
-        }
-        let home = non_empty(&env.home).unwrap_or("");
-        let config = xdg_dir(&env.xdg_config_home, home, ".config").join("hikarisub");
-        let cache = xdg_dir(&env.xdg_cache_home, home, ".cache").join("hikarisub");
+            (root, cache)
+        } else {
+            (
+                xdg_dir(&env.xdg_config_home, home, ".config").join("hikarisub"),
+                xdg_dir(&env.xdg_cache_home, home, ".cache").join("hikarisub"),
+            )
+        };
+        let own_root = match non_empty(&env.user_dir_override) {
+            Some(folder) => Some(PathBuf::from(folder)),
+            None => env
+                .program_folder
+                .as_ref()
+                .filter(|_| env.portable)
+                .map(|program| program.join("user")),
+        };
         Self {
-            root: config,
+            root: own_root.unwrap_or(platform_root),
             cache,
         }
     }
@@ -890,4 +907,20 @@ fn remove_empty_dirs_depth(folder: &Path, depth: usize) {
         }
     }
     let _ = fs::remove_dir(folder);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unpacked_copy_without_a_package_marker_keeps_its_own_user_folder() {
+        let program = std::env::temp_dir().join(format!("hikari-portable-{}", std::process::id()));
+        fs::create_dir_all(&program).unwrap();
+        assert!(!is_portable_copy(&program, PackageKind::Portable));
+        fs::create_dir_all(program.join("Automation/automation")).unwrap();
+        assert!(is_portable_copy(&program, PackageKind::Portable));
+        assert!(!is_portable_copy(&program, PackageKind::Deb));
+        fs::remove_dir_all(&program).unwrap();
+    }
 }
