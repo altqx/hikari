@@ -25,6 +25,7 @@ mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod tab_media;
 mod tab_menu;
 mod update_transport;
 mod video_source;
