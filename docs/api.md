@@ -419,9 +419,26 @@ Write. Plugins only, with the `presence` permission. Sets the caller's text, whi
 
 Result: `{"type": "object", "additionalProperties": false}`.
 
+### Plugin services
+
+A running plugin can ask HikariSub for more than the operations above. These services aren't registry operations: they have no read/write mark and no `reference-v1.json` entry, and AI and MCP callers can't reach them, which answers `unknown_operation`. The plugin's [interface](../src/plugin-protocol/wit/hikari-plugin.wit) has functions for the ones it uses most. The others go through `api.call` by the exact name below; any other name is looked up among the operations.
+
+| Service | What it does | Rule |
+| --- | --- | --- |
+| `panels.render` | Draws one of the plugin's panels from a [widget tree](plugins.md#widgets). | Only a panel in the plugin's own `contributes.panels`. |
+| `panels.show` | Opens that panel. | The same. |
+| `panels.post` | Sends a message to the plugin's web view panel. | The same. |
+| `dialogs.show`, `dialogs.ask` | Shows a [dialog](plugins.md#dialogs); `ask` waits for its answer. | A dialog belongs to the plugin that shows it, and closes when that plugin stops. |
+| `dialogs.close` | Closes a dialog. | Only the plugin's own. |
+| `quick_pick.*`, `input_box.*` | [Quick picks and input boxes](#quick-picks-and-input-boxes). | Only while the plugin answers the user. |
+| `files.pick`, `files.folder`, `files.open`, `files.entries` | Gives the plugin a handle to a [file or folder](plugins.md#files). | A file the user picks or drops, the plugin's own folders, a folder in `permissions.files` that the user chose, and the trusted Project's folder. |
+| `net.fetch` | Makes an [HTTPS request](plugins.md#network). | Only to a host in `permissions.network.hosts`, and only while "Let plugins connect to the internet" is on. |
+
+While a plugin runs as a `read` [AI tool](plugins.md#ai-tools-and-mcp-servers), `net.fetch` answers `refused` with reason `read_tool`.
+
 ### Quick picks and input boxes
 
-#1236. These are plugin services, like `panels.*` and `dialogs.*`: the helper's `Ui` service carries them, and program plugins call them by name over JSON-RPC. They aren't registry operations, so they have no read/write mark and no `reference-v1.json` entry, and AI and MCP callers can't reach them. They need no permission, and open only while the plugin answers something the user started, as [Quick picks and input boxes](plugins.md#quick-picks-and-input-boxes) says; elsewhere they answer `refused` with reason `not_user_initiated`. Opening one closes any other in that window, which answers as cancelled.
+#1236. These are [plugin services](#plugin-services). They open only while the plugin answers something the user started, as [Quick picks and input boxes](plugins.md#quick-picks-and-input-boxes) says; elsewhere they answer `refused` with reason `not_user_initiated`. Opening one closes any other in that window, which answers as cancelled.
 
 | Service | What it does |
 | --- | --- |
