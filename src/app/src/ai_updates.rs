@@ -22,8 +22,6 @@ struct InstalledAi(AiFeatures);
 
 impl Global for InstalledAi {}
 
-/// The AI component versions usage data and crash reports carry, from the last idle look while a
-/// download holds the updater.
 pub(crate) fn versions(cx: &App) -> Option<AiVersionsProvider> {
     let features = cx.try_global::<InstalledAi>()?.0.clone();
     let last = RefCell::new(serde_json::Map::new());

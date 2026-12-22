@@ -622,8 +622,6 @@ impl UpdatesUi {
 }
 
 impl UpdatesUi {
-    /// Qt's `UpdateReadyBar` as JSON for the inline bar strip, or `null` while it is hidden.
-    /// Each action is `{command, label, icon_role?, kind}`; `kind` is `flat`, `primary` or `normal`.
     pub(crate) fn ready_bar(&self, cx: &App) -> Value {
         let manual = self.installer.state == InstallerState::Manual;
         if self.bar_dismissed || !(manual || self.installer.state == InstallerState::Ready) {
