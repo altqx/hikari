@@ -178,6 +178,7 @@ impl FindReplaceHost for ReadOnlyFindHost<'_> {
 
 struct WorkspaceFindHost {
     current: Option<DocumentId>,
+    reference: Option<DocumentId>,
     order: Vec<DocumentId>,
     names: BTreeMap<DocumentId, Vec<u8>>,
     sessions: BTreeMap<DocumentId, DocumentSession>,
@@ -210,7 +211,7 @@ impl WorkspaceFindHost {
         } else {
             crate::shown_lines(cx)
         };
-        let (current, order, names, entities) = {
+        let (current, reference, order, names, entities) = {
             let ws = workspace.read(cx);
             let current = ws.active_document();
             let order = ws.open_documents().to_vec();
@@ -228,7 +229,7 @@ impl WorkspaceFindHost {
                     entities.push((id, ent));
                 }
             }
-            (current, order, names, entities)
+            (current, ws.reference(), order, names, entities)
         };
         let mut sessions = BTreeMap::new();
         for (id, ent) in entities {
@@ -241,6 +242,7 @@ impl WorkspaceFindHost {
         }
         Self {
             current,
+            reference,
             order,
             names,
             sessions,
@@ -317,6 +319,10 @@ impl FindReplaceHost for WorkspaceFindHost {
     fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession> {
         self.dirty.insert(id);
         self.sessions.get_mut(&id)
+    }
+
+    fn is_protected(&self, id: DocumentId) -> bool {
+        self.reference == Some(id) || self.session(id).is_some_and(DocumentSession::is_protected)
     }
 
     fn ask(&mut self, question: FindQuestion, _expects_answer: bool) -> Option<FindAnswer> {

@@ -148,6 +148,50 @@ fn replace_all_waits_for_the_style_question_and_skips_filtered_lines(cx: &mut Te
 }
 
 #[gpui::test]
+fn replacing_in_open_documents_never_writes_the_reference(cx: &mut TestAppContext) {
+    let dir = temp_dir("find-reference");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (reference, _) =
+            open_ass_in_workspace(&env.workspace, &dir, "reference.ass", K_EPISODE, cx);
+        let (edited, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        assert!(
+            env.workspace
+                .update(cx, |ws, cx| ws.set_tab_reference(reference, cx))
+        );
+        let first_text = |id, cx: &App| {
+            let session = env.workspace.read(cx).session(id, cx).expect("open");
+            session.document().lines().next().map(|l| l.text.clone())
+        };
+        let panel = cx.new(|cx| {
+            FindReplacePanelView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.i18n.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        panel.update(cx, |p, cx| {
+            p.open_find(true, cx);
+            p.set_scope(FindScope::OpenDocuments, cx);
+            p.set_find_text("one", cx);
+            p.set_replace_text("1", cx);
+            p.replace_all(cx);
+        });
+        assert_eq!(first_text(edited, cx), Some(b"1".to_vec()));
+        assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
+
+        panel.update(cx, |p, cx| {
+            p.find_all(cx);
+            assert!(p.results().iter().any(|r| r.document == Some(reference)));
+            p.replace_checked(cx);
+        });
+        assert_eq!(first_text(reference, cx), Some(b"one".to_vec()));
+    });
+}
+
+#[gpui::test]
 fn wrap_styles_show_their_translation(cx: &mut TestAppContext) {
     let dir = temp_dir("wrap-styles-i18n");
     let cat_dir = dir.join("styles");
