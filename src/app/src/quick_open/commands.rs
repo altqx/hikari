@@ -174,3 +174,40 @@ pub(super) fn commands(cx: &App) -> Listing {
         checking,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_hotkeys::{hotkey_name, is_retired_hotkey};
+    use hikari_shell::{I18nEntity, install_shell_globals};
+
+    use super::*;
+
+    #[gpui::test]
+    fn every_command_has_a_label_and_only_named_ones_are_listed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+            cx.set_global(I18nHandle(i18n));
+            cx.global_mut::<CommandRegistry>().set_ai_enabled(true);
+
+            let items = command_items(cx);
+            for item in &items {
+                assert!(
+                    !item.label.is_empty() && item.label != item.id,
+                    "{}",
+                    item.id
+                );
+            }
+            let listed: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+            let registry = cx.global::<CommandRegistry>();
+            let named = registry.command_ids().iter().filter(|id| {
+                let number = registry
+                    .descriptor(id)
+                    .and_then(|command| command.legacy_id);
+                number.is_some_and(|n| hotkey_name(n).is_some() && !is_retired_hotkey(n))
+            });
+            assert_eq!(listed, named.map(String::as_str).collect::<Vec<_>>());
+        });
+    }
+}
