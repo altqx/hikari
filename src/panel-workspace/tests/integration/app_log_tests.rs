@@ -85,14 +85,20 @@ fn posts_reach_the_one_app_log_in_order_and_only_notices_pop_toasts() {
 
             let popped: Vec<_> = (1..=4)
                 .filter_map(|id| toasts.read(cx).toast(id))
-                .map(|t| (t.level, t.message.to_string(), t.expires_at.is_some()))
+                .map(|t| {
+                    (
+                        t.level,
+                        format!("{} / {}", t.message, t.text),
+                        t.expires_at.is_some(),
+                    )
+                })
                 .collect();
             assert_eq!(
                 popped,
                 vec![
-                    (ToastLevel::Warning, "Fonts: first".into(), false),
-                    (ToastLevel::Error, "Open: second".into(), false),
-                    (ToastLevel::Info, "Save: third".into(), true),
+                    (ToastLevel::Warning, "Fonts / first".into(), false),
+                    (ToastLevel::Error, "Open / second".into(), false),
+                    (ToastLevel::Info, "Save / third".into(), true),
                 ]
             );
         });
