@@ -434,9 +434,6 @@ impl SpellingServiceEntity {
 
     /// Checks with the words of the project at `root`; the dictionaries load again to take them in.
     pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        if self.project_root == root {
-            return;
-        }
         let file = root
             .as_ref()
             .map(|r| r.join(".hikari").join("dictionary.txt"))
