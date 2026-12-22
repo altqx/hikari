@@ -8,6 +8,7 @@ mod ai_sandbox;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
+mod earlier_folders;
 mod lifecycle;
 mod projects;
 mod video_source;
@@ -1366,6 +1367,8 @@ fn main() -> ExitCode {
         }
     }
 
+    let moved_in = (interactive && settings_folder.is_some()).then(earlier_folders::move_in);
+
     let _crash_guard = if interactive {
         setup_crash_capture(&user_folder)
     } else {
@@ -1392,6 +1395,9 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            if let Some(moved) = &moved_in {
+                earlier_folders::report(moved, cx);
+            }
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

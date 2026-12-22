@@ -864,7 +864,9 @@ fn move_entry_depth(
             return;
         }
         if !from_meta.file_type().is_dir() {
-            if fs::copy(source, target).is_ok() && fs::remove_file(source).is_ok() {
+            if fs::copy(source, target).is_err() {
+                let _ = fs::remove_file(target);
+            } else if fs::remove_file(source).is_ok() {
                 return;
             }
             left_over.push(source.to_path_buf());
