@@ -343,16 +343,15 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro HS_ASSOC_WRITE EXT DESC ICON OWNER_IN
+!macro HS_ASSOC_WRITE EXT DESC ICON
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}" "" "${DESC}"
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\DefaultIcon" "" '"$INSTDIR\${HS_EXE}",-${ICON}'
   WriteRegStr SHCTX "${HS_CLASSES}\HikariSub.${EXT}\shell\open\command" "" '"$INSTDIR\${HS_EXE}" "%1"'
   WriteRegNone SHCTX "${HS_CLASSES}\.${EXT}\OpenWithProgids" "HikariSub.${EXT}"
-  !if "${OWNER_IN}" == "any-hive"
-    ReadRegStr $0 HKCR ".${EXT}" ""
-  !else
-    ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
-  !endif
+  ReadRegStr $0 SHCTX "${HS_CLASSES}\.${EXT}" ""
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "${HS_CLASSES}\.${EXT}" ""
+  ${EndIf}
   ${If} $0 == ""
     WriteRegStr SHCTX "${HS_CLASSES}\.${EXT}" "" "HikariSub.${EXT}"
   ${EndIf}
@@ -1187,12 +1186,12 @@ Section "-Finish" SecFinish
 
   StrCpy $1 ""
   ${If} ${SectionIsSelected} ${SecAssoc}
-    !insertmacro HS_ASSOC_WRITE ass "ASS subtitles" ${HS_ICON_ID_ass} this-hive
-    !insertmacro HS_ASSOC_WRITE ssa "SSA subtitles" ${HS_ICON_ID_ssa} this-hive
-    !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt} this-hive
-    !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub} this-hive
+    !insertmacro HS_ASSOC_WRITE ass "ASS subtitles" ${HS_ICON_ID_ass}
+    !insertmacro HS_ASSOC_WRITE ssa "SSA subtitles" ${HS_ICON_ID_ssa}
+    !insertmacro HS_ASSOC_WRITE srt "SRT subtitles" ${HS_ICON_ID_srt}
+    !insertmacro HS_ASSOC_WRITE sub "SUB subtitles" ${HS_ICON_ID_sub}
     !if "${HS_CODEBASE}" == "qt"
-      !insertmacro HS_ASSOC_WRITE hss "HikariSub Source File" ${HS_ICON_ID_hss} any-hive
+      !insertmacro HS_ASSOC_WRITE hss "HikariSub Source File" ${HS_ICON_ID_hss}
       !insertmacro HS_FOLDER_VERB_WRITE "Directory" "%1"
       !insertmacro HS_FOLDER_VERB_WRITE "Directory\Background" "%V"
     !endif
