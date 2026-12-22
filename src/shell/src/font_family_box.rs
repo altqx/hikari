@@ -351,6 +351,7 @@ impl FontFamilyBoxView {
         let list = div()
             .id("font-family-box-popup")
             .occlude()
+            .child(crate::covers_web_views())
             .w(field.size.width)
             .h(px(height))
             .p(px(1.0))
