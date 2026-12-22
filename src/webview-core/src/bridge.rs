@@ -86,6 +86,10 @@ pub enum IpcEnvelope {
         #[serde(default)]
         payload: Value,
     },
+    LimitsChecked {
+        #[serde(default)]
+        contained: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

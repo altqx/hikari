@@ -20,15 +20,15 @@ mod tests {
     use crate::abi::validate_abi_v1;
     use hikari_plugin_protocol::{PanelArea, TrustTier, WebViewPanelSpec};
     use hikari_webview_core::{
-        LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks, WebViewCreateConfig,
-        WebViewHandle, WebViewSnapshot,
+        LimitsProof, LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks,
+        WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
     };
     use raw_window_handle::{RawWindowHandle, WaylandWindowHandle, XcbWindowHandle};
     use std::num::NonZeroU32;
     use std::path::{Path, PathBuf};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+    use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
     use std::time::Duration;
 
     fn dummy_x11_parent() -> RawWindowHandle {
@@ -234,9 +234,15 @@ mod tests {
         }
     }
 
+    static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
+
     impl WebViewBackend for TestBackend {
         fn name(&self) -> &'static str {
             "wry"
+        }
+
+        fn limits_proof(&self) -> &LimitsProof {
+            &LIMITS
         }
 
         fn uses_https_scheme(&self) -> bool {

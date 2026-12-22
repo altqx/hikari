@@ -4,6 +4,8 @@ use hikari_plugin_protocol::{
 };
 use std::path::Path;
 
+use crate::limits::check_file;
+
 pub const PLUGIN_SCHEME: &str = "hikari-plugin";
 pub const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
 pub const FULL_TRUST_REQUIRED_ERROR: &str = "Only Full trust plugins can ship web view panels.";
@@ -87,6 +89,9 @@ pub fn serve_plugin_request(
     match request_host {
         Some(h) if h == expected_plugin_id || h == expected_win_host => {}
         _ => return ProtocolResponse::error(403, b"forbidden host"),
+    }
+    if let Some(file) = check_file(request_path) {
+        return file;
     }
 
     match resolve_plugin_asset(plugin_root, request_path) {

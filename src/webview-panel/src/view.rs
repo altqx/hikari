@@ -571,9 +571,9 @@ impl WebViewPanelView {
     }
 
     pub fn drain_ipc(&mut self, cx: &mut Context<Self>) {
-        let Some(bridge) = cx
+        let Some((bridge, ledger)) = cx
             .try_global::<WebViewRuntime>()
-            .map(|rt| Arc::clone(&rt.bridge))
+            .map(|rt| (Arc::clone(&rt.bridge), Arc::clone(&rt.ledger)))
         else {
             return;
         };
@@ -588,7 +588,18 @@ impl WebViewPanelView {
                     SessionEvent::PanelMessage(payload) => {
                         self.panel_messages.push(payload);
                     }
-                    SessionEvent::WarningLogged(_)
+                    SessionEvent::LimitsChecked(false) => {
+                        let mut ledger = ledger.lock().unwrap_or_else(|e| e.into_inner());
+                        let warning = self
+                            .session
+                            .refuse_without_limits(bridge.as_ref(), Some(&mut ledger));
+                        if let Some(message) = warning {
+                            let spec = self.session.spec();
+                            bridge.log_panel_warning(&spec.plugin_id, &spec.title, &message);
+                        }
+                    }
+                    SessionEvent::LimitsChecked(true)
+                    | SessionEvent::WarningLogged(_)
                     | SessionEvent::WarningSuppressed
                     | SessionEvent::InvalidIpc(_) => {}
                 }

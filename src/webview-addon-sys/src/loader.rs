@@ -4,8 +4,8 @@ use crate::abi::{
     HikariSnapshotSink, HikariWebViewAbiV1, ValidatedVTable, validate_abi_v1,
 };
 use hikari_webview_core::{
-    DisabledWebViewBackend, LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks,
-    WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
+    DisabledWebViewBackend, LimitsProof, LogicalRect, SnapshotDone, WebViewBackend,
+    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
 };
 use libloading::Library;
 use raw_window_handle::RawWindowHandle;
@@ -194,6 +194,7 @@ fn open_library(path: &Path, nodelete: bool) -> Result<Library, AddonLoadError> 
 #[derive(Clone)]
 pub struct DynamicWebViewBackend {
     addon: Arc<LoadedAddon>,
+    limits: LimitsProof,
 }
 
 impl DynamicWebViewBackend {
@@ -219,6 +220,7 @@ impl DynamicWebViewBackend {
                 _library: Some(library),
                 vtable,
             }),
+            limits: LimitsProof::default(),
         })
     }
 
@@ -236,6 +238,7 @@ impl DynamicWebViewBackend {
                 _library: None,
                 vtable,
             }),
+            limits: LimitsProof::default(),
         })
     }
 
@@ -403,6 +406,10 @@ impl WebViewBackend for DynamicWebViewBackend {
 
     fn uses_https_scheme(&self) -> bool {
         self.addon.vtable.uses_https_scheme
+    }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &self.limits
     }
 
     fn create_child(

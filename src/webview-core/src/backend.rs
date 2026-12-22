@@ -1,6 +1,8 @@
 use hikari_plugin_protocol::WebViewPanelSpec;
 use raw_window_handle::RawWindowHandle;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use crate::limits::{LimitsProof, LimitsToken};
 
 pub const OFFSCREEN_PARK_COORD: f32 = -20_000.0;
 pub const MAX_SNAPSHOT_DIM: u32 = 8192;
@@ -113,12 +115,16 @@ pub trait WebViewBackend: Send + Sync {
         config: WebViewCreateConfig,
         callbacks: WebViewCallbacks,
     ) -> Result<Box<dyn WebViewHandle>, String>;
+    /// Where this backend remembers that its web views apply their limits.
+    fn limits_proof(&self) -> &LimitsProof;
     fn pump_events(&self) {}
 }
 
 /// Stub backend used when the `webview-panel` Cargo feature is disabled (AlmaLinux 9).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DisabledWebViewBackend;
+
+static DISABLED_LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
 
 impl WebViewBackend for DisabledWebViewBackend {
     fn name(&self) -> &'static str {
@@ -136,6 +142,10 @@ impl WebViewBackend for DisabledWebViewBackend {
         _callbacks: WebViewCallbacks,
     ) -> Result<Box<dyn WebViewHandle>, String> {
         Err("Web view panels are disabled in this build.".to_string())
+    }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &DISABLED_LIMITS
     }
 }
 
@@ -155,8 +165,9 @@ pub struct FakeWebViewRecord {
 }
 
 /// In-memory `WebViewBackend` test double for L0 unit tests and L3 headless GPUI tests.
-#[derive(Default)]
 pub struct FakeWebViewBackend {
+    limits: LimitsProof,
+    _proven: Option<LimitsToken>,
     https_scheme: bool,
     fail_create: Mutex<Option<String>>,
     next_snapshot: Mutex<Option<WebViewSnapshot>>,
@@ -164,11 +175,29 @@ pub struct FakeWebViewBackend {
     ipc_emitters: Mutex<Vec<IpcCallback>>,
 }
 
+impl Default for FakeWebViewBackend {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
 impl FakeWebViewBackend {
     pub fn new(https_scheme: bool) -> Self {
+        let mut backend = Self::with_unchecked_limits(https_scheme);
+        backend._proven = Some(backend.limits.prove());
+        backend
+    }
+
+    /// A backend whose first panel has to pass the limits check.
+    pub fn with_unchecked_limits(https_scheme: bool) -> Self {
         Self {
+            limits: LimitsProof::default(),
+            _proven: None,
             https_scheme,
-            ..Default::default()
+            fail_create: Mutex::default(),
+            next_snapshot: Mutex::default(),
+            records: Mutex::default(),
+            ipc_emitters: Mutex::default(),
         }
     }
 
@@ -293,5 +322,9 @@ impl WebViewBackend for FakeWebViewBackend {
             .push(callbacks.on_ipc);
         let snapshot = self.next_snapshot.lock().expect("lock").clone();
         Ok(Box::new(FakeWebViewHandle { record, snapshot }))
+    }
+
+    fn limits_proof(&self) -> &LimitsProof {
+        &self.limits
     }
 }

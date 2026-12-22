@@ -6,6 +6,7 @@ pub mod backend;
 pub mod bridge;
 pub mod controller;
 pub mod ledger;
+pub mod limits;
 pub mod platform;
 pub mod protocol;
 pub mod warnings;
@@ -22,6 +23,7 @@ pub use bridge::{
 };
 pub use controller::{PanelLifecycleState, SessionEvent, SharedApiBridge, WebViewPanelSession};
 pub use ledger::{LoadedPanelsLedger, MAX_LEDGER_BYTES};
+pub use limits::{LIMITS_MISSING_ERROR, LimitsProof, LimitsToken};
 pub use platform::{
     DisplaySupport, current_os_release, detect_support, parse_almalinux9, xwayland_relaunch_command,
 };

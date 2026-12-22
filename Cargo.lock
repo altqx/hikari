@@ -5306,14 +5306,17 @@ version = "0.1.0"
 dependencies = [
  "dpi",
  "gtk",
+ "hikari-plugin-protocol",
  "hikari-webview-core",
  "http",
  "image",
  "raw-window-handle",
+ "serde_json",
  "webkit2gtk",
  "webview2-com",
  "windows 0.62.2",
  "wry",
+ "x11rb",
 ]
 
 [[package]]

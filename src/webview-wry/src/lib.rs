@@ -2,14 +2,22 @@
 
 mod snapshot;
 
+#[cfg(target_os = "linux")]
+use hikari_webview_core::LIMITS_MISSING_ERROR;
 use hikari_webview_core::{
-    LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone, WebViewBackend, WebViewCallbacks,
-    WebViewCreateConfig, WebViewHandle, allow_navigation, allow_new_window, serve_plugin_request,
+    LimitsProof, LogicalRect, PLUGIN_SCHEME, ProtocolResponse, SnapshotDone, WebViewBackend,
+    WebViewCallbacks, WebViewCreateConfig, WebViewHandle, allow_navigation, allow_new_window,
+    serve_plugin_request,
 };
 use http::Response;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::borrow::Cow;
-use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
+use std::sync::LazyLock;
+use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
+
+static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
+const DISCARD_HOST: &str = "127.0.0.1";
+const DISCARD_PORT: &str = "9";
 
 #[cfg(target_os = "linux")]
 struct XlibParentHandle(std::ffi::c_ulong);
@@ -94,6 +102,9 @@ impl WebViewBackend for WryWebViewBackend {
                     NewWindowResponse::Allow
                 }
             })
+            .with_devtools(cfg!(debug_assertions))
+            .with_permission_handler(|_kind| PermissionResponse::Deny)
+            .with_download_started_handler(|_url, _path| false)
             .with_ipc_handler(move |req| {
                 on_ipc(req.body().clone());
             })
@@ -102,7 +113,11 @@ impl WebViewBackend for WryWebViewBackend {
         #[cfg(target_os = "windows")]
         let builder = {
             use wry::WebViewBuilderExtWindows;
-            builder.with_https_scheme(config.https_scheme)
+            builder
+                .with_https_scheme(config.https_scheme)
+                .with_additional_browser_args(windows_browser_args())
+                .with_browser_accelerator_keys(false)
+                .with_default_context_menus(false)
         };
 
         #[cfg(target_os = "linux")]
@@ -114,9 +129,15 @@ impl WebViewBackend for WryWebViewBackend {
                 other => return Err(format!("expected X11 handle, got {other:?}")),
             };
             let parent_handle = XlibParentHandle(xid);
-            builder
+            let webview = builder
+                .with_proxy_config(wry::ProxyConfig::Http(wry::ProxyEndpoint {
+                    host: DISCARD_HOST.to_owned(),
+                    port: DISCARD_PORT.to_owned(),
+                }))
                 .build_as_child(&parent_handle)
-                .map_err(|e| format!("wry build_as_child failed: {e}"))?
+                .map_err(|e| format!("wry build_as_child failed: {e}"))?;
+            apply_webkit_limits(&webview)?;
+            webview
         };
 
         #[cfg(target_os = "windows")]
@@ -143,6 +164,10 @@ impl WebViewBackend for WryWebViewBackend {
         }))
     }
 
+    fn limits_proof(&self) -> &LimitsProof {
+        &LIMITS
+    }
+
     fn pump_events(&self) {
         #[cfg(target_os = "linux")]
         {
@@ -153,6 +178,39 @@ impl WebViewBackend for WryWebViewBackend {
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_webkit_limits(webview: &WebView) -> Result<(), String> {
+    use webkit2gtk::{SettingsExt as _, WebViewExt as _};
+    use wry::WebViewExtUnix as _;
+
+    let view = webview.webview();
+    // wry skips the proxy without an error when the view has no data manager.
+    if view.website_data_manager().is_none() {
+        return Err(LIMITS_MISSING_ERROR.to_owned());
+    }
+    let settings = view
+        .settings()
+        .ok_or_else(|| LIMITS_MISSING_ERROR.to_owned())?;
+    settings.set_enable_webrtc(false);
+    settings.set_enable_media_stream(false);
+    settings.set_enable_dns_prefetching(false);
+    view.connect_context_menu(|_, _, _, _| true);
+    Ok(())
+}
+
+/// Replaces wry's own arguments, so its `--disable-features` list is repeated here.
+#[cfg(target_os = "windows")]
+fn windows_browser_args() -> String {
+    [
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+        &format!("--proxy-server=http://{DISCARD_HOST}:{DISCARD_PORT}"),
+        "--proxy-bypass-list=<-loopback>",
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ]
+    .join(" ")
 }
 
 struct WryWebViewHandle {
