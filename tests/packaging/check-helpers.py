@@ -27,6 +27,7 @@ OUTCOME_OK = 0
 DEFAULT_HELPERS = ("media", "plugin", "lua")
 CONFINE_REFUSED = 0x4846
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DICTIONARY_RE = re.compile(r"Dictionary/[^/]+\.(dic|aff)")
 
 
 def encode_frame(
@@ -271,7 +272,7 @@ def check_bundled_automation(payload_dir: Path) -> str:
         if not SHA256_RE.match(digest):
             raise RuntimeError(f"bundled-files.sha256:{lineno}: invalid sha256 {digest!r}")
         if (
-            not rel.startswith("Automation/automation/")
+            not (rel.startswith("Automation/automation/") or DICTIONARY_RE.fullmatch(rel))
             or "\\" in rel
             or rel.startswith("/")
             or rel.endswith("/")
@@ -288,7 +289,8 @@ def check_bundled_automation(payload_dir: Path) -> str:
             raise RuntimeError(f"bundled-files.sha256:{lineno}: sha256 mismatch for {rel}")
         listed[rel] = digest
 
-    if not listed:
+    scripts = [rel for rel in listed if rel.startswith("Automation/")]
+    if not scripts:
         raise RuntimeError(f"bundled-files.sha256 has no Automation/automation/ entries: {manifest}")
 
     actual_files = {
@@ -296,10 +298,16 @@ def check_bundled_automation(payload_dir: Path) -> str:
         for p in automation_root.rglob("*")
         if p.is_file()
     }
+    actual_files |= {
+        f"Dictionary/{p.name}"
+        for p in (payload_dir / "Dictionary").glob("*")
+        if p.suffix in (".dic", ".aff")
+    }
     unlisted = sorted(actual_files - listed.keys())
     if unlisted:
         raise RuntimeError(f"bundled-files.sha256 omits {len(unlisted)} file(s), first: {unlisted[0]}")
-    return f"bundled-files.sha256 OK ({len(listed)} scripts, {len(native_mods)} native modules)"
+    counts = f"{len(scripts)} scripts, {len(listed) - len(scripts)} dictionary files"
+    return f"bundled-files.sha256 OK ({counts}, {len(native_mods)} native modules)"
 
 
 def check_helpers(
