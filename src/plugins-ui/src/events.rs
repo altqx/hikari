@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, Global};
-use hikari_plugin_runtime::backlog::Waiting;
+use hikari_plugin_runtime::programs::ProgramEvent;
 use serde_json::Value;
 
 use crate::processes::{deliver_program_event, deliver_to_plugin};
@@ -38,19 +38,14 @@ impl PluginEvents {
     }
 }
 
-/// Queues `program.output` or `program.exited` for `plugin`, which started the program.
-pub fn emit_program_event(
-    name: &str,
-    data: Value,
-    waiting: Option<Waiting>,
-    plugin: &str,
-    cx: &mut App,
-) {
-    let subscribed = cx
-        .try_global::<PluginEvents>()
-        .is_some_and(|events| events.subscribers(name).iter().any(|p| p == plugin));
+/// Queues `program.output` or `program.exited` for the plugin that started the program.
+pub fn emit_program_event(event: ProgramEvent, cx: &mut App) {
+    let subscribed = cx.try_global::<PluginEvents>().is_some_and(|events| {
+        let hearing = events.subscribers(event.name());
+        hearing.iter().any(|plugin| plugin == event.plugin_id())
+    });
     if subscribed {
-        deliver_program_event(plugin, name, data, waiting, cx);
+        deliver_program_event(event, cx);
     }
 }
 

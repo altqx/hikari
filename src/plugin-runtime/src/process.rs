@@ -15,8 +15,8 @@ use hikari_plugin_protocol::wire::{
 use hikari_seams::{ProcessHandle, ProcessStart, SandboxLauncher, StartedProcess};
 use serde_json::{Value, json};
 
-use crate::backlog::Waiting;
 use crate::confinement::{StartRefusal, base_environment, host_profile, start_host};
+use crate::programs::ProgramEvent;
 
 pub const STILL_WORKING_AFTER: Duration = Duration::from_secs(10);
 const MAX_QUEUED: usize = 64;
@@ -422,7 +422,7 @@ pub struct PluginProcess {
     next_request: u64,
     next_ticket: u64,
     queue: VecDeque<Unit>,
-    program_events: VecDeque<(Unit, Option<Waiting>)>,
+    program_events: VecDeque<ProgramEvent>,
     running: Option<Running>,
     timers: BTreeMap<u64, Timer>,
     job: Option<Job>,
@@ -573,24 +573,12 @@ impl PluginProcess {
         true
     }
 
-    /// Queues what a plugin's program wrote or how it ended: every event, in order, none merged.
-    /// `waiting` is dropped once the plugin gets the event.
-    pub fn deliver_program_event(
-        &mut self,
-        event: &str,
-        data: Value,
-        waiting: Option<Waiting>,
-        now: Instant,
-    ) {
+    /// Queues what a plugin's program wrote or how it ended: all of it, in order.
+    pub fn deliver_program_event(&mut self, event: ProgramEvent, now: Instant) {
         if !matches!(self.state, ProcessState::Starting | ProcessState::Ready) {
             return;
         }
-        let unit = Unit::Event {
-            name: event.to_owned(),
-            data,
-            coalesce: None,
-        };
-        self.program_events.push_back((unit, waiting));
+        self.program_events.push_back(event);
         self.next(now);
     }
 
@@ -927,7 +915,11 @@ impl PluginProcess {
     }
 
     fn next_program_event(&mut self) -> Option<Unit> {
-        self.program_events.pop_front().map(|(unit, _)| unit)
+        self.program_events.pop_front().map(|event| Unit::Event {
+            name: event.name().to_owned(),
+            data: event.into_data(),
+            coalesce: None,
+        })
     }
 
     fn event_ended(&mut self, event: String, result: Result<Value, String>) {
@@ -994,9 +986,14 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use hikari_seams::{SandboxCoverage, SandboxProfile};
 
     use super::*;
+    use crate::backlog::Backlog;
+    use crate::output::ProcessOutput;
+    use crate::programs::ProgramEncoding;
 
     #[derive(Clone, Default)]
     struct FakeHost {
@@ -1191,20 +1188,53 @@ mod tests {
         let mut b = Bench::started(false);
         b.process
             .deliver("document.changed", json!({}), None, b.now);
-        let mut wrote: Vec<Value> = (0..200)
-            .map(|n| json!({ "process": "p1", "data": format!("{n}\n") }))
-            .collect();
-        wrote.push(json!({ "process": "p1", "exitCode": 0 }));
-        for data in &wrote {
-            b.process
-                .deliver_program_event("program.output", data.clone(), None, b.now);
+        let (sink, heard) = mpsc::channel();
+        let sink = Mutex::new(sink);
+        let output = ProcessOutput::new(
+            "tidy",
+            "p1",
+            ProgramEncoding::Utf8,
+            Backlog::new(1024 * 1024),
+            Arc::new(move |event| sink.lock().unwrap().send(event).unwrap()),
+        );
+        let numbers =
+            |range: Range<usize>| -> String { range.map(|number| format!("{number}\n")).collect() };
+        for number in 0..30_000 {
+            if number == 100 {
+                output.tell("stderr", b"half\n");
+            }
+            output.tell("stdout", format!("{number}\n").as_bytes());
         }
-        for data in &wrote {
+        for event in heard.try_iter() {
+            b.process.deliver_program_event(event, b.now);
+        }
+        let ended = ProgramEvent::Exited {
+            plugin_id: "tidy".to_owned(),
+            process: "p1".to_owned(),
+            exit_code: 0,
+            stopped: false,
+        };
+        b.process.deliver_program_event(ended, b.now);
+
+        let mut events = Vec::new();
+        while events
+            .last()
+            .is_none_or(|(name, _)| name != "program.exited")
+        {
             b.finish(HostReply::ok(json!({})));
             let (_, sent) = b.sent();
-            let heard = sent["data_json"].as_str().unwrap();
-            assert_eq!(&serde_json::from_str::<Value>(heard).unwrap(), data);
+            let data: Value = serde_json::from_str(sent["data_json"].as_str().unwrap()).unwrap();
+            events.push((sent["name"].as_str().unwrap().to_owned(), data));
         }
+        let text = |at: usize| events[at].1["data"].as_str().unwrap();
+        assert_eq!(text(0), numbers(0..100));
+        assert_eq!(
+            (text(1), &events[1].1["stream"]),
+            ("half\n", &json!("stderr"))
+        );
+        let rest: String = (2..events.len() - 1).map(text).collect();
+        assert_eq!(rest, numbers(100..30_000));
+        assert_eq!(events.len(), 6);
     }
 
     #[test]

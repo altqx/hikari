@@ -2,7 +2,7 @@
 
 pub mod api_hosts;
 pub mod archive;
-pub mod backlog;
+mod backlog;
 pub mod confinement;
 pub mod installer;
 pub mod marketplace;
@@ -18,6 +18,7 @@ pub(crate) fn protocol_public_key(
     }
 }
 pub mod net;
+pub mod output;
 pub mod package;
 pub mod popups;
 pub mod process;

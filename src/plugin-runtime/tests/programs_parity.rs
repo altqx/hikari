@@ -1,5 +1,6 @@
 mod common;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -474,16 +475,22 @@ fn a_started_program_talks_through_events() {
             },
         )
         .expect("starts lines");
+    let number = proc_id.strip_prefix('p').map(str::parse::<u32>);
+    assert!(matches!(number, Some(Ok(_))), "the API refuses {proc_id}");
+    let stdout = RefCell::new(String::new());
     let heard = |events: &[ProgramEvent]| -> String {
-        let stdout = events.iter().filter_map(|event| match event {
-            ProgramEvent::Output {
+        for event in events {
+            if let ProgramEvent::Output {
                 stream: "stdout",
-                data,
+                piece,
+                encoding,
                 ..
-            } => Some(data.as_str()),
-            _ => None,
-        });
-        stdout.collect::<String>().replace("\r\n", "\n")
+            } = event
+            {
+                stdout.borrow_mut().push_str(&piece.take(*encoding));
+            }
+        }
+        stdout.borrow().replace("\r\n", "\n")
     };
     f.wait_for_events(|events| heard(events) == "ready> ");
     f.programs
@@ -525,12 +532,12 @@ fn a_program_waits_for_a_slow_plugin_and_loses_nothing() {
     let process = f.programs.start(&caller, &request).unwrap();
     let waiting = |events: &[ProgramEvent]| -> usize {
         let sizes = events.iter().map(|event| match event {
-            ProgramEvent::Output { data, .. } => data.len(),
+            ProgramEvent::Output { piece, .. } => piece.size(),
             ProgramEvent::Exited { .. } => 0,
         });
         sizes.sum()
     };
-    f.wait_for_events(|events| waiting(events) > MAX_WAITING_OUTPUT_BYTES - MAX_EVENT_CHUNK_BYTES);
+    f.wait_for_events(|events| waiting(events) > MAX_WAITING_OUTPUT_BYTES / 100 * 97);
 
     let unread = "x".repeat(4 * 1024 * 1024);
     f.programs
@@ -543,10 +550,13 @@ fn a_program_waits_for_a_slow_plugin_and_loses_nothing() {
         f.wait_for_events(|events| !events.is_empty());
         let events = std::mem::take(&mut *f.events.lock().unwrap());
         assert!(waiting(&events) <= MAX_WAITING_OUTPUT_BYTES);
+        assert!(events.len() <= 2 * waiting(&events) / MAX_EVENT_CHUNK_BYTES + 2);
         for event in events {
             assert_eq!(exit, None);
             match event {
-                ProgramEvent::Output { data, .. } => wrote.push_str(&data),
+                ProgramEvent::Output {
+                    piece, encoding, ..
+                } => wrote.push_str(&piece.take(encoding)),
                 ProgramEvent::Exited { exit_code, .. } => exit = Some(exit_code),
             }
         }

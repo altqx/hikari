@@ -16,6 +16,7 @@ use crate::backlog::{Backlog, Waiting};
 use crate::confinement::{
     ProgramConfinement, StartRefusal, base_environment, program_profile_name, start_confined,
 };
+use crate::output::{OutputPiece, ProcessOutput};
 use crate::package::this_platform;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
@@ -119,10 +120,8 @@ pub enum ProgramEvent {
         plugin_id: String,
         process: String,
         stream: &'static str,
-        data: String,
         encoding: ProgramEncoding,
-        /// Drop this once the plugin took the output.
-        waiting: Waiting,
+        piece: Arc<OutputPiece>,
     },
     Exited {
         plugin_id: String,
@@ -145,7 +144,7 @@ pub struct PluginProgramContext {
 type PluginLookupFn = Arc<dyn Fn(&str) -> Option<PluginProgramContext> + Send + Sync>;
 type DownloadResolveFn = Arc<dyn Fn(&str, &ProgramRun) -> Option<PathBuf> + Send + Sync>;
 type StderrLogFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
-type EventSinkFn = Arc<dyn Fn(ProgramEvent) + Send + Sync>;
+pub(crate) type EventSinkFn = Arc<dyn Fn(ProgramEvent) + Send + Sync>;
 
 struct StderrLimiter {
     per_plugin: BTreeMap<String, VecDeque<Instant>>,
@@ -452,47 +451,35 @@ impl PluginPrograms {
         self.log.line(plugin_id, line);
     }
 
+    fn output_backlog(&self, plugin_id: &str) -> Arc<Backlog> {
+        let mut table = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        let backlog = table
+            .output
+            .entry(plugin_id.to_owned())
+            .or_insert_with(|| Backlog::new(MAX_WAITING_OUTPUT_BYTES));
+        Arc::clone(backlog)
+    }
+
     fn tell_output(
         &self,
-        plugin_id: &str,
-        process: &str,
+        output: Arc<ProcessOutput>,
         stream: &'static str,
-        encoding: ProgramEncoding,
         pipe: impl Read + Send + 'static,
     ) -> thread::JoinHandle<()> {
-        let (plugin_id, process) = (plugin_id.to_owned(), process.to_owned());
-        let (sink, log) = (Arc::clone(&self.event_sink), self.log.clone());
-        let backlog = Arc::clone(
-            self.started
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .output
-                .entry(plugin_id.clone())
-                .or_insert_with(|| Backlog::new(MAX_WAITING_OUTPUT_BYTES)),
-        );
+        let log = self.log.clone();
         thread::spawn(move || {
             let mut characters = Utf8Pieces::default();
             let mut lines = LogLines::default();
             read_pieces(pipe, |piece| {
                 if stream == "stderr" {
-                    lines.push(piece, |line| log.line(&plugin_id, line));
+                    lines.push(piece, |line| log.line(&output.plugin_id, line));
                 }
-                let data = match encoding {
-                    ProgramEncoding::Utf8 => characters.push(piece),
-                    ProgramEncoding::Base64 => b64_encode(piece),
-                };
-                if !data.is_empty() {
-                    sink(ProgramEvent::Output {
-                        plugin_id: plugin_id.clone(),
-                        process: process.clone(),
-                        stream,
-                        waiting: backlog.add(data.len()),
-                        data,
-                        encoding,
-                    });
+                match output.encoding {
+                    ProgramEncoding::Utf8 => output.tell(stream, characters.push(piece).as_bytes()),
+                    ProgramEncoding::Base64 => output.tell(stream, piece),
                 }
             });
-            lines.finish(|line| log.line(&plugin_id, line));
+            lines.finish(|line| log.line(&output.plugin_id, line));
         })
     }
 
@@ -682,8 +669,15 @@ impl PluginPrograms {
             );
         }
 
-        let out_thread = self.tell_output(plugin_id, &proc_id, "stdout", req.encoding, stdout_pipe);
-        let err_thread = self.tell_output(plugin_id, &proc_id, "stderr", req.encoding, stderr_pipe);
+        let output = Arc::new(ProcessOutput::new(
+            plugin_id,
+            &proc_id,
+            req.encoding,
+            self.output_backlog(plugin_id),
+            Arc::clone(&self.event_sink),
+        ));
+        let out_thread = self.tell_output(Arc::clone(&output), "stdout", stdout_pipe);
+        let err_thread = self.tell_output(output, "stderr", stderr_pipe);
 
         let weak_table: Weak<Mutex<StartedTable>> = Arc::downgrade(&self.started);
         let sink_exit = Arc::clone(&self.event_sink);

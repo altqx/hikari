@@ -405,37 +405,7 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
                 .map_or(plugin, |entry| entry.name.clone());
             log_line(cx, LogSeverity::Info, name, line);
         }
-        ProgramNews::Event(ProgramEvent::Output {
-            plugin_id,
-            process,
-            stream,
-            data,
-            encoding,
-            waiting,
-        }) => emit_program_event(
-            "program.output",
-            json!({
-                "process": process,
-                "stream": stream,
-                "data": data,
-                "encoding": encoding.as_str(),
-            }),
-            Some(waiting),
-            &plugin_id,
-            cx,
-        ),
-        ProgramNews::Event(ProgramEvent::Exited {
-            plugin_id,
-            process,
-            exit_code,
-            stopped,
-        }) => emit_program_event(
-            "program.exited",
-            json!({ "process": process, "exitCode": exit_code, "stopped": stopped }),
-            None,
-            &plugin_id,
-            cx,
-        ),
+        ProgramNews::Event(event) => emit_program_event(event, cx),
     }
 }
 

@@ -592,7 +592,7 @@ Its events reach the plugin's `hikari.quick_pick.on` handler, or a program plugi
  "required": ["ids"], "additionalProperties": false}
 ```
 
-Several `program.output` events of one process are delivered in order and never merged, unlike other events.
+The `program.output` events of one process arrive in order, and nothing is dropped. While the plugin is busy, what the program writes to one stream collects in one event, up to 64 KiB.
 
 ## Versioning
 

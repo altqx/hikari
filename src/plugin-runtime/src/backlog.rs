@@ -55,6 +55,12 @@ impl Backlog {
     }
 }
 
+impl Waiting {
+    pub(crate) fn join(&mut self, mut other: Self) {
+        self.bytes += std::mem::take(&mut other.bytes);
+    }
+}
+
 impl Drop for Waiting {
     fn drop(&mut self) {
         let backlog = &self.backlog;
