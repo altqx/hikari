@@ -19,7 +19,7 @@ use hikari_shell::{
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
     RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
-    ensure_theme_initialized, focus_stays, hotkey_id_of, install_shell_globals,
+    ensure_theme_initialized, escape_is_free, focus_stays, hotkey_id_of, install_shell_globals,
     keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
     register_submenu_provider, route_shell_keys, update_context_menu,
 };
@@ -679,6 +679,41 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 
     vcx.deactivate_window();
     assert!(stays(vcx), "window in the background");
+}
+
+#[gpui::test]
+fn the_escape_that_closes_a_menu_closes_nothing_else(cx: &mut TestAppContext) {
+    cx.update(install_shell_globals);
+    let free = Arc::new(AtomicUsize::new(0));
+    let heard = free.clone();
+    let _keys = cx.update(|cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if escape_is_free(&event.context_stack, window, cx) {
+                heard.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
+    let shown = menu.clone();
+    let (_, vcx) = cx.add_window_view(|_, cx| TextAndPanel {
+        text: cx.focus_handle(),
+        panel: cx.focus_handle(),
+        menu,
+    });
+    vcx.update(|window, cx| {
+        window.activate_window();
+        let items = vec![MenuItem::command("GLOBAL_SAVE_SUBS", "Save")];
+        let spec = ContextMenuSpec::new(point(px(10.0), px(40.0)), items);
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes("escape");
+    assert!(!shown.read_with(vcx, |menu, _| menu.is_open()));
+    assert_eq!(free.load(Ordering::SeqCst), 0);
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(free.load(Ordering::SeqCst), 1);
 }
 
 struct NoticeRoot {
