@@ -86,6 +86,7 @@ impl PanelRegistration for ReferenceRegistration {
         .detach();
         cx.global_mut::<ReferenceState>().toolbar = Some(toolbar.downgrade());
         publish_navigation(cx);
+        cx.defer(publish_title);
         let panel = cx.new(|_| ReferenceDockPanel {
             i18n: i18n.clone(),
             toolbar,
