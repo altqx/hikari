@@ -256,6 +256,7 @@ def stage_windows_payload(
         raise RuntimeError("vcpkg installed prefix is required (--vcpkg-prefix or HIKARI_VCPKG_INSTALLED)")
 
     language_data.stage("windows-x86_64", language_data_dir, vcpkg_prefix, out_dir)
+    language_data.list_dictionaries(out_dir)
 
     for pkg in REQUIRED_VCPKG_LICENSES:
         src = vcpkg_prefix / "share" / pkg / "copyright"

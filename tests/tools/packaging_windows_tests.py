@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import struct
@@ -141,6 +142,11 @@ class WindowsPackagingTests(unittest.TestCase):
             self.assertIn("hikarisub-confine.exe", files)
             self.assertIn("automation-native/BM/BadMutex/BadMutex.dll", files)
             self.assertIn("bundled-files.sha256", files)
+            digest = hashlib.sha256((payload_dir / "Dictionary/en_US.dic").read_bytes()).hexdigest()
+            self.assertIn(
+                f"{digest} Dictionary/en_US.dic",
+                (payload_dir / "bundled-files.sha256").read_text(encoding="utf-8").splitlines(),
+            )
             for path in ("harper-ls.exe", "Dictionary/ko_KR.dic", "Dictionary/unidic-lite/matrix.bin"):
                 self.assertIn(path, files)
             self.assertIn("vcruntime140.dll", files)

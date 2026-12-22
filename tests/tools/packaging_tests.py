@@ -124,7 +124,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "automation-native/BM/BadMutex/libBadMutex.so").stat().st_mode & stat.S_IXUSR)
-            self.assertIn("bundled-files.sha256 OK", CHECK_HELPERS.check_bundled_automation(out))
+            self.assertIn("10 dictionary files", CHECK_HELPERS.check_bundled_automation(out))
             self.assertEqual(
                 (out / "bundled-files.txt").read_text(encoding="utf-8").splitlines(),
                 bundled,
@@ -258,7 +258,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
             self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
             self.assertIn("hikari-lua-helper: HELLO v1 / WELCOME OK", results[2])
-            self.assertIn("bundled-files.sha256 OK (1 scripts, 1 native modules)", results[3])
+            self.assertIn("bundled-files.sha256 OK (1 scripts, 0 dictionary files, 1 native modules)", results[3])
 
             script.write_text("-- tampered\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "sha256 mismatch"):

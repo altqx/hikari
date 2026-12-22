@@ -70,6 +70,13 @@ def stage(platform: str, language_data: Path, vcpkg_prefix: Path, payload: Path)
         target.chmod(0o755 if target.name.startswith("harper-ls") else 0o644)
 
 
+def list_dictionaries(payload: Path) -> None:
+    """Adds the spelling dictionaries to the payload's bundled-files.sha256."""
+    files = sorted(p for p in (payload / "Dictionary").iterdir() if p.suffix in (".dic", ".aff"))
+    with (payload / "bundled-files.sha256").open("a", encoding="utf-8", newline="\n") as listing:
+        listing.writelines(f"{sha256(p.read_bytes())} Dictionary/{p.name}\n" for p in files)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("platform")
