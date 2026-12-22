@@ -14,14 +14,20 @@ use hikari_ai::cli::{
     detect_agent_install, find_agent_cli, probe_agent_cli,
 };
 use hikari_ai::features::{
-    ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, OPENCODE_AGENT_ID, is_inside,
+    ANTIGRAVITY_AGENT_ID, AiFeaturePorts, AiFeatures, OPENCODE_AGENT_ID, PrivateTokenFile,
+    is_inside,
 };
 use hikari_ai::signin::CodexLease;
+use hikari_os_hooks::{is_for_user_alone, keep_for_user_alone};
 use hikari_shell::{ProjectChanged, ProjectsEntity, ProjectsHandle};
 
 /// Where the Codex that HikariSub runs keeps its sign-in and settings, apart from the user's own.
 pub(crate) fn codex_home(user_folder: &Path) -> PathBuf {
     user_folder.join("ai/agents/codex/home")
+}
+
+fn is_private(folder: &Path) -> bool {
+    is_for_user_alone(folder) || keep_for_user_alone(folder)
 }
 
 /// The folders open as Projects. A program inside one is never an agent.
@@ -157,7 +163,11 @@ pub(crate) fn agent_ports(
                 broker.register("claude", claude_agent(claude, &home, agents.join("claude")));
             }
             if let Some(codex) = projects.agent_program("codex") {
-                let lease = Arc::new(CodexLease::new(Arc::clone(keys), &codex_home));
+                let lease = Arc::new(CodexLease::new(
+                    Arc::clone(keys),
+                    &codex_home,
+                    Arc::new(is_private),
+                ));
                 let work = agents.join("codex/work");
                 if let Some(spec) = codex_agent(codex, &codex_home, work, lease, &bridge) {
                     broker.register("codex", spec);
@@ -177,7 +187,10 @@ pub(crate) fn agent_ports(
         };
         Some(PathBuf::from(program)).filter(|program| program.is_file())
     }));
-    ports.antigravity_token_file = Some(agents.join("antigravity").join(ANTIGRAVITY_TOKEN_FILE));
+    ports.antigravity_token = Some(PrivateTokenFile {
+        path: agents.join("antigravity").join(ANTIGRAVITY_TOKEN_FILE),
+        can_privatize: Arc::new(is_private),
+    });
     ports.acp_spec = Some(Arc::new({
         let (agents, home, bridge) = (agents.clone(), home.clone(), bridge.clone());
         move |agent, antigravity| {
