@@ -98,6 +98,7 @@ const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 const PAN_THRESHOLD: f64 = 3.0;
 const RECENT_FILES_SHOWN: usize = 20;
 const PICTURE_POLL_INTERVAL: Duration = Duration::from_millis(8);
+const REST_AFTER: Duration = Duration::from_secs(3);
 
 fn wheel_notches(ev: &ScrollEvent) -> (f64, f64) {
     match ev.delta {
@@ -355,6 +356,7 @@ pub struct VideoPanelView {
     media_playing_seen: Option<bool>,
     seek_settle: Option<Task<()>>,
     picture_wait: Option<Task<()>>,
+    rest_wait: Option<Task<()>>,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
@@ -569,6 +571,7 @@ impl VideoPanelView {
             media_playing_seen: None,
             seek_settle: None,
             picture_wait: None,
+            rest_wait: None,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
@@ -1882,6 +1885,20 @@ impl VideoPanelView {
         }));
     }
 
+    /// Frees what playback keeps ready once it has been over for a while.
+    fn rest_later(&mut self, cx: &mut Context<Self>) {
+        self.rest_wait = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST_AFTER).await;
+            let _ = this.update(cx, |view, cx| {
+                view.rest_wait = None;
+                if let Some(source) = view.active_source(cx).filter(|_| !view.playing) {
+                    source.rest();
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn adopt_presented_frame(&mut self, cx: &App) {
         if self.is_seeking(cx) {
             return;
@@ -2101,6 +2118,9 @@ impl VideoPanelView {
             return;
         }
         self.vsync_driver = Some(driver);
+        if let Some(source) = self.active_source(cx) {
+            source.use_window_memory(window.video_uploads());
+        }
         let weak = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
             let Some(entity) = weak.upgrade() else {
@@ -2117,6 +2137,8 @@ impl VideoPanelView {
                 let _ = view.poll_vsync_now(cx);
                 if view.playing {
                     view.schedule_vsync_tick(window, cx);
+                } else {
+                    view.rest_later(cx);
                 }
             });
         });

@@ -290,7 +290,8 @@ mod playing {
     use hikari_ffms2::media::MediaError;
     use hikari_ffms2::playback::{Device, Picture, Stream};
     use hikari_ffms2::playing::{PlayingDecoder, hardware_devices};
-    use hikari_video::frame::PixelFormat;
+    use hikari_video::frame::{FrameStorage, LentMemory, Loan, PictureLender, PixelFormat};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
@@ -312,7 +313,61 @@ mod playing {
         }
     }
 
-    fn open_ahead(path: &Path, exact: &Ffms2VideoDecoder, device: Device) -> DecodeAhead {
+    #[derive(Debug)]
+    struct HeapPicture(Vec<(Vec<u8>, usize)>);
+
+    impl LentMemory for HeapPicture {
+        fn planes_mut(&mut self) -> [Option<(&mut [u8], usize)>; 3] {
+            let mut planes = self.0.iter_mut();
+            std::array::from_fn(|_| {
+                let (bytes, stride) = planes.next()?;
+                Some((&mut bytes[..], *stride))
+            })
+        }
+
+        fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+            self
+        }
+    }
+
+    /// Lends for every third picture, after one refusal and one request to wait.
+    #[derive(Default)]
+    struct HeapLender(AtomicUsize);
+
+    impl PictureLender for HeapLender {
+        fn lend(&self, format: PixelFormat, width: u32, height: u32) -> Loan {
+            match self.0.fetch_add(1, Ordering::Relaxed) % 3 {
+                0 => return Loan::None,
+                1 => return Loan::Soon,
+                _ => {}
+            }
+            let (width, height) = (width as usize, height as usize);
+            let (chroma, rows) = (width.div_ceil(2), height.div_ceil(2));
+            let layout = match format {
+                PixelFormat::Yuv420p8 => vec![(width, height), (chroma, rows), (chroma, rows)],
+                PixelFormat::Nv12 => vec![(width, height), (chroma * 2, rows)],
+                PixelFormat::Yuv420p10 => {
+                    vec![(width * 2, height), (chroma * 2, rows), (chroma * 2, rows)]
+                }
+                PixelFormat::P010 => vec![(width * 2, height), (chroma * 4, rows)],
+                _ => return Loan::None,
+            };
+            let whole_strides = devices() != [Device::Software];
+            let planes = layout.into_iter().map(|(row, rows)| {
+                let stride = row.next_multiple_of(256) + 256;
+                let last_row = if whole_strides { stride } else { row };
+                (vec![0; stride * (rows - 1) + last_row], stride)
+            });
+            Loan::Memory(Box::new(HeapPicture(planes.collect())))
+        }
+    }
+
+    fn open_ahead(
+        path: &Path,
+        exact: &Ffms2VideoDecoder,
+        device: Device,
+        lender: &Arc<HeapLender>,
+    ) -> DecodeAhead {
         let stamps = FrameStamps::new(exact.raw_pts().to_vec(), exact.keyframes().to_vec())
             .expect("distinct timestamps");
         let bytes = path.as_os_str().as_encoded_bytes().to_vec();
@@ -321,6 +376,7 @@ mod playing {
             Arc::new(stamps),
             (metadata.width, metadata.height),
             PATIENT,
+            Some(Arc::clone(lender) as Arc<dyn PictureLender>),
             move || Stream::open(&bytes, track, &device),
         )
     }
@@ -346,15 +402,26 @@ mod playing {
             PixelFormat::P010 => (true, 6, true),
             other => panic!("unexpected layout {other:?}"),
         };
-        let cpu = frame.as_cpu_planes().expect("cpu planes");
+        let memory = |plane: usize| match &frame.storage {
+            FrameStorage::Lent(lent) => {
+                let picture: &HeapPicture = lent.as_any().downcast_ref().expect("our memory");
+                let (bytes, stride) = &picture.0[plane];
+                (&bytes[..], *stride)
+            }
+            _ => {
+                let cpu = frame.as_cpu_planes().expect("cpu planes");
+                let plane = cpu.planes[plane].as_ref().expect("plane");
+                (&plane.bytes[..], plane.stride)
+            }
+        };
         let (width, height) = (frame.width as usize, frame.height as usize);
         let read = |plane: usize, row: usize, rows: usize| -> Vec<u16> {
-            let plane = cpu.planes[plane].as_ref().expect("plane");
+            let (bytes, stride) = memory(plane);
             let row_bytes = row * if wide { 2 } else { 1 };
             (0..rows)
                 .flat_map(|y| {
-                    let start = y * plane.stride;
-                    row_samples(&plane.bytes[start..start + row_bytes], wide, shift)
+                    let start = y * stride;
+                    row_samples(&bytes[start..start + row_bytes], wide, shift)
                 })
                 .collect()
         };
@@ -386,12 +453,24 @@ mod playing {
             "vp9.webm",
             "av1.mkv",
         ];
-        let mut checked = 0;
+        let (mut checked, mut lent) = (0, 0);
         for clip in clips {
             let path = fixture(clip);
             let mut exact = Ffms2VideoDecoder::open(&path, 1).expect("exact decoder");
             let count = exact.metadata().frame_count;
             assert!(count >= 30, "{clip}: {count} frames");
+            let lender = Arc::new(HeapLender::default());
+            let mut playing_exact = Ffms2VideoDecoder::open(&path, 1).expect("exact decoder");
+            playing_exact.borrow_from(Arc::clone(&lender) as Arc<dyn PictureLender>);
+            let mut pool = FramePool::default();
+            for frame in 0..4 {
+                let shown = playing_exact.decode_playing_frame(frame, &mut pool, &mut |_| true);
+                let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
+                assert!(
+                    samples(&shown.expect("a picture")) == samples(&expected),
+                    "{clip}: frame {frame} changed on its way into lent memory"
+                );
+            }
             for device in devices() {
                 let mut pool = FramePool::default();
                 let playing = PlayingDecoder::new(
@@ -400,7 +479,7 @@ mod playing {
                     vec![device.clone()],
                     PATIENT,
                 );
-                let mut ahead = open_ahead(&path, &exact, device.clone());
+                let mut ahead = open_ahead(&path, &exact, device.clone(), &lender);
                 let starts = [0, 21, count - 5, 5];
                 let order = starts
                     .into_iter()
@@ -422,10 +501,12 @@ mod playing {
                         "{clip} on {device:?}: frame {frame} is another picture"
                     );
                     checked += 1;
+                    lent += usize::from(matches!(shown.storage, FrameStorage::Lent(_)));
                 }
             }
         }
         assert!(checked > 0);
+        assert!(lent * 4 > checked, "{lent} of {checked} in lent memory");
     }
 
     /// FFmpeg hides the damage, and what it draws there depends on its thread count.
@@ -442,8 +523,11 @@ mod playing {
         );
         let mut pool = FramePool::default();
         for frame in 0..exact.metadata().frame_count {
+            if frame == 12 {
+                playing.rest();
+            }
             let shown = playing
-                .decode_playing_frame(frame, &mut pool)
+                .decode_playing_frame(frame, &mut pool, &mut |_| false)
                 .expect("a picture");
             let expected = exact.decode_frame(frame, &mut pool).expect("exact frame");
             assert_eq!(shown.pts_us, expected.pts_us, "frame {frame}");
@@ -466,7 +550,7 @@ mod playing {
             Ok(None)
         }
 
-        fn copy_picture(&mut self, _planes: &mut [(Vec<u8>, usize)]) -> Result<(), MediaError> {
+        fn copy_picture(&mut self, _planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
             Ok(())
         }
     }
@@ -480,7 +564,7 @@ mod playing {
             picture: Duration::from_millis(20),
             catch_up: Duration::from_secs(60),
         };
-        let mut ahead = DecodeAhead::start(Arc::new(stamps), (320, 180), limits, move || {
+        let mut ahead = DecodeAhead::start(Arc::new(stamps), (320, 180), limits, None, move || {
             Ok(HungDriver(hung))
         });
         let answer = ahead.take_waiting(0, |bytes| vec![0; bytes]);

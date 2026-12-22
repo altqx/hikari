@@ -69,6 +69,7 @@ struct Desk {
     returned: Vec<Vec<u8>>,
     unused: Vec<VideoFrame>,
     fallback_reason: Option<String>,
+    resting: bool,
     closing: bool,
 }
 
@@ -192,6 +193,13 @@ impl DecodeThread {
         }
     }
 
+    /// Frees what playing keeps ready, until the next order.
+    pub fn rest(&self) {
+        self.stop_reading_ahead();
+        lock(&self.shared).resting = true;
+        self.shared.1.notify_all();
+    }
+
     pub fn take_fallback_reason(&self) -> Option<String> {
         lock(&self.shared).fallback_reason.take()
     }
@@ -247,7 +255,13 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
                     pool.recycle_frame(frame);
                 }
                 if let Some(next) = desk.next_job() {
+                    desk.resting &= matches!(next, Job::Picture(_));
                     break next;
+                }
+                if std::mem::take(&mut desk.resting) {
+                    decoder.rest();
+                    playing = false;
+                    pool.clear();
                 }
                 desk = shared.1.wait(desk).unwrap_or_else(|e| e.into_inner());
             }
@@ -264,7 +278,13 @@ fn run(mut decoder: Box<dyn VideoDecoder>, shared: &Shared) {
             decoder.playback_paused();
         }
         let decoded = if playing {
-            decoder.decode_playing_frame(frame, &mut pool)
+            decoder.decode_playing_frame(frame, &mut pool, &mut |time| {
+                let desk = lock(shared);
+                let waited = shared.1.wait_timeout_while(desk, time, |desk| {
+                    desk.still_wanted(order) && desk.seek.is_none() && !desk.closing
+                });
+                waited.unwrap_or_else(|e| e.into_inner()).1.timed_out()
+            })
         } else {
             decoder.decode_frame(frame, &mut pool)
         };

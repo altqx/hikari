@@ -8,12 +8,13 @@ use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
 use hikari_seams::{Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
-    FrameStorage, IndexedFrame, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
-    VideoDecoderFactory, VideoFrame, VideoOpenStage,
+    FrameStorage, IndexedFrame, PictureLender, PixelFormat, PlaneBuffer, VideoDecodeError,
+    VideoDecoder, VideoDecoderFactory, VideoFrame, VideoOpenStage, borrow_memory,
 };
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
 enum OutputMode {
@@ -38,6 +39,7 @@ pub struct Ffms2VideoDecoder {
     mode: OutputMode,
     track: i32,
     raw_pts: Vec<i64>,
+    lender: Option<Arc<dyn PictureLender>>,
 }
 
 pub(crate) fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
@@ -190,6 +192,7 @@ impl Ffms2VideoDecoder {
             mode: OutputMode::NativePlanar,
             track,
             raw_pts,
+            lender: None,
         })
     }
 
@@ -281,6 +284,84 @@ impl Ffms2VideoDecoder {
         }
         Ok(())
     }
+
+    fn decode_into(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+        lender: Option<&Arc<dyn PictureLender>>,
+        wait: &mut dyn FnMut(Duration) -> bool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        if frame < 0 || frame >= self.metadata.frame_count {
+            return Err(VideoDecodeError::OutOfRange {
+                frame,
+                frame_count: self.metadata.frame_count,
+            });
+        }
+        self.ensure_planar_mode()?;
+        let view = self.video.planar_frame(frame as i32).map_err(media_err)?;
+        let format = kind_to_pixel_format(view.format_kind).ok_or_else(|| {
+            VideoDecodeError::UnsupportedFormat(format!(
+                "unsupported FFMS2 pixel format {}",
+                view.pixel_format
+            ))
+        })?;
+        let size = (view.width.max(0) as u32, view.height.max(0) as u32);
+        let storage = match borrow_memory(lender, format, size, wait) {
+            Some(mut memory) => {
+                for (from, to) in view.planes.iter().zip(memory.planes_mut()) {
+                    if let (Some(from), Some((bytes, stride))) = (from, to) {
+                        copy_rows(from.bytes, from.stride, bytes, stride);
+                    }
+                }
+                FrameStorage::Lent(Arc::from(memory))
+            }
+            None => {
+                let mut planes: [Option<PlaneBuffer>; 3] = [None, None, None];
+                for (idx, plane_opt) in view.planes.iter().enumerate() {
+                    if let Some(plane) = *plane_opt {
+                        let mut buf = pool.take(plane.bytes.len());
+                        buf.copy_from_slice(plane.bytes);
+                        planes[idx] = Some(PlaneBuffer {
+                            bytes: Arc::new(buf),
+                            stride: plane.stride,
+                            width: plane.width,
+                            height: plane.height,
+                        });
+                    }
+                }
+                FrameStorage::Cpu(CpuPlanes { planes })
+            }
+        };
+        Ok(VideoFrame {
+            index: frame,
+            pts_us: self.pts_us.get(frame as usize).copied().unwrap_or(0),
+            width: size.0,
+            height: size.1,
+            sar_num: self.metadata.sar_num,
+            sar_den: self.metadata.sar_den,
+            format,
+            color_space: ColorSpace::from_ffms(view.color_space),
+            color_range: ColorRange::from_ffms(view.color_range),
+            chroma_location: ChromaLocation::Unspecified,
+            color_primaries: ColorPrimaries::from_ffms(view.primaries),
+            color_transfer: ColorTransfer::from_ffms(view.transfer),
+            bit_depth: u8::try_from(view.bit_depth.clamp(8, 16)).unwrap_or(8),
+            storage,
+        })
+    }
+}
+
+fn copy_rows(from: &[u8], from_stride: usize, to: &mut [u8], to_stride: usize) {
+    if from_stride == to_stride {
+        let bytes = from.len().min(to.len());
+        to[..bytes].copy_from_slice(&from[..bytes]);
+        return;
+    }
+    for (from, to) in from.chunks(from_stride).zip(to.chunks_mut(to_stride)) {
+        let bytes = from.len().min(to.len());
+        to[..bytes].copy_from_slice(&from[..bytes]);
+    }
 }
 
 impl VideoDecoder for Ffms2VideoDecoder {
@@ -301,49 +382,21 @@ impl VideoDecoder for Ffms2VideoDecoder {
         frame: i64,
         pool: &mut FramePool,
     ) -> Result<VideoFrame, VideoDecodeError> {
-        if frame < 0 || frame >= self.metadata.frame_count {
-            return Err(VideoDecodeError::OutOfRange {
-                frame,
-                frame_count: self.metadata.frame_count,
-            });
-        }
-        self.ensure_planar_mode()?;
-        let view = self.video.planar_frame(frame as i32).map_err(media_err)?;
-        let format = kind_to_pixel_format(view.format_kind).ok_or_else(|| {
-            VideoDecodeError::UnsupportedFormat(format!(
-                "unsupported FFMS2 pixel format {}",
-                view.pixel_format
-            ))
-        })?;
-        let mut planes: [Option<PlaneBuffer>; 3] = [None, None, None];
-        for (idx, plane_opt) in view.planes.iter().enumerate() {
-            if let Some(plane) = *plane_opt {
-                let mut buf = pool.take(plane.bytes.len());
-                buf.copy_from_slice(plane.bytes);
-                planes[idx] = Some(PlaneBuffer {
-                    bytes: Arc::new(buf),
-                    stride: plane.stride,
-                    width: plane.width,
-                    height: plane.height,
-                });
-            }
-        }
-        Ok(VideoFrame {
-            index: frame,
-            pts_us: self.pts_us.get(frame as usize).copied().unwrap_or(0),
-            width: view.width.max(0) as u32,
-            height: view.height.max(0) as u32,
-            sar_num: self.metadata.sar_num,
-            sar_den: self.metadata.sar_den,
-            format,
-            color_space: ColorSpace::from_ffms(view.color_space),
-            color_range: ColorRange::from_ffms(view.color_range),
-            chroma_location: ChromaLocation::Unspecified,
-            color_primaries: ColorPrimaries::from_ffms(view.primaries),
-            color_transfer: ColorTransfer::from_ffms(view.transfer),
-            bit_depth: u8::try_from(view.bit_depth.clamp(8, 16)).unwrap_or(8),
-            storage: FrameStorage::Cpu(CpuPlanes { planes }),
-        })
+        self.decode_into(frame, pool, None, &mut |_| false)
+    }
+
+    fn decode_playing_frame(
+        &mut self,
+        frame: i64,
+        pool: &mut FramePool,
+        wait: &mut dyn FnMut(Duration) -> bool,
+    ) -> Result<VideoFrame, VideoDecodeError> {
+        let lender = self.lender.clone();
+        self.decode_into(frame, pool, lender.as_ref(), wait)
+    }
+
+    fn borrow_from(&mut self, lender: Arc<dyn PictureLender>) {
+        self.lender = Some(lender);
     }
 
     fn decode_bgra(

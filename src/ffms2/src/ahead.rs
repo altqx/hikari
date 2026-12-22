@@ -1,8 +1,10 @@
 //! Decodes ahead of playback on its own thread, so a driver that hangs costs one picture's time limit and nothing else.
 
+use crate::decoder::kind_to_pixel_format;
 use crate::media::MediaError;
 use crate::playback::{Picture, Stream};
 use crate::sys;
+use hikari_video::frame::{LentMemory, PictureLender, borrow_memory};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -83,7 +85,7 @@ impl FrameStamps {
 pub trait PictureSource {
     fn seek(&mut self, pts: i64) -> Result<(), MediaError>;
     fn next_picture(&mut self) -> Result<Option<Picture>, MediaError>;
-    fn copy_picture(&mut self, planes: &mut [(Vec<u8>, usize)]) -> Result<(), MediaError>;
+    fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError>;
 }
 
 impl PictureSource for Stream {
@@ -95,15 +97,33 @@ impl PictureSource for Stream {
         Stream::next_picture(self)
     }
 
-    fn copy_picture(&mut self, planes: &mut [(Vec<u8>, usize)]) -> Result<(), MediaError> {
+    fn copy_picture(&mut self, planes: &mut [(&mut [u8], usize)]) -> Result<(), MediaError> {
         Stream::copy_picture(self, planes)
+    }
+}
+
+type Planes = Vec<(Vec<u8>, usize)>;
+
+#[derive(Debug)]
+pub enum PictureMemory {
+    Own(Planes),
+    Lent(Box<dyn LentMemory>),
+}
+
+impl PictureMemory {
+    fn into_buffers(self) -> impl Iterator<Item = Vec<u8>> {
+        let planes = match self {
+            Self::Own(planes) => planes,
+            Self::Lent(_) => Vec::new(),
+        };
+        planes.into_iter().map(|(bytes, _)| bytes)
     }
 }
 
 #[derive(Debug)]
 pub struct Decoded {
     pub picture: Picture,
-    pub planes: Vec<(Vec<u8>, usize)>,
+    pub memory: PictureMemory,
 }
 
 #[derive(Debug)]
@@ -129,7 +149,7 @@ struct State {
 impl State {
     fn forget_pictures(&mut self) {
         for (_, decoded) in self.ready.drain(..) {
-            self.spare.extend(decoded.planes.into_iter().map(|p| p.0));
+            self.spare.extend(decoded.memory.into_buffers());
         }
         self.spare.truncate(3 * QUEUED_PICTURES);
     }
@@ -168,7 +188,13 @@ pub struct DecodeAhead {
 }
 
 impl DecodeAhead {
-    pub fn start<S, O>(stamps: Arc<FrameStamps>, size: (i32, i32), limits: Limits, open: O) -> Self
+    pub fn start<S, O>(
+        stamps: Arc<FrameStamps>,
+        size: (i32, i32),
+        limits: Limits,
+        lender: Option<Arc<dyn PictureLender>>,
+        open: O,
+    ) -> Self
     where
         S: PictureSource,
         O: FnOnce() -> Result<S, MediaError> + Send + 'static,
@@ -179,7 +205,7 @@ impl DecodeAhead {
         let spawned = std::thread::Builder::new()
             .name("video-ahead".to_owned())
             .spawn(move || {
-                if let Err(stop) = run(&worker, &stamps, size, open) {
+                if let Err(stop) = run(&worker, &stamps, size, lender.as_ref(), open) {
                     worker.lock().stopped.get_or_insert(stop);
                 }
                 worker.changed.notify_all();
@@ -233,14 +259,16 @@ impl DecodeAhead {
             }
             while state.ready.front().is_some_and(|(f, _)| *f < frame) {
                 if let Some((_, old)) = state.ready.pop_front() {
-                    state.spare.extend(old.planes.into_iter().map(|p| p.0));
+                    state.spare.extend(old.memory.into_buffers());
                 }
             }
             if state.ready.front().is_some_and(|(f, _)| *f == frame)
                 && let Some((_, decoded)) = state.ready.pop_front()
             {
-                for (bytes, _) in &decoded.planes {
-                    state.spare.push(buffer(bytes.len()));
+                if let PictureMemory::Own(planes) = &decoded.memory {
+                    for (bytes, _) in planes {
+                        state.spare.push(buffer(bytes.len()));
+                    }
                 }
                 state.wanted = Some(frame + 1);
                 self.caught_up = true;
@@ -309,6 +337,7 @@ fn run<S: PictureSource>(
     shared: &Shared,
     stamps: &FrameStamps,
     size: (i32, i32),
+    lender: Option<&Arc<dyn PictureLender>>,
     open: impl FnOnce() -> Result<S, MediaError>,
 ) -> Result<(), Stop> {
     let mut source = open().map_err(failed)?;
@@ -345,6 +374,13 @@ fn run<S: PictureSource>(
         let still_useful = |state: &State| {
             !state.restart && !state.closing && state.wanted.is_some_and(|wanted| wanted <= frame)
         };
+        let lent = borrow_picture_memory(lender, &picture, |time| {
+            let state = shared.lock();
+            let waited = shared
+                .changed
+                .wait_timeout_while(state, time, |s| still_useful(s));
+            waited.unwrap_or_else(|e| e.into_inner()).1.timed_out()
+        });
         let spare = {
             let mut state = shared.lock();
             if !still_useful(&state) {
@@ -352,16 +388,36 @@ fn run<S: PictureSource>(
             }
             std::mem::take(&mut state.spare)
         };
-        let (mut planes, unused) = picture_buffers(&picture, spare)?;
-        shared
-            .timed(|| source.copy_picture(&mut planes))
-            .map_err(failed)?;
+        let (memory, unused) = match lent {
+            Some(mut memory) => {
+                let mut planes = memory
+                    .planes_mut()
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                shared
+                    .timed(|| source.copy_picture(&mut planes))
+                    .map_err(failed)?;
+                (PictureMemory::Lent(memory), spare)
+            }
+            None => {
+                let (mut own, unused) = picture_buffers(&picture, spare)?;
+                let planes = own.iter_mut();
+                let mut planes = planes
+                    .map(|(bytes, stride)| (&mut bytes[..], *stride))
+                    .collect::<Vec<_>>();
+                shared
+                    .timed(|| source.copy_picture(&mut planes))
+                    .map_err(failed)?;
+                (PictureMemory::Own(own), unused)
+            }
+        };
         let mut state = shared.lock();
         state.spare.extend(unused);
         if still_useful(&state) {
-            state.ready.push_back((frame, Decoded { picture, planes }));
+            state.ready.push_back((frame, Decoded { picture, memory }));
         } else if state.wanted.is_some() {
-            state.spare.extend(planes.into_iter().map(|p| p.0));
+            state.spare.extend(memory.into_buffers());
         }
         shared.changed.notify_all();
     }
@@ -416,7 +472,15 @@ fn land_before<S: PictureSource>(
     Err(Stop::MissingPicture)
 }
 
-type Planes = Vec<(Vec<u8>, usize)>;
+fn borrow_picture_memory(
+    lender: Option<&Arc<dyn PictureLender>>,
+    picture: &Picture,
+    wait: impl FnMut(Duration) -> bool,
+) -> Option<Box<dyn LentMemory>> {
+    let format = kind_to_pixel_format(picture.format_kind)?;
+    let size = (picture.width.max(0) as u32, picture.height.max(0) as u32);
+    borrow_memory(lender, format, size, wait)
+}
 
 fn picture_buffers(
     picture: &Picture,
