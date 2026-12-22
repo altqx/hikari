@@ -2689,6 +2689,8 @@ pub struct ContextMenuSpec {
     pub items: Vec<MenuItem>,
     /// Hang the menu below these bounds (⋯ buttons, the Menu key at a row) instead of at `anchor`.
     pub anchor_bounds: Option<Bounds<Pixels>>,
+    /// Align the menu's right edge, not its left edge, with `anchor_bounds`.
+    pub align_right: bool,
     pub on_activate: Option<ContextMenuHandler>,
 }
 
@@ -2698,6 +2700,7 @@ impl std::fmt::Debug for ContextMenuSpec {
             .field("anchor", &self.anchor)
             .field("items", &self.items)
             .field("anchor_bounds", &self.anchor_bounds)
+            .field("align_right", &self.align_right)
             .field("on_activate", &self.on_activate.is_some())
             .finish()
     }
@@ -2709,6 +2712,7 @@ impl ContextMenuSpec {
             anchor,
             items,
             anchor_bounds: None,
+            align_right: false,
             on_activate: None,
         }
     }
@@ -2716,6 +2720,11 @@ impl ContextMenuSpec {
     pub fn below(mut self, bounds: Bounds<Pixels>) -> Self {
         self.anchor_bounds = Some(bounds);
         self
+    }
+
+    pub fn below_right(mut self, bounds: Bounds<Pixels>) -> Self {
+        self.align_right = true;
+        self.below(bounds)
     }
 
     pub fn on_activate(
@@ -3066,9 +3075,11 @@ impl Render for ContextMenuHost {
         let popups = render_menu_popups(
             MenuPopupProps {
                 root: &spec.items,
-                anchor: spec
-                    .anchor_bounds
-                    .map_or(MenuAnchor::Point(spec.anchor), MenuAnchor::Below),
+                anchor: match spec.anchor_bounds {
+                    None => MenuAnchor::Point(spec.anchor),
+                    Some(bounds) if spec.align_right => MenuAnchor::BelowRight(bounds),
+                    Some(bounds) => MenuAnchor::Below(bounds),
+                },
                 a11y_name: name,
                 id_prefix: "hikari-ctx",
                 keymap: &keymap,

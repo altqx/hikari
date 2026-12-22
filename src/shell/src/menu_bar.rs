@@ -1410,6 +1410,9 @@ impl Render for MenuBarHost {
                 ),
                 None => (self.more_bounds.get(), Some(self.more_label(cx))),
             };
+            let hangs_from_title = self
+                .open_menu_index()
+                .is_some_and(|index| index < self.unfolded);
             let anchor = anchor.unwrap_or(Bounds {
                 origin: Point {
                     x: px(0.0),
@@ -1425,7 +1428,11 @@ impl Render for MenuBarHost {
             let popups = render_menu_popups(
                 MenuPopupProps {
                     root: &items,
-                    anchor: MenuAnchor::Below(anchor),
+                    anchor: if dir.is_rtl() && hangs_from_title {
+                        MenuAnchor::BelowRight(anchor)
+                    } else {
+                        MenuAnchor::Below(anchor)
+                    },
                     a11y_name: a11y_name.unwrap_or_default(),
                     id_prefix: "hikari-menu",
                     keymap: &keymap,

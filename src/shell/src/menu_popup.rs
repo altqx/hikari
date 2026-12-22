@@ -46,10 +46,12 @@ const BACKDROP_PRIORITY: usize = 10;
 /// Where the root popup of a menu opens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MenuAnchor {
-    /// Top-left at a window point; flips above the point when it does not fit below.
+    /// Top-left corner at a window point.
     Point(Point<Pixels>),
-    /// Hangs from the bottom edge of `Bounds` (menu bar titles, ⋯ buttons).
+    /// Hangs from the bottom edge of `Bounds`, left edges aligned.
     Below(Bounds<Pixels>),
+    /// Hangs from the bottom edge of `Bounds`, right edges aligned.
+    BelowRight(Bounds<Pixels>),
 }
 
 /// Keyboard and hover state of one open menu and its open submenu chain.
@@ -771,17 +773,11 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         let placed = if level == 0 {
             match props.anchor {
                 MenuAnchor::Point(at) => anchored().position(at),
-                MenuAnchor::Below(title) => anchored().position(if props.direction.is_rtl() {
-                    title.bottom_right()
-                } else {
-                    title.bottom_left()
-                }),
+                MenuAnchor::Below(bounds) => anchored().position(bounds.bottom_left()),
+                MenuAnchor::BelowRight(bounds) => anchored()
+                    .position(bounds.bottom_right())
+                    .anchor(Anchor::TopRight),
             }
-            .anchor(if props.direction.is_rtl() {
-                Anchor::TopRight
-            } else {
-                Anchor::TopLeft
-            })
         } else {
             let parent_idx = nav.path[level - 1];
             let row = geometry
