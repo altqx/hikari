@@ -954,7 +954,7 @@ impl GitEngine {
         found
     }
 
-    fn ignored_folders(&self, repo: &Path, folders: &[PathBuf]) -> HashSet<PathBuf> {
+    pub(crate) fn ignored_folders(&self, repo: &Path, folders: &[PathBuf]) -> HashSet<PathBuf> {
         let mut names = Vec::new();
         for folder in folders {
             if let Some(name) = folder.strip_prefix(repo).ok().and_then(Path::to_str) {
@@ -975,7 +975,7 @@ impl GitEngine {
             out.stdout
                 .split(|&b| b == 0)
                 .filter(|name| !name.is_empty())
-                .map(|name| repo.join(&*String::from_utf8_lossy(name)))
+                .map(|name| in_repo(repo, &String::from_utf8_lossy(name)))
                 .collect()
         })
         .unwrap_or_default()
@@ -1179,7 +1179,14 @@ impl VcsPort for GitEngine {
     }
 }
 
-fn subfolders(folder: &Path) -> Vec<PathBuf> {
+/// `name` has slashes, which Windows doesn't split in a `\\?\` path.
+pub(crate) fn in_repo(repo: &Path, name: &str) -> PathBuf {
+    let mut path = repo.to_path_buf();
+    path.extend(name.split('/'));
+    path
+}
+
+pub(crate) fn subfolders(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder)
         .into_iter()
         .flatten()

@@ -84,6 +84,17 @@ fn a_change_made_outside_shows_and_closing_skips_what_waits() {
     events.until_seen(|s| s.status.entries.is_empty());
     repo.write("new.ass", "new");
     events.until_seen(|s| s.status.entries.len() == 1);
+    std::fs::create_dir_all(repo.root.join("season 2/signs")).unwrap();
+    repo.write("season 2/signs/ep01.ass", "first");
+    events.until_seen(|s| s.status.entries.len() == 2);
+    repo.write("season 2/signs/ep02.ass", "second");
+    events.until_seen(|s| s.status.entries.len() == 3);
+    repo.write(".gitignore", "signs/\n");
+    events.until_seen(|s| s.status.entries.len() == 2);
+    repo.write(".gitignore", "");
+    events.until_seen(|s| s.status.entries.len() == 4);
+    repo.write("season 2/signs/ep03.ass", "third");
+    events.until_seen(|s| s.status.entries.len() == 5);
     repo.git(&[
         "config",
         "remote.origin.url",
