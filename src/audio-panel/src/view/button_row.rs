@@ -1,0 +1,892 @@
+use gpui::{
+    AnyElement, App, AvailableSpace, ClickEvent, Context, Div, IntoElement, Window, canvas, div,
+    prelude::*, px,
+};
+use hikari_audio_core::SpectrumCurve;
+use hikari_settings::ids;
+
+use super::{
+    AudioMenu, AudioMinBodySink, AudioPanelView, MIN_WAVEFORM_HEIGHT, SCROLLBAR_GAP,
+    SCROLLBAR_HEIGHT,
+};
+use crate::buttons;
+
+pub(super) struct PlayAround {
+    pub(super) id: &'static str,
+    pub(super) symbol: &'static str,
+    pub(super) icon: &'static str,
+    pub(super) label: &'static str,
+}
+
+const fn play(
+    id: &'static str,
+    symbol: &'static str,
+    icon: &'static str,
+    label: &'static str,
+) -> PlayAround {
+    PlayAround {
+        id,
+        symbol,
+        icon,
+        label,
+    }
+}
+
+pub(super) const PLAY_AROUNDS: [PlayAround; 7] = [
+    play(
+        "before",
+        "AUDIO_PLAY_500MS_BEFORE",
+        "play-before-start",
+        "audio-play-500-ms-before-the",
+    ),
+    play(
+        "first",
+        "AUDIO_PLAY_500MS_FIRST",
+        "play-after-start",
+        "audio-play-the-first-500-ms",
+    ),
+    play(
+        "last",
+        "AUDIO_PLAY_500MS_LAST",
+        "play-before-end",
+        "audio-play-the-last-500-ms",
+    ),
+    play(
+        "after",
+        "AUDIO_PLAY_500MS_AFTER",
+        "play-after-end",
+        "audio-play-500-ms-after-the",
+    ),
+    play(
+        "toEnd",
+        "AUDIO_PLAY_TO_END",
+        "play-to-end",
+        "audio-play-to-the-end",
+    ),
+    play(
+        "beforeMark",
+        "AUDIO_PLAY_BEFORE_MARK",
+        "play-before-mark",
+        "audio-play-before-the-mark",
+    ),
+    play(
+        "afterMark",
+        "AUDIO_PLAY_AFTER_MARK",
+        "play-after-mark",
+        "audio-play-after-the-mark",
+    ),
+];
+
+pub(super) const PLAY_AROUND: &str = "playAround";
+pub(super) const SLIDERS: &str = "sliders";
+pub(super) const AUTO_COMMIT: &str = "autoCommit";
+pub(super) const NEXT_COMMIT: &str = "nextCommit";
+pub(super) const GOTO: &str = "goto";
+const MARK_PLAYS: [&str; 2] = ["beforeMark", "afterMark"];
+/// The buttons a user can add to the row, in the order they stand in.
+pub(super) const EXTRAS: [&str; 10] = [
+    "beforeMark",
+    "afterMark",
+    "before",
+    "first",
+    "last",
+    "after",
+    "toEnd",
+    AUTO_COMMIT,
+    NEXT_COMMIT,
+    GOTO,
+];
+
+pub(super) fn play_of(id: &str) -> Option<&'static PlayAround> {
+    PLAY_AROUNDS.iter().find(|play| play.id == id)
+}
+
+const BUTTON: f32 = buttons::BUTTON_SIZE;
+const SPLIT: f32 = BUTTON + buttons::CHEVRON_WIDTH;
+const GAP: f32 = buttons::GROUP_GAP;
+const SPACING: f32 = buttons::ROW_SPACING;
+const SWITCH: f32 = 2.0 * BUTTON + 2.0;
+
+fn spaced(widths: &[f32]) -> f32 {
+    widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * SPACING
+}
+
+/// What the row holds before anything folds away.
+#[derive(Clone, Copy)]
+struct RowContent<'a> {
+    play_around: bool,
+    extras: &'a [&'static str],
+    karaoke: bool,
+    zoom_width: f32,
+}
+
+impl RowContent<'_> {
+    fn transport_width(&self, extras: &[&str]) -> f32 {
+        let marks = extras.iter().any(|id| MARK_PLAYS.contains(id));
+        let plays = extras.iter().any(|id| play_of(id).is_some());
+        let times = extras
+            .iter()
+            .any(|id| play_of(id).is_some() && !MARK_PLAYS.contains(id));
+        let mut widths = vec![BUTTON, BUTTON, BUTTON, BUTTON, BUTTON, GAP];
+        if self.play_around {
+            widths.push(SPLIT);
+        }
+        if marks && self.play_around {
+            widths.push(GAP);
+        }
+        if times && (marks || self.play_around) {
+            widths.push(GAP);
+        }
+        widths.extend(extras.iter().map(|_| BUTTON));
+        if plays || self.play_around {
+            widths.push(GAP);
+        }
+        widths.extend([BUTTON, BUTTON, SPLIT]);
+        spaced(&widths)
+    }
+
+    fn switches_width(&self, split_arrow: bool, toggles: bool) -> f32 {
+        let mut widths = vec![SWITCH];
+        if self.karaoke {
+            widths.extend([if split_arrow { SPLIT } else { BUTTON }, SPLIT]);
+        }
+        widths.push(SWITCH);
+        if toggles {
+            widths.extend([GAP, BUTTON, BUTTON, BUTTON]);
+        }
+        spaced(&widths)
+    }
+
+    fn tail_width(&self) -> f32 {
+        spaced(&[GAP, BUTTON, self.zoom_width, BUTTON, BUTTON])
+    }
+
+    fn folded_width(&self, extras: &[&str]) -> f32 {
+        self.transport_width(extras) + self.tail_width() + 2.0 * SPACING
+    }
+
+    fn unfolded_width(&self, split_arrow: bool, toggles: bool) -> f32 {
+        self.transport_width(self.extras)
+            + self.switches_width(split_arrow, toggles)
+            + self.tail_width()
+            + 4.0 * SPACING
+    }
+
+    fn fit(&self, width: f32) -> RowFold {
+        let fits = |split_arrow, toggles| width >= self.unfolded_width(split_arrow, toggles);
+        let toggles_folded = !fits(true, true);
+        let split_arrow_folded = !fits(true, false);
+        let folded = if self.karaoke {
+            !fits(false, false)
+        } else {
+            toggles_folded
+        };
+        let mut kept = self.extras;
+        while folded && !kept.is_empty() && self.folded_width(kept) > width {
+            kept = &kept[..kept.len() - 1];
+        }
+        RowFold {
+            kept: kept.to_vec(),
+            folded,
+            toggles_folded: folded || toggles_folded,
+            split_arrow_folded: folded || (self.karaoke && split_arrow_folded),
+        }
+    }
+}
+
+/// Which parts of the row moved into the "More options" menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct RowFold {
+    pub(super) kept: Vec<&'static str>,
+    pub(super) folded: bool,
+    pub(super) toggles_folded: bool,
+    pub(super) split_arrow_folded: bool,
+}
+
+impl RowFold {
+    pub(super) fn keeps(&self, id: &str) -> bool {
+        self.kept.contains(&id)
+    }
+}
+
+impl AudioPanelView {
+    pub(super) fn play_around_choice(&self) -> &'static PlayAround {
+        PLAY_AROUNDS
+            .iter()
+            .find(|play| play.symbol == self.audio_settings.play_around)
+            .unwrap_or(&PLAY_AROUNDS[0])
+    }
+
+    pub(super) fn shown_extras(&self) -> Vec<&'static str> {
+        EXTRAS
+            .into_iter()
+            .filter(|id| self.shows_panel_control(id))
+            .collect()
+    }
+
+    pub(super) fn render_button_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let panel = cx.entity();
+        div()
+            .id("audio-buttons")
+            .flex_shrink_0()
+            .w_full()
+            .h(px(buttons::ROW_HEIGHT))
+            .mb(px(2.0))
+            .overflow_hidden()
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let mut row = panel.update(cx, |panel, cx| {
+                            panel.fitted_button_row(f32::from(bounds.size.width), window, cx)
+                        });
+                        let space = bounds.size.map(AvailableSpace::Definite);
+                        row.prepaint_as_root(bounds.origin, space, window, cx);
+                        row
+                    },
+                    |_, mut row, window, cx| row.paint(window, cx),
+                )
+                .size_full(),
+            )
+    }
+
+    fn fitted_button_row(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = buttons::Ink::from_app(cx);
+        let zoom_width = self
+            .render_zoom_button(&ink, window, cx)
+            .into_any_element()
+            .layout_as_root(
+                gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                window,
+                cx,
+            )
+            .width;
+        let extras = self.shown_extras();
+        let content = RowContent {
+            play_around: self.shows_panel_control(PLAY_AROUND),
+            extras: &extras,
+            karaoke: self.karaoke_mode,
+            zoom_width: f32::from(zoom_width),
+        };
+        self.report_min_body(content.folded_width(&[]), window, cx);
+        self.row_fold = content.fit(width);
+
+        div()
+            .w(px(width))
+            .h_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SPACING))
+            .child(self.render_transport(&ink, window, cx))
+            .child(div().flex_1())
+            .when(!self.row_fold.folded, |row| {
+                row.child(self.render_switches(&ink, window, cx))
+            })
+            .child(self.render_tail(&ink, window, cx))
+            .into_any_element()
+    }
+
+    fn report_min_body(&self, width: f32, window: &Window, cx: &mut App) {
+        let Some(sink) = cx.try_global::<AudioMinBodySink>().cloned() else {
+            return;
+        };
+        if (width - self.reported_min_body_width.get()).abs() < 0.5 {
+            return;
+        }
+        self.reported_min_body_width.set(width);
+        let height = MIN_WAVEFORM_HEIGHT + SCROLLBAR_HEIGHT + SCROLLBAR_GAP + buttons::ROW_HEIGHT;
+        let body = gpui::size(px(width), px(height));
+        window.defer(cx, move |window, cx| (sink.0)(body, window, cx));
+    }
+
+    fn render_extra_plays(
+        &self,
+        marks: bool,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        self.row_fold
+            .kept
+            .iter()
+            .filter(|id| MARK_PLAYS.contains(id) == marks)
+            .filter_map(|id| play_of(id))
+            .map(|play| {
+                self.action_button(
+                    play.symbol,
+                    play.icon,
+                    play.label,
+                    play.symbol,
+                    None,
+                    ink,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_toggle(
+        &self,
+        id: &'static str,
+        role: &str,
+        label: &str,
+        setting: &'static str,
+        on: bool,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let label = self.tr(label, cx);
+        buttons::button(id, role, label.clone(), label, on, ink, window, cx).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                this.set_commit_option(setting, !on, Some(window), cx);
+            },
+        ))
+    }
+
+    fn render_transport(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+        let shows_play_around = self.shows_panel_control(PLAY_AROUND);
+        let auto_commit = self.audio_settings.auto_commit;
+        let next_commit = self.audio_settings.next_line_on_commit;
+        let (keeps_auto, keeps_next) = (
+            self.row_fold.keeps(AUTO_COMMIT),
+            self.row_fold.keeps(NEXT_COMMIT),
+        );
+        let marks = self.render_extra_plays(true, ink, window, cx);
+        let times = self.render_extra_plays(false, ink, window, cx);
+        let (has_marks, has_times) = (!marks.is_empty(), !times.is_empty());
+
+        let mut row = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SPACING))
+            .child(self.action_button(
+                "audio-previous",
+                "audio-previous-line",
+                "audio-play-the-previous-line",
+                "AUDIO_PREVIOUS",
+                Some("AUDIO_PREVIOUS_ALT"),
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-play",
+                "audio-play",
+                "audio-play-the-current-syllable-line",
+                "AUDIO_PLAY",
+                Some("AUDIO_PLAY_ALT"),
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-play-line",
+                "play-line",
+                "audio-play-the-current-line",
+                "AUDIO_PLAY_LINE",
+                Some("AUDIO_PLAY_LINE_ALT"),
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-stop",
+                "media-stop",
+                "audio-stop-playback",
+                "AUDIO_STOP",
+                None,
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-next",
+                "audio-next-line",
+                "audio-play-the-next-line",
+                "AUDIO_NEXT",
+                Some("AUDIO_NEXT_ALT"),
+                ink,
+                window,
+                cx,
+            ))
+            .child(buttons::gap());
+        if shows_play_around {
+            let choice = self.play_around_choice();
+            row = row.child(self.split_button(
+                self.action_button(
+                    "audio-play-around",
+                    choice.icon,
+                    choice.label,
+                    choice.symbol,
+                    None,
+                    ink,
+                    window,
+                    cx,
+                ),
+                AudioMenu::PlayAround,
+                "audio-play-around-arrow",
+                self.tr("audio-play-around", cx),
+                ink,
+                window,
+                cx,
+            ));
+        }
+        row = row
+            .when(shows_play_around && has_marks, |row| {
+                row.child(buttons::gap())
+            })
+            .children(marks)
+            .when(has_times && (shows_play_around || has_marks), |row| {
+                row.child(buttons::gap())
+            })
+            .children(times)
+            .when(shows_play_around || has_marks || has_times, |row| {
+                row.child(buttons::gap())
+            })
+            .child(self.action_button(
+                "audio-lead-in",
+                "lead-in",
+                "audio-add-lead-in-to-the",
+                "AUDIO_LEAD_IN",
+                None,
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.action_button(
+                "audio-lead-out",
+                "lead-out",
+                "audio-add-lead-out-to-the",
+                "AUDIO_LEAD_OUT",
+                None,
+                ink,
+                window,
+                cx,
+            ))
+            .child(
+                self.split_button(
+                    self.action_button(
+                        "audio-commit",
+                        "commit",
+                        "audio-apply-changes",
+                        "AUDIO_COMMIT",
+                        Some("AUDIO_COMMIT_ALT"),
+                        ink,
+                        window,
+                        cx,
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(1.0))
+                            .bottom(px(1.0))
+                            .flex()
+                            .flex_row()
+                            .gap(px(1.0))
+                            .when(auto_commit && !keeps_auto, |marks| {
+                                marks.child(buttons::commit_mark("A", ink))
+                            })
+                            .when(next_commit && !keeps_next, |marks| {
+                                marks.child(buttons::commit_mark("\u{2193}", ink))
+                            }),
+                    ),
+                    AudioMenu::Commit,
+                    "audio-commit-arrow",
+                    self.tr("audio-options-for-applying-changes", cx),
+                    ink,
+                    window,
+                    cx,
+                ),
+            );
+        if keeps_auto {
+            row = row.child(self.commit_toggle(
+                "audio-extra-auto-commit",
+                "auto-commit",
+                "audio-apply-changes-automatically",
+                ids::AUDIO_AUTO_COMMIT,
+                auto_commit,
+                ink,
+                window,
+                cx,
+            ));
+        }
+        if keeps_next {
+            row = row.child(self.commit_toggle(
+                "audio-extra-next-commit",
+                "next-after-commit",
+                "audio-go-to-the-next-line",
+                ids::AUDIO_NEXT_LINE_ON_COMMIT,
+                next_commit,
+                ink,
+                window,
+                cx,
+            ));
+        }
+        if self.row_fold.keeps(GOTO) {
+            row = row.child(self.action_button(
+                "audio-extra-goto",
+                "go-to-selection",
+                "audio-go-to-selection",
+                "AUDIO_GOTO",
+                None,
+                ink,
+                window,
+                cx,
+            ));
+        }
+        row
+    }
+
+    fn render_switches(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+        let karaoke = self.karaoke_mode;
+        let spectrum = self.spectrum_mode;
+        let auto_scroll = self.display_options.auto_scroll;
+        let sync_video = self.audio_settings.sync_video;
+        let speech = self.audio_settings.spectrum_curve == SpectrumCurve::Speech;
+        let line_seg = buttons::segment(
+            "audio-line-mode",
+            "audio-line-mode",
+            self.tr("audio-line-timing", cx),
+            !karaoke,
+            false,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+            this.set_karaoke_mode(false, cx);
+        }));
+        let karaoke_seg = buttons::segment(
+            "audio-karaoke",
+            "karaoke",
+            self.tr("audio-karaoke", cx),
+            karaoke,
+            true,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+            this.set_karaoke_mode(true, cx);
+        }));
+        let wave_seg = buttons::segment(
+            "audio-waveform-mode",
+            "audio-waveform",
+            self.tr("audio-waveform", cx),
+            !spectrum,
+            false,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.show_spectrum(false, cx);
+            window.focus(&this.focus_handle, cx);
+        }));
+        let spectrum_seg = buttons::segment(
+            "audio-spectrum-mode",
+            "spectrum",
+            self.tr("audio-spectrum", cx),
+            spectrum,
+            true,
+            ink,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.show_spectrum(true, cx);
+            window.focus(&this.focus_handle, cx);
+        }));
+
+        let mut switches = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
+            .gap(px(SPACING))
+            .child(
+                buttons::switch_frame(ink)
+                    .child(line_seg)
+                    .child(karaoke_seg),
+            );
+        if karaoke {
+            let split_mode = self.audio_settings.karaoke_split_mode;
+            let auto_split_tip = self.tr("audio-auto-split", cx);
+            let face = buttons::button(
+                "audio-karaoke-split",
+                "karaoke-split",
+                auto_split_tip.clone(),
+                auto_split_tip,
+                split_mode,
+                ink,
+                window,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                this.set_bool_setting(ids::AUDIO_KARAOKE_SPLIT_MODE, !split_mode, cx);
+            }));
+            switches = if self.row_fold.split_arrow_folded {
+                switches.child(face)
+            } else {
+                switches.child(self.split_button(
+                    face,
+                    AudioMenu::Karaoke,
+                    "audio-karaoke-split-arrow",
+                    self.tr("audio-syllable-commands", cx),
+                    ink,
+                    window,
+                    cx,
+                ))
+            };
+            switches = switches.child(self.render_tap_button(ink, window, cx));
+        }
+        switches = switches.child(
+            buttons::switch_frame(ink)
+                .child(wave_seg)
+                .child(spectrum_seg),
+        );
+        if self.row_fold.toggles_folded {
+            return switches;
+        }
+        let auto_scroll_tip = self.tr("audio-auto-scroll", cx);
+        let sync_video_tip = self.tr("audio-sync-with-video", cx);
+        let speech_tip = self.tr("audio-speech-spectrum", cx);
+        switches
+            .child(buttons::gap())
+            .child(
+                buttons::button(
+                    "audio-auto-scroll",
+                    "auto-scroll",
+                    auto_scroll_tip.clone(),
+                    auto_scroll_tip,
+                    auto_scroll,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_bool_setting(ids::AUDIO_AUTO_SCROLL, !auto_scroll, cx);
+                    window.focus(&this.focus_handle, cx);
+                })),
+            )
+            .child(
+                buttons::button(
+                    "audio-sync-video",
+                    "audio-video-sync",
+                    sync_video_tip.clone(),
+                    sync_video_tip,
+                    sync_video,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.set_bool_setting(ids::AUDIO_SYNC_VIDEO, !sync_video, cx);
+                })),
+            )
+            .child(
+                buttons::button(
+                    "audio-spectrum-nonlinear",
+                    "spectrum-nonlinear",
+                    speech_tip.clone(),
+                    speech_tip,
+                    speech,
+                    ink,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_spectrum_curve(i64::from(!speech), cx);
+                    window.focus(&this.focus_handle, cx);
+                })),
+            )
+    }
+
+    fn render_tail(&self, ink: &buttons::Ink, window: &Window, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(SPACING))
+            .child(buttons::gap())
+            .child(self.menu_button(
+                "audio-more",
+                "menu-more",
+                "audio-more-options",
+                AudioMenu::More,
+                ink,
+                window,
+                cx,
+            ))
+            .child(self.render_zoom_button(ink, window, cx))
+            .child(self.render_output_button(ink, window, cx))
+            .child(self.menu_button(
+                "audio-customise",
+                "settings",
+                "audio-customise-the-audio-panel",
+                AudioMenu::Customise,
+                ink,
+                window,
+                cx,
+            ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn menu_button(
+        &self,
+        id: &'static str,
+        role: &str,
+        label: &str,
+        menu: AudioMenu,
+        ink: &buttons::Ink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let label = self.tr(label, cx);
+        let open = self.menu_is_open(menu, window, cx);
+        let button = buttons::button(id, role, label.clone(), label, false, ink, window, cx)
+            .when(open, |button| button.bg(ink.pressed))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.open_split_menu(menu, event.position(), window, cx);
+            }));
+        super::level_menus::measured(button, self.split_face_bounds(menu))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use gpui::AppContext as _;
+    use hikari_audio_core::{DisplayAudio, ram_audio_store};
+    use hikari_shell::install_shell_globals;
+    use hikari_test_support::{run_headless, viewport};
+
+    use super::*;
+    use crate::AudioPanelShared;
+
+    const ZOOM: f32 = 56.0;
+
+    #[test]
+    fn the_row_never_needs_more_than_its_width() {
+        let some = ["beforeMark", "last", AUTO_COMMIT];
+        for extras in [&[][..], &some[..], &EXTRAS[..]] {
+            for (play_around, karaoke) in
+                [(true, false), (true, true), (false, false), (false, true)]
+            {
+                let row = RowContent {
+                    play_around,
+                    extras,
+                    karaoke,
+                    zoom_width: ZOOM,
+                };
+                let narrowest = row.folded_width(&[]).ceil() as i32;
+                for width in narrowest..1400 {
+                    let width = width as f32;
+                    let fold = row.fit(width);
+                    let needed = if fold.folded {
+                        row.folded_width(&fold.kept)
+                    } else {
+                        row.unfolded_width(!fold.split_arrow_folded, !fold.toggles_folded)
+                    };
+                    assert!(needed <= width, "{needed} in {width}: {fold:?}");
+                    assert!(extras.starts_with(&fold.kept));
+                }
+                let wide = row.fit(1400.0);
+                assert_eq!(wide.kept, extras);
+                assert!(!wide.folded && !wide.toggles_folded && !wide.split_arrow_folded);
+            }
+        }
+    }
+
+    #[test]
+    fn karaoke_folds_the_toggles_then_the_split_arrow_then_the_rest() {
+        let row = RowContent {
+            play_around: true,
+            extras: &EXTRAS,
+            karaoke: true,
+            zoom_width: ZOOM,
+        };
+        let mut steps = Vec::new();
+        for width in (300..1400).rev() {
+            let fold = row.fit(width as f32);
+            let step = (
+                fold.toggles_folded,
+                fold.split_arrow_folded,
+                fold.folded,
+                fold.kept.len(),
+            );
+            if steps.last() != Some(&step) {
+                steps.push(step);
+            }
+        }
+        assert_eq!(
+            steps[..4],
+            [
+                (false, false, false, 10),
+                (true, false, false, 10),
+                (true, true, false, 10),
+                (true, true, true, 10),
+            ]
+        );
+        assert_eq!(steps.last(), Some(&(true, true, true, 0)));
+    }
+
+    #[test]
+    fn the_drawn_row_ends_at_the_panel_edge_at_every_fold() {
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            for (width, karaoke) in [440, 600, 760, 860, 1000, 1200]
+                .into_iter()
+                .flat_map(|width| [(width, false), (width, true)])
+            {
+                let audio = Arc::new(DisplayAudio::new(48_000, 48_000, Some(ram_audio_store(1))));
+                audio.finish();
+                let shared = AudioPanelShared {
+                    audio: Arc::new(Mutex::new(Some(audio))),
+                    ..AudioPanelShared::default()
+                };
+                let window = session
+                    .open_window(viewport(width, 200), |_, cx| {
+                        cx.new(|cx| {
+                            let mut panel = AudioPanelView::new(shared, cx);
+                            panel.karaoke_mode = karaoke;
+                            panel.audio_settings.panel_controls = [PLAY_AROUND]
+                                .into_iter()
+                                .chain(EXTRAS)
+                                .map(str::to_owned)
+                                .collect();
+                            panel
+                        })
+                    })
+                    .await?;
+                session.capture_frame(window)?;
+                session.update_window(window, |view, _, cx| {
+                    let panel = view.downcast::<AudioPanelView>().expect("audio panel");
+                    let panel = panel.read(cx);
+                    let gear = panel.customise_face_bounds.get().expect("gear drawn");
+                    let right = f32::from(gear.right());
+                    assert!(
+                        (right - width as f32).abs() < 1.0,
+                        "gear ends at {right} of {width}, karaoke {karaoke}: {:?}",
+                        panel.row_fold
+                    );
+                })?;
+            }
+            Ok(())
+        })
+        .expect("headless button row");
+    }
+}
