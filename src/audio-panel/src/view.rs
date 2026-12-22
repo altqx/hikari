@@ -17,8 +17,8 @@ use hikari_audio_core::{
     KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SpectrumCurve, TimingKeysEverywhere,
     WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene, commit_audio_times,
     detect_vocal_onsets, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
-    legacy_inactive_lines, legacy_play_range, legacy_play_request, legacy_waveform,
-    line_selection_with_duration, touches_audio_setting,
+    legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
+    legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
 use hikari_document::{DocumentSession, Line, LineId, Selection, SessionDiff};
@@ -227,6 +227,7 @@ pub trait AudioOutputControl: Send + Sync {
     /// Moves the end of what is playing to `end_sample`.
     fn set_end(&self, end_sample: i64);
     fn set_volume(&self, volume: f64);
+    fn set_speed(&self, speed: f64);
     fn current_play(&self) -> Option<u64>;
     /// Where the sound being heard is, in milliseconds of the playing audio.
     fn position_ms(&self) -> Option<i64>;
@@ -364,6 +365,7 @@ pub struct AudioPanelView {
     plays_to_end: bool,
     stopped_at_ms: i32,
     last_play_end_ms: i32,
+    zoom_before_karaoke: i32,
     shown_video: Option<ShownVideo>,
     canvas_bounds: Option<Bounds<Pixels>>,
     scroll_track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -493,6 +495,7 @@ impl AudioPanelView {
             plays_to_end: false,
             stopped_at_ms: 0,
             last_play_end_ms: 5000,
+            zoom_before_karaoke: -1,
             shown_video: None,
             canvas_bounds: None,
             scroll_track_bounds: Rc::default(),
@@ -598,11 +601,13 @@ impl AudioPanelView {
             || prev.karaoke_double_consonant_apart
                 != self.audio_settings.karaoke_double_consonant_apart
             || prev.karaoke_thai_clusters != self.audio_settings.karaoke_thai_clusters;
-        if initial || prev.karaoke != self.audio_settings.karaoke {
+        if initial {
             self.karaoke_mode = self.audio_settings.karaoke;
             if self.karaoke_mode {
                 self.reload_karaoke_from_active_line();
             }
+        } else if self.karaoke_mode != self.audio_settings.karaoke {
+            self.set_karaoke_mode(self.audio_settings.karaoke, cx);
         } else if karaoke_rules_changed && self.karaoke_mode {
             self.reload_karaoke_from_active_line();
         }
@@ -610,6 +615,9 @@ impl AudioPanelView {
             && let Ok(mut clock) = self.shared.clock.lock()
         {
             clock.set_rate(self.audio_settings.playback_rate(), Instant::now());
+            if let Some(player) = cx.try_global::<AudioPanelPlayer>() {
+                player.0.set_speed(self.audio_settings.playback_rate());
+            }
         }
         if initial
             || prev.volume != self.audio_settings.volume
@@ -779,15 +787,25 @@ impl AudioPanelView {
     }
 
     pub fn set_karaoke_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.karaoke_mode != enabled {
-            self.karaoke_mode = enabled;
-            if enabled {
-                self.reload_karaoke_from_active_line();
-            } else {
-                self.leave_tap_mode(cx);
-            }
-            cx.notify();
+        if self.karaoke_mode == enabled {
+            return;
         }
+        if !enabled {
+            self.leave_tap_mode(cx);
+        }
+        self.karaoke_mode = enabled;
+        self.audio_settings.karaoke = enabled;
+        self.set_bool_setting(ids::AUDIO_KARAOKE, enabled, cx);
+        if enabled {
+            self.reload_karaoke_from_active_line();
+        }
+        let zoom = legacy_karaoke_zoom(
+            enabled,
+            self.audio_settings.horizontal_zoom,
+            &mut self.zoom_before_karaoke,
+        );
+        self.set_horizontal_zoom(zoom, 0.5, cx);
+        self.make_dialogue_visible(false, false);
     }
 
     pub fn is_karaoke_mode(&self) -> bool {
@@ -1167,33 +1185,139 @@ impl AudioPanelView {
         outcome.is_some()
     }
 
-    pub fn step_active_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
-        let moved = self.write_session(cx, |session| {
-            let ids: Vec<_> = session.document().lines().map(|l| l.id).collect();
-            let active = session.selection().active?;
-            let pos = ids.iter().position(|&id| id == active)?;
-            let target = pos as isize + delta;
-            if target < 0 || target as usize >= ids.len() {
-                return None;
+    /// Moves to the next or previous syllable in karaoke, else line, and plays it unless the
+    /// setting says not to.
+    pub fn step_active_line(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
+        let play = !self.timing_options.dont_play_when_line_changes;
+        let mut moved = true;
+        if self.karaoke_mode && (delta > 0 || play) {
+            let current = self.karaoke.current() + delta;
+            if (0..self.karaoke.count()).contains(&current) {
+                self.karaoke.set_current(current);
+            } else {
+                moved = self.change_line(delta, cx);
+                let edge = if delta > 0 {
+                    0
+                } else {
+                    self.karaoke.count() - 1
+                };
+                self.karaoke.set_current(edge.max(0));
+                if delta < 0 {
+                    self.make_dialogue_visible(false, false);
+                }
             }
-            let id = ids[target as usize];
+        } else {
+            moved = self.change_line(delta, cx);
+        }
+        if play {
+            let (start, end) = self.times_selection(false);
+            self.play_range(start, end, cx);
+        }
+        cx.notify();
+        moved
+    }
+
+    fn change_line(&mut self, delta: i32, cx: &mut Context<Self>) -> bool {
+        let (spans, active) = self.session_line_spans();
+        let last = spans.len() as i32 - 1;
+        if active < 0 || (active == 0 && delta < 0) || (active == last && delta > 0) {
+            return false;
+        }
+        let target = legacy_key_from_position(&spans, active, delta);
+        let selected = self.write_session(cx, |session| {
+            let id = session.document().lines().nth(target.max(0) as usize)?.id;
             session.set_selection(Selection {
                 active: Some(id),
                 anchor: Some(id),
                 extent: Some(id),
                 selected: BTreeSet::from([id]),
             });
-            Some(pos)
+            Some(())
         });
-        let Some(Some(previous)) = moved else {
+        if selected.flatten().is_none() {
             return false;
-        };
-        self.previous_active_index = Some(previous as i32);
+        }
+        self.previous_active_index = Some(active);
         self.refresh_live_session(cx);
         self.load_active_line_timing();
         self.on_active_line_changed(cx);
-        cx.notify();
         true
+    }
+
+    fn commit_with_default_timing(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = self.session_line_spans().1;
+        let end_ms = self.selection_end_ms;
+        if !self.commit_timing(true, cx) {
+            return false;
+        }
+        if self.karaoke_mode || self.session_line_spans().1 == before {
+            return true;
+        }
+        self.selection_start_ms = end_ms;
+        self.selection_end_ms = end_ms + self.audio_settings.default_duration_ms;
+        self.draft_changed_times(false, cx);
+        true
+    }
+
+    /// Drafts the times on the panel, then writes them to the document with auto commit on.
+    fn draft_changed_times(&mut self, karaoke: bool, cx: &mut Context<Self>) {
+        self.commit_changes(
+            TimingCommit {
+                karaoke,
+                keep_view: true,
+                ..TimingCommit::default()
+            },
+            cx,
+        );
+        self.modified = true;
+        if self.timing_options.auto_commit {
+            self.commit_changes(
+                TimingCommit {
+                    save: true,
+                    ..TimingCommit::default()
+                },
+                cx,
+            );
+        }
+    }
+
+    fn add_lead(&mut self, lead_in: bool, lead_out: bool, cx: &mut Context<Self>) {
+        let start_before = self.selection_start_ms;
+        let committed_before = self.committed_start(cx);
+        (self.selection_start_ms, self.selection_end_ms) = legacy_add_lead(
+            self.selection_start_ms,
+            self.selection_end_ms,
+            lead_in,
+            lead_out,
+            self.timing_options.lead_in,
+            self.timing_options.lead_out,
+        );
+        let mut rewrites_syllables = false;
+        if self.karaoke_mode && self.selection_start_ms != start_before {
+            let several = self.several_lines_selected(cx);
+            self.selection_start_ms = self.committed_start(cx);
+            rewrites_syllables = self.karaoke.apply_lead_in_shift(
+                committed_before,
+                self.selection_start_ms,
+                several,
+            );
+        }
+        self.draft_changed_times(rewrites_syllables, cx);
+        if self.display_options.auto_scroll {
+            self.make_dialogue_visible(false, false);
+        }
+        cx.notify();
+    }
+
+    fn several_lines_selected(&self, cx: &App) -> bool {
+        if let Some(session) = self.shared.session.as_ref() {
+            return session
+                .lock()
+                .is_ok_and(|session| session.selection().selected.len() > 1);
+        }
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|workspace| workspace.0.read(cx).active_session(cx))
+            .is_some_and(|session| session.selection().selected.len() > 1)
     }
 
     fn write_session<R>(
@@ -1281,9 +1405,6 @@ impl AudioPanelView {
     fn on_active_line_changed(&mut self, cx: &mut Context<Self>) {
         if self.display_options.auto_scroll {
             self.make_dialogue_visible(false, false);
-        }
-        if !self.timing_options.dont_play_when_line_changes {
-            let _ = self.play_mode(PlayMode::Line, cx);
         }
         self.tap_line_changed(cx);
     }
@@ -1445,7 +1566,7 @@ impl AudioPanelView {
             "AUDIO_COMMIT" | "AUDIO_COMMIT_ALT" => {
                 self.commit_timing(self.audio_settings.next_line_on_commit, cx)
             }
-            "AUDIO_COMMIT_DEFAULT" => self.commit_timing(true, cx),
+            "AUDIO_COMMIT_DEFAULT" => self.commit_with_default_timing(cx),
             "AUDIO_KARAOKE_SPLIT" => {
                 if !self.karaoke_mode || self.karaoke.count() <= 0 {
                     return false;
@@ -1478,8 +1599,7 @@ impl AudioPanelView {
             "AUDIO_PREVIOUS" | "AUDIO_PREVIOUS_ALT" => self.step_active_line(-1, cx),
             "AUDIO_NEXT" | "AUDIO_NEXT_ALT" => self.step_active_line(1, cx),
             "AUDIO_GOTO" => {
-                self.view
-                    .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
+                self.make_dialogue_visible(true, false);
                 cx.notify();
                 true
             }
@@ -1496,55 +1616,19 @@ impl AudioPanelView {
                 true
             }
             "AUDIO_LEAD_IN" => {
-                let (s, e) = legacy_add_lead(
-                    self.selection_start_ms,
-                    self.selection_end_ms,
-                    true,
-                    false,
-                    self.timing_options.lead_in,
-                    self.timing_options.lead_out,
-                );
-                self.selection_start_ms = s;
-                self.selection_end_ms = e;
-                self.modified = true;
-                if self.timing_options.auto_commit {
-                    self.commit_current_timing(cx);
-                }
-                cx.notify();
+                self.add_lead(true, false, cx);
                 true
             }
             "AUDIO_LEAD_OUT" => {
-                let (s, e) = legacy_add_lead(
-                    self.selection_start_ms,
-                    self.selection_end_ms,
-                    false,
-                    true,
-                    self.timing_options.lead_in,
-                    self.timing_options.lead_out,
-                );
-                self.selection_start_ms = s;
-                self.selection_end_ms = e;
-                self.modified = true;
-                if self.timing_options.auto_commit {
-                    self.commit_current_timing(cx);
-                }
-                cx.notify();
+                self.add_lead(false, true, cx);
                 true
             }
             "AUDIO_SPEED_DOWN" => {
-                if let Ok(mut clock) = self.shared.clock.lock() {
-                    let rate = (clock.rate() - 0.1).clamp(0.25, 1.0);
-                    clock.set_rate(rate, Instant::now());
-                }
-                cx.notify();
+                self.step_speed(-1, cx);
                 true
             }
             "AUDIO_SPEED_UP" => {
-                if let Ok(mut clock) = self.shared.clock.lock() {
-                    let rate = (clock.rate() + 0.1).clamp(0.25, 1.0);
-                    clock.set_rate(rate, Instant::now());
-                }
-                cx.notify();
+                self.step_speed(1, cx);
                 true
             }
             _ => false,
@@ -2560,7 +2644,6 @@ impl AudioPanelView {
             cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_bool_setting(ids::AUDIO_KARAOKE, false, cx);
             this.set_karaoke_mode(false, cx);
         }));
         let karaoke_seg = buttons::segment(
@@ -2574,7 +2657,6 @@ impl AudioPanelView {
             cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-            this.set_bool_setting(ids::AUDIO_KARAOKE, true, cx);
             this.set_karaoke_mode(true, cx);
         }));
         let wave_seg = buttons::segment(

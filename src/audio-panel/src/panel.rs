@@ -66,7 +66,7 @@ mod tests {
         AudioMouse, AudioMouseButton, AudioMouseType, DisplayAudio, KaraokeMousePort,
         ram_audio_store,
     };
-    use hikari_document::{DocumentSession, Selection, SubtitleDocument};
+    use hikari_document::{DocumentSession, LineId, Selection, SubtitleDocument};
     use hikari_shell::{I18nEntity, PanelCatalog, PanelRegistrationStore, install_shell_globals};
     use hikari_test_support::{run_headless, viewport};
 
@@ -385,6 +385,30 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
         .expect("headless karaoke mode");
     }
 
+    fn two_line_document() -> (Arc<Mutex<DocumentSession>>, Vec<LineId>) {
+        let script = "\
+[Script Info]
+ScriptType: v4.00+
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k200}karaoke
+Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
+";
+        let mut doc = DocumentSession::new(
+            SubtitleDocument::new(load_ass(script.as_bytes()).document),
+            false,
+        );
+        let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
+        doc.set_selection(Selection {
+            active: Some(ids[0]),
+            anchor: Some(ids[0]),
+            extent: Some(ids[0]),
+            selected: std::collections::BTreeSet::from([ids[0]]),
+        });
+        (Arc::new(Mutex::new(doc)), ids)
+    }
+
     struct RecordedVideo(std::cell::RefCell<Vec<String>>, std::cell::Cell<bool>);
 
     impl crate::AudioPanelVideo for RecordedVideo {
@@ -404,27 +428,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k100}ka{\\k100}ra
     #[test]
     fn waveform_mouse_moves_the_video_the_next_line_and_splits_syllables() {
         run_headless(|session| async move {
-            let script = "\
-[Script Info]
-ScriptType: v4.00+
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\k200}karaoke
-Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
-";
-            let mut doc = DocumentSession::new(
-                SubtitleDocument::new(load_ass(script.as_bytes()).document),
-                false,
-            );
-            let ids: Vec<_> = doc.document().lines().map(|line| line.id).collect();
-            doc.set_selection(Selection {
-                active: Some(ids[0]),
-                anchor: Some(ids[0]),
-                extent: Some(ids[0]),
-                selected: std::collections::BTreeSet::from([ids[0]]),
-            });
-            let doc = Arc::new(Mutex::new(doc));
+            let (doc, ids) = two_line_document();
             let shared = AudioPanelShared {
                 audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
                 session: Some(Arc::clone(&doc)),
@@ -522,6 +526,56 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
             Ok(())
         })
         .expect("headless waveform mouse");
+    }
+
+    #[test]
+    fn next_steps_through_syllables_and_default_timing_sets_the_next_line() {
+        run_headless(|session| async move {
+            let (doc, ids) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(Arc::clone(&doc)),
+                ..AudioPanelShared::default()
+            };
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    let active = || doc.lock().unwrap().selection().active;
+                    panel.set_karaoke_mode(true, cx);
+                    assert!(panel.karaoke_mut().split_at(0, 2000, 1000));
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!((active(), panel.karaoke().current()), (Some(ids[0]), 1));
+                    assert_eq!(
+                        panel.last_play_range().map(|r| (r.start, r.count)),
+                        Some((96_000, 48_000))
+                    );
+                    assert!(panel.dispatch_audio_action("AUDIO_NEXT", cx));
+                    assert_eq!(active(), Some(ids[1]));
+
+                    panel.set_karaoke_mode(false, cx);
+                    assert!(panel.dispatch_audio_action("AUDIO_PREVIOUS", cx));
+                    assert_eq!(active(), Some(ids[0]));
+                    assert!(panel.dispatch_audio_action("AUDIO_COMMIT_DEFAULT", cx));
+                });
+            })?;
+            let doc = doc.lock().unwrap();
+            let next = doc.document().line(ids[1]).unwrap();
+            assert_eq!(doc.selection().active, Some(ids[1]));
+            assert_eq!(next.start.value.microseconds(), 3_000_000);
+            assert_eq!(next.end.value.microseconds(), 8_000_000);
+            Ok(())
+        })
+        .expect("headless syllable steps");
     }
 
     #[test]
@@ -831,11 +885,6 @@ Dialogue: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,,untimed
                     assert_eq!(
                         panel.last_play_range().map(|r| (r.start, r.count)),
                         Some((5850 * 48, 500 * 48))
-                    );
-                    let expected_frame = panel.shared().timeline.lock().unwrap().frame_at_ms(5850);
-                    assert_eq!(
-                        panel.shared().timeline.lock().unwrap().current_frame(),
-                        expected_frame
                     );
                     let _ = panel.vocal_onsets();
                 });

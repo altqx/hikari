@@ -178,6 +178,10 @@ impl AudioOutputControl for AudioControl {
         self.send(move |player| player.set_volume(volume));
     }
 
+    fn set_speed(&self, speed: f64) {
+        self.send(move |player| player.set_speed(speed));
+    }
+
     fn current_play(&self) -> Option<u64> {
         (self.shared.state.load(Ordering::Acquire) != IDLE)
             .then(|| self.shared.generation.load(Ordering::Acquire))
