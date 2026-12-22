@@ -222,6 +222,24 @@ pub fn clipboard_has_text(cx: &App) -> bool {
         .is_some_and(|text| !text.is_empty())
 }
 
+/// The text menu at `anchor` for any text, also one a web view edits: `run` gets the chosen row.
+/// Open it with [`crate::show_context_menu`].
+pub fn text_menu_spec(
+    anchor: Point<Pixels>,
+    i18n: &I18nEntity,
+    capabilities: TextMenuCapabilities,
+    run: impl Fn(TextMenuAction, &mut Window, &mut App) + 'static,
+) -> ContextMenuSpec {
+    let rows = build_text_menu_rows(i18n, capabilities);
+    ContextMenuSpec::new(anchor, text_menu_items(&rows)).on_activate(move |_, args, window, cx| {
+        let action = text_menu_action(args);
+        if let Some(action) = action {
+            run(action, window, cx);
+        }
+        action.is_some()
+    })
+}
+
 /// A text input that [`TextMenu`] can serve.
 pub trait TextMenuInput: Focusable + 'static {
     fn capabilities(&self, can_paste: bool) -> TextMenuCapabilities;
@@ -341,8 +359,17 @@ impl<S: TextMenuInput> TextMenu<S> {
         let input = self.input.read(cx);
         let anchor = input.menu_anchor();
         let focus = input.focus_handle(cx);
-        let rows = build_text_menu_rows(i18n.read(cx), input.capabilities(can_paste));
-        window.focus(&focus, cx);
+        let field = focus.clone();
+        let spec = text_menu_spec(
+            anchor,
+            i18n.read(cx),
+            input.capabilities(can_paste),
+            move |action, window, cx| {
+                window.focus(&focus, cx);
+                window.dispatch_action(action.input_action(), cx);
+            },
+        );
+        window.focus(&field, cx);
         let window_id = window.window_handle().window_id();
         let host = context_menu_for(window_id, cx).unwrap_or_else(|| {
             let host = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
@@ -353,16 +380,6 @@ impl<S: TextMenuInput> TextMenu<S> {
         });
         self.state
             .update(cx, |state, _| state.shown_in = Some(host.downgrade()));
-        let spec = ContextMenuSpec::new(anchor, text_menu_items(&rows)).on_activate(
-            move |_, args, window, cx| {
-                let Some(action) = text_menu_action(args) else {
-                    return false;
-                };
-                window.focus(&focus, cx);
-                window.dispatch_action(action.input_action(), cx);
-                true
-            },
-        );
         show_context_menu(window, cx, spec);
     }
 }
