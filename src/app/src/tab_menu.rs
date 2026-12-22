@@ -398,7 +398,7 @@ pub fn register_tab_menu_commands(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Empty, TestAppContext};
-    use hikari_shell::{install_shell_globals, register_shell_window};
+    use hikari_shell::{I18nEntity, install_shell_globals, register_shell_window};
 
     use super::*;
 
@@ -419,6 +419,8 @@ mod tests {
     fn a_tab_moves_to_any_other_open_window(cx: &mut TestAppContext) {
         let workspace = cx.update(|cx| {
             install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
             let workspace = cx.new(|_| WorkspaceEntity::new());
             cx.set_global(WorkspaceHandle(workspace.clone()));
             register_tab_menu_commands(cx);
