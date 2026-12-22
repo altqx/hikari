@@ -15,9 +15,9 @@ use hikari_shell::{
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
-    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
-    ToolValue, ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool,
-    default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
+    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolOption, ToolValue,
+    ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool, default_all_tags,
+    family_info, keys, line_warning, make_visual_tool, rail_order,
 };
 use hikari_workspace::list_files::ListFile;
 use serde_json::Value;
@@ -611,14 +611,6 @@ impl VisualToolsController {
     pub fn video_time_ms(&mut self, cx: &mut Context<Self>) -> i64 {
         self.host.sync_from_app(cx);
         self.host.video_time_ms
-    }
-
-    pub fn take_notices(&mut self) -> Vec<ToolNotice> {
-        std::mem::take(&mut self.host.pending_notices)
-    }
-
-    pub fn last_notice(&self) -> Option<&ToolNotice> {
-        self.host.pending_notices.last()
     }
 
     pub fn preview_lines(&mut self, cx: &mut Context<Self>) -> Vec<Line> {

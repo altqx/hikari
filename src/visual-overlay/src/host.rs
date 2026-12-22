@@ -10,8 +10,9 @@ use hikari_document::{
 use hikari_seams::{TextMeasurePort, VideoPreviewOverride};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
-    SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_theme,
+    DocumentSessionEntity, LogSeverity, MediaSessionEntity, MediaSessionHandle,
+    ServiceRegistryGlobal, SettingsHandle, SharedSessionHandle, WorkspaceHandle, active_theme,
+    log_notice,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -21,6 +22,7 @@ use hikari_visual_tools::{
 
 use crate::grid_lines::{ShownLines, filter_ignored_in_actions};
 use crate::preset_lists::PresetList;
+use crate::views::{family_tooltip_ftl, notice_text, translate};
 
 pub(crate) struct CachedPreviewBase {
     session_entity: EntityId,
@@ -132,11 +134,11 @@ impl VisualHostState {
     pub fn sync_from_app(&mut self, cx: &App) {
         self.ignore_filtered = filter_ignored_in_actions(cx);
         let theme = active_theme(cx);
-        let roles = theme.roles;
+        let handles = theme.content.visual_tools;
         self.handle_colours = HandleColours {
-            fill: colour_to_argb(roles.accent()),
-            selected_fill: colour_to_argb(roles.warning()),
-            border: colour_to_argb(roles.on_accent()),
+            fill: colour_to_argb(handles.handle),
+            selected_fill: colour_to_argb(handles.handle_selected),
+            border: colour_to_argb(handles.handle_border),
         };
 
         if let Some(media_handle) = cx.try_global::<MediaSessionHandle>() {
@@ -212,7 +214,18 @@ impl<'a> VisualHostBridge<'a> {
         }
     }
 
+    fn post_notices(&mut self, family: Family) {
+        for notice in std::mem::take(&mut self.state.pending_notices) {
+            let title = translate(self.cx, family_tooltip_ftl(family));
+            let text = notice_text(&notice, self.cx);
+            log_notice(self.cx, LogSeverity::Warning, title.to_string(), text);
+        }
+    }
+
     pub fn flush_preview(&mut self, tool: Option<&dyn LogicVisualTool>) {
+        if let Some(tool) = tool {
+            self.post_notices(tool.family());
+        }
         let extra_lines: Vec<Line> = tool.map(|t| t.preview_lines(self)).unwrap_or_default();
         let hidden_lines: Vec<LineId> = tool.map(|t| t.hidden_lines(self)).unwrap_or_default();
         let has_tool_preview = !extra_lines.is_empty() || !hidden_lines.is_empty();

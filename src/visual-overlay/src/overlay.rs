@@ -1,18 +1,19 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-use gpui::{App, CursorStyle, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window};
+use gpui::{App, CursorStyle, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, Window, point, px};
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_shell::{
-    Keymap, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent,
-    VideoPointerKind, VisualTool as ShellVisualTool,
+    ContextMenuSpec, Keymap, MenuItem, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
+    VideoPointerEvent, VideoPointerKind, VisualTool as ShellVisualTool, show_context_menu,
 };
-use hikari_visual_tools::Family;
+use hikari_visual_tools::{Family, SegmentEdit};
 
 use crate::controller::{
     VisualKeyContext, VisualKeyOutcome, VisualToolsHandle, dispatch_visual_key_press,
     dispatch_visual_key_release, family_tool_id,
 };
+use crate::views::translate;
 
 /// Thin `hikari_shell::VisualTool` + `VideoOverlay` adapter for one visual-tool [`Family`].
 pub struct VisualToolAdapter {
@@ -21,6 +22,7 @@ pub struct VisualToolAdapter {
     last_cursor: Arc<RwLock<CursorStyle>>,
     last_hide_cursor: Arc<AtomicBool>,
     middle_held: bool,
+    segment_press: bool,
 }
 
 impl VisualToolAdapter {
@@ -31,6 +33,7 @@ impl VisualToolAdapter {
             last_cursor: Arc::new(RwLock::new(CursorStyle::Arrow)),
             last_hide_cursor: Arc::new(AtomicBool::new(false)),
             middle_held: false,
+            segment_press: false,
         }
     }
 
@@ -44,6 +47,75 @@ impl VisualToolAdapter {
         }
         self.last_hide_cursor.store(hide, Ordering::Relaxed);
     }
+}
+
+const SEGMENT_MENU: [(&str, SegmentEdit, &str, &str); 4] = [
+    (
+        "segment.make_curve",
+        SegmentEdit::MakeCurve,
+        "vector-bezier",
+        "visual-tools-make-curve",
+    ),
+    (
+        "segment.make_straight",
+        SegmentEdit::MakeStraight,
+        "vector-line",
+        "visual-tools-make-straight",
+    ),
+    (
+        "segment.insert_point",
+        SegmentEdit::InsertPoint,
+        "add",
+        "visual-tools-insert-point-here",
+    ),
+    (
+        "segment.delete",
+        SegmentEdit::Delete,
+        "delete",
+        "visual-tools-delete-segment",
+    ),
+];
+
+fn open_segment_menu(
+    event: &VideoPointerEvent,
+    viewport: &VideoViewport,
+    tools: &VisualToolsHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let at = event.position;
+    let Some(segment) = tools
+        .0
+        .update(cx, |tools, cx| tools.segment_at(at, viewport, cx))
+    else {
+        return false;
+    };
+    let items = SEGMENT_MENU
+        .iter()
+        .map(|&(id, edit, icon, text)| {
+            let enabled = match edit {
+                SegmentEdit::MakeCurve => !segment.curve,
+                SegmentEdit::MakeStraight => segment.curve,
+                SegmentEdit::InsertPoint | SegmentEdit::Delete => true,
+            };
+            MenuItem::literal(id, translate(cx, text))
+                .icon(icon)
+                .enabled(enabled)
+                .into()
+        })
+        .collect();
+    let (tools, viewport) = (tools.clone(), *viewport);
+    let spec = ContextMenuSpec::new(point(px(at.x as f32), px(at.y as f32)), items).on_activate(
+        move |id, _args, _window, cx| {
+            let Some(&(_, edit, ..)) = SEGMENT_MENU.iter().find(|row| row.0 == id) else {
+                return false;
+            };
+            tools.0.update(cx, |tools, cx| {
+                tools.edit_segment(segment, edit, at, &viewport, cx)
+            })
+        },
+    );
+    show_context_menu(window, cx, spec)
 }
 
 impl VideoOverlay for VisualToolAdapter {
@@ -77,7 +149,7 @@ impl VideoOverlay for VisualToolAdapter {
         &mut self,
         event: &VideoPointerEvent,
         viewport: &VideoViewport,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
         if cx
@@ -89,6 +161,20 @@ impl VideoOverlay for VisualToolAdapter {
         let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
             return VideoOverlayOutcome::Ignored;
         };
+        if event.button == Some(MouseButton::Right) {
+            match event.kind {
+                VideoPointerKind::Down => {
+                    self.segment_press = open_segment_menu(event, viewport, &handle, window, cx);
+                    if self.segment_press {
+                        return VideoOverlayOutcome::Consumed;
+                    }
+                }
+                VideoPointerKind::Up if std::mem::take(&mut self.segment_press) => {
+                    return VideoOverlayOutcome::Consumed;
+                }
+                _ => {}
+            }
+        }
         let (outcome, cursor, hide) = handle.0.update(cx, |ctrl, ctrl_cx| {
             if ctrl.active_family() != self.family {
                 ctrl.select_family(self.family, ctrl_cx);
