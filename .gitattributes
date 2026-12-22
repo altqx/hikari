@@ -81,3 +81,5 @@
 /tests/fixtures/matroska-muxed/** -text
 /tests/fixtures/hss/** text eol=lf
 /docs/fixtures/approved-departures/** -text
+
+/fuzz/corpus/** -text
