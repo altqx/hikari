@@ -224,6 +224,15 @@ impl<T: IpcTransport> DiscordPresence<T> {
         compose(&self.options.choices, &self.scene(), &self.options.texts)
     }
 
+    /// What [`Self::activity`] is while the user isn't idle.
+    pub fn preview(&self) -> Map<String, Value> {
+        let scene = Scene {
+            idle: false,
+            ..self.scene()
+        };
+        compose(&self.options.choices, &scene, &self.options.texts)
+    }
+
     /// Advances timers (retry, handshake timeout, idle timeout, hold expiry, rate-limited send)
     /// and polls incoming IPC frames.
     pub fn tick(&mut self) {

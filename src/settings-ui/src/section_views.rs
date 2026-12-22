@@ -12,6 +12,7 @@ const OWN_SECTIONS: &[&str] = &[
     "appearance.uiColours",
     "appearance.font",
     "appearance.window",
+    "updates.discord",
 ];
 
 impl SettingsPanelView {
@@ -29,6 +30,7 @@ impl SettingsPanelView {
             "appearance.uiColours" => self.ui_colours_section(window, cx),
             "appearance.font" => self.font_section(window, cx),
             "appearance.window" => self.window_section(window, cx),
+            "updates.discord" => self.discord_section(window, cx),
             _ => return None,
         })
     }

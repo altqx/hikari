@@ -1,24 +1,28 @@
 //! What HikariSub's Discord status shows, read from the active window while the status is on.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, App, AsyncApp, Global, Pixels, Point};
+use gpui::{AnyWindowHandle, App, AsyncApp, Global, Pixels, Point, SharedString};
 use hikari_ai::agent_controller::AgentController;
 use hikari_automation_ui::PANEL_TEMPLATE_EDITOR;
 use hikari_document::DocumentId;
 use hikari_fonts_ui::{CollectorStage, FontCollectorHandle};
 use hikari_node_panel::NodeEffectsHandle;
+use hikari_plugins_ui::PluginRuntimeGlobal;
 use hikari_presence::{
     Activity, DiscordPresence, LocalSocketTransport, PresenceConfig, PresenceOptions,
     PresenceTexts, ProjectChoice, TabState, WorkspaceState,
 };
 use hikari_settings::WindowId;
+use hikari_settings_ui::{DiscordPreview, DiscordSettingsHost};
 use hikari_shell::{
     I18nHandle, ProjectsHandle, SettingsChanged, SettingsHandle, WorkspaceHandle, window_project,
 };
 use hikari_tools::qc_notes::document_qc_notes;
 use hikari_tools_ui::{PROBLEMS_PANEL_NAME, STYLE_MANAGER_PANEL_NAME};
+use serde_json::Value;
 
 const REFRESH: Duration = Duration::from_secs(1);
 const REVIEWING_AFTER_NOTE_MS: i64 = 5 * 60 * 1000;
@@ -49,6 +53,10 @@ pub(crate) fn install(cx: &mut App) {
         pointers: HashMap::new(),
         notes: None,
     });
+    cx.set_global(DiscordSettingsHost {
+        preview: Rc::new(preview),
+        plugins: Rc::new(plugins),
+    });
     cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
         if event.full_reload
             || event
@@ -74,6 +82,45 @@ pub(crate) fn install(cx: &mut App) {
     })
     .detach();
     keep_refreshing(cx);
+}
+
+fn preview(cx: &App) -> DiscordPreview {
+    let Some(shown) = cx.try_global::<Presence>().map(|p| p.discord.preview()) else {
+        return DiscordPreview::default();
+    };
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    DiscordPreview {
+        details: text(shown.get("details")),
+        state: text(shown.get("state")),
+        elapsed: shown.contains_key("timestamps"),
+        mode: text(shown.get("assets").and_then(|a| a.get("small_image"))),
+        buttons: shown
+            .get("buttons")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|button| text(button.get("label")))
+            .collect(),
+    }
+}
+
+fn plugins(cx: &App) -> Vec<(String, SharedString)> {
+    cx.try_global::<PluginRuntimeGlobal>()
+        .map(|runtime| {
+            runtime.with_state(|state| {
+                let plugins = state.plugins.values();
+                plugins
+                    .filter(|p| p.enabled && p.manifest.permissions.presence.is_some())
+                    .map(|p| (p.id.clone(), p.name.clone().into()))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
 }
 
 fn keep_refreshing(cx: &mut App) {

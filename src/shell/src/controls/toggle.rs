@@ -55,6 +55,7 @@ pub struct CheckBox {
     wrap: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
+    aria_label: Option<SharedString>,
     focus: Option<FocusHandle>,
     on_toggle: Option<ToggleHandler>,
 }
@@ -73,6 +74,7 @@ impl CheckBox {
             wrap: false,
             disabled: false,
             tooltip: None,
+            aria_label: None,
             focus: None,
             on_toggle: None,
         }
@@ -107,6 +109,12 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Names a check box whose label is drawn elsewhere.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -223,7 +231,7 @@ impl RenderOnce for CheckBox {
             } else {
                 accesskit::Role::CheckBox
             })
-            .aria_label(self.label.clone())
+            .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
             .aria_toggled(toggled)
             .flex()
             .flex_row_for(program_direction(cx))

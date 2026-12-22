@@ -3,6 +3,7 @@
 mod appearance_page;
 mod control_specs;
 pub mod dialog;
+mod discord_page;
 mod file_notices;
 pub mod panel;
 mod project_pages;
@@ -14,6 +15,7 @@ pub mod sidebar;
 pub mod sync;
 
 pub use dialog::{open_settings_dialog, open_settings_page};
+pub use discord_page::{DiscordPreview, DiscordSettingsHost};
 pub use panel::{
     SETTINGS_COMMAND_ID, SETTINGS_LINK_HOST, SETTINGS_PANEL_NAME, SettingsLinkTarget,
     SettingsPanelRegistration, SettingsPanelView, VisibleSettingRow, register_settings_ui,

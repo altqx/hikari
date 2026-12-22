@@ -155,19 +155,19 @@ impl SettingsPanelView {
         shown_theme(self.settings.read(cx), scheme, WindowId::YOURS)
     }
 
-    fn tr(&self, id: &str, cx: &App) -> SharedString {
+    pub(crate) fn tr(&self, id: &str, cx: &App) -> SharedString {
         self.i18n.read(cx).get(id).into_owned().into()
     }
 
-    fn stored_text(&self, id: &str, cx: &App) -> String {
+    pub(crate) fn stored_text(&self, id: &str, cx: &App) -> String {
         self.settings.read(cx).text(id, WindowId::YOURS)
     }
 
-    fn stored_list(&self, id: &str, cx: &App) -> Vec<String> {
+    pub(crate) fn stored_list(&self, id: &str, cx: &App) -> Vec<String> {
         self.settings.read(cx).list(id, WindowId::YOURS)
     }
 
-    fn put(&mut self, id: &str, value: SettingValue, cx: &mut Context<Self>) {
+    pub(crate) fn put(&mut self, id: &str, value: SettingValue, cx: &mut Context<Self>) {
         if self.settings.read(cx).value(id, WindowId::YOURS) != value {
             let _ = self.set_setting(id, value, cx);
         }
