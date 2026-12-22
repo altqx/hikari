@@ -27,6 +27,7 @@ mod updates_ui;
 pub(crate) use file_menu::admit_window_close;
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use saving::save_active;
+pub(crate) use updates_ui::quit;
 #[cfg(windows)]
 pub(crate) use updates_ui::windows_process_mode;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
