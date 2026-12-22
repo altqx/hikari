@@ -11,7 +11,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_a11y::ControlA11yExt as _;
 use hikari_shell::controls::{
     ComboBox, ControlColours, FieldLook, FocusNext, FocusPrevious, ScrollBar, TextField,
-    field_frame, mark_focused_as_tab, over, paint_chevron, popover_surface, rgba, visual_focus,
+    field_frame, mark_focused_as_tab, over, paint_chevron, popover_surface, rgba, tab_focused,
 };
 use hikari_shell::{LayoutDirection, LocaleDirectionExt as _};
 use hikari_theme::UiFont;
@@ -420,7 +420,7 @@ impl Render for ScriptDropdown {
         let open = self.list.is_some();
         let look = FieldLook {
             editing: open,
-            keyboard_focus: visual_focus(&self.focus, window, cx),
+            keyboard_focus: tab_focused(&self.focus, window, cx),
             hover_fill: Some(over(c.hover, Some(c.raised))),
             ..FieldLook::default()
         };

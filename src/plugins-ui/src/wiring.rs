@@ -544,7 +544,7 @@ pub fn answer_service(cx: &mut App, plugin: &str, call: ServiceCall) -> ServiceR
     }
 }
 
-fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
+fn install_host_services(cx: &mut App) {
     let (tx, mut rx) = mpsc::unbounded::<ServiceWork>();
     cx.set_global(ServiceWorkTx(tx));
     cx.set_global(StatusItemsTable::default());
@@ -591,7 +591,7 @@ fn install_host_services(rt: &PluginRuntimeGlobal, cx: &mut App) {
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
     cx.set_global(PluginsUiHooks { ask });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-        install_host_services(&rt, cx);
+        install_host_services(cx);
         load_installed_plugins(&rt);
         rt.sync_own_icons_to_bridge(cx);
     }
