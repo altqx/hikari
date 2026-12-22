@@ -272,17 +272,13 @@ impl NodeEffects {
                 }
             })
         });
-        if self.session.is_none() && self.mode_on {
-            self.mode_on = false;
-            cx.emit(NodeEffectsEvent::ModeChanged(false));
-        }
         self.refresh(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            let session = session.read(cx).session();
-            self.controller.refresh(session);
+        match &self.session {
+            Some(session) => self.controller.refresh(session.read(cx).session()),
+            None => self.controller.document_closed(),
         }
         self.after_change(cx);
     }
@@ -518,4 +514,39 @@ pub fn register_node_effects_command(cx: &mut App) {
             NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).mode_on())
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_shell::WorkspaceEntity;
+
+    use super::*;
+
+    #[gpui::test]
+    fn closing_the_last_document_keeps_the_mode_on_and_forgets_its_graph(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let effects = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            NodeEffects::global(cx)
+        });
+        let document = workspace.update(cx, |w, cx| w.create_new(cx));
+        effects.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+            assert_eq!(e.controller().graphs().len(), 1);
+        });
+
+        workspace.update(cx, |w, cx| w.close(document, cx));
+        effects.read_with(cx, |e, _| {
+            assert!(e.mode_on() && !e.has_document());
+            assert!(e.controller().graphs().is_empty() && e.controller().view().is_none());
+        });
+
+        workspace.update(cx, |w, cx| w.create_new(cx));
+        effects.read_with(cx, |e, _| {
+            assert!(e.mode_on() && e.has_document());
+            assert!(e.controller().graphs().is_empty());
+        });
+    }
 }

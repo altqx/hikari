@@ -852,21 +852,7 @@ impl NodeEffectsController {
     pub fn refresh(&mut self, session: &DocumentSession) {
         let serial = session.serial();
         if self.seen_serial != Some(serial) {
-            self.drop_pending();
-            self.cancel_preview();
-            self.preview_pending = false;
-            self.compare.reset();
-            self.seen_serial = Some(serial);
-            self.seen_revision = 0;
-            self.current = None;
-            self.graph = None;
-            self.path.clear();
-            self.selection.clear();
-            self.source = None;
-            self.source_selection.clear();
-            self.preview = None;
-            self.cache.clear();
-            self.seen_active = None;
+            self.start_over(Some(serial));
         }
         if self.pending && self.pending_overwritten(session) {
             self.drop_pending();
@@ -881,6 +867,37 @@ impl NodeEffectsController {
         }
         self.seen_revision = session.revision();
         self.reload(session);
+    }
+
+    fn start_over(&mut self, serial: Option<SessionSerial>) {
+        self.drop_pending();
+        self.cancel_preview();
+        self.preview_pending = false;
+        self.compare.reset();
+        self.seen_serial = serial;
+        self.seen_revision = 0;
+        self.current = None;
+        self.graph = None;
+        self.path.clear();
+        self.selection.clear();
+        self.source = None;
+        self.source_selection.clear();
+        self.preview = None;
+        self.cache.clear();
+        self.seen_active = None;
+    }
+
+    /// Shows no graphs: the document closed and no other took its place.
+    pub fn document_closed(&mut self) {
+        self.start_over(None);
+        self.graphs.clear();
+        self.unreadable.clear();
+        self.newer_format = false;
+        self.sources.clear();
+        self.candidates.clear();
+        self.trace = NodeValueTrace::default();
+        self.run_problems.clear();
+        self.run_failed = false;
     }
 
     fn graph_line_text(&self, doc: &SubtitleDocument) -> Option<Vec<u8>> {
