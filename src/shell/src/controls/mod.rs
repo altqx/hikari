@@ -10,6 +10,7 @@ mod range;
 mod style;
 mod surface;
 mod tier_save;
+mod tier_transfer;
 mod toggle;
 mod tooltip;
 
@@ -45,6 +46,7 @@ pub use surface::{
     frame, list_surface, popover_surface, row_focus_frame,
 };
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
+pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,

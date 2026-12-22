@@ -7,10 +7,13 @@ use gpui::{
     Window, actions, div, point, px, size,
 };
 use hikari_i18n::{I18n, Pseudo};
+use hikari_settings::Tier;
+use hikari_shell::controls::{TierTransfer, tier_transfer_menu};
 use hikari_shell::{
-    CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, I18nEntity, Keymap,
-    LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, TopMenu, ensure_theme_initialized,
-    register_submenu_provider, route_shell_keys, update_context_menu,
+    CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
+    GRID_KEY_CONTEXT, I18nEntity, Keymap, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
+    TopMenu, ensure_theme_initialized, open_dialog_window, register_submenu_provider,
+    route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -379,4 +382,78 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         Some("ROW_29"),
         "Down scrolls only as far as the highlighted row"
     );
+}
+
+impl DialogContent for Note {}
+
+struct DialogOpener(Entity<DialogHost>);
+
+impl Render for DialogOpener {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn a_menu_in_a_dialog_window_runs_its_choice_and_escape_closes_only_the_menu(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let hosted = i18n.clone();
+    let (_, vcx) = cx.add_window_view(|_, cx| DialogOpener(cx.new(|_| DialogHost::new(hosted))));
+    let dialog = vcx
+        .update(|window, cx| {
+            let view = cx.new(|_| Note);
+            open_dialog_window(
+                window,
+                cx,
+                view,
+                DialogWindowSpec::new("catalogues", "Fonts"),
+            )
+        })
+        .expect("the window has a dialog host");
+    vcx.run_until_parked();
+    let window = vcx
+        .update(|_, cx| dialog.window(cx))
+        .expect("the dialog opened");
+    let mut in_dialog = VisualTestContext::from_window(window, vcx);
+
+    let chosen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let open_menu = |vcx: &mut VisualTestContext, movable: bool| {
+        let (i18n, chosen) = (i18n.clone(), chosen.clone());
+        let shown = vcx.update(|window, cx| {
+            let at = point(px(10.0), px(10.0));
+            let menu =
+                tier_transfer_menu(Tier::Mine, movable, at, &i18n, cx, move |choice, _, _| {
+                    chosen.lock().unwrap().push(choice)
+                });
+            hikari_shell::show_context_menu(window, cx, menu)
+        });
+        assert!(shown);
+        vcx.run_until_parked();
+    };
+
+    open_menu(&mut in_dialog, true);
+    in_dialog.simulate_keystrokes("down down enter");
+    assert_eq!(*chosen.lock().unwrap(), [TierTransfer::Move]);
+
+    open_menu(&mut in_dialog, false);
+    in_dialog.simulate_keystrokes("down enter");
+    assert_eq!(
+        *chosen.lock().unwrap(),
+        [TierTransfer::Move, TierTransfer::Copy]
+    );
+
+    open_menu(&mut in_dialog, true);
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert!(in_dialog.update(|_, cx| dialog.is_open(cx)));
+    in_dialog.simulate_keystrokes("escape");
+    in_dialog.run_until_parked();
+    assert_eq!(chosen.lock().unwrap().len(), 2);
+    assert!(!vcx.update(|_, cx| dialog.is_open(cx)));
 }
