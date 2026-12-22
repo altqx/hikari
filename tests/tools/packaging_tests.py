@@ -10,6 +10,7 @@ import json
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -19,6 +20,8 @@ from pathlib import Path
 import yaml
 
 TREE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(TREE / "packaging"))
+import language_data  # noqa: E402
 
 
 def load_module(name: str, rel_path: str):
@@ -33,6 +36,15 @@ RENDER_DESKTOP = load_module("render_desktop", "packaging/linux/render-desktop.p
 STAGE_PAYLOAD = load_module("stage_payload", "packaging/linux/stage-payload.py")
 CHECK_HELPERS = load_module("check_helpers", "tests/packaging/check-helpers.py")
 PACK_DOCS = load_module("pack_docs_zip", "packaging/linux/pack-docs-zip.py")
+
+
+def fake_language_data(platform: str, root: Path, vcpkg: Path) -> Path:
+    sources = [root / "language" / path for path, _, _ in language_data.read_lock(platform)]
+    sources += [vcpkg / "share" / src for src, _ in language_data.VCPKG_FILES]
+    for src in sources:
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text(src.name, encoding="utf-8")
+    return root / "language"
 
 
 class LinuxPackagingTests(unittest.TestCase):
@@ -85,9 +97,10 @@ class LinuxPackagingTests(unittest.TestCase):
             vsfm.mkdir()
             (vsfm / "vsfiltermod.so").write_bytes(b"\x7fELFvsfm")
             (vsfm / "LICENSE").write_text("GPL\n", encoding="utf-8")
+            language = fake_language_data("linux-x86_64", root, vcpkg)
             out = root / "tree"
             bundled = STAGE_PAYLOAD.stage_payload(
-                bin_dir, out, vcpkg_prefix=vcpkg, webview_addon=addon, vsfiltermod=vsfm
+                bin_dir, out, language, vcpkg_prefix=vcpkg, webview_addon=addon, vsfiltermod=vsfm
             )
             self.assertIn("hikarisub", bundled)
             self.assertIn("hikari-media-helper", bundled)
@@ -111,15 +124,35 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertTrue((out / "hikari-lua-helper").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "libhikari_webview.so").stat().st_mode & stat.S_IXUSR)
             self.assertFalse((out / "automation-native/BM/BadMutex/libBadMutex.so").stat().st_mode & stat.S_IXUSR)
-            self.assertIn("bundled-files.sha256 OK", CHECK_HELPERS.check_bundled_automation(out))
+            self.assertIn("10 dictionary files", CHECK_HELPERS.check_bundled_automation(out))
             self.assertEqual(
                 (out / "bundled-files.txt").read_text(encoding="utf-8").splitlines(),
                 bundled,
             )
 
-            (vcpkg / "share/ffmpeg/copyright").unlink()
-            with self.assertRaises(RuntimeError):
-                STAGE_PAYLOAD.stage_payload(bin_dir, root / "missing", vcpkg_prefix=vcpkg)
+            for path in (
+                "Dictionary/pl.dic",
+                "Dictionary/unidic-lite/sys.dic",
+                "licenses/dictionaries/ta_IN/COPYING",
+                "licenses/mecab/LICENSE",
+                "licenses/unidic/LICENSE",
+                "licenses/harper/LICENSE",
+                "licenses/harper/THIRD-PARTY.txt",
+            ):
+                self.assertIn(path, bundled)
+            self.assertTrue((out / "harper-ls").stat().st_mode & stat.S_IXUSR)
+
+            for lost in (
+                language / "Dictionary/th_TH.aff",
+                language / "harper-ls",
+                vcpkg / "share/hikari-unidic-lite/dicdir/sys.dic",
+                vcpkg / "share/ffmpeg/copyright",
+            ):
+                kept = lost.read_bytes()
+                lost.unlink()
+                with self.assertRaisesRegex(RuntimeError, lost.name):
+                    STAGE_PAYLOAD.stage_payload(bin_dir, root / "missing", language, vcpkg_prefix=vcpkg)
+                lost.write_bytes(kept)
 
     def test_flatpak_manifest_is_valid_and_declares_gpui_permissions(self) -> None:
         manifest_path = TREE / "packaging/linux/flatpak/io.github.altqx.HikariSub.yaml"
@@ -130,8 +163,13 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertEqual(data["sdk"], "org.gnome.Sdk")
         self.assertEqual(data["command"], "hikarisub")
         args = set(data["finish-args"])
-        for expected in ("--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
+        for expected in ("--share=network", "--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
             self.assertIn(expected, args)
+        bus_access = {arg for arg in args if "-name=" in arg or "-bus" in arg}
+        self.assertEqual(
+            bus_access,
+            {"--talk-name=org.freedesktop.Notifications", "--talk-name=org.freedesktop.secrets"},
+        )
         cmds = "\n".join(data["modules"][0]["build-commands"])
         self.assertIn("package-kind.txt", cmds)
         self.assertIn("flatpak", cmds)
@@ -220,7 +258,7 @@ class LinuxPackagingTests(unittest.TestCase):
             self.assertIn("hikari-media-helper: HELLO v1 / WELCOME OK", results[0])
             self.assertIn("hikari-plugin-host: --serve shutdown handshake OK", results[1])
             self.assertIn("hikari-lua-helper: HELLO v1 / WELCOME OK", results[2])
-            self.assertIn("bundled-files.sha256 OK (1 scripts, 1 native modules)", results[3])
+            self.assertIn("bundled-files.sha256 OK (1 scripts, 0 dictionary files, 1 native modules)", results[3])
 
             script.write_text("-- tampered\n", encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "sha256 mismatch"):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the Linux Cargo payload (hikarisub + helper binaries + Csri/ VSFilterMod + licences)."""
+"""Stage the Linux Cargo payload (hikarisub + helper binaries + Csri/ VSFilterMod + language data + licences)."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packaging"))
+import language_data  # noqa: E402
+
 REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
@@ -27,6 +30,7 @@ def copy_file(src: Path, dst: Path, executable: bool = False) -> None:
 def stage_payload(
     bin_dir: Path,
     out_dir: Path,
+    language_data_dir: Path,
     vcpkg_prefix: Path | None = None,
     repo_root: Path = ROOT,
     webview_addon: Path | None = None,
@@ -116,6 +120,9 @@ def stage_payload(
             "vcpkg installed prefix is required (pass --vcpkg-prefix or set HIKARI_VCPKG_INSTALLED)"
         )
 
+    language_data.stage("linux-x86_64", language_data_dir, vcpkg_prefix, out_dir)
+    language_data.list_dictionaries(out_dir)
+
     for pkg in REQUIRED_VCPKG_LICENSES:
         src = vcpkg_prefix / "share" / pkg / "copyright"
         if not src.is_file():
@@ -147,10 +154,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--vsfiltermod", type=Path, required=True, help="directory from packaging/fetch-vsfiltermod.py"
     )
+    parser.add_argument(
+        "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
+    )
     args = parser.parse_args(argv)
     bundled = stage_payload(
         args.bin_dir.resolve(),
         args.out.resolve(),
+        args.language_data.resolve(),
         args.vcpkg_prefix,
         webview_addon=args.webview_addon.resolve() if args.webview_addon else None,
         vsfiltermod=args.vsfiltermod.resolve(),
