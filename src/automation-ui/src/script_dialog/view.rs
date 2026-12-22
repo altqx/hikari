@@ -28,11 +28,11 @@ use hikari_shell::controls::{
 use hikari_shell::menu_popup::MENU_ROW_HEIGHT;
 use hikari_shell::{
     ClashAction, ClashReviewSpec, ClashRow, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
-    ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowHandle,
-    DialogWindowSpec, I18nEntity, LayoutDirection, LiteralMenuItem, LocaleChanged,
-    LocaleDirectionExt as _, MenuItem, MessageBoxEvent, MessageBoxSpec, MessageBoxView,
-    MessageChoice, MessageChoiceRole, Modality, NoticeSeverity, SettingsHandle, keymap::Keymap,
-    open_clash_review, open_dialog_window,
+    ContextMenuSpec, DialogContent, DialogHost, DialogWindowHandle, DialogWindowSpec, I18nEntity,
+    LayoutDirection, LiteralMenuItem, LocaleChanged, LocaleDirectionExt as _, MenuItem,
+    MessageBoxEvent, MessageBoxSpec, MessageBoxView, MessageChoice, MessageChoiceRole, Modality,
+    NoticeSeverity, SettingsHandle, context_menu_for, open_clash_review, open_dialog_window,
+    show_context_menu,
 };
 use hikari_theme::UiFont;
 use serde_json::json;
@@ -106,7 +106,6 @@ struct Drag {
 
 /// Parts that belong to the dialog's own window and so don't exist while its opener measures it.
 struct OwnWindow {
-    menu: Entity<ContextMenuHost>,
     question: Entity<MessageBoxView>,
     dialogs: Entity<DialogHost>,
     colours: Option<Entity<ColourPopover>>,
@@ -121,6 +120,7 @@ pub struct ScriptDialogView {
     widgets: Vec<Widget>,
     buttons: Vec<FocusHandle>,
     more: Rc<Cell<Option<Bounds<Pixels>>>>,
+    menu_changes: Option<Subscription>,
     swatches: Rc<RefCell<BTreeMap<usize, Bounds<Pixels>>>>,
     colouring: Option<Colouring>,
     opener: Option<WindowId>,
@@ -315,6 +315,7 @@ impl ScriptDialogView {
             widgets,
             buttons,
             more: Rc::default(),
+            menu_changes: None,
             swatches: Rc::default(),
             colouring: None,
             opener: None,
@@ -434,7 +435,6 @@ impl ScriptDialogView {
         }
 
         let i18n = self.i18n.clone();
-        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
         let question = cx.new(|cx| MessageBoxView::new(i18n.clone(), cx));
         let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
         let settings = cx.try_global::<SettingsHandle>().map(|s| s.0.clone());
@@ -447,7 +447,6 @@ impl ScriptDialogView {
         let this = cx.entity().downgrade();
         let id = window.window_handle().window_id();
         let subscriptions = vec![
-            cx.observe(&menu, |_, _, cx| cx.notify()),
             cx.subscribe(&question, |this, _, event: &MessageBoxEvent, cx| {
                 let MessageBoxEvent::Finished(outcome) = event;
                 if let Some((name, tier)) = this.deleting.take()
@@ -484,7 +483,6 @@ impl ScriptDialogView {
             }),
         ];
         self.own = Some(OwnWindow {
-            menu,
             question,
             dialogs,
             colours,
@@ -1339,10 +1337,12 @@ impl ScriptDialogView {
         ]
     }
 
-    fn open_menu(&mut self, cx: &mut Context<Self>) {
-        let (Some(own), Some(button)) = (&self.own, self.more.get()) else {
+    fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = context_menu_for(window.window_handle().window_id(), cx);
+        let (Some(menu), Some(button)) = (menu, self.more.get()) else {
             return;
         };
+        self.menu_changes = Some(cx.observe(&menu, |_, _, cx| cx.notify()));
         let height = 3.0 * MENU_ROW_HEIGHT + 5.0;
         let anchor = point(
             button.left(),
@@ -1355,7 +1355,7 @@ impl ScriptDialogView {
                     .is_ok()
             },
         );
-        own.menu.update(cx, |menu, cx| menu.open(spec, cx));
+        show_context_menu(window, cx, spec);
         cx.notify();
     }
 
@@ -1639,10 +1639,8 @@ impl DialogContent for ScriptDialogView {
             return Vec::new();
         }
         self.controller.sync_i18n();
-        let open = self
-            .own
-            .as_ref()
-            .is_some_and(|own| own.menu.read(cx).is_open());
+        let open = context_menu_for(window.window_handle().window_id(), cx)
+            .is_some_and(|menu| menu.read(cx).is_open());
         let recorder = self.more.clone();
         let side = button_height(window, cx);
         let label = tr("workspace-more-options");
@@ -1652,7 +1650,7 @@ impl DialogContent for ScriptDialogView {
             .min_width(side)
             .content(div().flex_none().children(icon))
             .checked(open)
-            .on_click(cx.listener(|this, _, _, cx| this.open_menu(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)));
         if !open {
             button = button.tooltip(label);
         }
@@ -1709,7 +1707,6 @@ impl Render for ScriptDialogView {
             div()
                 .absolute()
                 .size_0()
-                .child(own.menu.clone())
                 .child(own.question.clone())
                 .child(own.dialogs.clone())
                 .children(own.colours.clone())
