@@ -77,6 +77,7 @@ pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,
     FindReplacePanelRegistration, FindReplacePanelView, SEARCH_COMMAND_ID, format_find_question,
 };
+pub use hikari_shell::{ShownLines, shown_lines};
 pub use problems_panel::{
     ADD_QC_NOTE_COMMAND_ID, CaretQuickFix, EFFECTS_SOURCE, EffectsProblemsSource,
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
@@ -122,9 +123,8 @@ pub use timing_assistant::{
     register_timing_helper_commands,
 };
 pub use translation_matching::{
-    PASTE_TRANSLATION_COMMAND_ID, ShownLines, TRANSLATION_MATCHING_COMMAND_ID,
-    TranslationMatchingView, can_shift_translation, paste_translation_file, shift_translation,
-    shown_lines,
+    PASTE_TRANSLATION_COMMAND_ID, TRANSLATION_MATCHING_COMMAND_ID, TranslationMatchingView,
+    can_shift_translation, paste_translation_file, shift_translation,
 };
 pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
