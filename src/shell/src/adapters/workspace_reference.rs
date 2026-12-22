@@ -89,11 +89,11 @@ impl WorkspaceEntity {
             return;
         }
         let at = self
-            .open_order
+            .tab_order
             .iter()
-            .position(|&other| other > id)
-            .unwrap_or(self.open_order.len());
-        self.open_order.insert(at, id);
+            .position(|tab| tab.document().is_some_and(|other| other > id))
+            .unwrap_or(self.tab_order.len());
+        self.edit_tabs(|tabs| tabs.insert(at, id.into()));
     }
 
     pub(super) fn reference_lets_activate(
@@ -136,7 +136,7 @@ mod tests {
             let reference = w.create_new(cx);
             let c = w.create_new(cx);
             w.set_active(a, cx);
-            w.open_order.retain(|&d| d != reference);
+            w.edit_tabs(|tabs| tabs.retain(|&tab| tab != reference.into()));
             w.reference = Some(reference);
             assert_eq!(w.open_order, vec![a, c]);
             assert!(!w.set_active(reference, cx));

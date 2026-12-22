@@ -7,9 +7,11 @@ use std::sync::Arc;
 use gpui::{App, Global, Keystroke, Window};
 use serde_json::Value;
 
+use crate::adapters::{ViewTabId, run_view_command};
 use crate::keymap::{
     HotkeyWindow, Keymap, hotkey_actions, hotkey_window_of, is_ai_command, is_retired_hotkey,
 };
+use crate::seams_adapters::WorkspaceHandle;
 
 const MAX_RECENT_COMMANDS: usize = 32;
 
@@ -134,6 +136,27 @@ struct RegisteredCommand {
     handler: Option<CommandHandler>,
     availability: Option<AvailabilityProbe>,
     checked: Option<CheckedProbe>,
+}
+
+impl RegisteredCommand {
+    /// The current view tab's own handler, else the registered one.
+    fn handler_now(&self, id: &str, cx: &App) -> Option<CommandHandler> {
+        let Some((tab, _)) = view_command(id, cx) else {
+            return self.handler.clone();
+        };
+        let id = id.to_owned();
+        Some(Arc::new(move |args, window, cx| match window {
+            Some(window) => run_view_command(tab, &id, args, window, cx),
+            None => Err(CommandError::WindowRequired(id.clone())),
+        }))
+    }
+}
+
+fn view_command(id: &str, cx: &App) -> Option<(ViewTabId, bool)> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .view_command(id)
 }
 
 /// Central command registry with a headless dispatch hook for tests and automation.
@@ -268,6 +291,13 @@ impl CommandRegistry {
         if entry.descriptor.is_ai && !self.ai_enabled {
             return CommandAvailability::Hidden;
         }
+        if let Some((_, enabled)) = view_command(id, cx) {
+            return if enabled {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            };
+        }
         if let Some(probe) = &entry.availability {
             probe(cx)
         } else if entry.handler.is_some() {
@@ -323,7 +353,7 @@ impl CommandRegistry {
                 return err;
             }
         }
-        let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
+        let Some(handler) = entry.handler_now(id, cx) else {
             let err = Err(CommandError::NoHandler(id.to_owned()));
             self.notify_observers(id, args, &err);
             return err;
@@ -378,7 +408,7 @@ impl CommandRegistry {
                     return err;
                 }
             }
-            let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
+            let Some(handler) = entry.handler_now(id, cx) else {
                 let err = Err(CommandError::NoHandler(id.to_owned()));
                 reg.notify_observers(id, args, &err);
                 return err;

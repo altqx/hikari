@@ -1,27 +1,23 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, Global, Window};
+use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity};
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec, I18nHandle,
-    KeymapHandle, LiteralMenuItem, MenuItem, WorkspaceEntity, WorkspaceHandle,
+    KeymapHandle, LiteralMenuItem, MenuItem, TabId, ViewTabId, WorkspaceEntity, WorkspaceHandle,
 };
 use serde_json::{Value, json};
+
+use crate::lifecycle::{Wording, after_review, review_tabs_then};
 
 const SAVE_CMD: &str = "tabs.menu.save";
 const SHOW_IN_FOLDER_CMD: &str = "tabs.menu.show_in_folder";
 const COPY_PATH_CMD: &str = "tabs.menu.copy_path";
 const SWITCH_CMD: &str = "tabs.menu.switch";
 const CLOSE_CMD: &str = "tabs.menu.close";
-const CLOSE_REVIEWED_CMD: &str = "tabs.menu.close_reviewed";
 const CLOSE_ALL_CMD: &str = "tabs.menu.close_all";
-
-#[derive(Default)]
-struct PendingTabClose(Vec<DocumentId>);
-
-impl Global for PendingTabClose {}
 
 fn tr(id: &str, cx: &App) -> String {
     cx.global::<I18nHandle>().0.read(cx).get(id).into_owned()
@@ -45,26 +41,30 @@ fn workspace(cx: &App) -> Result<Entity<WorkspaceEntity>, CommandError> {
         .ok_or_else(|| CommandError::Execution("no workspace".into()))
 }
 
-fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
-    args.get("document")
-        .and_then(Value::as_u64)
-        .map(DocumentId)
-        .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document`".into()))
+fn tab_json(tab: TabId) -> Value {
+    match tab {
+        TabId::Document(id) => json!({ "document": id.0 }),
+        TabId::View(id) => json!({ "view": id.0 }),
+    }
 }
 
-fn documents_arg(args: &Value) -> Result<Vec<DocumentId>, CommandError> {
-    let array = args
-        .get("documents")
+fn tab_from(value: &Value) -> Option<TabId> {
+    let number = |key| value.get(key).and_then(Value::as_u64);
+    number("document")
+        .map(|id| DocumentId(id).into())
+        .or_else(|| number("view").map(|id| ViewTabId(id).into()))
+}
+
+fn tab_arg(args: &Value) -> Result<TabId, CommandError> {
+    tab_from(args)
+        .ok_or_else(|| CommandError::InvalidArgs("missing numeric `document` or `view`".into()))
+}
+
+fn tabs_arg(args: &Value) -> Result<Vec<TabId>, CommandError> {
+    args.get("tabs")
         .and_then(Value::as_array)
-        .ok_or_else(|| CommandError::InvalidArgs("missing array `documents`".into()))?;
-    let mut ids = Vec::with_capacity(array.len());
-    for value in array {
-        let raw = value
-            .as_u64()
-            .ok_or_else(|| CommandError::InvalidArgs("document id must be an integer".into()))?;
-        ids.push(DocumentId(raw));
-    }
-    Ok(ids)
+        .and_then(|tabs| tabs.iter().map(tab_from).collect())
+        .ok_or_else(|| CommandError::InvalidArgs("missing array `tabs`".into()))
 }
 
 fn path_arg(args: &Value) -> Result<&str, CommandError> {
@@ -74,35 +74,29 @@ fn path_arg(args: &Value) -> Result<&str, CommandError> {
         .ok_or_else(|| CommandError::InvalidArgs("missing non-empty `path`".into()))
 }
 
-fn start_tab_close(
-    documents: Vec<DocumentId>,
-    kind: &str,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
-    let raw_ids: Vec<u64> = documents.iter().map(|id| id.0).collect();
-    cx.set_global(PendingTabClose(documents));
-    CommandRegistry::dispatch_global(
-        "documents.review_close",
-        &json!({
-            "documents": raw_ids,
-            "kind": kind,
-            "then": CLOSE_REVIEWED_CMD,
-        }),
-        window,
+/// Asks about the changes in `tabs`, then closes them all or none.
+pub(crate) fn close_tabs(tabs: Vec<TabId>, wording: Wording, cx: &mut App) {
+    after_review(
+        move |cx| {
+            let closing = tabs.clone();
+            review_tabs_then(&tabs, wording, move |cx| close_now(closing, cx), cx);
+        },
         cx,
-    )
+    );
 }
 
-/// The tab's own close button and middle click.
-pub fn close_tab(id: DocumentId, cx: &mut App) {
-    if let Err(err) = start_tab_close(vec![id], "tab", None, cx) {
-        eprintln!("{CLOSE_CMD}: {err}");
+fn close_now(tabs: Vec<TabId>, cx: &mut App) {
+    if let Ok(ws) = workspace(cx) {
+        ws.update(cx, |ws, cx| {
+            for tab in tabs {
+                ws.close_tab(tab, cx);
+            }
+        });
     }
 }
 
 fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
-    let count = workspace(cx)?.read(cx).open_documents().len();
+    let count = workspace(cx)?.read(cx).tabs().len();
     if count == 0 {
         return Ok(Value::Null);
     }
@@ -138,26 +132,8 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
         .default_button("cancel")
         .on_close(|button, cx| {
             if button == Some("close") {
-                let ids: Vec<u64> = cx
-                    .try_global::<WorkspaceHandle>()
-                    .map(|ws| {
-                        ws.0.read(cx)
-                            .open_documents()
-                            .iter()
-                            .map(|id| id.0)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !ids.is_empty()
-                    && let Err(err) = CommandRegistry::dispatch_global(
-                        CLOSE_CMD,
-                        &json!({ "documents": ids, "kind": "all" }),
-                        None,
-                        cx,
-                    )
-                {
-                    eprintln!("{CLOSE_CMD}: {err}");
-                }
+                let tabs = workspace(cx).map(|ws| ws.read(cx).tabs().to_vec());
+                close_tabs(tabs.unwrap_or_default(), Wording::All, cx);
             }
         });
     let dialogs = crate::chrome::dialog_host(cx)
@@ -168,35 +144,40 @@ fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
 
 /// Builds qt-final's `DocumentTabMenu` rows for a right-clicked tab or the empty tab strip.
 /// "Switch to" puts the chosen tab in the place of `first_visible`, so it can be seen.
-pub fn tab_menu_items(
-    tab: Option<DocumentId>,
-    first_visible: Option<DocumentId>,
-    cx: &App,
-) -> Vec<MenuItem> {
-    let (open_docs, dirty, destination, switch_rows) = cx
+pub fn tab_menu_items(tab: Option<TabId>, first_visible: Option<TabId>, cx: &App) -> Vec<MenuItem> {
+    let (open_tabs, dirty, destination, switch_rows) = cx
         .try_global::<WorkspaceHandle>()
         .map(|handle| {
             let ws = handle.0.read(cx);
-            let open_docs = ws.open_documents().to_vec();
-            let active = ws.active_document();
-            let dirty = tab.is_some_and(|id| ws.session(id, cx).is_some_and(|s| s.is_dirty()));
-            let destination =
-                tab.and_then(|id| ws.destination(id).map(|p| p.display().to_string()));
-            let switch_rows = open_docs
+            let current = ws.current_tab(ws.active_window());
+            let dirty = match tab {
+                Some(TabId::Document(id)) => ws.session(id, cx).is_some_and(|s| s.is_dirty()),
+                Some(TabId::View(id)) => ws
+                    .view_state(id)
+                    .is_some_and(|state| state.commands.contains(&("GLOBAL_SAVE_SUBS", true))),
+                None => false,
+            };
+            let destination = tab
+                .and_then(TabId::document)
+                .and_then(|id| ws.destination(id).map(|p| p.display().to_string()));
+            let switch_rows = ws
+                .tabs()
                 .iter()
-                .filter_map(|&doc_id| {
-                    let name = ws.tab_name(doc_id, cx)?;
+                .filter_map(|&open| {
+                    let name = match open {
+                        TabId::Document(id) => ws.tab_name(id, cx)?,
+                        TabId::View(id) => ws.view_state(id)?.title.to_string(),
+                    };
+                    let mut args = tab_json(open);
+                    args["first_visible"] = first_visible.map_or(Value::Null, tab_json);
                     Some(MenuItem::Literal(Box::new(
                         LiteralMenuItem::new(SWITCH_CMD, name)
-                            .args(json!({
-                                "document": doc_id.0,
-                                "first_visible": first_visible.map(|first| first.0),
-                            }))
-                            .checked(active == Some(doc_id)),
+                            .args(args)
+                            .checked(current == Some(open)),
                     )))
                 })
                 .collect::<Vec<_>>();
-            (open_docs, dirty, destination, switch_rows)
+            (ws.tabs().to_vec(), dirty, destination, switch_rows)
         })
         .unwrap_or_default();
 
@@ -225,28 +206,21 @@ pub fn tab_menu_items(
         return vec![new_tab, save_all, switch_to, MenuItem::Separator, close_all];
     };
 
-    let others: Vec<u64> = open_docs
+    let to_json = |tabs: &[TabId]| -> Vec<Value> { tabs.iter().copied().map(tab_json).collect() };
+    let others: Vec<TabId> = open_tabs
         .iter()
         .copied()
-        .filter(|&doc_id| doc_id != id)
-        .map(|doc_id| doc_id.0)
+        .filter(|&open| open != id)
         .collect();
-    let right: Vec<u64> = open_docs
+    let right = open_tabs
         .iter()
-        .position(|&doc_id| doc_id == id)
-        .map(|index| {
-            open_docs[index + 1..]
-                .iter()
-                .map(|doc_id| doc_id.0)
-                .collect()
-        })
-        .unwrap_or_default();
-    let has_right = !right.is_empty();
+        .position(|&open| open == id)
+        .map_or(&[][..], |index| &open_tabs[index + 1..]);
 
     let mut items = vec![
         MenuItem::Literal(Box::new(
             with_shortcut(row(SAVE_CMD, "tabs-save", "save"), "GLOBAL_SAVE_SUBS", cx)
-                .args(json!({ "document": id.0 }))
+                .args(tab_json(id))
                 .enabled(dirty),
         )),
         save_all,
@@ -270,7 +244,7 @@ pub fn tab_menu_items(
                 "tabs-move-tab-to-new-window",
                 "tab-to-new-window",
             )
-            .args(json!({ "document": id.0 })),
+            .args(tab_json(id)),
         )),
         MenuItem::Separator,
         MenuItem::Literal(Box::new(
@@ -279,17 +253,17 @@ pub fn tab_menu_items(
                 "GLOBAL_CLOSE_PAGE",
                 cx,
             )
-            .args(json!({ "documents": [id.0] })),
+            .args(json!({ "tabs": to_json(&[id]) })),
         )),
         MenuItem::Literal(Box::new(
             row(CLOSE_CMD, "tabs-close-other-tabs", "tab-close-others")
-                .args(json!({ "documents": others }))
-                .enabled(open_docs.len() > 1),
+                .args(json!({ "tabs": to_json(&others) }))
+                .enabled(!others.is_empty()),
         )),
         MenuItem::Literal(Box::new(
             row(CLOSE_CMD, "tabs-close-tabs-to-the-right", "tab-close-right")
-                .args(json!({ "documents": right }))
-                .enabled(has_right),
+                .args(json!({ "tabs": to_json(right) }))
+                .enabled(!right.is_empty()),
         )),
         close_all,
     ]);
@@ -303,9 +277,9 @@ pub fn register_tab_menu_commands(cx: &mut App) {
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler(SAVE_CMD, |args, window, cx| {
-            let id = document_arg(args)?;
+            let tab = tab_arg(args)?;
             let ws = workspace(cx)?;
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
+            ws.update(cx, |ws, cx| ws.select_tab(tab, cx));
             CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, window, cx)
         });
         reg.register_handler(SHOW_IN_FOLDER_CMD, |args, _, cx| {
@@ -319,30 +293,18 @@ pub fn register_tab_menu_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(SWITCH_CMD, |args, _, cx| {
-            let id = document_arg(args)?;
-            let first_visible = args.get("first_visible").and_then(Value::as_u64);
+            let tab = tab_arg(args)?;
             let ws = workspace(cx)?;
             ws.update(cx, |ws, cx| {
-                if let Some(first) = first_visible {
-                    ws.swap_tabs(id, DocumentId(first), cx);
+                if let Some(first) = tab_from(&args["first_visible"]) {
+                    ws.swap_tabs(tab, first, cx);
                 }
-                ws.set_active(id, cx);
+                ws.select_tab(tab, cx);
             });
             Ok(Value::Null)
         });
-        reg.register_handler(CLOSE_CMD, |args, window, cx| {
-            let documents = documents_arg(args)?;
-            let kind = args.get("kind").and_then(Value::as_str).unwrap_or("tab");
-            start_tab_close(documents, kind, window, cx)
-        });
-        reg.register_handler(CLOSE_REVIEWED_CMD, |_, _, cx| {
-            let pending = std::mem::take(&mut cx.default_global::<PendingTabClose>().0);
-            let ws = workspace(cx)?;
-            ws.update(cx, |ws, cx| {
-                for id in pending {
-                    ws.close(id, cx);
-                }
-            });
+        reg.register_handler(CLOSE_CMD, |args, _, cx| {
+            close_tabs(tabs_arg(args)?, Wording::Tab, cx);
             Ok(Value::Null)
         });
         reg.register_handler(CLOSE_ALL_CMD, |_, _, cx| confirm_close_all(cx));
