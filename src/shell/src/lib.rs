@@ -85,7 +85,6 @@ pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
-    floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -150,8 +149,9 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, is_user_guide_key,
-    keep_shell_keys_reachable, key_dispatch_context, menu_is_open, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, dispatch_floating_shortcut,
+    is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context, menu_is_open,
+    route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,

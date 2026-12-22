@@ -20,6 +20,7 @@ use crate::chrome::{
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
+use crate::focus::panel_initial_focus;
 use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
 use crate::group_header::{
     HEADER_FONT_SIZE, HeaderState, MenuRequester, TITLE_X, activates_control,
@@ -279,10 +280,25 @@ struct FloatingWindowView {
     host: Entity<FloatingHost>,
     overlay: Option<AnyView>,
     os_title: SharedString,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl FloatingWindowView {
+    fn focus_panel_if_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() || window.focused(cx).is_some() {
+            return;
+        }
+        let host = self.host.read(cx);
+        let panel = host
+            .active_panel_in_window(self.window_id, window, cx)
+            .and_then(|name| host.entries.get(&name))
+            .map(|floating| floating.entry.focus_handle(cx));
+        if let Some(panel) = panel {
+            let target = panel_initial_focus(&panel, cx);
+            window.focus(&target, cx);
+        }
+    }
+
     fn sync_os_title(&mut self, window: &mut Window, cx: &App) {
         let host = self.host.read(cx);
         let title = single_group_title(self.area.read(cx), &host.catalog, cx)
@@ -942,6 +958,9 @@ impl FloatingHost {
                         }
                     };
                 let area_sub = cx.subscribe_in(&area, window, on_area_event);
+                let activation = cx.observe_window_activation(window, |view, window, cx| {
+                    view.focus_panel_if_none(window, cx);
+                });
                 let host_obs = cx.observe_in(
                     &host_for_view,
                     window,
@@ -961,7 +980,7 @@ impl FloatingHost {
                     host: host_for_view,
                     overlay,
                     os_title: opening_title,
-                    _subscriptions: [host_obs, area_sub],
+                    _subscriptions: [host_obs, area_sub, activation],
                 };
                 view.sync_os_title(window, cx);
                 view

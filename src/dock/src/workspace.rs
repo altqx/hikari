@@ -888,10 +888,25 @@ impl DockWorkspace {
             return Task::ready(Err(DockError::LayoutLocked));
         }
         if ws.read(cx).floating_host.read(cx).is_floating(panel_name) {
-            return Task::ready(Self::dock_back_panel(ws, panel_name, window, cx).map(|()| false));
+            let docked = Self::dock_back_panel(ws, panel_name, window, cx);
+            if docked.is_ok() {
+                let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+                window.on_next_frame(move |window, cx| {
+                    let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
+                });
+            }
+            return Task::ready(docked.map(|()| false));
         }
         let tear = Self::tear_out_panel(ws, panel_name, window, cx);
-        cx.spawn(async move |_| tear.await.map(|_| true))
+        let main_window = window.window_handle();
+        let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+        cx.spawn(async move |cx| {
+            tear.await?;
+            let _ = main_window.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx))
+            });
+            Ok(true)
+        })
     }
 
     pub fn handle_header_double_click(

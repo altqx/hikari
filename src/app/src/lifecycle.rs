@@ -117,7 +117,7 @@ pub(crate) fn find_guide_page(
         if let Some(id) = active.and_then(|handle| dialog_window::id_of(handle, cx)) {
             return found(GuideSurface::Window, id, cx);
         }
-        let page = window.and_then(|window| {
+        let page = active.or(window).and_then(|window| {
             window
                 .update(cx, |_, window, cx| {
                     crate::panels::focused_guide_page(window, cx)
