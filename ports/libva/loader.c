@@ -5,6 +5,7 @@
 #include <va/va.h>
 #include <va/va_drm.h>
 #include <va/va_str.h>
+#include <va/va_vpp.h>
 
 static pthread_once_t opened = PTHREAD_ONCE_INIT;
 static void *libva;
@@ -72,6 +73,8 @@ STATUS(vaDestroyImage, (VADisplay dpy, VAImageID image), (dpy, image))
 STATUS(vaDeriveImage, (VADisplay dpy, VASurfaceID surface, VAImage *image), (dpy, surface, image))
 STATUS(vaGetImage, (VADisplay dpy, VASurfaceID surface, int x, int y, unsigned int width, unsigned int height, VAImageID image), (dpy, surface, x, y, width, height, image))
 STATUS(vaPutImage, (VADisplay dpy, VASurfaceID surface, VAImageID image, int src_x, int src_y, unsigned int src_width, unsigned int src_height, int dest_x, int dest_y, unsigned int dest_width, unsigned int dest_height), (dpy, surface, image, src_x, src_y, src_width, src_height, dest_x, dest_y, dest_width, dest_height))
+STATUS(vaQueryVideoProcFilterCaps, (VADisplay dpy, VAContextID context, VAProcFilterType type, void *caps, unsigned int *count), (dpy, context, type, caps, count))
+STATUS(vaQueryVideoProcPipelineCaps, (VADisplay dpy, VAContextID context, VABufferID *filters, unsigned int count, VAProcPipelineCaps *caps), (dpy, context, filters, count, caps))
 
 /* libva before 2.21 has no vaMapBuffer2. */
 VAStatus vaMapBuffer2(VADisplay dpy, VABufferID buffer, void **data, uint32_t flags)
