@@ -67,10 +67,6 @@ fn panel_shown(name: &str, cx: &App) -> bool {
     dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(name, cx))
 }
 
-fn panel_floating(name: &str, cx: &App) -> bool {
-    dock(cx).is_some_and(|dock| dock.read(cx).floating_host().read(cx).is_floating(name))
-}
-
 fn menu_target(cx: &App) -> Option<String> {
     cx.try_global::<super::Panels>()?.menu_target.clone()
 }
@@ -269,7 +265,6 @@ pub(super) fn register(cx: &mut App) {
                 request_panel(panel, PanelAction::Float, cx);
                 ok()
             });
-            reg.set_checked(&float, move |cx| panel_floating(panel, cx));
             reg.set_availability(&float, move |cx| {
                 if !panel_shown(panel, cx) {
                     CommandAvailability::Disabled(None)

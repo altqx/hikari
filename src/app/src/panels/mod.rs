@@ -708,8 +708,12 @@ fn open_at_first_place(
                 cx,
             ),
             FirstPlace::After(slot) => {
-                split_after(area, panel_id, slot, &least, window, cx);
-                tab_when_too_tight(area, panel_id, &least, window, cx);
+                let before = split_after(area, panel_id, slot, &least, window, cx);
+                if tab_when_too_tight(area, panel_id, &least, window, cx)
+                    && let Some((split, sizes)) = before
+                {
+                    area.set_split_sizes(split, sizes, window, cx);
+                }
             }
         }
     });
@@ -748,7 +752,7 @@ fn joined_slots(
     node: NodeId,
     wanted_axis: Axis,
     container: Size<Pixels>,
-) -> Option<(usize, Vec<f32>)> {
+) -> Option<(NodeId, usize, Vec<f32>)> {
     let root = tree.root();
     let (split, ix, total) = if root.id() == node {
         let PaneRef::Split { children, .. } = root.kind() else {
@@ -771,7 +775,7 @@ fn joined_slots(
         return None;
     };
     let joins = axis == wanted_axis && (root.id() == node || children[ix].id() == node);
-    joins.then(|| (ix, resolve_split_sizes(sizes, total)))
+    joins.then(|| (split.id(), ix, resolve_split_sizes(sizes, total)))
 }
 
 fn split_after(
@@ -781,7 +785,7 @@ fn split_after(
     least: &HashMap<PanelId, Size<Pixels>>,
     window: &mut Window,
     cx: &mut Context<DockArea>,
-) {
+) -> Option<(NodeId, Vec<Pixels>)> {
     let Slot { node, axis, wanted } = slot;
     let container = placement_container_size(area, DockPlacement::Center);
     let before = area
@@ -800,9 +804,8 @@ fn split_after(
         window,
         cx,
     );
-    let Some((ix, mut slots)) = before else {
-        return;
-    };
+    let (joined, ix, mut slots) = before?;
+    let old_sizes = slots.iter().copied().map(px).collect();
     let at = ix + 1;
     slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
     slots.insert(at, 0.0);
@@ -826,6 +829,7 @@ fn split_after(
     if let Some((split, sizes)) = edit {
         area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
     }
+    Some((joined, old_sizes))
 }
 
 fn tab_when_too_tight(
@@ -834,7 +838,7 @@ fn tab_when_too_tight(
     least: &HashMap<PanelId, Size<Pixels>>,
     window: &mut Window,
     cx: &mut Context<DockArea>,
-) {
+) -> bool {
     let container = placement_container_size(area, DockPlacement::Center);
     let nearest = area.layout(DockPlacement::Center).and_then(|tree| {
         let root = tree.root();
@@ -853,18 +857,20 @@ fn tab_when_too_tight(
         let first = *groups_by_nearness(own_place, &rects).first()?;
         Some(places[first].0)
     });
-    if let Some(node) = nearest {
-        area.move_panel(
-            panel,
-            InsertTarget::Tabs {
-                node,
-                ix: None,
-                activate: true,
-            },
-            window,
-            cx,
-        );
-    }
+    let Some(node) = nearest else {
+        return false;
+    };
+    area.move_panel(
+        panel,
+        InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate: true,
+        },
+        window,
+        cx,
+    );
+    true
 }
 
 fn group_places(node: &PaneNode, bounds: Bounds<Pixels>, out: &mut Vec<(NodeId, ScreenRect)>) {
