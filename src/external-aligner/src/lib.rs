@@ -139,7 +139,7 @@ impl ProcessRunner for StdProcessRunner {
         args: &[String],
         work_dir: &Path,
     ) -> Result<ProcessResult, String> {
-        let mut child = Command::new(program)
+        let mut child = hikari_tool_process::without_console(&mut Command::new(program))
             .args(args)
             .current_dir(work_dir)
             .stdin(Stdio::null())

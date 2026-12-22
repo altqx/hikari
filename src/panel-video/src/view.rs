@@ -52,9 +52,10 @@ use serde_json::json;
 
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
-    FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
-    VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
-    VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
+    CapturedRgbaSnapshot, FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR,
+    FULLSCREEN_SETTINGS, VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry,
+    VideoSnapshotClipboardHandle, VideoSnapshotMode, build_video_context_menu,
+    capture_video_snapshot, video_panel_menu,
 };
 use crate::fit::{
     VideoResizeSink, VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
@@ -77,6 +78,7 @@ use crate::transport::{
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
+mod slider_values;
 
 use jump_to::JumpToField;
 
@@ -1185,15 +1187,24 @@ impl VideoPanelView {
         })
     }
 
-    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
-    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+    /// The shown frame in `mode`.
+    pub fn capture_snapshot(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<CapturedRgbaSnapshot, String> {
         let source = self
             .active_source(cx)
             .ok_or_else(|| "no active video source".to_owned())?;
         let vf = source.current_video_frame();
         let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
+            .ok_or_else(|| "no video frame available for snapshot".to_owned())
+    }
+
+    /// Captures a snapshot in `mode` and writes it to the installed [`VideoSnapshotClipboardHandle`].
+    pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
+        let snap = self.capture_snapshot(mode, cx)?;
         let dims = (snap.width, snap.height);
         if let Some(cb) = cx.try_global::<VideoSnapshotClipboardHandle>() {
             cb.0.write_snapshot(&snap)?;
@@ -1208,13 +1219,7 @@ impl VideoPanelView {
         path: &Path,
         cx: &App,
     ) -> Result<(u32, u32), String> {
-        let source = self
-            .active_source(cx)
-            .ok_or_else(|| "no active video source".to_owned())?;
-        let vf = source.current_video_frame();
-        let sf = source.current_subtitle_overlay();
-        let snap = capture_video_snapshot(vf.as_deref(), sf.as_deref(), mode)
-            .ok_or_else(|| "no video frame available for snapshot".to_owned())?;
+        let snap = self.capture_snapshot(mode, cx)?;
         snap.save_png_atomic(path)?;
         Ok((snap.width, snap.height))
     }
@@ -2207,6 +2212,11 @@ impl VideoPanelView {
         self.apply_volume(cx);
     }
 
+    fn set_volume_steps(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.volume_steps = steps;
+        self.set_volume(video_volume_gain(steps) as f32, cx);
+    }
+
     pub fn is_muted(&self) -> bool {
         self.muted
     }
@@ -3117,7 +3127,6 @@ impl VideoPanelView {
         } else {
             0.0
         };
-        let seek_label = self.t("video-seek-bar", cx);
         let mut seek = slider(
             "video-seek-bar",
             seek_ratio,
@@ -3128,9 +3137,8 @@ impl VideoPanelView {
         )
         .w_full()
         .h(px(SEEK_SLIDER_HEIGHT))
-        .flex_shrink_0()
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(seek_label);
+        .flex_shrink_0();
+        seek = self.seek_bar_value(seek, has_video, frame_count, cx);
         if has_video && self.show_progress_bar {
             seek = seek.on_mouse_down(
                 MouseButton::Left,
@@ -3611,7 +3619,6 @@ impl VideoPanelView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let label = self.t("video-volume", cx);
         let ratio = if self.muted {
             0.0
         } else {
@@ -3626,9 +3633,8 @@ impl VideoPanelView {
             pal,
         )
         .w(px(width))
-        .h(px(24.0))
-        .role(gpui::accesskit::Role::Slider)
-        .aria_label(label);
+        .h(px(24.0));
+        track = self.volume_value(track, has_video, cx);
         if has_video {
             track = track.on_mouse_down(
                 MouseButton::Left,
@@ -3662,8 +3668,7 @@ impl VideoPanelView {
             }
             Some(SliderDrag::Volume) => {
                 if let Some(ratio) = self.volume_bounds.ratio_at(x) {
-                    self.volume_steps = volume_steps_at_ratio(ratio);
-                    self.set_volume(video_volume_gain(self.volume_steps) as f32, cx);
+                    self.set_volume_steps(volume_steps_at_ratio(ratio), cx);
                 }
             }
             None => return,
