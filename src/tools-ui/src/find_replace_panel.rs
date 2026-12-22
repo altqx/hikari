@@ -635,7 +635,7 @@ impl FindReplacePanelView {
             let recent = find_recent_from_settings(store);
             (opts, recent)
         };
-        let mut engine = FindReplace::new(regex_engine, None);
+        let mut engine = FindReplace::new(regex_engine);
         engine.set_recent(recent);
         let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
         let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {

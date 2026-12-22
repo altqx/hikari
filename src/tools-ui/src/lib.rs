@@ -420,7 +420,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     if replace_all {
         let (replaced, revision, err) = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
-                let mut engine = FindReplace::new(regex_engine, None);
+                let mut engine = FindReplace::new(regex_engine);
                 let mut host = ActiveDocMutHost {
                     id: doc_id,
                     name,
@@ -444,7 +444,7 @@ pub fn run_find_replace_command(args: &Value, cx: &mut App) -> Result<Value, Com
     } else {
         let (matches, revision, err) = {
             let doc = session_entity.read(cx);
-            let mut engine = FindReplace::new(regex_engine, None);
+            let mut engine = FindReplace::new(regex_engine);
             let mut host = ActiveDocReadHost {
                 id: doc_id,
                 name,

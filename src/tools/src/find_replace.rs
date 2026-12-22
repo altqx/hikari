@@ -5,6 +5,7 @@ use hikari_document::{Command, DocumentId, DocumentSession, SubtitleDocument};
 use hikari_seams::{CompiledRegex, RegexEngine};
 use hikari_subtitle::{Line, LineId, LineVisibility, Record, SectionKind, SharedLine};
 
+use crate::case_fold::fold_char;
 use crate::raw_dialogue::{
     COLUMN_ACTOR, COLUMN_EFFECT, COLUMN_STYLE, COLUMN_TEXT, RawDialogueFields, raw_dialogue_fields,
     raw_dialogue_with_field,
@@ -180,9 +181,6 @@ pub fn find_replace_options(s: &FindReplaceSettings) -> i32 {
     options
 }
 
-/// Case-folding function mapping one UTF-16 unit to one UTF-16 unit so offsets stay aligned.
-pub type CaseFold = Arc<dyn Fn(&[u16]) -> Vec<u16> + Send + Sync>;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindResult {
     pub header: bool,
@@ -305,6 +303,11 @@ pub trait FindReplaceHost {
     fn session(&self, id: DocumentId) -> Option<&DocumentSession>;
     fn session_mut(&mut self, id: DocumentId) -> Option<&mut DocumentSession>;
 
+    /// Whether `id` may be searched but never changed, such as the reference document.
+    fn is_protected(&self, id: DocumentId) -> bool {
+        self.session(id).is_some_and(DocumentSession::is_protected)
+    }
+
     fn action_line_visible(&self, _id: DocumentId, _line: LineId) -> bool {
         true
     }
@@ -400,16 +403,15 @@ enum PendingWait {
     },
 }
 
-fn ascii_fold_u16(s: &[u16]) -> Vec<u16> {
-    s.iter()
-        .map(|&c| {
-            if (b'A' as u16..=b'Z' as u16).contains(&c) {
-                c - b'A' as u16 + b'a' as u16
-            } else {
-                c
-            }
-        })
-        .collect()
+fn fold_case_utf16(text: &[u16]) -> Vec<u16> {
+    let mut folded = Vec::with_capacity(text.len());
+    for unit in char::decode_utf16(text.iter().copied()) {
+        match unit {
+            Ok(c) => folded.extend_from_slice(fold_char(c).encode_utf16(&mut [0; 2])),
+            Err(lone) => folded.push(lone.unpaired_surrogate()),
+        }
+    }
+    folded
 }
 
 fn to_u16(bytes: &[u8]) -> Vec<u16> {
@@ -912,8 +914,6 @@ fn find_bytes_ascii_ci(haystack: &[u8], needle_lower: &[u8], from: usize) -> Opt
 /// Stateful Find and Replace engine covering Document, Open Documents, and Folder scopes.
 pub struct FindReplace {
     engine: Arc<dyn RegexEngine>,
-    fold: CaseFold,
-    has_custom_fold: bool,
     recent: FindRecent,
     window: FindReplaceSettings,
     pending: Option<PendingWait>,
@@ -963,12 +963,9 @@ pub struct FindReplace {
 }
 
 impl FindReplace {
-    pub fn new(engine: Arc<dyn RegexEngine>, fold: Option<CaseFold>) -> Self {
-        let has_custom_fold = fold.is_some();
+    pub fn new(engine: Arc<dyn RegexEngine>) -> Self {
         Self {
             engine,
-            fold: fold.unwrap_or_else(|| Arc::new(ascii_fold_u16)),
-            has_custom_fold,
             recent: FindRecent::default(),
             window: FindReplaceSettings::default(),
             pending: None,
@@ -1066,10 +1063,6 @@ impl FindReplace {
 
     pub fn can_replace_checked(&self) -> bool {
         self.replace_checked_enabled
-    }
-
-    fn lower(&self, s: &[u16]) -> Vec<u16> {
-        (self.fold)(s)
     }
 
     fn raw_field_bytes<'a>(&self, line: &'a Line, tl: bool) -> Option<&'a [u8]> {
@@ -1556,10 +1549,7 @@ impl FindReplace {
                 let mut total = 0;
                 let lines = lines_of(&self.window);
                 for id in host.tab_ids() {
-                    let Some(session) = host.session(id) else {
-                        continue;
-                    };
-                    if session.is_protected() {
+                    if host.session(id).is_none() || host.is_protected(id) {
                         continue;
                     }
                     let w = self.window.clone();
@@ -1713,12 +1703,12 @@ impl FindReplace {
         let ltext = if self.match_case {
             text.to_vec()
         } else {
-            self.lower(text)
+            fold_case_utf16(text)
         };
         let lfind = if self.match_case {
             self.find_string.clone()
         } else {
-            self.lower(&self.find_string)
+            fold_case_utf16(&self.find_string)
         };
         if self.start_line && (ltext.starts_with(&lfind) || lfind.is_empty()) {
             from = 0;
@@ -2021,7 +2011,7 @@ impl FindReplace {
         if host.session(id).is_none() || window.scope == FindScope::Folder {
             return out;
         }
-        let mut probe = FindReplace::new(Arc::clone(&self.engine), Some(Arc::clone(&self.fold)));
+        let mut probe = FindReplace::new(Arc::clone(&self.engine));
         probe.quiet = true;
         if probe.update_values(host, window) {
             return out;
@@ -2054,7 +2044,7 @@ impl FindReplace {
         host: &mut dyn FindReplaceHost,
         window: &FindReplaceSettings,
     ) -> String {
-        let mut probe = FindReplace::new(Arc::clone(&self.engine), Some(Arc::clone(&self.fold)));
+        let mut probe = FindReplace::new(Arc::clone(&self.engine));
         probe.quiet = true;
         probe.update_values(host, window);
         u16_to_string(&probe.pattern_error)
@@ -2114,7 +2104,7 @@ impl FindReplace {
             if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             }
         } else {
             Vec::new()
@@ -2153,7 +2143,7 @@ impl FindReplace {
     ) {
         let mut tab_text_position = 0_usize;
         let ltext = if !self.reg_ex && !self.match_case {
-            Some(self.lower(text))
+            Some(fold_case_utf16(text))
         } else {
             None
         };
@@ -2257,7 +2247,7 @@ impl FindReplace {
             if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             }
         } else {
             Vec::new()
@@ -2279,7 +2269,6 @@ impl FindReplace {
             && !self.start_line
             && !self.end_line
             && self.window.find.is_ascii()
-            && !self.has_custom_fold
         {
             Some(self.window.find.to_ascii_lowercase())
         } else {
@@ -2617,12 +2606,12 @@ impl FindReplace {
             let ltext = if self.match_case {
                 text.clone()
             } else {
-                self.lower(text)
+                fold_case_utf16(text)
             };
             let lfind = if self.match_case {
                 self.find_string.clone()
             } else {
-                self.lower(&self.find_string)
+                fold_case_utf16(&self.find_string)
             };
             let starts_tag_block = ltext.starts_with(&[b'{' as u16]);
             let ends_tag_block = ltext.ends_with(&[b'}' as u16]);
@@ -2656,12 +2645,12 @@ impl FindReplace {
         let lfind = if self.match_case {
             self.find_string.clone()
         } else {
-            self.lower(&self.find_string)
+            fold_case_utf16(&self.find_string)
         };
         let ltext = if self.match_case {
             text.clone()
         } else {
-            self.lower(text)
+            fold_case_utf16(text)
         };
         let mut newpos = 0_usize;
         let mut flen = lfind.len();
@@ -3543,13 +3532,10 @@ impl FindReplace {
             let Some(doc_id) = r.document else {
                 continue;
             };
-            if !tab_ids.contains(&doc_id) {
+            if !tab_ids.contains(&doc_id) || host.is_protected(doc_id) {
                 continue;
             }
             let Some((line_id, orig_text, orig_tl)) = host.session(doc_id).and_then(|s| {
-                if s.is_protected() {
-                    return None;
-                }
                 s.document()
                     .lines()
                     .nth(r.key_line)
@@ -3841,8 +3827,8 @@ mod fast_path_tests {
     use regex::RegexBuilder;
 
     use super::{
-        CaseFold, FileWrite, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion,
-        FindReplace, FindReplaceHost, FindReplaceSettings,
+        FileWrite, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace,
+        FindReplaceHost, FindReplaceSettings, fold_case_utf16,
     };
 
     struct MiniRegex;
@@ -3973,7 +3959,7 @@ mod fast_path_tests {
             ("Hero", ""),
         ]);
 
-        let mut fr = FindReplace::new(Arc::new(MiniRegex), None);
+        let mut fr = FindReplace::new(Arc::new(MiniRegex));
         let opts = FindReplaceSettings {
             find: b"alpha".to_vec(),
             match_case: false,
@@ -3990,24 +3976,22 @@ mod fast_path_tests {
         fr.find_all_in_current(&mut host, &opts_cs);
         assert_eq!(hits(&fr), vec![(0, 9, 5)]);
 
-        let unicode_fold: CaseFold = Arc::new(|u: &[u16]| {
-            u.iter()
-                .map(|&c| match c {
-                    0x212A => b'k' as u16,
-                    0x017F => b's' as u16,
-                    0x41..=0x5A => c + 32,
-                    _ => c,
-                })
-                .collect()
-        });
-        let mut fr_fold = FindReplace::new(Arc::new(MiniRegex), Some(unicode_fold));
         let opts_fold = FindReplaceSettings {
             find: b"simple".to_vec(),
             match_case: false,
             ..FindReplaceSettings::default()
         };
-        fr_fold.find_all_in_current(&mut host, &opts_fold);
-        assert_eq!(hits(&fr_fold), vec![(1, 7, 6)]);
+        fr.find_all_in_current(&mut host, &opts_fold);
+        assert_eq!(hits(&fr), vec![(1, 7, 6)]);
+
+        let opts_accent = FindReplaceSettings {
+            find: "CAFÉ".as_bytes().to_vec(),
+            match_case: false,
+            ..FindReplaceSettings::default()
+        };
+        fr.find_all_in_current(&mut host, &opts_accent);
+        assert_eq!(hits(&fr), vec![(1, 0, 4)]);
+        assert_eq!(fold_case_utf16(&[0xD800, 0xC4]), [0xD800, 0xE4]);
 
         let opts_re = FindReplaceSettings {
             find: b"alpha".to_vec(),

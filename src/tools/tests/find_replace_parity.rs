@@ -294,7 +294,7 @@ impl FindReplaceHost for TestHost {
 fn setup_find() -> (TestHost, FindReplace, FindReplaceSettings) {
     let mut host = TestHost::default();
     host.add(&format!("{K_HEADER}{K_LINES}"), "a.ass");
-    let fr = FindReplace::new(TestRegexEngine::arc(), None);
+    let fr = FindReplace::new(TestRegexEngine::arc());
     let window = FindReplaceSettings {
         replace_shown: false,
         ..FindReplaceSettings::default()
