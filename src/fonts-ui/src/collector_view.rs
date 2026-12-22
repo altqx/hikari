@@ -20,7 +20,7 @@ use hikari_shell::{
         Button, ButtonKind, CheckBox, ControlColours, FieldLook, JoinedEdges, ProgressBar,
         field_frame, icon_element, rgba,
     },
-    dialog_body, dialog_window_handle, show_dialog_window,
+    dialog_body, dialog_window_handle, show_dialog_window, with_text_menu,
 };
 use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
@@ -812,13 +812,18 @@ impl Render for FontCollectorView {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        field_frame(
-                            FieldLook {
-                                disabled: !path_enabled,
-                                editing: path_focused,
-                                ..FieldLook::default()
-                            },
-                            &c,
+                        with_text_menu(
+                            field_frame(
+                                FieldLook {
+                                    disabled: !path_enabled,
+                                    editing: path_focused,
+                                    ..FieldLook::default()
+                                },
+                                &c,
+                            ),
+                            &self.path,
+                            window,
+                            cx,
                         )
                         .flex_1()
                         .min_w(px(150.0))
