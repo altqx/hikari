@@ -10,8 +10,9 @@ mod user_dict;
 mod walk;
 
 pub use checker::{
-    InvalidationHandler, PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellChecker,
-    SpellStatus, SpellingBackend, SpellingBackendLoader, WordTier, editor_marks,
+    DictionaryRequest, InvalidationHandler, LoadedDictionaries, PluginDictionary,
+    SharedSpellChecker, SpellCheckStatus, SpellChecker, SpellStatus, SpellingBackend,
+    SpellingBackendLoader, WordTier, editor_marks,
 };
 pub use merge_folder::merge_dictionary_folder;
 pub use scan::{
