@@ -970,6 +970,16 @@ pub fn clipboard_columns<L: Borrow<Line> + Clone + LinePayload>(
     out
 }
 
+/// One line of `format` from a raw row of any subtitle format.
+pub fn line_from_raw(raw: &[u8], format: SubtitleFormat, conversion: &PasteConversion) -> Line {
+    let mut d = set_raw(raw);
+    let target = LegacyFormat::from_subtitle_format(format);
+    if d.format != target {
+        convert_dialogue(&mut d, target, conversion);
+    }
+    to_line(&d, format)
+}
+
 pub fn parse_clipboard_rows(
     text: &[u8],
     format: SubtitleFormat,
