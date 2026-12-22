@@ -20,11 +20,12 @@ use hikari_lua_protocol::MacroSnapshot;
 use hikari_settings::WindowId;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged,
-    LuaTrustGlobal, ServiceRegistryGlobal, WindowDocumentChanged, WorkspaceHandle, lua_trust,
-    lua_trust_given, shell_window_of,
+    LuaTrustGlobal, PluginContent, ServiceRegistryGlobal, WindowDocumentChanged, WorkspaceHandle,
+    lua_trust, lua_trust_given, plugin_content, shell_window_of,
 };
 
 use crate::template_editor::TemplateEditorController;
+use crate::template_presets::PluginKaraokePreset;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplateEditorEvent {
@@ -191,6 +192,7 @@ impl TemplateEditor {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.edit(cx, |c, session| c.trust_changed(session));
             }),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_presets),
         ];
         let mut this = Self {
             window,
@@ -214,7 +216,19 @@ impl TemplateEditor {
             _subscriptions: subscriptions,
         };
         this.follow_globals(cx);
+        this.follow_plugin_presets(cx);
         this
+    }
+
+    fn follow_plugin_presets(&mut self, cx: &mut Context<Self>) {
+        let presets = plugin_content(cx).karaoke_presets.into_iter();
+        let presets = presets.map(|preset| PluginKaraokePreset {
+            plugin_name: preset.plugin_name,
+            file: preset.file,
+            bytes: None,
+        });
+        self.controller.set_plugin_presets(presets.collect());
+        cx.notify();
     }
 
     fn follow_globals(&mut self, cx: &mut Context<Self>) {

@@ -5,7 +5,7 @@ const IMAGE_TYPES: [&str; 3] = ["png", "svg", "jpg"];
 
 /// The file `relative` names inside a plugin's own folder. A path that leaves the folder, or goes
 /// through a link, names nothing.
-pub(crate) fn package_file(root: &Path, relative: &str) -> Option<PathBuf> {
+pub fn package_file(root: &Path, relative: &str) -> Option<PathBuf> {
     let mut path = root.to_path_buf();
     for component in Path::new(relative).components() {
         match component {

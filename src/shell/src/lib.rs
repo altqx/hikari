@@ -50,6 +50,7 @@ pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
 pub mod pending_edits;
+pub mod plugin_content;
 pub mod pointer_focus;
 pub mod popup_dropdown;
 pub mod popup_kit;
@@ -234,6 +235,10 @@ pub use panel_chrome::{
     empty_state_icon_asset_path, panel_padding_px,
 };
 pub use pending_edits::commit_pending_edits;
+pub use plugin_content::{
+    PluginContent, PluginContentFile, PluginDictionaryFiles, PluginTextSnippet, plugin_content,
+    set_plugin_content,
+};
 pub use pointer_focus::{focus_stays, note_used_text_field};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,

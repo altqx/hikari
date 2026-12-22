@@ -656,3 +656,29 @@ fn rejects_unsafe_catalog_names_without_escaping_styles_dir() {
     assert_eq!(catalogs.copy_plugin_to_mine(), None);
     assert!(!outside.exists());
 }
+
+#[test]
+fn a_shown_plugin_catalog_follows_a_new_name_and_an_updated_file() {
+    let dirs = TierDirs::new("plugin-names");
+    dirs.write(&dirs.mine, "Default", &[named_arial("Mine default")]);
+    let file = dirs.root.join("plugin.sty");
+    let named = |name: &str| {
+        vec![PluginCatalog {
+            name: name.into(),
+            file: file.clone(),
+        }]
+    };
+    std::fs::write(&file, write_catalog(&[named_arial("Old")])).unwrap();
+    let mut catalogs = StyleCatalogs::new(dirs.mine.clone());
+    catalogs.set_plugin_catalogs(named("Signs (Pack)"));
+    assert!(catalogs.choose_plugin(b"Signs (Pack)"));
+
+    std::fs::write(&file, write_catalog(&[named_arial("New")])).unwrap();
+    catalogs.set_plugin_catalogs(named("Signs – Pack"));
+    assert!(catalogs.from_plugin());
+    assert_eq!(catalogs.current(), "Signs – Pack".as_bytes());
+    assert_eq!(catalogs.styles()[0].name, b"New");
+
+    catalogs.set_plugin_catalogs(Vec::new());
+    assert!(!catalogs.from_plugin());
+}

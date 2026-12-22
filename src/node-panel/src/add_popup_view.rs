@@ -372,15 +372,9 @@ impl AddPopup {
                 node_type: entry.node_type.clone(),
                 keep_open,
             },
-            Some(Row::Snippet {
-                tier, name, plugin, ..
-            }) => AddPopupAction::Snippet {
+            Some(Row::Snippet { tier, name, .. }) => AddPopupAction::Snippet {
                 tier: tier.clone(),
-                name: if tier == "plugin" {
-                    plugin.clone()
-                } else {
-                    name.clone()
-                },
+                name: name.clone(),
                 keep_open,
             },
             _ => AddPopupAction::None,

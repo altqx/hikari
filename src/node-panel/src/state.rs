@@ -14,12 +14,12 @@ use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal, ToastAction,
-    ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle, hide_from_video, lua_trust,
-    lua_trust_given, show_on_video,
+    MediaSessionChanged, MediaSessionHandle, PluginContent, PreviewSource, ServiceRegistryGlobal,
+    ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle,
+    hide_from_video, lua_trust, lua_trust_given, plugin_content, show_on_video,
 };
 
-use crate::controller::{Confirmation, NodeEffectsController};
+use crate::controller::{Confirmation, NodeEffectsController, PluginContentGraph};
 use crate::text::{tr, tr_args, tr_count};
 
 pub const COMMAND_NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
@@ -106,6 +106,7 @@ impl NodeEffects {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
+            cx.observe_global::<PluginContent>(Self::follow_plugin_graphs),
         ];
         let mut this = Self {
             controller,
@@ -123,7 +124,20 @@ impl NodeEffects {
         };
         this.attach_services(cx);
         this.attach_globals(cx);
+        this.follow_plugin_graphs(cx);
         this
+    }
+
+    fn follow_plugin_graphs(&mut self, cx: &mut Context<Self>) {
+        let graphs = plugin_content(cx).node_graphs.into_iter();
+        let graphs = graphs.map(|graph| PluginContentGraph {
+            plugin: graph.plugin,
+            plugin_name: graph.plugin_name,
+            title: graph.title,
+            file: graph.file,
+        });
+        self.controller.set_plugin_graphs(graphs.collect());
+        cx.notify();
     }
 
     fn attach_services(&mut self, cx: &mut Context<Self>) {

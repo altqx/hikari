@@ -15,6 +15,7 @@ use hikari_plugin_protocol::manifest::{
 };
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::{input_values, panel_tree_problem};
+use hikari_plugin_runtime::installer::keeps_its_key;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
@@ -112,6 +113,15 @@ pub struct ManagedPluginSnapshot {
     pub marked_lines: usize,
     pub last_error: Option<String>,
     pub settings: Map<String, Value>,
+}
+
+impl ManagedPluginSnapshot {
+    /// Whether what the plugin brings shows in the app's own lists.
+    pub fn shows_content(&self) -> bool {
+        self.enabled
+            && self.revoked_reason.is_none()
+            && keeps_its_key(self.pinned_key.as_deref(), &self.manifest)
+    }
 }
 
 const MAX_PLUGIN_ICON_BYTES: u64 = 256 * 1024;

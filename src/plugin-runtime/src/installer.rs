@@ -142,6 +142,12 @@ pub struct InstallReview {
     pub source: Source,
 }
 
+/// Whether the installed manifest still carries the key the plugin was installed with, if it had one.
+pub fn keeps_its_key(pinned: Option<&str>, manifest: &Manifest) -> bool {
+    let own = manifest.public_key.as_ref().map(crate::protocol_public_key);
+    pinned.is_none_or(|pinned| own.is_some() && parse_public_key(pinned) == own)
+}
+
 fn needs_retrust(signer: Option<PublicKey>, pinned: Option<PublicKey>) -> bool {
     pinned.is_some() && signer != pinned
 }

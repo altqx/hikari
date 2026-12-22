@@ -13,8 +13,8 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle,
+    PluginContent, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle, plugin_content,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -374,6 +374,7 @@ pub struct StyleManagerView {
     pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _plugins_sub: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -384,7 +385,29 @@ impl Focusable for StyleManagerView {
     }
 }
 
+fn plugin_catalogs(i18n: &Entity<I18nEntity>, cx: &App) -> Vec<PluginCatalog> {
+    let i18n = i18n.read(cx).runtime();
+    let catalogues = plugin_content(cx).style_catalogues.into_iter();
+    catalogues
+        .map(|catalogue| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", catalogue.title);
+            args.set("arg2", catalogue.plugin_name);
+            PluginCatalog {
+                name: i18n.format("styles-text", &args).into_bytes(),
+                file: catalogue.file,
+            }
+        })
+        .collect()
+}
+
 impl StyleManagerView {
+    fn follow_plugin_catalogs(&mut self, cx: &mut Context<Self>) {
+        let catalogs = plugin_catalogs(&self.i18n, cx);
+        self.catalogs.set_plugin_catalogs(catalogs);
+        cx.notify();
+    }
+
     pub fn new(
         catalog_dir: PathBuf,
         workspace: Entity<WorkspaceEntity>,
@@ -393,6 +416,7 @@ impl StyleManagerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut catalogs = StyleCatalogs::new(catalog_dir);
+        catalogs.set_plugin_catalogs(plugin_catalogs(&i18n, cx));
         let last_catalog = settings.read(cx).text("styles.lastCatalog", WindowId(0));
         if !last_catalog.is_empty() && !catalogs.choose(last_catalog.as_bytes()) {
             let _ = catalogs.choose(b"Default");
@@ -405,7 +429,10 @@ impl StyleManagerView {
                 store.boolean(ids::STYLES_EDIT_FILTER_TEXT_ON, WindowId(0)),
             )
         };
-        let _i18n_sub = cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify());
+        let _i18n_sub = cx.subscribe(&i18n, |this, _, _: &LocaleChanged, cx| {
+            this.follow_plugin_catalogs(cx);
+        });
+        let _plugins_sub = cx.observe_global::<PluginContent>(Self::follow_plugin_catalogs);
         let _settings_sub = cx.subscribe(&settings, |this, entity, event: &SettingsChanged, cx| {
             let mut changed = false;
             if event.full_reload || event.changed_ids.contains(&ids::STYLES_PREVIEW_TEXT) {
@@ -458,6 +485,7 @@ impl StyleManagerView {
             ui: Default::default(),
             _i18n_sub,
             _settings_sub,
+            _plugins_sub,
         };
         view.refresh_fonts(cx);
         view
@@ -513,11 +541,6 @@ impl StyleManagerView {
 
     pub fn store_commands_enabled(&self) -> bool {
         !self.catalogs.read_only()
-    }
-
-    pub fn set_plugin_catalogs(&mut self, plugins: Vec<PluginCatalog>, cx: &mut Context<Self>) {
-        self.catalogs.set_plugin_catalogs(plugins);
-        cx.notify();
     }
 
     pub fn catalog_rows(&self) -> Vec<CatalogRowInfo> {
