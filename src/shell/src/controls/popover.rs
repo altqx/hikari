@@ -98,7 +98,7 @@ impl Popover {
         self
     }
 
-    /// Keeps it open when the user presses outside it.
+    /// For a question that needs an answer: a press outside neither keeps nor reverts it.
     pub fn stays_open(mut self) -> Self {
         self.stays_open = true;
         self

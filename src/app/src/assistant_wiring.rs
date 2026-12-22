@@ -165,7 +165,7 @@ pub(crate) fn arrangement_swapped(cx: &mut App) {
     in_main_window(cx, place_original);
 }
 
-pub(crate) fn layout_chosen(preset: &str, cx: &mut App) {
+pub(crate) fn preset_chosen(preset: &str, cx: &mut App) {
     choose_mode_of(preset, cx);
     if preset == PRESET_TIMING {
         apply_timing_layout_preset(cx);
