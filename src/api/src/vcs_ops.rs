@@ -1,0 +1,158 @@
+use std::ffi::OsStr;
+use std::path::Path;
+
+use hikari_vcs::{VcsFailure, VcsPort, VcsProblem, VcsRef, VcsRefs};
+use serde_json::{Value, json};
+
+use crate::host::ApiHost;
+use crate::operations::resolve_document;
+use crate::registry::{ApiError, ApiResult, Caller, err, errors, fail_with};
+
+const DEFAULT_COMMITS: usize = 50;
+
+fn is_safe_vcs_ref(r: &str) -> bool {
+    !r.is_empty()
+        && !r.starts_with('-')
+        && !r.contains("..")
+        && !r.contains('\0')
+        && !r.contains('\\')
+        && !r.starts_with('/')
+        && !r.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn failure(failure: VcsFailure) -> Box<ApiError> {
+    let (code, reason) = match failure.problem {
+        VcsProblem::NoGit => (errors::UNAVAILABLE, "no_git"),
+        VcsProblem::GitTooOld => (errors::UNAVAILABLE, "git_too_old"),
+        VcsProblem::TimedOut => (errors::UNAVAILABLE, "timed_out"),
+        VcsProblem::Cancelled => (errors::UNAVAILABLE, "cancelled"),
+        VcsProblem::NoRepository => (errors::NOT_FOUND, "no_repository"),
+        VcsProblem::UnsafeRepository => (errors::REFUSED, "unsafe_repository"),
+        VcsProblem::Untrusted => (errors::REFUSED, "untrusted"),
+        VcsProblem::NoRef => (errors::NOT_FOUND, "no_ref"),
+        VcsProblem::NoFile => (errors::NOT_FOUND, "no_file"),
+        VcsProblem::TooLarge => (errors::REFUSED, "too_large"),
+        VcsProblem::NotText => (errors::REFUSED, "not_text"),
+        VcsProblem::Conflict => (errors::REFUSED, "conflict"),
+        VcsProblem::ChangedMeanwhile => (errors::REFUSED, "changed_meanwhile"),
+        VcsProblem::NotInParts => (errors::REFUSED, "not_in_parts"),
+        VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),
+        VcsProblem::Failed => (errors::UNAVAILABLE, "failed"),
+    };
+    Box::new(ApiError::with_data(
+        code,
+        failure.message,
+        json!({ "reason": reason }),
+    ))
+}
+
+fn vcs_for<'a>(host: &ApiHost<'a>, caller: &Caller) -> Result<&'a dyn VcsPort, Box<ApiError>> {
+    if !caller.is_plugin() || !caller.vcs_read {
+        return Err(err(
+            errors::NOT_GRANTED,
+            "Only a plugin whose manifest asks for vcs.read may read git.",
+        ));
+    }
+    host.vcs
+        .ok_or_else(|| err(errors::UNAVAILABLE, "Git isn't available here."))
+}
+
+fn no_path() -> ApiResult {
+    fail_with(
+        errors::NOT_FOUND,
+        "The Document was never saved, so it isn't in a repository.",
+        json!({ "reason": "no_path" }),
+    )
+}
+
+fn document_path(
+    host: &ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> Result<Option<String>, Box<ApiError>> {
+    let Some(documents) = host.documents.as_deref() else {
+        return Err(err(errors::UNAVAILABLE, "No documents are available."));
+    };
+    let id = resolve_document(documents, caller, params)?;
+    Ok(documents.path(id))
+}
+
+fn folder_and_name(path: &str) -> (String, String) {
+    let path = Path::new(path);
+    let text = |part: &OsStr| part.to_string_lossy().into_owned();
+    (
+        path.parent()
+            .map(|p| text(p.as_os_str()))
+            .unwrap_or_default(),
+        path.file_name().map(text).unwrap_or_default(),
+    )
+}
+
+fn refs_json(refs: &VcsRefs, file: Option<&str>) -> Value {
+    let branch = |b: &VcsRef| json!({ "name": b.name, "commit": b.commit, "current": b.current });
+    let tag = |t: &VcsRef| json!({ "name": t.name, "commit": t.commit });
+    let commits: Vec<Value> = refs
+        .commits
+        .iter()
+        .map(|c| json!({ "commit": c.commit, "summary": c.summary, "author": c.author, "time": c.time }))
+        .collect();
+    let head = (!refs.head_commit.is_empty())
+        .then(|| json!({ "ref": refs.head, "commit": refs.head_commit }));
+    json!({
+        "root": refs.root,
+        "path": file.map(|file| format!("{}{file}", refs.prefix)),
+        "head": head,
+        "branches": refs.branches.iter().map(branch).collect::<Vec<_>>(),
+        "tags": refs.tags.iter().map(tag).collect::<Vec<_>>(),
+        "commits": commits,
+    })
+}
+
+pub(crate) fn op_vcs_refs(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    let vcs = vcs_for(host, caller)?;
+    let path = document_path(host, caller, params);
+    if params.get("document").is_some()
+        && let Err(error) = path
+    {
+        return Err(error);
+    }
+    let (at, file) = match path {
+        Ok(Some(path)) => {
+            let (folder, name) = folder_and_name(&path);
+            (folder, Some(name))
+        }
+        unsaved => match host.project.and_then(|project| project.project()) {
+            Some(project) => (project.root, None),
+            None => {
+                unsaved?;
+                return no_path();
+            }
+        },
+    };
+    let limit = params["limit"]
+        .as_u64()
+        .map_or(DEFAULT_COMMITS, |limit| limit as usize);
+    let refs = vcs.refs(&at, limit).map_err(failure)?;
+    Ok(refs_json(&refs, file.as_deref()))
+}
+
+pub(crate) fn op_vcs_show(host: &ApiHost<'_>, caller: &Caller, params: &Value) -> ApiResult {
+    let vcs = vcs_for(host, caller)?;
+    let Some(path) = document_path(host, caller, params)? else {
+        return no_path();
+    };
+    let reference = params["ref"].as_str().unwrap_or("");
+    if !is_safe_vcs_ref(reference) {
+        return Err(failure(VcsFailure::new(
+            VcsProblem::NoRef,
+            format!("No commit is named \"{reference}\"."),
+        )));
+    }
+    let shown = vcs.show(&path, reference).map_err(failure)?;
+    Ok(json!({
+        "ref": reference,
+        "commit": shown.commit,
+        "path": shown.path,
+        "text": shown.text,
+    }))
+}

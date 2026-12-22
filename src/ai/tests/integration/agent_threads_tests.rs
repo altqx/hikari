@@ -450,6 +450,14 @@ impl Harness {
     }
 
     fn make_threads(&self, without_provider: bool) -> AgentThreads {
+        self.make_threads_with(without_provider, Some(self.api.clone()))
+    }
+
+    fn make_threads_with(
+        &self,
+        without_provider: bool,
+        api: Option<Arc<dyn AiApiHost>>,
+    ) -> AgentThreads {
         let req = Arc::clone(&self.requests);
         let host_arc = Arc::clone(&self.host);
         let mode_arc = Arc::clone(&self.sidecar_mode);
@@ -500,7 +508,7 @@ impl Harness {
             config: Some(Arc::new(move || {
                 Some(providers.lock().expect("prov").config().clone())
             })),
-            api: Some(self.api.clone()),
+            api,
             defaults: Some(Arc::new(move || defaults.lock().expect("def").clone())),
             begin_turn: Some(Arc::new(move |caller, label, parent_turn| {
                 let mut st = api_state.lock().expect("api");
@@ -878,6 +886,40 @@ fn manual_asks_for_other_writes_until_allowed_in_thread() {
             .unwrap()
             .allowed
             .contains("commands.run:GLOBAL_SAVE_SUBS")
+    );
+}
+
+#[test]
+fn a_change_is_asked_about_even_while_the_threads_have_no_api() {
+    let mut h = Harness::new("no-api");
+    h.threads = h.make_threads_with(false, None);
+    let id = h.with_mode(AgentMode::Manual);
+    h.threads
+        .send(&id, script(vec![h.apply_call("Hi")], Value::Null));
+    let ask = h.open_ask();
+    assert_eq!(h.threads.asks()[&ask].kind, Decision::Propose);
+    h.threads.answer(ask, AgentAnswer::Deny, "");
+    assert!(h.idle(&id));
+    assert_eq!(h.line_text(1), "Hello there");
+}
+
+#[test]
+fn a_setting_kept_for_the_user_is_refused_without_asking() {
+    let h = Harness::new("user-only-setting");
+    let id = h.with_mode(AgentMode::Manual);
+    let trust = op_call(
+        "settings.set",
+        json!({ "setting": "trust.folders", "value": ["/"] }),
+    );
+    h.threads.send(&id, script(vec![trust], Value::Null));
+    assert!(h.idle(&id));
+    assert!(h.items(&id, "ask").is_empty());
+    assert!(h.api_state.lock().unwrap().settings_written.is_empty());
+    let answers = h.received_as("answer");
+    assert!(
+        serde_json::to_string(answers.last().unwrap())
+            .unwrap()
+            .contains("Only the user can change")
     );
 }
 

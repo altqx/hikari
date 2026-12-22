@@ -1030,6 +1030,9 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
+            has_chapters: cx
+                .try_global::<MediaSessionHandle>()
+                .is_some_and(|media| !media.0.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
@@ -1052,7 +1055,7 @@ impl VideoPanelView {
 
     /// Copies a snapshot of the shown frame and returns its size.
     pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
-        let snapshot = self.take_snapshot(mode, cx)?;
+        let snapshot = self.capture_snapshot(mode, cx)?;
         let png = Image::from_bytes(ImageFormat::Png, snapshot.encode_png()?);
         cx.write_to_clipboard(ClipboardItem::new_image(&png));
         Ok((snapshot.width, snapshot.height))
@@ -1060,7 +1063,7 @@ impl VideoPanelView {
 
     /// Saves a snapshot of the shown frame beside the video and returns its path.
     pub fn save_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<PathBuf, String> {
-        let snapshot = self.take_snapshot(mode, cx)?;
+        let snapshot = self.capture_snapshot(mode, cx)?;
         let path = self
             .active_source(cx)
             .and_then(|source| source.next_snapshot_path())
@@ -1069,7 +1072,12 @@ impl VideoPanelView {
         Ok(path)
     }
 
-    fn take_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<VideoSnapshot, String> {
+    /// The shown frame in `mode`.
+    pub fn capture_snapshot(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<VideoSnapshot, String> {
         self.active_source(cx)
             .and_then(|source| source.snapshot(mode))
             .ok_or_else(|| "no paused video frame to take".to_owned())
@@ -3113,7 +3121,7 @@ impl VideoPanelView {
             .items_center()
             .gap(px(4.0))
             .flex_shrink_0();
-        if let Some(input) = self.render_jump_to(pal, props, cx) {
+        if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
         } else {
             let time = if has_video {
