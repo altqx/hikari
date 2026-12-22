@@ -4,7 +4,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::ids;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, ServiceRegistryGlobal, show_context_menu,
+    ContextMenuSpec, LiteralMenuItem, MenuItem, add_spelling_word, show_context_menu,
 };
 use serde_json::{Value, json};
 
@@ -303,10 +303,8 @@ impl EditorPanel {
                 }
             }
             ADD_WORD => {
-                if let Some(word) = args.get("word").and_then(Value::as_str)
-                    && let Some(registry) = cx.try_global::<ServiceRegistryGlobal>()
-                {
-                    registry.spell_checker().add_word(word, SpellWordTier::User);
+                if let Some(word) = args.get("word").and_then(Value::as_str) {
+                    add_spelling_word(self.settings_window, word, SpellWordTier::User, cx);
                     self.refresh_spelling(cx);
                 }
             }
