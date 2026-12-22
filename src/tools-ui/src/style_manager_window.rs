@@ -612,7 +612,9 @@ impl StyleManagerView {
         if self.ui.unsaved_step.is_some() {
             return;
         }
-        let keeps_edit = step == StyleStep::FollowDocument && self.editor.in_store;
+        let keeps_edit = step == StyleStep::FollowDocument
+            && self.editor.in_store
+            && self.followed_catalogue(cx).is_none();
         if !self.dirty() || keeps_edit {
             self.take_step(step, window, cx);
             return;
@@ -706,9 +708,14 @@ impl StyleManagerView {
                 self.document = self.workspace.read(cx).active_document();
                 self.sync_font_catalog_project(cx);
                 self.doc_selected.clear();
-                if self.editor.active && !self.editor.in_store {
+                let catalogue_moved = self.follow_catalogue(cx);
+                if catalogue_moved {
+                    self.store_selected.clear();
+                }
+                if self.editor.active && (!self.editor.in_store || catalogue_moved) {
+                    let store = self.editor.in_store;
                     self.end_edit(cx);
-                    self.choose(false, 0, window, cx);
+                    self.choose(store, 0, window, cx);
                 }
             }
         }
@@ -784,7 +791,15 @@ impl StyleManagerView {
             });
         question.dismissible_with_escape = !follows;
         if follows {
-            question = question.detail(self.t("styles-you-edited-it-in-the", cx));
+            let followed = self.followed_catalogue(cx).filter(|_| self.editor.in_store);
+            question = question.detail(match followed {
+                Some(name) => self.tf(
+                    "styles-the-file-shown-now-uses",
+                    &[("arg1", FluentValue::from(text(&name)))],
+                    cx,
+                ),
+                None => self.t("styles-you-edited-it-in-the", cx),
+            });
         }
         question
     }
@@ -2508,6 +2523,7 @@ fn open_style_manager_with(
         cx.observe_self(|view, cx| publish_editing(view.editor.active, cx))
             .detach();
         cx.on_release(|_, cx| publish_editing(false, cx)).detach();
+        view.follow_catalogue(cx);
         view.handle_request(request, window, cx);
         view
     });

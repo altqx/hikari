@@ -15,6 +15,7 @@ pub mod shared_problems;
 mod shift_parts;
 pub mod shift_times_panel;
 mod shift_times_state;
+mod style_catalogues;
 mod style_list_actions;
 pub mod style_manager_panel;
 pub mod style_manager_window;
@@ -630,6 +631,9 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     }
 
     cx.set_global(style_manager_window::StyleCatalogDir(style_catalog_dir));
+    cx.set_global(hikari_shell::NewFileStylesSource(
+        style_catalogues::new_file_styles,
+    ));
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, _| {
             store.register(FindReplacePanelRegistration);

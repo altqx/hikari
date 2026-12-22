@@ -1,3 +1,4 @@
+use crate::document_files::{NewFileStyles, apply_new_file_styles};
 use crate::draft::{
     DraftChange, DraftProblem, InvalidCommitPolicy, apply, apply_owned, clamp_margins, merge,
     problem_of, problem_of_change, same_line_fields, unmark,
@@ -177,7 +178,16 @@ impl DocumentSession {
 
     /// Creates an untitled ASS session with the default Script Info, style and one empty line, starting saved.
     pub fn new_empty_ass() -> Self {
-        let mut session = Self::from_loaded(load_ass(DEFAULT_ASS_SCRIPT));
+        Self::new_ass(None)
+    }
+
+    /// [`Self::new_empty_ass`] with `styles` in place of the default style.
+    pub fn new_ass(styles: Option<&NewFileStyles>) -> Self {
+        let mut document = Document::new(load_ass(DEFAULT_ASS_SCRIPT).document);
+        if let Some(styles) = styles.filter(|styles| !styles.styles.is_empty()) {
+            apply_new_file_styles(&mut document, styles);
+        }
+        let mut session = Self::new(document, false);
         session.new_document = true;
         let first = session.document().lines().next().map(|line| line.id);
         if let Some(first) = first {

@@ -13,8 +13,8 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
-    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle,
+    ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, WorkspaceEntity, WorkspaceHandle,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -374,6 +374,7 @@ pub struct StyleManagerView {
     pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
+    _projects_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for StyleManagerView {}
@@ -437,6 +438,7 @@ impl StyleManagerView {
                 cx.notify();
             }
         });
+        let projects = cx.try_global::<ProjectsHandle>().map(|p| p.0.clone());
         let editor = StyleEditorState {
             font_sample_filter_on,
             font_sample_filter_text,
@@ -458,6 +460,11 @@ impl StyleManagerView {
             ui: Default::default(),
             _i18n_sub,
             _settings_sub,
+            _projects_sub: projects.map(|projects| {
+                cx.subscribe(&projects, |this, _, _: &ProjectChanged, cx| {
+                    this.show_project_catalogues(cx);
+                })
+            }),
         };
         view.refresh_fonts(cx);
         view
@@ -619,6 +626,19 @@ impl StyleManagerView {
         }
         cx.notify();
         ok
+    }
+
+    pub(crate) fn choose_catalog_in_any_tier(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let chosen = self.catalogs.choose(name.as_bytes());
+        if chosen {
+            self.persist_last_catalog(cx);
+        }
+        cx.notify();
+        chosen
     }
 
     pub fn copy_plugin_catalog_to_mine(&mut self, cx: &mut Context<Self>) -> Option<String> {

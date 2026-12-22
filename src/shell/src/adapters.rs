@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
-use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription};
 use hikari_document::document_files::{
-    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+    NewFileStyles, ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
 };
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
@@ -1424,6 +1424,11 @@ fn opened_session(loaded: Loaded) -> DocumentSession {
     session
 }
 
+/// The styles a file made in a window starts with; the built-in one without it.
+pub struct NewFileStylesSource(pub fn(WindowId, &App) -> Option<NewFileStyles>);
+
+impl Global for NewFileStylesSource {}
+
 impl WorkspaceEntity {
     pub fn new() -> Self {
         Self {
@@ -1643,7 +1648,12 @@ impl WorkspaceEntity {
     }
 
     pub fn create_new_in(&mut self, window: WindowId, cx: &mut Context<Self>) -> DocumentId {
-        let entity = cx.new(|_| DocumentSessionEntity::new_empty_ass());
+        let styles = cx
+            .try_global::<NewFileStylesSource>()
+            .map(|source| source.0)
+            .and_then(|source| source(window, cx));
+        let entity =
+            cx.new(|_| DocumentSessionEntity::new(DocumentSession::new_ass(styles.as_ref())));
         self.open_tab(window, entity, None, None, cx)
     }
 
