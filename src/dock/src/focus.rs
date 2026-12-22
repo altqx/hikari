@@ -21,7 +21,7 @@ const PANEL_CYCLE_ORDER: &[&str] = &[
     "qc_notes",
     "Review",
     "agent",
-    "NodeEffects",
+    "NodeGraph",
     "NodeInspector",
     "NodeSources",
     "explorer",

@@ -241,7 +241,7 @@ pub(crate) const QT_PANEL_NAMES: [(&str, &str); 14] = [
     ("Spellchecker", ids::SPELLCHECKER),
     ("QcNotes", ids::QC_NOTES),
     ("Agent", ids::AGENT),
-    ("NodeGraph", ids::NODE_EFFECTS),
+    ("NodeGraph", ids::NODE_GRAPH),
     ("Explorer", ids::EXPLORER),
 ];
 

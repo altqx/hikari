@@ -28,6 +28,8 @@ const TIMING_AUDIO_SHARE: f32 = 0.36;
 const TIMING_EDITOR_MIN: f32 = 170.0;
 const TYPESETTING_EDITOR_SHARE: f32 = 0.44;
 const NODE_VIDEO_SHARE: f32 = 0.3;
+const NODE_SOURCES_SHARE: f32 = 0.54;
+const NODE_INSPECTOR_WIDTH: f32 = 340.0;
 const GRID_HEADER: f32 = 24.0;
 const GRID_ROW: f32 = 22.0;
 const PANEL_HEADER: f32 = 30.0;
@@ -51,7 +53,12 @@ pub(crate) fn preset_panels(preset: &str) -> &'static [&'static str] {
             ids::AUDIO,
             ids::GRID,
         ],
-        NODE_EFFECTS => &[ids::VIDEO, ids::NODE_EFFECTS],
+        NODE_EFFECTS => &[
+            ids::VIDEO,
+            ids::NODE_SOURCES,
+            ids::NODE_GRAPH,
+            ids::NODE_INSPECTOR,
+        ],
         _ => &[ids::VIDEO, ids::AUDIO, ids::EDITOR, ids::GRID],
     }
 }
@@ -199,10 +206,24 @@ pub(crate) fn preset_layout(
             area.width,
             vec![
                 (
-                    group(&[ids::VIDEO], 0),
+                    split(
+                        true,
+                        area.height,
+                        vec![
+                            (group(&[ids::VIDEO], 0), None),
+                            (
+                                group(&[ids::NODE_SOURCES], 0),
+                                Some(px((area.height * NODE_SOURCES_SHARE).round())),
+                            ),
+                        ],
+                    ),
                     Some(px((area.width * NODE_VIDEO_SHARE).round())),
                 ),
-                (group(&[ids::NODE_EFFECTS], 0), None),
+                (group(&[ids::NODE_GRAPH], 0), None),
+                (
+                    group(&[ids::NODE_INSPECTOR], 0),
+                    Some(px(NODE_INSPECTOR_WIDTH)),
+                ),
             ],
         ),
         _ => split(

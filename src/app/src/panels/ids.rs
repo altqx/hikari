@@ -5,7 +5,10 @@ pub(crate) use hikari_automation_ui::{
 };
 pub(crate) use hikari_editor::EDITOR_PANEL_NAME as EDITOR;
 pub(crate) use hikari_mkv_panel::{PANEL_CHAPTERS as CHAPTERS, PANEL_MUX_QUEUE as MUX_QUEUE};
-pub(crate) use hikari_node_panel::PANEL_NODE_EFFECTS as NODE_EFFECTS;
+pub(crate) use hikari_node_panel::{
+    PANEL_NODE_GRAPH as NODE_GRAPH, PANEL_NODE_INSPECTOR as NODE_INSPECTOR,
+    PANEL_NODE_SOURCES as NODE_SOURCES,
+};
 pub(crate) use hikari_panel_explorer::explorer::EXPLORER_PANEL_NAME as EXPLORER;
 pub(crate) use hikari_panel_grid::PANEL_GRID as GRID;
 pub(crate) use hikari_panel_video::PANEL_VIDEO as VIDEO;
@@ -22,8 +25,6 @@ pub(crate) const REFERENCE: &str = "Reference";
 pub(crate) const ORIGINAL: &str = "Original";
 pub(crate) const POSTPROCESSOR: &str = "Postprocessor";
 pub(crate) const REVIEW: &str = "Review";
-pub(crate) const NODE_INSPECTOR: &str = "NodeInspector";
-pub(crate) const NODE_SOURCES: &str = "NodeSources";
 
 pub(crate) fn icon(panel: &str) -> &'static str {
     match panel {
@@ -40,7 +41,7 @@ pub(crate) fn icon(panel: &str) -> &'static str {
         LOG => "log",
         TEMPLATE => "template-editor",
         AUTOMATION => "automation-manager",
-        NODE_EFFECTS | NODE_INSPECTOR => "node-editor",
+        NODE_GRAPH | NODE_INSPECTOR => "node-editor",
         NODE_SOURCES => "node-library",
         REFERENCE => "reference",
         ORIGINAL => "comment-original",
@@ -78,7 +79,7 @@ pub(crate) const MINIMUM_BODIES: [(&str, f32, f32); 16] = [
     (AUTOMATION, 240.0, 160.0),
     (REVIEW, 240.0, 160.0),
     (AGENT, 300.0, 240.0),
-    (NODE_EFFECTS, 320.0, 240.0),
+    (NODE_GRAPH, 320.0, 240.0),
     (NODE_INSPECTOR, 240.0, 200.0),
     (NODE_SOURCES, 260.0, 160.0),
 ];
@@ -87,7 +88,7 @@ pub(crate) const TAB_HEADER_PANELS: [&str; 12] = [
     REFERENCE,
     SPELLCHECKER,
     STYLES,
-    NODE_EFFECTS,
+    NODE_GRAPH,
     NODE_SOURCES,
     EXPLORER,
     GRID,

@@ -56,7 +56,7 @@ pub const VIEW_PANEL_IDS: [&str; 22] = [
     "Log",
     "Review",
     "agent",
-    "NodeEffects",
+    "NodeGraph",
     "NodeInspector",
     "NodeSources",
 ];

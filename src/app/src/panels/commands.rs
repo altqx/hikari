@@ -1,5 +1,6 @@
 use gpui::{App, BorrowAppContext as _};
 use hikari_dock::{DockWorkspace, FloatingWindowMenuAction};
+use hikari_node_panel::NodeEffects;
 use hikari_shell::menu_ids::{
     FLOATING_WINDOW_CLOSE, FLOATING_WINDOW_DOCK, LAYOUT_PRESET_COMMANDS, PANEL_MENU_CLOSE,
     PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
@@ -210,6 +211,8 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(id, |cx| {
                 if in_node_effects(cx) {
                     CommandAvailability::Enabled
+                } else if !NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).can_enter()) {
+                    CommandAvailability::Disabled(Some("main-window-open-a-file-first"))
                 } else {
                     locked_reason(cx)
                 }

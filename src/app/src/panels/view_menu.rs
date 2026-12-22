@@ -33,7 +33,7 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
     ("view-panels-explorer", ids::EXPLORER),
     ("view-panels-log", ids::LOG),
     ("view-panels-agent", ids::AGENT),
-    ("view-panels-graph", ids::NODE_EFFECTS),
+    ("view-panels-graph", ids::NODE_GRAPH),
     ("view-panels-node", ids::NODE_INSPECTOR),
     ("view-panels-source-lines", ids::NODE_SOURCES),
 ];

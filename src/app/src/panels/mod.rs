@@ -30,7 +30,7 @@ use hikari_dock::{
     WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_i18n::I18n;
-use hikari_node_panel::NodePanelRegistration;
+use hikari_node_panel::NodeEffects;
 use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
 use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
 use hikari_panel_tabs::{ReferenceComparisonController, ReferencePanelView};
@@ -51,6 +51,7 @@ use saved::{
 
 const LAYOUT_FILE: &str = "layout.json";
 const LAYOUT_BACKUP_FILE: &str = "layout-previous.json";
+const NODE_EFFECTS_FILE: &str = "layout-node-effects.json";
 const SETTLED_SAVE_DELAY: Duration = Duration::from_millis(2000);
 const EDITOR_NATURAL_HEIGHT: f32 = 231.0;
 const REFERENCE_HEIGHT: f32 = 160.0;
@@ -78,7 +79,7 @@ const PANEL_ORDER: &[&str] = &[
     ids::QC_NOTES,
     ids::REVIEW,
     ids::AGENT,
-    ids::NODE_EFFECTS,
+    ids::NODE_GRAPH,
     ids::NODE_INSPECTOR,
     ids::NODE_SOURCES,
     ids::EXPLORER,
@@ -110,7 +111,6 @@ fn register_hosted_panels(cx: &mut App) {
         return;
     }
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
-        store.register(NodePanelRegistration);
         store.register(
             HostedRegistration::new(
                 ids::EXPLORER,
@@ -535,6 +535,11 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
     })
     .detach();
     cx.on_app_quit(|cx| {
+        if in_node_effects(cx)
+            && let Some(dock) = self::dock(cx)
+        {
+            write_node_effects_file(&dock, cx);
+        }
         save_now(cx);
         async {}
     })
@@ -1038,11 +1043,10 @@ fn install_arrangement(arrangement: Arrangement, window: &mut Window, cx: &mut A
     let Some(dock) = dock(cx) else {
         return;
     };
-    let panels = cx.global_mut::<Panels>();
     if let Some(preset) = arrangement.preset() {
-        panels.preset = preset;
+        cx.global_mut::<Panels>().preset = preset;
     }
-    if let Some((_, before)) = panels.before_node_effects.take() {
+    if let Some((_, before)) = drop_node_effects(&dock, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = before.left.open;
         restored.right.open = before.right.open;
@@ -1064,9 +1068,7 @@ pub(crate) fn apply_preset(preset: &str, window: &mut Window, cx: &mut App) {
     let Some(dock) = dock(cx) else {
         return;
     };
-    if cx.global::<Panels>().before_node_effects.is_some() {
-        cx.global_mut::<Panels>().before_node_effects = None;
-    }
+    drop_node_effects(&dock, cx);
     install_tree(&dock, preset, window, cx);
     let panels = cx.global_mut::<Panels>();
     panels.preset = preset.to_owned();
@@ -1082,21 +1084,26 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         return;
     }
     if on {
+        let effects = NodeEffects::global(cx);
+        if !effects.read(cx).can_enter() {
+            return;
+        }
         let Ok(before) = DockWorkspace::save_layout_json(&dock, cx) else {
             return;
         };
+        effects.update(cx, |effects, cx| effects.set_mode(true, cx));
         let sidebars = dock.read(cx).sidebars().clone();
         cx.global_mut::<Panels>().before_node_effects = Some((before, sidebars.clone()));
         let mut hidden = sidebars;
         hidden.left.open = false;
         hidden.right.open = false;
         dock.update(cx, |dock, cx| dock.set_sidebars(hidden, cx));
-        install_tree(&dock, NODE_EFFECTS, window, cx);
-        if let Some(entry) = dock.read(cx).catalog().get(ids::NODE_EFFECTS) {
+        enter_node_effects_tree(&dock, window, cx);
+        if let Some(entry) = dock.read(cx).catalog().get(ids::NODE_GRAPH) {
             let handle = entry.focus_handle(cx);
             window.focus(&handle, cx);
         }
-    } else if let Some((before, sidebars)) = cx.global_mut::<Panels>().before_node_effects.take() {
+    } else if let Some((before, sidebars)) = drop_node_effects(&dock, cx) {
         let mut restored = dock.read(cx).sidebars().clone();
         restored.left.open = sidebars.left.open;
         restored.right.open = sidebars.right.open;
@@ -1107,6 +1114,60 @@ pub(crate) fn set_node_effects(on: bool, window: &mut Window, cx: &mut App) {
         });
     }
     schedule_save(cx);
+}
+
+fn enter_node_effects_tree(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let catalog = dock.read(cx).catalog().clone();
+    let i18n = cx.global::<Panels>().i18n.clone();
+    for name in preset_panels(NODE_EFFECTS) {
+        build_entry(name, &catalog, &i18n, window, cx);
+    }
+    let saved = cx
+        .global::<Panels>()
+        .folder
+        .as_ref()
+        .and_then(|folder| fs::read_to_string(folder.join(NODE_EFFECTS_FILE)).ok());
+    let Some(raw) = saved else {
+        install_tree(dock, NODE_EFFECTS, window, cx);
+        return;
+    };
+    let restore = dock.update(cx, |dock, cx| {
+        dock.restore_layout_json(&raw, false, None, window, cx)
+    });
+    cx.spawn(async move |cx| {
+        if !matches!(restore.await, Ok(RestoreOutcome::Restored(_))) {
+            cx.update(|cx| {
+                in_main_window(cx, |dock, window, cx| {
+                    install_tree(dock, NODE_EFFECTS, window, cx);
+                });
+            });
+        }
+    })
+    .detach();
+}
+
+fn drop_node_effects(
+    dock: &Entity<DockWorkspace>,
+    cx: &mut App,
+) -> Option<(String, SideBarFrameState)> {
+    if !in_node_effects(cx) {
+        return None;
+    }
+    write_node_effects_file(dock, cx);
+    let before = cx.global_mut::<Panels>().before_node_effects.take();
+    if let Some(effects) = NodeEffects::try_global(cx) {
+        effects.update(cx, |effects, cx| effects.set_mode(false, cx));
+    }
+    before
+}
+
+fn write_node_effects_file(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    let Some(folder) = cx.global::<Panels>().folder.clone() else {
+        return;
+    };
+    if let Ok(json) = DockWorkspace::save_layout_json(dock, cx) {
+        let _ = fs::write(folder.join(NODE_EFFECTS_FILE), json);
+    }
 }
 
 pub(crate) fn reset_layout(window: &mut Window, cx: &mut App) {
