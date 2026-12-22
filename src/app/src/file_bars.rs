@@ -21,7 +21,6 @@ use crate::background_open::load_options;
 
 mod chooser;
 
-use crate::background_open::load_options;
 use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
