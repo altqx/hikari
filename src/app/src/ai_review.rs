@@ -248,9 +248,14 @@ fn apply_request(request: HostRequest, review: &ReviewController, cx: &mut App) 
 /// The inline AI controller the settings bridge and the Repeat probe need.
 pub struct AiReviewWiring {
     controller: InlineAiController,
+    review: Arc<ReviewController>,
 }
 
 impl AiReviewWiring {
+    pub fn review(&self) -> Arc<ReviewController> {
+        Arc::clone(&self.review)
+    }
+
     pub fn inline(&self) -> &InlineAiController {
         &self.controller
     }
@@ -287,16 +292,17 @@ pub fn install_ai_review(
         refresh_snapshot(&snap, cx)
     })
     .detach();
+    let applied = Arc::clone(&review);
     cx.spawn(async move |cx| {
         use futures::StreamExt as _;
         let mut rx = rx;
         while let Some(request) = rx.next().await {
             cx.update(|cx| {
-                apply_request(request, &review, cx);
+                apply_request(request, &applied, cx);
                 refresh_snapshot(&snapshot, cx);
             });
         }
     })
     .detach();
-    AiReviewWiring { controller }
+    AiReviewWiring { controller, review }
 }

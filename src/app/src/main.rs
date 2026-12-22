@@ -469,7 +469,9 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new(api_host);
+    let ai_review = ai_review::install_ai_review(features.clone(), Arc::clone(&settings), cx);
+    let (agent_host, agent_urls) =
+        agent_host::AppAgentWorkspaceHost::new(api_host, ai_review.review());
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
@@ -478,7 +480,7 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_urls, cx);
     secondary_panels::register_agent_commands(agent_controller.clone(), cx);
-    let ai_review = ai_review::install_ai_review(features.clone(), Arc::clone(&settings), cx);
+    api_host::watch_proposals(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),

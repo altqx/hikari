@@ -473,6 +473,13 @@ impl AgentController {
         self.state.lock().expect("agent ctrl").threads.clone()
     }
 
+    /// A change the agent proposed for an older revision of `document` can't be applied any more.
+    pub fn document_changed(&self, document: DocumentId, revision: i64) {
+        if let Some(threads) = self.engine() {
+            threads.document_changed(document, revision);
+        }
+    }
+
     pub fn apply(&self) {
         let want_on = self.ai.on();
         if want_on == self.on() {

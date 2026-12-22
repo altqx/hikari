@@ -7,6 +7,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, AsyncApp, Entity, Global, Subscription};
 use hikari_ai::AiApiHost;
 use hikari_ai::agent_controller::AgentWorkspaceHost;
+use hikari_ai::review_controller::ReviewController;
 use hikari_shell::{
     ActiveDocumentChanged, I18nHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
 };
@@ -21,15 +22,20 @@ pub(crate) struct AppAgentWorkspaceHost {
     snapshot: RwLock<WorkspaceSnapshot>,
     urls: UnboundedSender<String>,
     api: Arc<dyn AiApiHost>,
+    review: Arc<ReviewController>,
 }
 
 impl AppAgentWorkspaceHost {
-    pub(crate) fn new(api: Arc<dyn AiApiHost>) -> (Arc<Self>, UnboundedReceiver<String>) {
+    pub(crate) fn new(
+        api: Arc<dyn AiApiHost>,
+        review: Arc<ReviewController>,
+    ) -> (Arc<Self>, UnboundedReceiver<String>) {
         let (urls, rx) = unbounded();
         let host = Arc::new(Self {
             snapshot: RwLock::new(WorkspaceSnapshot::default()),
             urls,
             api,
+            review,
         });
         (host, rx)
     }
@@ -74,6 +80,11 @@ impl AppAgentWorkspaceHost {
 impl AgentWorkspaceHost for AppAgentWorkspaceHost {
     fn api(&self) -> Option<Arc<dyn AiApiHost>> {
         Some(Arc::clone(&self.api))
+    }
+
+    fn begin_turn(&self, caller: &str, label: &str, parent_turn: u64) -> u64 {
+        self.review
+            .with_review_mut(|review| review.begin_turn(caller, label, parent_turn))
     }
 
     fn editing_target(&self) -> Option<u64> {
