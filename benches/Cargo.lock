@@ -791,6 +791,18 @@ name = "hikari-hotkeys"
 version = "0.1.0"
 
 [[package]]
+name = "hikari-hss"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hikari-ass",
+ "hikari-subtitle",
+ "memchr",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "hikari-i18n"
 version = "0.1.0"
 dependencies = [
@@ -977,6 +989,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
  "hikari-file-port",
+ "hikari-hss",
  "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",
