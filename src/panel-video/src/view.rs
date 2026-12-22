@@ -2920,24 +2920,43 @@ impl VideoPanelView {
         } else {
             self.no_video_text(cx).to_string()
         };
+        // MUST KILL: a pointer readout without room wraps to a second line that is not shown
         transport = transport.child(
             div()
                 .flex_1()
                 .min_w_0()
+                .h(px(TRANSPORT_MIN_HEIGHT))
+                .flex()
+                .flex_row_for(dir)
+                .flex_wrap()
+                .items_center()
+                .content_start()
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(pal.muted)
-                .font_family("monospace")
-                .text_align_for(dir)
                 .child(
-                    margin_before(div(), 4.0, dir)
-                        .px(px(4.0))
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_row_for(dir)
+                        .items_center()
                         .overflow_hidden()
-                        .text_ellipsis_start()
-                        .child(readout),
-                ),
+                        .whitespace_nowrap()
+                        .text_color(pal.muted)
+                        .font_family("monospace")
+                        .text_align_for(dir)
+                        .child(
+                            margin_before(div(), 4.0, dir)
+                                .flex_1()
+                                .min_w_0()
+                                .px(px(4.0))
+                                .overflow_hidden()
+                                .text_ellipsis_start()
+                                .child(readout),
+                        ),
+                )
+                .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
-        transport = transport.children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone()));
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
         }
@@ -3509,18 +3528,22 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use gpui::{
-        AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-        PlatformInput, TestAppContext, VisualTestContext,
+        AnyView, App, AppContext as _, Context, EmptyView, Entity, IntoElement, Modifiers,
+        MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, div, px,
     };
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
-        I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-        SettingsEntity, SettingsHandle, install_shell_globals,
+        FullscreenTypesettingChrome, I18nEntity, I18nHandle, MediaSessionChanged,
+        MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle, VideoToolChrome,
+        VideoToolChromeFactory, install_shell_globals,
     };
     use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
+    use hikari_video_panel_fit::Size as FitSize;
     use hikari_visual_tools::ZoomModel;
 
     use super::{VideoPanelView, video_volume_gain};
+    use crate::fit::{ResizeContext, VideoResizeSink, install_video_resize_sink};
     use crate::source::{VideoFrameSource, VideoSourceMeta};
 
     struct RecordingSource {
@@ -3655,6 +3678,66 @@ mod tests {
             assert_eq!(v.current_frame(), 7);
             assert!(!v.is_playing());
         });
+    }
+
+    struct NoResize;
+
+    impl VideoResizeSink for NoResize {
+        fn resize_context(&self, _: &str, _: &Window, _: &App) -> Option<ResizeContext> {
+            None
+        }
+
+        fn apply_panel_size(&self, _: &str, _: FitSize, _: &mut Window, _: &mut App) -> bool {
+            false
+        }
+    }
+
+    struct Wide(f32);
+
+    impl Render for Wide {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex_shrink_0().w(px(self.0)).h(px(20.0))
+        }
+    }
+
+    #[gpui::test]
+    fn the_least_width_does_not_follow_what_the_tools_read_out(cx: &mut TestAppContext) {
+        let readout = cx.update(|cx| {
+            install_video_resize_sink(Arc::new(NoResize), cx);
+            let readout = cx.new(|_| Wide(0.0));
+            let shown = readout.clone();
+            cx.set_global(VideoToolChromeFactory(Rc::new(move |cx| {
+                let empty: AnyView = cx.new(|_| EmptyView).into();
+                VideoToolChrome {
+                    rail: empty.clone(),
+                    bar: empty.clone(),
+                    readout: shown.clone().into(),
+                    stage: empty.clone(),
+                    typesetting: FullscreenTypesettingChrome {
+                        top: empty.clone(),
+                        rail: empty.clone(),
+                        inspector: empty.clone(),
+                        line_box: empty.clone(),
+                        status: empty,
+                    },
+                }
+            })));
+            readout
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let mut least_width = |readout_width: f32| {
+            readout.update(vcx, |readout, cx| {
+                readout.0 = readout_width;
+                cx.notify();
+            });
+            view.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+            view.read_with(vcx, |v, _| v.reported_min_body_width.get())
+        };
+        let without = least_width(0.0);
+        assert!(without > 0.0);
+        assert_eq!(least_width(130.0), without);
+        assert_eq!(least_width(4_000.0), without);
     }
 
     #[gpui::test]
