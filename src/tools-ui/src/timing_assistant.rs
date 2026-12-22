@@ -9,8 +9,8 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
-    MediaSessionHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, active_theme,
-    colour_to_rgba,
+    MediaSessionChanged, MediaSessionHandle, SettingsChanged, SettingsHandle, ToastHandle,
+    ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba,
     controls::{Button, ButtonKind},
 };
 use hikari_subtitle::SharedLine;
@@ -24,7 +24,7 @@ use hikari_tools::{
 };
 use serde_json::json;
 
-use crate::shift_times_panel::build_shift_timebase;
+use crate::shift_times_panel::{build_shift_timebase, has_shift_timebase};
 
 pub const TIMING_ASSISTANT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT";
 pub const TIMING_ASSISTANT_ACCEPT_COMMAND_ID: &str = "GLOBAL_TIMING_ASSISTANT_ACCEPT";
@@ -85,6 +85,10 @@ fn style_chosen(settings: &ShiftTimesSettings, line: &SharedLine) -> bool {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .any(|s| s.as_bytes() == line.style.as_slice())
+}
+
+fn is_assistant_setting(id: &str) -> bool {
+    id.starts_with("postprocessor.") || id == "convert.timePerCharacter"
 }
 
 /// Video timing the assistant and timing helpers need: an exact timebase, keyframes, and the shown frame.
@@ -185,12 +189,12 @@ pub fn assistant_snapshot(
     }))
 }
 
-pub fn current_snapshot(cx: &App) -> AssistantSnapshot {
-    let (Some(session), Some(timing)) = (active_session(cx), video_timing(cx)) else {
+fn current_snapshot(timing: Option<&VideoTiming>, cx: &App) -> AssistantSnapshot {
+    let (Some(session), Some(timing)) = (active_session(cx), timing) else {
         return AssistantSnapshot::NoLine;
     };
     let settings = postprocessor_run_settings(cx);
-    assistant_snapshot(session.read(cx).session(), &timing, &settings)
+    assistant_snapshot(session.read(cx).session(), timing, &settings)
 }
 
 fn next_line_after_active(
@@ -395,7 +399,10 @@ fn has_editing_target(cx: &App) -> bool {
 }
 
 fn needs_video_and_target(cx: &App) -> CommandAvailability {
-    if has_editing_target(cx) && video_timing(cx).is_some() {
+    let has_video = cx
+        .try_global::<MediaSessionHandle>()
+        .is_some_and(|media| has_shift_timebase(media.0.read(cx)));
+    if has_video && has_editing_target(cx) {
         CommandAvailability::Enabled
     } else {
         CommandAvailability::Disabled(None)
@@ -451,27 +458,25 @@ pub fn time_text(ms: i32) -> String {
 }
 
 pub fn parse_time(text: &str) -> Option<i32> {
+    let number = |digits: &str| -> Option<i32> {
+        let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
+        all_digits.then(|| digits.parse().ok())?
+    };
+    let short = |digits: &str| number(digits).filter(|_| digits.len() <= 2);
     let t = text.trim();
-    let (hms, frac) = match t.find(['.', ',']) {
-        Some(at) => (&t[..at], Some(&t[at + 1..])),
-        None => (t, None),
+    let (hms, cs) = match t.split_once(['.', ',']) {
+        Some((hms, cs)) if cs.len() == 1 => (hms, number(cs)? * 10),
+        Some((hms, cs)) => (hms, short(cs)?),
+        None => (t, 0),
     };
     let mut parts = hms.split(':');
-    let h: i32 = parts.next()?.parse().ok()?;
-    let m = parts.next()?;
-    let s = parts.next()?;
-    if parts.next().is_some() || m.is_empty() || m.len() > 2 || s.is_empty() || s.len() > 2 {
+    let (h, m, s) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
         return None;
     }
-    let (m, s): (i32, i32) = (m.parse().ok()?, s.parse().ok()?);
-    let cs = match frac {
-        None => 0,
-        Some(f) if !f.is_empty() && f.len() <= 2 && f.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{f:0<2}").parse().ok()?
-        }
-        Some(_) => return None,
-    };
-    Some(((h * 60 + m) * 60 + s) * 1000 + cs * 10)
+    number(h)?
+        .checked_mul(3_600_000)?
+        .checked_add((short(m)? * 60 + short(s)?) * 1000 + cs * 10)
 }
 
 fn reason_text(i18n: &I18n, reason: TimingReason, frames: i32, lead: i32) -> String {
@@ -510,6 +515,7 @@ enum EditField {
 pub struct TimingAssistantView {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
+    timing: Option<VideoTiming>,
     snapshot: AssistantSnapshot,
     changing: bool,
     editing: EditField,
@@ -544,11 +550,29 @@ impl TimingAssistantView {
             subs.push(cx.observe(&ws, |this, _, cx| this.refresh(cx)));
         }
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.observe(&media, |this, _, cx| this.refresh(cx)));
+            subs.push(
+                cx.subscribe(&media, |this, _, event: &MediaSessionChanged, cx| {
+                    if event.timeline_changed {
+                        this.timing = None;
+                        this.refresh(cx);
+                    }
+                }),
+            );
+        }
+        if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+            subs.push(
+                cx.subscribe(&settings, |this, _, event: &SettingsChanged, cx| {
+                    let mut changed = event.changed_ids.iter();
+                    if event.full_reload || changed.any(|id| is_assistant_setting(id)) {
+                        this.refresh(cx);
+                    }
+                }),
+            );
         }
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             i18n,
+            timing: None,
             snapshot: AssistantSnapshot::NoLine,
             changing: false,
             editing: EditField::Start,
@@ -598,7 +622,10 @@ impl TimingAssistantView {
                 (id, cx.observe(&entity, |this, _, cx| this.refresh(cx)))
             });
         }
-        let next = current_snapshot(cx);
+        if self.timing.is_none() {
+            self.timing = video_timing(cx);
+        }
+        let next = current_snapshot(self.timing.as_ref(), cx);
         if next != self.snapshot {
             self.snapshot = next;
             cx.notify();
@@ -639,7 +666,7 @@ impl TimingAssistantView {
         }
         self.changing = false;
         self.finished = last;
-        self.snapshot = current_snapshot(cx);
+        self.snapshot = current_snapshot(self.timing.as_ref(), cx);
         cx.notify();
     }
 
@@ -1192,6 +1219,8 @@ mod tests {
         assert_eq!(parse_time(" 1:02:03,4 "), Some(3_723_400));
         assert_eq!(parse_time("0:00:07"), Some(7000));
         assert_eq!(parse_time("0:000:01.00"), None);
+        assert_eq!(parse_time("999999:00:00"), None);
+        assert_eq!(parse_time("0:-1:00"), None);
         assert_eq!(parse_time("0:00:01.123"), None);
         assert_eq!(time_text(3_723_400), "1:02:03.40");
     }
