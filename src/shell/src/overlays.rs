@@ -2398,7 +2398,7 @@ impl ToastHost {
         self.trigger(id, 0, cx)
     }
 
-    /// Presses the notice's `index`th action: runs it and dismisses the notice.
+    /// Presses the notice's `index`th action: dismisses the notice, then runs the action, which may post notices itself.
     pub fn trigger(&mut self, id: u64, index: usize, cx: &mut Context<Self>) -> bool {
         let Some(pos) = self.toasts.iter().position(|t| t.id == id) else {
             return false;
@@ -2408,8 +2408,8 @@ impl ToastHost {
             .get(index)
             .and_then(|button| button.action.clone());
         self.close_at(pos, cx);
-        if let Some(cb) = action {
-            cb(cx);
+        if let Some(action) = action {
+            cx.defer(move |cx| action(cx));
         }
         true
     }

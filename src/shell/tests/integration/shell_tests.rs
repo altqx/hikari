@@ -606,14 +606,18 @@ fn toast_host_progress_sanitizes_updates_in_place_and_cancels(cx: &mut gpui::Tes
     });
 
     let cancel_cb = Arc::clone(&cancelled);
+    let answers_with_a_notice = host.clone();
     let id = host.update(cx, |h, cx| {
         h.push_progress(
             ToastLevel::Info,
             "Opening big.ass \u{00B7} Reading\u{2026}",
             Some(f32::NAN),
             Some(Cow::Borrowed("documents-cancel")),
-            Some(Arc::new(move |_| {
+            Some(Arc::new(move |cx| {
                 cancel_cb.fetch_add(1, Ordering::Relaxed);
+                answers_with_a_notice.update(cx, |h, cx| {
+                    h.push(ToastLevel::Info, "Cancelled", None, cx);
+                });
             })),
             cx,
         )
@@ -646,5 +650,8 @@ fn toast_host_progress_sanitizes_updates_in_place_and_cancels(cx: &mut gpui::Tes
 
     assert!(host.update(cx, |h, cx| h.trigger_action(id, cx)));
     assert_eq!(cancelled.load(Ordering::Relaxed), 1);
-    host.read_with(cx, |h, _| assert!(h.is_empty()));
+    host.read_with(cx, |h, _| {
+        assert!(h.toast(id).is_none());
+        assert_eq!(h.len(), 1, "the action's own notice is shown");
+    });
 }
