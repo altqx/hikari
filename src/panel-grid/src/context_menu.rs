@@ -1,14 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{App, Global, Pixels, Point, Window};
-use hikari_grid_core::GridColumn;
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_shell::{LiteralMenuItem, MenuItem};
 use hikari_subtitle::LineId;
 
-pub const TOGGLE_COLUMN: &str = "grid.menu.toggleColumn";
-pub const TOGGLE_AUTO_HIDE: &str = "grid.menu.toggleAutoHide";
-pub const RESET_COLUMN_WIDTHS: &str = "grid.menu.resetColumnWidths";
 pub const TOGGLE_SETTING: &str = "grid.menu.toggleSetting";
 pub const SET_SETTING: &str = "grid.menu.setSetting";
 pub const GROUP_SELECT: &str = "grid.menu.group.select";
@@ -100,9 +96,15 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
             counted(i18n, "grid-duplicate-line-s", selected),
         )
         .into(),
-        M::command("GRID_CUT", "grid-cut"),
-        M::command("GRID_COPY", "grid-copy"),
-        M::command("GRID_PASTE", "grid-paste"),
+        LiteralMenuItem::new("GRID_CUT", i18n.get("grid-cut").into_owned())
+            .shortcut("Ctrl+X")
+            .into(),
+        LiteralMenuItem::new("GRID_COPY", i18n.get("grid-copy").into_owned())
+            .shortcut("Ctrl+C")
+            .into(),
+        LiteralMenuItem::new("GRID_PASTE", i18n.get("grid-paste").into_owned())
+            .shortcut("Ctrl+V")
+            .into(),
         M::submenu(
             "grid-paste-special",
             "grid-paste-special",
@@ -332,55 +334,6 @@ pub fn grid_row_menu(i18n: &I18n, selected: usize, toggles: GridMenuToggles) -> 
         )
         .into(),
     ]);
-    items
-}
-
-const HEADER_COLUMNS: [(GridColumn, &str); 11] = [
-    (GridColumn::Layer, "grid-layer"),
-    (GridColumn::Start, "grid-start-time"),
-    (GridColumn::End, "grid-end-time"),
-    (GridColumn::Actor, "grid-actor"),
-    (GridColumn::Style, "grid-style"),
-    (GridColumn::MarginLeft, "grid-left-margin"),
-    (GridColumn::MarginRight, "grid-right-margin"),
-    (GridColumn::MarginVertical, "grid-vertical-margin"),
-    (GridColumn::Effect, "grid-effect"),
-    (GridColumn::Cps, "grid-characters-per-second"),
-    (GridColumn::Wraps, "grid-line-wraps"),
-];
-
-/// The `qt-final` Grid header menu: ticked columns are shown.
-pub fn grid_header_menu(i18n: &I18n, hidden_mask: u32, auto_hide: bool) -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = HEADER_COLUMNS
-        .iter()
-        .map(|&(column, ftl)| {
-            let bit = column.hide_bit();
-            LiteralMenuItem::new(TOGGLE_COLUMN, i18n.get(ftl).into_owned())
-                .args(serde_json::json!({ "bit": bit }))
-                .enabled(true)
-                .checked(hidden_mask & bit == 0)
-                .into()
-        })
-        .collect();
-    items.push(MenuItem::Separator);
-    items.push(
-        LiteralMenuItem::new(
-            TOGGLE_AUTO_HIDE,
-            i18n.get("grid-hide-empty-columns").into_owned(),
-        )
-        .enabled(true)
-        .checked(auto_hide)
-        .into(),
-    );
-    items.push(
-        LiteralMenuItem::new(
-            RESET_COLUMN_WIDTHS,
-            i18n.get("grid-reset-column-widths").into_owned(),
-        )
-        .enabled(true)
-        .icon("restore-default")
-        .into(),
-    );
     items
 }
 

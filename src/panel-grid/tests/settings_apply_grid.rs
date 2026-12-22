@@ -7,12 +7,12 @@ use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
 };
 use hikari_panel_grid::{
-    DEFAULT_ROW_HEIGHT, GridView, SplitEveryPreference, format_column_widths, format_split_every,
-    grid_font_size_px, grid_row_height_for_font_size, parse_column_tag_names, parse_column_widths,
-    parse_split_every,
+    DEFAULT_ROW_HEIGHT, GridPanelView, GridView, SplitEveryPreference, format_column_widths,
+    format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
+    parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_settings::{Defaults, WindowId, ids};
-use hikari_shell::SettingsEntity;
+use hikari_shell::{I18nEntity, SettingsEntity, WorkspaceEntity, WorkspaceHandle};
 use hikari_subtitle::LineId;
 
 fn load_doc(ass: &str) -> SubtitleDocument {
@@ -28,10 +28,16 @@ fn sample_doc() -> SubtitleDocument {
     )
 }
 
-fn many_lines_doc(count: usize) -> SubtitleDocument {
-    let mut ass = String::from(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+fn many_lines_doc_with_scroll(count: usize, scroll_position: Option<i32>) -> SubtitleDocument {
+    let mut ass =
+        String::from("[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n");
+    if let Some(row) = scroll_position {
+        ass.push_str(&format!(
+            "[Aegisub Project Garbage]\nScroll Position: {row}\n\n"
+        ));
+    }
+    ass.push_str(
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
     );
     for i in 0..count {
         ass.push_str(&format!(
@@ -40,6 +46,10 @@ fn many_lines_doc(count: usize) -> SubtitleDocument {
         ));
     }
     load_doc(&ass)
+}
+
+fn many_lines_doc(count: usize) -> SubtitleDocument {
+    many_lines_doc_with_scroll(count, None)
 }
 
 #[gpui::test]
@@ -460,5 +470,77 @@ fn column_header_bounds_sit_directly_above_their_column_cells(cx: &mut TestAppCo
                 assert_eq!(hy + hh, cy0, "column {col} header not above row 0");
             }
         });
+    });
+}
+
+#[gpui::test]
+fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut TestAppContext) {
+    let (ws, doc_a, doc_b, panel) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let doc_a = ws.update(cx, |w, cx| {
+            w.create_unsaved(many_lines_doc_with_scroll(60, Some(7)), cx)
+        });
+        let doc_b = ws.update(cx, |w, cx| {
+            w.create_unsaved(many_lines_doc_with_scroll(60, Some(12)), cx)
+        });
+        cx.set_global(WorkspaceHandle(ws.clone()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        (ws, doc_a, doc_b, panel)
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 12);
+        assert_eq!(grid_scroll_position(doc_b, cx), Some(12));
+        assert_eq!(grid_scroll_position(doc_a, cx), None);
+    });
+
+    cx.update(|cx| {
+        let grid = panel.read(cx).grid().clone();
+        grid.update(cx, |g, cx| g.scroll_to_top_row(20, cx));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 20);
+        assert_eq!(grid_scroll_position(doc_b, cx), Some(20));
+    });
+
+    cx.update(|cx| {
+        assert!(ws.update(cx, |w, cx| w.set_active(doc_a, cx)));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 7);
+        assert_eq!(grid_scroll_position(doc_a, cx), Some(7));
+        assert_eq!(grid_scroll_position(doc_b, cx), Some(20));
+    });
+
+    cx.update(|cx| {
+        let grid = panel.read(cx).grid().clone();
+        grid.update(cx, |g, cx| g.scroll_to_top_row(3, cx));
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(ws.update(cx, |w, cx| w.set_active(doc_b, cx)));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 20);
+        assert_eq!(grid_scroll_position(doc_b, cx), Some(20));
+        assert_eq!(grid_scroll_position(doc_a, cx), Some(3));
+    });
+
+    cx.update(|cx| {
+        assert!(ws.update(cx, |w, cx| w.set_active(doc_a, cx)));
+    });
+    cx.run_until_parked();
+
+    cx.read(|cx| {
+        assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
     });
 }

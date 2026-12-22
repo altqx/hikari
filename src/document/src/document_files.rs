@@ -232,6 +232,45 @@ pub fn amend_active_line(session: &mut DocumentSession, row: &[u8]) {
     session.amend_project_garbage(ACTIVE_LINE_KEY, row.to_vec());
 }
 
+/// Selects the row an ASS file's saved `Active Line` names (Project Garbage first, then Script Info), else the first
+/// line.
+pub fn select_saved_active_line(session: &mut DocumentSession) {
+    let document = session.document();
+    let saved = (document.parts().format == SubtitleFormat::Ass)
+        .then(|| {
+            document
+                .project_garbage(ACTIVE_LINE_KEY)
+                .or_else(|| document.script_info(ACTIVE_LINE_KEY).map(<[u8]>::to_vec))
+        })
+        .flatten()
+        .and_then(|value| usize::try_from(leading_int(&value)).ok())
+        .filter(|&row| row > 0);
+    let line = saved
+        .and_then(|row| document.lines().nth(row))
+        .or_else(|| document.lines().next())
+        .map(|line| line.id);
+    if let Some(line) = line {
+        session.set_selection(Selection::single(line));
+    }
+}
+
+// MUST KILL: C atoi, as qt-final read saved view values.
+fn leading_int(value: &[u8]) -> i64 {
+    let value = value.trim_ascii_start();
+    let (sign, digits) = match value.first() {
+        Some(b'-') => (-1, &value[1..]),
+        Some(b'+') => (1, &value[1..]),
+        _ => (1, value),
+    };
+    digits
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .fold(0i64, |n, &c| {
+            n.saturating_mul(10).saturating_add(i64::from(c - b'0'))
+        })
+        * sign
+}
+
 type ToUtf8<'a> = &'a dyn Fn(&[u8]) -> Option<Vec<u8>>;
 type SavedOverCallback = Box<dyn FnMut(&DestinationKey, Vec<u8>)>;
 type NewFileStylesSource = Box<dyn FnMut() -> Option<NewFileStyles>>;

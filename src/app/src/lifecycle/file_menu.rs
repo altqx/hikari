@@ -1,0 +1,965 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, FocusHandle, FontWeight,
+    Global, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, WeakEntity,
+    Window, div, prelude::*, px,
+};
+use hikari_document::DocumentId;
+use hikari_settings::{WindowId, ids};
+use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, next_shell_window,
+    shell_window_of,
+};
+use serde_json::{Value, json};
+
+use super::dialog_window::{
+    BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
+    palette, plain_button, scroll_list, tr, tr_args, tr_count,
+};
+use super::saving::{confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as};
+use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
+
+const QUESTION: &str = "closeQuestion";
+const REVIEW: &str = "unsavedChanges";
+const ROW_HEIGHT: f32 = 48.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CloseKind {
+    Quit,
+    Tab(DocumentId),
+    New(DocumentId),
+    Session,
+    Window(WindowId),
+    Command(Wording),
+}
+
+/// The `UnsavedChanges.qml` wording for a review another command asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wording {
+    All,
+    Files,
+    Open,
+    Tab,
+}
+
+/// The command `documents.review_close` runs once its review lets the close through.
+struct PendingCommand(String);
+
+impl Global for PendingCommand {}
+
+#[derive(Clone)]
+pub(super) struct Unsaved {
+    pub(super) id: DocumentId,
+    pub(super) title: String,
+    folder: String,
+    pub(super) untitled: bool,
+}
+
+#[derive(Clone)]
+struct Choice {
+    doc: Unsaved,
+    save: bool,
+    path: Option<PathBuf>,
+}
+
+impl Choice {
+    fn save(doc: Unsaved) -> Self {
+        Self {
+            doc,
+            save: true,
+            path: None,
+        }
+    }
+}
+
+struct Words {
+    title: SharedString,
+    many: SharedString,
+    one: SharedString,
+    save: SharedString,
+    discard: SharedString,
+}
+
+fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
+    let name = [("arg1", name.to_owned())];
+    let count = i64::try_from(n).unwrap_or(i64::MAX);
+    match kind {
+        CloseKind::Quit => Words {
+            title: tr(cx, "documents-quit"),
+            many: tr_count(
+                cx,
+                "documents-save-the-changes-to-documents-81da8443",
+                count,
+                &[],
+            ),
+            one: tr_args(cx, "documents-save-the-changes-to-before-6f9b955f", &name),
+            save: tr(cx, "documents-save-and-quit"),
+            discard: tr(cx, "documents-quit-without-saving"),
+        },
+        CloseKind::Tab(_) | CloseKind::Command(Wording::Tab) => Words {
+            title: tr(cx, "documents-close-tab"),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
+            save: tr(cx, "documents-save-and-close"),
+            discard: tr(cx, "documents-close-without-saving"),
+        },
+        CloseKind::New(_) => Words {
+            title: tr(cx, "documents-remove-subtitles-from-the-editor"),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-9de95384", &name),
+            save: tr(cx, "documents-save-and-remove"),
+            discard: tr(cx, "documents-remove-without-saving"),
+        },
+        CloseKind::Session => Words {
+            title: tr(cx, "documents-load-session"),
+            many: tr_count(
+                cx,
+                "documents-save-the-changes-to-documents-ff52c29c",
+                count,
+                &[],
+            ),
+            one: tr_args(cx, "documents-save-the-changes-to-before-0237ffbd", &name),
+            save: tr(cx, "documents-save-and-load"),
+            discard: tr(cx, "documents-load-without-saving"),
+        },
+        CloseKind::Window(_) | CloseKind::Command(Wording::All) => Words {
+            title: tr(
+                cx,
+                if matches!(kind, CloseKind::Window(_)) {
+                    "documents-close-window"
+                } else {
+                    "documents-close-all-tabs"
+                },
+            ),
+            many: tr_count(
+                cx,
+                "documents-save-the-changes-to-documents-c7156dc9",
+                count,
+                &[],
+            ),
+            one: tr_args(cx, "documents-save-the-changes-to-before-395937c7", &name),
+            save: tr(cx, "documents-save-and-close"),
+            discard: tr(cx, "documents-close-without-saving"),
+        },
+        CloseKind::Command(wording) => Words {
+            title: tr(
+                cx,
+                if wording == Wording::Files {
+                    "documents-open-files"
+                } else {
+                    "documents-open-subtitles"
+                },
+            ),
+            many: SharedString::default(),
+            one: tr_args(cx, "documents-save-the-changes-to-before-7fe85f60", &name),
+            save: tr(cx, "documents-save-and-open"),
+            discard: tr(cx, "documents-open-without-saving"),
+        },
+    }
+}
+
+pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
+    destination
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+}
+
+pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return Vec::new();
+    };
+    let unsaved: Vec<DocumentId> = ws
+        .open_documents()
+        .iter()
+        .copied()
+        .filter(|&id| ws.session(id, cx).is_some_and(|s| s.is_dirty()))
+        .collect();
+    describe(&unsaved, cx)
+}
+
+fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return Vec::new();
+    };
+    documents
+        .iter()
+        .map(|&id| {
+            let destination = ws.destination(id);
+            Unsaved {
+                id,
+                title: document_title(destination, cx),
+                folder: destination
+                    .and_then(|p| p.parent())
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                untitled: destination.is_none(),
+            }
+        })
+        .collect()
+}
+
+fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, CommandError> {
+    let shell = command_window(window, cx);
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).active_in(shell?))
+        .ok_or_else(|| CommandError::Execution("no active document to close".into()))
+}
+
+pub(super) fn is_untitled(id: DocumentId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .is_some_and(|ws| ws.0.read(cx).destination(id).is_none())
+}
+
+pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
+    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
+        let message = err.to_string();
+        toasts.update(cx, |host, cx| {
+            host.push(ToastLevel::Error, message, None, cx);
+        });
+    }
+}
+
+/// Saves the chosen documents; `Err` is qt-final's text for why none may close.
+fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
+    let mut kept = Vec::new();
+    for choice in choices.iter().filter(|c| c.save) {
+        match try_save_document(choice.doc.id, choice.path.clone(), cx) {
+            Ok(_) => {}
+            Err(SaveFailure::Refused(_)) => {
+                return Err(tr(cx, "documents-a-document-could-not-be"));
+            }
+            Err(SaveFailure::NotWritten(_)) => kept.push(choice.doc.title.clone()),
+        }
+    }
+    if kept.is_empty() {
+        return Ok(());
+    }
+    Err(tr_args(
+        cx,
+        "documents-not-closed-because-saving-failed",
+        &[("arg1", kept.join(", "))],
+    ))
+}
+
+fn finish_close(kind: CloseKind, cx: &mut App) {
+    cx.defer(move |cx| {
+        super::dialog_window::accept(QUESTION, cx);
+        super::dialog_window::accept(REVIEW, cx);
+        match kind {
+            CloseKind::Tab(id) => {
+                if let Err(err) = close_document(id, cx) {
+                    save_failed(&err, cx);
+                }
+            }
+            CloseKind::New(id) => replace_with_new(id, cx),
+            CloseKind::Session => super::session::apply_pending(cx),
+            CloseKind::Window(shell) => discard_window(shell, cx),
+            CloseKind::Command(_) => run_pending_command(cx),
+            CloseKind::Quit => cx.quit(),
+        }
+    });
+}
+
+fn discard_window(shell: WindowId, cx: &mut App) {
+    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        let heir = next_shell_window(shell, cx);
+        ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
+    }
+    crate::windows::remove(shell, cx);
+}
+
+fn run_pending_command(cx: &mut App) {
+    if !cx.has_global::<PendingCommand>() {
+        return;
+    }
+    let then = cx.remove_global::<PendingCommand>().0;
+    if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
+        save_failed(&err, cx);
+    }
+}
+
+/// `documents.review_close`: Qt's `reviewClose(kind)` over the listed documents, then `then`.
+fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+    let then = args
+        .get("then")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| CommandError::Execution("review_close needs a \"then\" command".into()))?
+        .to_owned();
+    let listed: Vec<u64> = args
+        .get("documents")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    let wording = match args.get("kind").and_then(Value::as_str) {
+        Some("all") => Wording::All,
+        Some("files") => Wording::Files,
+        Some("tab" | "close") => Wording::Tab,
+        _ => Wording::Open,
+    };
+    let docs: Vec<Unsaved> = unsaved_documents(cx)
+        .into_iter()
+        .filter(|doc| listed.contains(&doc.id.0))
+        .collect();
+    let count = docs.len();
+    cx.set_global(PendingCommand(then));
+    if count == 0 {
+        run_pending_command(cx);
+    } else {
+        review(CloseKind::Command(wording), docs, cx);
+    }
+    Ok(json!({ "unsaved": count }))
+}
+
+fn cancel_close(cx: &mut App) {
+    if cx.has_global::<PendingCommand>() {
+        cx.remove_global::<PendingCommand>();
+    }
+    if let Some(ui) = super::updates_ui::updates(cx) {
+        ui.update(cx, |ui, cx| ui.cancel_restart(cx));
+    }
+}
+
+type PickedAll = Box<dyn FnOnce(Option<Vec<Choice>>, &mut App)>;
+
+fn pick_untitled(mut choices: Vec<Choice>, done: PickedAll, cx: &mut App) {
+    let Some(i) = choices
+        .iter()
+        .position(|c| c.save && c.doc.untitled && c.path.is_none())
+    else {
+        done(Some(choices), cx);
+        return;
+    };
+    let id = choices[i].doc.id;
+    pick_save_path(
+        id,
+        Box::new(move |path, cx| match path {
+            Some(path) => {
+                choices[i].path = Some(path);
+                pick_untitled(choices, done, cx);
+            }
+            None => done(None, cx),
+        }),
+        cx,
+    );
+}
+
+fn show_problem(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx: &mut App) {
+    match super::dialog_window::hosted_view::<CloseReview>(REVIEW, cx) {
+        Some(review) => review.update(cx, |review, cx| {
+            review.problem = problem;
+            cx.notify();
+        }),
+        None => open_review(kind, choices, problem, cx),
+    }
+}
+
+fn cancel_unless_reviewing(cx: &mut App) {
+    if !super::dialog_window::is_open(REVIEW, cx) {
+        cancel_close(cx);
+    }
+}
+
+fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
+    let single = (choices.len() == 1).then(|| choices[0].doc.clone());
+    pick_untitled(
+        choices,
+        Box::new(move |picked, cx| {
+            let Some(choices) = picked else {
+                if let Some(doc) = single
+                    && !super::dialog_window::is_open(REVIEW, cx)
+                {
+                    review(kind, vec![doc], cx);
+                }
+                return;
+            };
+            if let Some(review) = super::dialog_window::hosted_view::<CloseReview>(REVIEW, cx) {
+                let kept = choices.clone();
+                review.update(cx, |review, cx| {
+                    review.choices = kept;
+                    cx.notify();
+                });
+            }
+            let saving: Vec<DocumentId> = choices
+                .iter()
+                .filter(|c| c.save)
+                .map(|c| c.doc.id)
+                .collect();
+            let asked = saving.clone();
+            confirm_over_disk(
+                &asked,
+                Box::new(move |cx| {
+                    confirm_script_info(
+                        saving,
+                        Box::new(move |cx| match save_chosen(&choices, cx) {
+                            Ok(()) => finish_close(kind, cx),
+                            Err(problem) => show_problem(kind, choices, problem, cx),
+                        }),
+                        Box::new(cancel_unless_reviewing),
+                        cx,
+                    );
+                }),
+                Box::new(cancel_unless_reviewing),
+                cx,
+            );
+        }),
+        cx,
+    );
+}
+
+/// Qt's single-document `MessageBox` question.
+struct CloseQuestion {
+    default: FocusHandle,
+    kind: CloseKind,
+    doc: Unsaved,
+}
+
+fn answer_save(question: &WeakEntity<CloseQuestion>, cx: &mut App) {
+    let Some(question) = question.upgrade() else {
+        return;
+    };
+    let (kind, doc) = {
+        let q = question.read(cx);
+        (q.kind, q.doc.clone())
+    };
+    super::dialog_window::accept(QUESTION, cx);
+    resolve(kind, vec![Choice::save(doc)], cx);
+}
+
+impl Render for CloseQuestion {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let w = words(self.kind, 1, &self.doc.title, cx);
+        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
+        if let Some(glyph) = icon(
+            "notice-warning",
+            32.0,
+            p.raw_warning,
+            p.raw_warning,
+            window,
+            cx,
+        ) {
+            row = row.child(div().flex_none().child(glyph));
+        }
+        body_text(
+            row.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .mt(px(4.0))
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(w.one),
+                    )
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(tr(cx, "documents-changes-you-don-t-save")),
+                    ),
+            ),
+        )
+    }
+}
+
+impl DialogContent for CloseQuestion {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let kind = self.kind;
+        let save_label = if self.doc.untitled {
+            tr(cx, "documents-save-as-094d6161")
+        } else {
+            tr(cx, "documents-save-b54d7141")
+        };
+        let on_save = cx.entity().downgrade();
+        footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "close-question-save",
+                    save_label,
+                    &self.default,
+                    move |_, _, cx| answer_save(&on_save, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Destructive,
+                danger_button(
+                    "close-question-discard",
+                    tr(cx, "documents-don-t-save"),
+                    cx,
+                    move |_, _, cx| {
+                        super::dialog_window::accept(QUESTION, cx);
+                        finish_close(kind, cx);
+                    },
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "close-question-cancel",
+                    tr(cx, "documents-cancel"),
+                    true,
+                    cx,
+                    |_, _, cx| super::dialog_window::close(QUESTION, cx),
+                )
+                .into_any_element(),
+            ),
+        ])
+    }
+}
+
+/// Qt's `closeReview` window for several unsaved documents.
+struct CloseReview {
+    default: FocusHandle,
+    scroll: ScrollHandle,
+    kind: CloseKind,
+    choices: Vec<Choice>,
+    problem: SharedString,
+}
+
+fn proceed(review: &WeakEntity<CloseReview>, cx: &mut App) {
+    let Some(review) = review.upgrade() else {
+        return;
+    };
+    let (kind, choices) = {
+        let r = review.read(cx);
+        (r.kind, r.choices.clone())
+    };
+    resolve(kind, choices, cx);
+}
+
+impl CloseReview {
+    fn choose_file(&self, index: usize, cx: &Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let weak = cx.entity().downgrade();
+        let id = self.choices[index].doc.id;
+        div()
+            .id(("close-choose-file", index))
+            .px(px(8.0))
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.hover))
+            .child(tr(cx, "documents-choose-file"))
+            .on_click(move |_, _, cx| {
+                let weak = weak.clone();
+                pick_save_path(
+                    id,
+                    Box::new(move |path, cx| {
+                        if let (Some(path), Some(this)) = (path, weak.upgrade()) {
+                            this.update(cx, |this, cx| {
+                                this.choices[index].path = Some(path);
+                                cx.notify();
+                            });
+                        }
+                    }),
+                    cx,
+                );
+            })
+    }
+
+    fn row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let choice = &self.choices[index];
+        let pending = choice.doc.untitled && choice.path.is_none();
+        let folder: SharedString = match &choice.path {
+            Some(path) => path.display().to_string().into(),
+            None if choice.doc.untitled => tr(cx, "documents-not-saved-yet"),
+            None => choice.doc.folder.clone().into(),
+        };
+        let folder_label = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+            .text_color(p.muted)
+            .when(pending, |s| s.italic())
+            .child(folder);
+        let info = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(folder_label)
+            .when(choice.doc.untitled, |s| {
+                s.child(self.choose_file(index, cx))
+            });
+        let weak = cx.entity().downgrade();
+        let toggle = SegmentedButtons::new(
+            ("close-choice", index),
+            vec![
+                Segment::new(tr(cx, "documents-save-b54d7141")),
+                Segment::new(tr(cx, "documents-don-t-save")),
+            ],
+            usize::from(!choice.save),
+        )
+        .on_activate(move |segment, _, cx| {
+            if let Some(this) = weak.upgrade() {
+                this.update(cx, |this, cx| {
+                    this.choices[index].save = segment == 0;
+                    cx.notify();
+                });
+            }
+        });
+        div()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .pl(px(10.0))
+            .pr(px(14.0))
+            .when(index > 0, |s| s.border_t_1().border_color(p.line))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(choice.doc.title.clone()),
+                    )
+                    .child(info),
+            )
+            .child(toggle)
+            .into_any_element()
+    }
+}
+
+impl Render for CloseReview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let n = self.choices.len();
+        let first = self
+            .choices
+            .first()
+            .map(|c| c.doc.title.clone())
+            .unwrap_or_default();
+        let w = words(self.kind, n, &first, cx);
+        let question = if w.many.is_empty() { w.one } else { w.many };
+        let saving = self.choices.iter().filter(|c| c.save).count();
+        let rows: Vec<_> = (0..n).map(|i| self.row(i, cx)).collect();
+        let list_height = (n.min(5) as f32) * ROW_HEIGHT + 2.0;
+        body_text(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .flex_1()
+                .min_h_0()
+                .w(px(560.0))
+                .min_w_full()
+                .child(
+                    div()
+                        .mt(px(6.0))
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(question),
+                )
+                .child(
+                    div()
+                        .mt(px(-6.0))
+                        .text_color(p.muted)
+                        .child(tr(cx, "documents-changes-you-don-t-save")),
+                )
+                .child(scroll_list(
+                    field_box(cx)
+                        .flex_grow(1.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(list_height))
+                        .min_h(px((n.min(2) as f32) * ROW_HEIGHT + 2.0)),
+                    "close-review-rows",
+                    &self.scroll,
+                    0.0,
+                    rows,
+                ))
+                .child(
+                    div()
+                        .text_size(px(BODY_TEXT_PX * 12.0 / 13.0))
+                        .text_color(p.muted)
+                        .child(tr_args(
+                            cx,
+                            "documents-saves-discards",
+                            &[
+                                ("arg1", saving.to_string()),
+                                ("arg2", (n - saving).to_string()),
+                            ],
+                        )),
+                )
+                .when(!self.problem.is_empty(), |body| {
+                    body.child(
+                        div()
+                            .text_color(p.raw_danger.to_hsla())
+                            .child(self.problem.clone()),
+                    )
+                }),
+        )
+    }
+}
+
+impl DialogContent for CloseReview {
+    fn leading_actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let n = self.choices.len();
+        let first = self
+            .choices
+            .first()
+            .map(|c| c.doc.title.clone())
+            .unwrap_or_default();
+        let w = words(self.kind, n, &first, cx);
+        let kind = self.kind;
+        vec![
+            danger_button("close-without-saving", w.discard, cx, move |_, _, cx| {
+                super::dialog_window::accept(REVIEW, cx);
+                finish_close(kind, cx);
+            })
+            .into_any_element(),
+        ]
+    }
+
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let n = self.choices.len();
+        let first = self
+            .choices
+            .first()
+            .map(|c| c.doc.title.clone())
+            .unwrap_or_default();
+        let w = words(self.kind, n, &first, cx);
+        let on_save = cx.entity().downgrade();
+        footer(vec![
+            (
+                FooterRole::Accept,
+                default_button(
+                    "close-save-and-close",
+                    w.save,
+                    &self.default,
+                    move |_, _, cx| proceed(&on_save, cx),
+                )
+                .into_any_element(),
+            ),
+            (
+                FooterRole::Reject,
+                plain_button(
+                    "close-cancel",
+                    tr(cx, "documents-cancel"),
+                    true,
+                    cx,
+                    |_, _, cx| super::dialog_window::close(REVIEW, cx),
+                )
+                .into_any_element(),
+            ),
+        ])
+    }
+}
+
+fn review(kind: CloseKind, docs: Vec<Unsaved>, cx: &mut App) {
+    let n = docs.len();
+    let first = docs.first().map(|d| d.title.clone()).unwrap_or_default();
+    if n == 1 {
+        let title = words(kind, n, &first, cx).title;
+        let doc = docs.into_iter().next().expect("one document");
+        open_hosted(QUESTION, cx, move |_, cx| {
+            let view = cx.new(|cx| CloseQuestion {
+                default: cx.focus_handle().tab_stop(true),
+                kind,
+                doc,
+            });
+            let default = view.read(cx).default.clone();
+            let on_enter = view.downgrade();
+            let mut spec = DialogWindowSpec::new("", title);
+            spec.modality = Modality::Window;
+            spec.default_button = Some(default);
+            spec.on_enter = Some(Rc::new(move |_, cx| answer_save(&on_enter, cx)));
+            spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
+            (view, spec)
+        });
+    } else {
+        let choices = docs.into_iter().map(Choice::save).collect();
+        open_review(kind, choices, SharedString::default(), cx);
+    }
+}
+
+fn open_review(kind: CloseKind, choices: Vec<Choice>, problem: SharedString, cx: &mut App) {
+    let n = choices.len();
+    let first = choices
+        .first()
+        .map(|c| c.doc.title.clone())
+        .unwrap_or_default();
+    let title = words(kind, n, &first, cx).title;
+    open_hosted(REVIEW, cx, move |_, cx| {
+        let view = cx.new(|cx| CloseReview {
+            default: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::new(),
+            kind,
+            choices,
+            problem,
+        });
+        let default = view.read(cx).default.clone();
+        let on_enter = view.downgrade();
+        let mut spec = DialogWindowSpec::new(REVIEW, title);
+        spec.modality = Modality::Window;
+        spec.resizable = true;
+        spec.shrink.height = px((n.min(5) - n.min(2)) as f32 * ROW_HEIGHT);
+        spec.default_button = Some(default);
+        spec.on_enter = Some(Rc::new(move |_, cx| proceed(&on_enter, cx)));
+        spec.on_reject = Some(Rc::new(|_, cx| cancel_close(cx)));
+        (view, spec)
+    });
+}
+
+/// Qt's "new" close: the editing target is dropped and an untitled document takes its place.
+fn replace_with_new(id: DocumentId, cx: &mut App) {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    ws.update(cx, |ws, cx| {
+        let window = ws.window_of(id).unwrap_or_else(|| ws.active_window());
+        ws.close(id, cx);
+        let fresh = ws.create_new_in(window, cx);
+        ws.set_active(fresh, cx);
+    });
+}
+
+fn request_close_active(
+    kind: fn(DocumentId) -> CloseKind,
+    window: Option<&Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
+    let id = shown_document(window, cx)?;
+    match unsaved_documents(cx).into_iter().find(|doc| doc.id == id) {
+        Some(doc) => {
+            review(kind(id), vec![doc], cx);
+            Ok(json!({ "unsaved": 1 }))
+        }
+        None => {
+            finish_close(kind(id), cx);
+            Ok(json!({ "unsaved": 0 }))
+        }
+    }
+}
+
+fn toggle_setting(id: &'static str, cx: &mut App) -> Result<Value, CommandError> {
+    let settings = cx
+        .try_global::<SettingsHandle>()
+        .map(|h| h.0.clone())
+        .ok_or_else(|| CommandError::Execution("settings are not installed".into()))?;
+    let on = !settings.read(cx).boolean(id, WindowId(0));
+    settings
+        .update(cx, |s, cx| s.set(id, on, cx))
+        .map_err(|e| CommandError::Execution(format!("{e:?}")))?;
+    Ok(json!({ id: on }))
+}
+
+/// Qt's "session" review before a session replaces every open tab.
+pub(super) fn review_then_load_session(cx: &mut App) {
+    request_close(CloseKind::Session, cx);
+}
+
+fn request_close(kind: CloseKind, cx: &mut App) -> Value {
+    let docs = unsaved_documents(cx);
+    let count = docs.len();
+    if count == 0 {
+        finish_close(kind, cx);
+    } else {
+        review(kind, docs, cx);
+    }
+    json!({ "unsaved": count })
+}
+
+/// Qt's `admitClose`: a window with unsaved documents asks before it closes. The last one quits, so
+/// it asks about every document; another one takes its own documents with it.
+pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool {
+    let (kind, docs) = if crate::windows::places(cx).len() > 1 {
+        let (Some(shell), Some(ws)) = (
+            shell_window_of(closing, cx),
+            cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()),
+        ) else {
+            return true;
+        };
+        let heir = next_shell_window(shell, cx);
+        match ws.update(cx, |ws, cx| ws.remove_window(shell, heir, cx)) {
+            Ok(_) => return true,
+            Err(unsaved) => (CloseKind::Window(shell), describe(&unsaved, cx)),
+        }
+    } else {
+        (CloseKind::Quit, unsaved_documents(cx))
+    };
+    if docs.is_empty() {
+        return true;
+    }
+    review(kind, docs, cx);
+    false
+}
+
+pub(crate) fn register(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, window, cx| {
+            save_as(
+                document_to_save(window.as_deref(), cx)?,
+                Box::new(|_| {}),
+                cx,
+            );
+            Ok(json!({ "picker": true }))
+        });
+        reg.register_handler("GLOBAL_SAVE_ALL_SUBS", |_, _, cx| Ok(save_all(cx)));
+        reg.register_handler("GLOBAL_QUIT", |_, _, cx| {
+            Ok(request_close(CloseKind::Quit, cx))
+        });
+        reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
+            request_close_active(CloseKind::Tab, window.as_deref(), cx)
+        });
+        reg.register_handler("GLOBAL_REMOVE_SUBS", |_, window, cx| {
+            request_close_active(CloseKind::New, window.as_deref(), cx)
+        });
+        reg.register_handler("GLOBAL_SAVE_WITH_VIDEO_NAME", |_, _, cx| {
+            toggle_setting(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, cx)
+        });
+        reg.set_checked("GLOBAL_SAVE_WITH_VIDEO_NAME", |cx| {
+            cx.try_global::<SettingsHandle>().is_some_and(|s| {
+                s.0.read(cx)
+                    .boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, WindowId(0))
+            })
+        });
+        reg.register_handler("GLOBAL_REOPEN_WITH_ENCODING", |_, window, cx| {
+            CommandRegistry::dispatch_global(
+                "app.file_bars.choose_encoding",
+                &Value::Null,
+                window,
+                cx,
+            )
+        });
+        reg.set_availability("GLOBAL_REOPEN_WITH_ENCODING", |cx| {
+            let saved = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|ws| {
+                    let ws = ws.0.read(cx);
+                    ws.active_document().and_then(|id| ws.destination(id))
+                })
+                .is_some_and(|path| !path.as_os_str().is_empty());
+            if saved {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(Some("main-window-open-a-saved-file-first"))
+            }
+        });
+        reg.register_handler("documents.review_close", |args, _, cx| {
+            review_close(args, cx)
+        });
+    });
+}

@@ -128,6 +128,7 @@ pub struct TextField {
     italic: bool,
     filter: Option<InputFilter>,
     left_padding: f32,
+    height: Option<f32>,
     right_padding: f32,
     leading: Option<(AnyElement, f32)>,
     trailing: Option<AnyElement>,
@@ -146,6 +147,7 @@ impl TextField {
             italic: false,
             filter: None,
             left_padding: 8.0,
+            height: None,
             right_padding: 8.0,
             leading: None,
             trailing: None,
@@ -212,6 +214,12 @@ impl TextField {
         self.filter = Some(Rc::new(filter));
         self
     }
+
+    /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
 }
 
 impl RenderOnce for TextField {
@@ -257,7 +265,11 @@ impl RenderOnce for TextField {
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
-        let mut frame = field_frame(look, &c)
+        let mut frame = field_frame(look, &c);
+        if let Some(height) = self.height {
+            frame = frame.h(px(height));
+        }
+        let mut frame = frame
             .id(self.id)
             .relative()
             .pl(px(self.left_padding))
@@ -955,9 +967,9 @@ pub struct SpinBox {
     step: i64,
     decimals: u32,
     disabled: bool,
+    aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
     format: Option<SpinFormat>,
-    aria_label: Option<SharedString>,
     _input_sub: Subscription,
 }
 
@@ -978,7 +990,11 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) -> Self {
         let value = value.clamp(min, max);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(value_text(value, 0), window, cx);
+            input
+        });
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_text(window, cx);
@@ -992,9 +1008,9 @@ impl SpinBox {
             step: 1,
             decimals: 0,
             disabled: false,
+            aria_label: None,
             hovered: None,
             format: None,
-            aria_label: None,
             _input_sub: sub,
         }
     }

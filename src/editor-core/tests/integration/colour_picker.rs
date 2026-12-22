@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_editor_core::{
-    Channels, ColourPickerState, ScreenPoint, ScreenRect, ScreenSize, TagColour, ass_colour_text,
-    colour_to_html, hsl_to_hsv, hsl_to_rgb, hsv_to_hsl, hsv_to_rgb, html_to_colour,
-    move_to_pointer_origin, rgb_to_hsl, rgb_to_hsv,
+    Channels, ColourPickerState, PointerButton, PointerEventKind, PointerSample, ScreenPoint,
+    ScreenRect, ScreenSize, TagColour, ass_colour_text, colour_to_html, hsl_to_hsv, hsl_to_rgb,
+    hsv_to_hsl, hsv_to_rgb, html_to_colour, move_to_pointer_origin, rgb_to_hsl, rgb_to_hsv,
 };
 use hikari_settings::{FileStorage, MemoryStorage, Settings, ids};
 
@@ -194,5 +194,36 @@ fn move_to_pointer_follows_legacy() {
     assert_eq!(
         move_to_pointer_origin(area, tall, ScreenPoint::new(area.x + 200, area.y + 30)).y,
         area.y + area.height - tall.height
+    );
+}
+
+#[test]
+fn a_button_held_when_the_eyedropper_starts_only_reports_its_release() {
+    let start = PointerSample {
+        position: ScreenPoint::new(10, 10),
+        left: true,
+        right: false,
+    };
+    let released = PointerSample {
+        left: false,
+        ..start
+    };
+    let picked = PointerSample {
+        position: ScreenPoint::new(40, 10),
+        left: true,
+        right: false,
+    };
+
+    assert_eq!(start.changes_since(start), []);
+    assert_eq!(
+        released.changes_since(start),
+        [(PointerEventKind::Release, PointerButton::Left)]
+    );
+    assert_eq!(
+        picked.changes_since(released),
+        [
+            (PointerEventKind::Move, PointerButton::None),
+            (PointerEventKind::Press, PointerButton::Left),
+        ]
     );
 }

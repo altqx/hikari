@@ -5,14 +5,14 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
-use hikari_document::document_files::ProjectGarbageEdit;
+use hikari_document::document_files::{ProjectGarbageEdit, select_saved_active_line};
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
     HistoryStep, InvalidCommitPolicy, LAYOUT_KEY, Line, LineId, LoadCompletion, LoadError,
-    LoadEvent, LoadHandle, LoadProgress, PlaybackCursor, ReloadTarget, SaveCompletion, SaveOptions,
-    SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff, SessionEvent,
-    SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
+    LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
+    SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
+    SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
     SubtitleFormat, WakeFn, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
@@ -25,6 +25,7 @@ use hikari_task_pool::TaskPool;
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
+mod workspace_windows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsChanged {
@@ -672,6 +673,28 @@ impl SharedSessionEntity {
         ));
     }
 
+    /// Mirrors the document `window` shows, whichever window is active.
+    pub fn bind_window(
+        &mut self,
+        workspace: &Entity<WorkspaceEntity>,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) {
+        let (doc_id, session) = {
+            let ws = workspace.read(cx);
+            (ws.active_in(window), ws.active_session_in(window))
+        };
+        self.attach_active(doc_id, session, cx);
+        self._workspace_sub = Some(cx.subscribe(
+            workspace,
+            move |this, _ws, event: &WindowDocumentChanged, cx| {
+                if event.window == window {
+                    this.attach_active(event.current, event.session.clone(), cx);
+                }
+            },
+        ));
+    }
+
     fn attach_active(
         &mut self,
         doc_id: Option<DocumentId>,
@@ -1232,6 +1255,15 @@ pub struct ActiveDocumentChanged {
     pub session: Option<Entity<DocumentSessionEntity>>,
 }
 
+/// Emitted by [`WorkspaceEntity`] when one shell window shows another document.
+#[derive(Clone)]
+pub struct WindowDocumentChanged {
+    pub window: WindowId,
+    pub previous: Option<DocumentId>,
+    pub current: Option<DocumentId>,
+    pub session: Option<Entity<DocumentSessionEntity>>,
+}
+
 struct DocumentMeta {
     destination: Option<PathBuf>,
     known_bytes: Option<Vec<u8>>,
@@ -1245,12 +1277,16 @@ pub struct WorkspaceEntity {
     meta: HashMap<DocumentId, DocumentMeta>,
     open_order: Vec<DocumentId>,
     active: Option<DocumentId>,
+    active_window: WindowId,
+    other_active: HashMap<WindowId, DocumentId>,
+    document_windows: HashMap<DocumentId, WindowId>,
     reference: Option<DocumentId>,
     next_document: u64,
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
     project_garbage_source: Option<ProjectGarbageSource>,
+    titles: HashMap<DocumentId, String>,
 }
 
 /// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination;
@@ -1260,11 +1296,18 @@ pub type ProjectGarbageSource =
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
+impl EventEmitter<WindowDocumentChanged> for WorkspaceEntity {}
 
 impl Default for WorkspaceEntity {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn opened_session(loaded: Loaded) -> DocumentSession {
+    let mut session = DocumentSession::from_loaded(loaded);
+    select_saved_active_line(&mut session);
+    session
 }
 
 impl WorkspaceEntity {
@@ -1274,12 +1317,16 @@ impl WorkspaceEntity {
             meta: HashMap::new(),
             open_order: Vec::new(),
             active: None,
+            active_window: WindowId(0),
+            other_active: HashMap::new(),
+            document_windows: HashMap::new(),
             reference: None,
             next_document: 1,
             save_options: SaveOptions::default(),
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
             project_garbage_source: None,
+            titles: HashMap::new(),
         }
     }
 
@@ -1311,6 +1358,7 @@ impl WorkspaceEntity {
             .as_deref()
             .and_then(|path| path.file_name())
             .and_then(|s| s.to_str())
+            .or_else(|| self.titles.get(&id).map(String::as_str))
             .unwrap_or("Untitled");
         let full = if let Some(session) = self.session(id, cx)
             && session.is_dirty()
@@ -1386,6 +1434,19 @@ impl WorkspaceEntity {
         true
     }
 
+    /// The tab title of a document that has no file yet, such as "name (recovered)".
+    pub fn set_title(&mut self, id: DocumentId, title: impl Into<String>, cx: &mut Context<Self>) {
+        if self.meta.contains_key(&id) {
+            self.titles.insert(id, title.into());
+            cx.emit(WorkspaceChanged::TabLabelsChanged);
+            cx.notify();
+        }
+    }
+
+    pub fn title(&self, id: DocumentId) -> Option<&str> {
+        self.titles.get(&id).map(String::as_str)
+    }
+
     pub fn known_bytes(&self, id: DocumentId) -> Option<&[u8]> {
         self.meta
             .get(&id)
@@ -1401,30 +1462,12 @@ impl WorkspaceEntity {
     }
 
     pub fn create_new(&mut self, cx: &mut Context<Self>) -> DocumentId {
-        let id = self.take_document_id();
+        self.create_new_in(self.active_window, cx)
+    }
+
+    pub fn create_new_in(&mut self, window: WindowId, cx: &mut Context<Self>) -> DocumentId {
         let entity = cx.new(|_| DocumentSessionEntity::new_empty_ass());
-        self.sessions.insert(id, entity.clone());
-        self.meta.insert(
-            id,
-            DocumentMeta {
-                destination: None,
-                known_bytes: None,
-                generation: 1,
-                last_save: None,
-            },
-        );
-        self.open_order.push(id);
-        let previous = self.active;
-        self.active = Some(id);
-        cx.emit(WorkspaceChanged::Opened(id));
-        cx.emit(WorkspaceChanged::Activated(Some(id)));
-        cx.emit(ActiveDocumentChanged {
-            previous,
-            current: Some(id),
-            session: Some(entity),
-        });
-        cx.notify();
-        id
+        self.open_tab(window, entity, None, None, cx)
     }
 
     pub fn create_unsaved(
@@ -1432,36 +1475,61 @@ impl WorkspaceEntity {
         document: SubtitleDocument,
         cx: &mut Context<Self>,
     ) -> DocumentId {
-        let id = self.take_document_id();
+        self.create_unsaved_in(self.active_window, document, cx)
+    }
+
+    pub fn create_unsaved_in(
+        &mut self,
+        window: WindowId,
+        document: SubtitleDocument,
+        cx: &mut Context<Self>,
+    ) -> DocumentId {
         let mut session = DocumentSession::new(document, false);
         session.mark_unsaved();
         let entity = cx.new(|_| DocumentSessionEntity::new(session));
-        self.sessions.insert(id, entity.clone());
+        self.open_tab(window, entity, None, None, cx)
+    }
+
+    fn open_tab(
+        &mut self,
+        window: WindowId,
+        entity: Entity<DocumentSessionEntity>,
+        destination: Option<PathBuf>,
+        known_bytes: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) -> DocumentId {
+        let id = self.take_document_id();
+        self.sessions.insert(id, entity);
         self.meta.insert(
             id,
             DocumentMeta {
-                destination: None,
-                known_bytes: None,
+                destination,
+                known_bytes,
                 generation: 1,
                 last_save: None,
             },
         );
         self.open_order.push(id);
-        let previous = self.active;
-        self.active = Some(id);
+        self.document_windows.insert(id, window);
         cx.emit(WorkspaceChanged::Opened(id));
-        cx.emit(WorkspaceChanged::Activated(Some(id)));
-        cx.emit(ActiveDocumentChanged {
-            previous,
-            current: Some(id),
-            session: Some(entity),
-        });
+        self.show_in(window, Some(id), cx);
         cx.notify();
         id
     }
 
     pub fn activate_staged(
         &mut self,
+        staged: StagedOpen,
+        cx: &mut Context<Self>,
+    ) -> Result<DocumentId, LoadError> {
+        self.activate_staged_in(self.active_window, staged, cx)
+    }
+
+    /// Opens a loaded file in `window`, the one it was asked for in, whichever is active by now.
+    /// A reload stays in its document's window, and a reference outside the tabs isn't shown.
+    pub fn activate_staged_in(
+        &mut self,
+        window: WindowId,
         staged: StagedOpen,
         cx: &mut Context<Self>,
     ) -> Result<DocumentId, LoadError> {
@@ -1481,65 +1549,41 @@ impl WorkspaceEntity {
                 return Err(LoadError::StaleTarget);
             }
             entity.update(cx, |doc, cx| {
-                doc.replace_session(DocumentSession::from_loaded(staged.loaded), cx);
+                doc.replace_session(opened_session(staged.loaded), cx);
             });
             meta.known_bytes = Some(staged.file_bytes);
             meta.generation += 1;
             meta.last_save = None;
-            let previous = self.active;
-            self.active = Some(target.document);
-            cx.emit(WorkspaceChanged::Activated(Some(target.document)));
-            cx.emit(ActiveDocumentChanged {
-                previous,
-                current: Some(target.document),
-                session: Some(entity),
-            });
+            if self.open_order.contains(&target.document) {
+                let window = self.window_of(target.document).unwrap_or(window);
+                self.show_in(window, Some(target.document), cx);
+            }
             cx.notify();
             return Ok(target.document);
         }
 
-        let id = self.take_document_id();
-        let entity =
-            cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(staged.loaded)));
-        self.sessions.insert(id, entity.clone());
-        self.meta.insert(
-            id,
-            DocumentMeta {
-                destination: Some(staged.path),
-                known_bytes: Some(staged.file_bytes),
-                generation: 1,
-                last_save: None,
-            },
-        );
-        self.open_order.push(id);
-        let previous = self.active;
-        self.active = Some(id);
-        cx.emit(WorkspaceChanged::Opened(id));
-        cx.emit(WorkspaceChanged::Activated(Some(id)));
-        cx.emit(ActiveDocumentChanged {
-            previous,
-            current: Some(id),
-            session: Some(entity),
-        });
-        cx.notify();
-        Ok(id)
+        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
+        Ok(self.open_tab(
+            window,
+            entity,
+            Some(staged.path),
+            Some(staged.file_bytes),
+            cx,
+        ))
     }
 
+    /// Shows `id` in its window and activates that window.
     pub fn set_active(&mut self, id: DocumentId, cx: &mut Context<Self>) -> bool {
-        let Some(entity) = self.sessions.get(&id).cloned() else {
+        let Some(window) = self.window_of(id) else {
             return false;
         };
         if self.active == Some(id) || !self.reference_lets_activate(id, cx) {
             return false;
         }
-        let previous = self.active;
-        self.active = Some(id);
-        cx.emit(WorkspaceChanged::Activated(Some(id)));
-        cx.emit(ActiveDocumentChanged {
-            previous,
-            current: Some(id),
-            session: Some(entity),
-        });
+        if self.active_in(window) != Some(id) {
+            self.show_in(window, Some(id), cx);
+        }
+        self.activate_window(window, cx);
         cx.notify();
         true
     }
@@ -1549,23 +1593,14 @@ impl WorkspaceEntity {
             return false;
         }
         self.meta.remove(&id);
-        let prev_idx = self.open_order.iter().position(|&d| d == id);
+        self.titles.remove(&id);
+        let at = self.tab_index(id);
         self.open_order.retain(|&d| d != id);
-        if self.active == Some(id) {
-            let previous = self.active;
-            self.active = prev_idx.and_then(|i| {
-                self.open_order
-                    .get(i)
-                    .or_else(|| i.checked_sub(1).and_then(|p| self.open_order.get(p)))
-                    .copied()
-            });
-            let next_session = self.active_session_entity();
-            cx.emit(WorkspaceChanged::Activated(self.active));
-            cx.emit(ActiveDocumentChanged {
-                previous,
-                current: self.active,
-                session: next_session,
-            });
+        if let Some(window) = self.document_windows.remove(&id)
+            && self.active_in(window) == Some(id)
+        {
+            let next = self.tab_taking_place(window, at);
+            self.show_in(window, next, cx);
         }
         self.reference_after_close(id, cx);
         cx.emit(WorkspaceChanged::Closed(id));

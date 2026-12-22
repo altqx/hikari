@@ -9,6 +9,11 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowId(pub u32);
 
+impl WindowId {
+    /// Never opened, so it reads Yours: the user tier without any window's Project.
+    pub const YOURS: Self = Self(u32::MAX);
+}
+
 /// One [`Hub::bind`], to undo with [`Hub::unbind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BindingId(u64);
