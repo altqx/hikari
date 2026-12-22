@@ -114,7 +114,8 @@ impl TabLayoutController {
                 .clone(),
             locked: live_locked,
             dock: live_dock,
-            floating: live_floating,
+            floating: Vec::new(),
+            floating_windows: live_floating,
         };
         self.tabs[self.active_index].arrangement = live_envelope.clone();
         self.active_index = target_index;
@@ -141,8 +142,12 @@ impl TabLayoutController {
             return Task::ready(Err(DockError::Engine(err.to_string())));
         }
 
-        let restore_floating =
-            FloatingHost::restore_floating(floating_host, target.floating, available, cx);
+        let restore_floating = FloatingHost::restore_floating(
+            floating_host,
+            target.resolved_floating_windows(),
+            available,
+            cx,
+        );
         cx.spawn(async move |_| {
             restore_floating.await?;
             Ok(TabSwitchOutcome::SwappedLayout)

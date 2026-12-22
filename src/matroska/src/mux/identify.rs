@@ -30,6 +30,10 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let supported = container
+        .and_then(|c| c.get("supported"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let container_props = container.and_then(|c| c.get("properties"));
     let title = container_props
         .and_then(|p| p.get("title"))
@@ -94,13 +98,13 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
             .and_then(parse_dimensions)
             .unwrap_or((None, None));
 
-        let codec_private_text = props
+        let codec_private = props
             .and_then(|p| p.get("codec_private_data"))
             .and_then(Value::as_str)
             .unwrap_or("");
         let from_earlier_hikarisub_mux =
             props.and_then(|p| p.get("tag_hikarisub_source")).is_some()
-                || codec_private_text.contains("HikariSub Source:");
+                || hex_contains(codec_private, b"HikariSub Source:");
 
         tracks.push(SourceTrack {
             id,
@@ -168,6 +172,7 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
 
     Ok(MuxSource {
         file_name,
+        supported,
         container_type,
         title,
         duration_ns,
@@ -181,6 +186,18 @@ pub fn parse_mkvmerge_identify_json(bytes: &[u8]) -> Result<MuxSource, MuxError>
 
 fn bool_prop(props: Option<&Value>, key: &str) -> Option<bool> {
     props.and_then(|p| p.get(key)).and_then(Value::as_bool)
+}
+
+/// `mkvmerge -J` prints a track's private data as hex.
+fn hex_contains(hex: &str, wanted: &[u8]) -> bool {
+    let bytes: Vec<u8> = hex
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map_while(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    bytes.windows(wanted.len()).any(|part| part == wanted)
 }
 
 fn parse_dimensions(dim: &str) -> Option<(Option<u32>, Option<u32>)> {
