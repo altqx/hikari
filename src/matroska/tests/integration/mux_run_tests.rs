@@ -230,6 +230,37 @@ fn the_old_output_stays_until_the_new_one_passed_the_check() {
 }
 
 #[test]
+fn an_output_that_is_a_link_stays_one_and_its_target_is_written() {
+    let mut bench = Bench::new();
+    fs::create_dir(bench.dir.join("real")).unwrap();
+    fs::write(bench.dir.join("real/episode.mkv"), "OLD").unwrap();
+    symlink("real/episode.mkv", bench.dir.join("link.mkv")).unwrap();
+    bench.plan.output_path = bench.dir.join("link.mkv");
+    let outcome = bench.run().unwrap();
+    assert_eq!(outcome.final_output, bench.dir.join("link.mkv"));
+    assert!(bench.dir.join("link.mkv").is_symlink());
+    assert_eq!(bench.read("real/episode.mkv").unwrap(), "NEW");
+}
+
+#[test]
+fn options_that_send_messages_to_a_file_are_refused_wherever_they_are() {
+    let bench = Bench::new();
+    let redirect = |option: &str| vec![option.to_owned(), "source.mkv".to_owned()];
+    let mut for_all = bench.plan.clone();
+    for_all.additional_options = redirect("--redirect-output");
+    let mut for_a_track = bench.plan.clone();
+    for_a_track.tracks[0].additional_options = redirect("-r");
+    let mut as_a_value = bench.plan.clone();
+    as_a_value.title = Some("-r".to_owned());
+    for plan in [for_all, for_a_track, as_a_value] {
+        let refused = run_mkvmerge(&bench.tools, &plan, true, None, |_| {}, nothing_more);
+        assert_eq!(refused.unwrap_err(), MuxError::MessagesRedirected);
+    }
+    assert_eq!(bench.read("source.mkv").unwrap(), "SOURCE");
+    assert_eq!(bench.read("out.mkv").unwrap(), "OLD");
+}
+
+#[test]
 fn a_mux_that_cannot_fit_is_refused_before_it_starts() {
     const HUGE: u64 = 1 << 43;
     let mut bench = Bench::new();

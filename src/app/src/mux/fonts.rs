@@ -538,19 +538,22 @@ impl FontProof {
             .collect();
         let mut mismatches = Vec::new();
         for text in self.inputs.kept(&self.plan) {
-            let before = self
-                .service
-                .collect(&text.script, &environment, Some(cancel))
-                .map_err(cannot_draw)?;
-            let with_its_own = FontCollection {
-                fonts: read_back.clone(),
-                ..before
-            };
             let drawn = self
                 .service
-                .verify_reimport(&text.script, &with_its_own, "")
-                .map_err(cannot_draw)?;
-            if !drawn.identical {
+                .collect(&text.script, &environment, Some(cancel))
+                .and_then(|before| {
+                    let with_its_own = FontCollection {
+                        fonts: read_back.clone(),
+                        ..before
+                    };
+                    self.service
+                        .verify_reimport(&text.script, &with_its_own, "")
+                });
+            let looks_the_same = match drawn {
+                Err(FontError::Cancelled) => return Err(MuxError::Cancelled),
+                drawn => drawn.is_ok_and(|drawn| drawn.identical),
+            };
+            if !looks_the_same {
                 let kept_before = self.plan.tracks[..text.track]
                     .iter()
                     .filter(|track| track.keep);
@@ -560,16 +563,6 @@ impl FontProof {
             }
         }
         Ok(mismatches)
-    }
-}
-
-fn cannot_draw(error: FontError) -> MuxError {
-    match error {
-        FontError::Cancelled => MuxError::Cancelled,
-        other => MuxError::ToolFailed {
-            tool: "libass".to_owned(),
-            said: other.to_string(),
-        },
     }
 }
 

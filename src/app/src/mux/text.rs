@@ -72,7 +72,40 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
             &[("part", format!("{{{part}}}"))],
         ),
         MuxError::SplittingUnsupported => tr(cx, "matroska-mux-error-no-splitting"),
-        other => with("matroska-mux-error-other", &[("reason", other.to_string())]),
+        MuxError::MessagesRedirected => tr(cx, "matroska-mux-error-messages-redirected"),
+        MuxError::UnknownTrackProperty { name } => with(
+            "matroska-mux-error-unknown-track-property",
+            &[("name", name.clone())],
+        ),
+        MuxError::BadChapters { reason } => with(
+            "matroska-mux-error-bad-chapters",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadRecipe { reason } => with(
+            "matroska-mux-error-bad-recipe",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadMtxcfg { reason } => with(
+            "matroska-mux-error-bad-mtxcfg",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::UnsupportedMtxcfgVersion { version } => with(
+            "matroska-mux-error-mtxcfg-version",
+            &[("version", version.to_string())],
+        ),
+        MuxError::BadQueueFile { reason } => with(
+            "matroska-mux-error-bad-queue",
+            &[("reason", reason.clone())],
+        ),
+        MuxError::BadArgument { argument } => with(
+            "matroska-mux-error-bad-argument",
+            &[("argument", argument.clone())],
+        ),
+        MuxError::MissingArgument { after } => with(
+            "matroska-mux-error-missing-argument",
+            &[("after", after.clone())],
+        ),
+        MuxError::Cancelled => tr(cx, "matroska-mux-error-cancelled"),
     }
 }
 
@@ -82,7 +115,11 @@ pub(super) fn font_error(why: &FontCheckError, cx: &App) -> SharedString {
         FontCheckError::Renderer(FontError::RendererUnavailable) => {
             tr(cx, "matroska-mux-error-no-renderer")
         }
-        FontCheckError::Renderer(why) => SharedString::from(why.to_string()),
+        FontCheckError::Renderer(FontError::InvalidInput) => {
+            tr(cx, "matroska-mux-error-not-drawable")
+        }
+        FontCheckError::Renderer(FontError::Cancelled) => tr(cx, "matroska-mux-error-cancelled"),
+        FontCheckError::Renderer(FontError::Io(said)) => SharedString::from(said.clone()),
     }
 }
 
