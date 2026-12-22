@@ -4,6 +4,7 @@ use gpui::{
 };
 use hikari_theme::{Colour, IconBridge, ResolvedTheme, ThemeMetrics};
 
+use crate::i18n_layout::program_direction;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
 /// Darkens like `QColor::darker(factor * 100)`: HSV value divided by `factor`.
@@ -277,8 +278,9 @@ pub fn tinted_icon(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    let rtl = program_direction(cx).is_rtl();
     IconBridge::try_global(cx)
-        .and_then(|bridge| bridge.icon_element(role, px(size), ink, accent, false, window))
+        .and_then(|bridge| bridge.icon_element(role, px(size), ink, accent, rtl, window))
         .map(IntoElement::into_any_element)
         .unwrap_or_else(|| div().size(px(size)).flex_none().into_any_element())
 }

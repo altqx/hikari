@@ -291,8 +291,9 @@ pub fn icon_element(
     } else {
         (colour, icons.accent)
     };
+    let rtl = program_direction(cx).is_rtl();
     bridge
-        .icon_element(role, px(size), ink, accent, false, window)
+        .icon_element(role, px(size), ink, accent, rtl, window)
         .map(IntoElement::into_any_element)
 }
 
