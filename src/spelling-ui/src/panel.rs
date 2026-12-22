@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
-use hikari_i18n::{FluentArgs, I18n};
+use hikari_i18n::FluentArgs;
 use hikari_settings::{Tier, WindowId, ids};
 use hikari_shell::controls::{
     Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
@@ -38,12 +38,13 @@ use crate::grammar::{
     GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
     GrammarWalkViewState,
 };
+use crate::panel_menu::register_menu_commands;
 use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
-const BODY_TEXT_PX: f32 = 13.33;
+pub(crate) const BODY_TEXT_PX: f32 = 13.33;
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -51,51 +52,6 @@ pub enum CheckPanelMode {
     #[default]
     Spelling,
     Grammar,
-}
-
-/// View model for the "Words added to dictionary" management dialog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AddedWordsDialogState {
-    pub open: bool,
-    pub filter: String,
-    pub words: Vec<String>,
-    pub selected: Vec<String>,
-}
-
-impl AddedWordsDialogState {
-    pub fn open_with_words(&mut self, words: Vec<String>) {
-        self.open = true;
-        self.filter.clear();
-        self.words = words;
-        self.selected.clear();
-    }
-
-    pub fn filtered_words(&self) -> Vec<&str> {
-        let query = self.filter.trim().to_lowercase();
-        self.words
-            .iter()
-            .filter(|w| query.is_empty() || w.to_lowercase().contains(&query))
-            .map(String::as_str)
-            .collect()
-    }
-
-    pub fn empty_label(&self, i18n: &I18n) -> String {
-        if self.words.is_empty() {
-            i18n.get("spelling-no-words-added").into_owned()
-        } else {
-            i18n.get("spelling-no-matching-words").into_owned()
-        }
-    }
-
-    pub fn remove_button_label(&self, i18n: &I18n) -> String {
-        if self.selected.is_empty() {
-            i18n.get("spelling-remove").into_owned()
-        } else {
-            let mut args = FluentArgs::new();
-            args.set("count", self.selected.len() as i64);
-            i18n.format("spelling-remove-word-s", &args)
-        }
-    }
 }
 
 /// L3 GPUI Spellchecker & Grammar dock panel view.
@@ -107,7 +63,6 @@ pub struct SpellCheckerPanel {
     grammar_walk: GrammarWalkViewState,
     replacement_text: String,
     selected_suggestion: Option<usize>,
-    added_words_dialog: AddedWordsDialogState,
     focus_handle: FocusHandle,
     checking: bool,
     walk: Option<SpellingWalkViewState>,
@@ -162,7 +117,6 @@ impl SpellCheckerPanel {
             grammar_walk: GrammarWalkViewState::default(),
             replacement_text: String::new(),
             selected_suggestion: None,
-            added_words_dialog: AddedWordsDialogState::default(),
             focus_handle: cx.focus_handle(),
             checking: false,
             walk: None,
@@ -236,20 +190,6 @@ impl SpellCheckerPanel {
 
     pub fn selected_suggestion(&self) -> Option<usize> {
         self.selected_suggestion
-    }
-
-    pub fn open_added_words(&mut self, cx: &mut Context<Self>) {
-        let words = self.spelling.read(cx).added_words();
-        self.added_words_dialog.open_with_words(words);
-        cx.notify();
-    }
-
-    pub fn added_words_dialog(&self) -> &AddedWordsDialogState {
-        &self.added_words_dialog
-    }
-
-    pub fn added_words_dialog_mut(&mut self) -> &mut AddedWordsDialogState {
-        &mut self.added_words_dialog
     }
 }
 
@@ -1341,6 +1281,7 @@ pub fn register_spellchecker_panel(
                 open_spellchecker(cx);
                 Ok(json!({ "panel": SPELLCHECKER_PANEL_NAME }))
             });
+            register_menu_commands(registry);
         });
     }
 }
