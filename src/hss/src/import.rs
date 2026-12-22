@@ -385,7 +385,7 @@ pub fn import_ass(
     }
 
     let mut group_blocks: Vec<GroupBlock> = Vec::new();
-    let mut current_group: Option<HssId> = None;
+    let mut open_groups: Vec<Option<HssId>> = Vec::new();
     let mut fold_groups_by_id: HashMap<String, HssId> = HashMap::new();
     let mut content_blocks: Vec<HssBlock> = Vec::new();
     let mut template_blocks: Vec<TemplateBlock> = Vec::new();
@@ -398,6 +398,8 @@ pub fn import_ass(
         let actor = String::from_utf8_lossy(v.actor).into_owned();
         let text = String::from_utf8_lossy(v.text).into_owned();
 
+        open_groups.resize(line.group_depth(), None);
+        let current_group = open_groups.last().cloned().flatten();
         if v.group == GroupMarker::Description {
             let gid = next_unique_id(&mut used_ids)?;
             let gname = if !text.is_empty() {
@@ -410,10 +412,10 @@ pub fn import_ass(
             group_blocks.push(GroupBlock {
                 id: gid.clone(),
                 name: gname,
-                parent: None,
+                parent: current_group,
                 meta: BlockMeta::edited_default(),
             });
-            current_group = Some(gid);
+            open_groups.push(Some(gid));
             continue;
         }
 
@@ -478,11 +480,7 @@ pub fn import_ass(
                 margin_left: v.margin_left,
                 margin_right: v.margin_right,
                 margin_vertical: v.margin_vertical,
-                group: if v.group != GroupMarker::None {
-                    current_group.clone()
-                } else {
-                    None
-                },
+                group: current_group,
                 comment: v.comment,
                 tag,
                 syllables,
@@ -790,11 +788,7 @@ fn line_from_ass(
     used_ids: &mut HashSet<HssId>,
 ) -> Result<LineBlock, IdError> {
     let v = line.view();
-    let mut group = if v.group != GroupMarker::None {
-        current_group.cloned()
-    } else {
-        None
-    };
+    let mut group = current_group.cloned();
     let mut run_order = None;
     let mut plane = None;
     let mut motion_set = None;
@@ -862,7 +856,8 @@ fn line_from_ass(
         group,
         comment: v.comment,
         bookmark: v.bookmark,
-        hidden: v.visibility == hikari_subtitle::LineVisibility::Hidden,
+        hidden: v.visibility == hikari_subtitle::LineVisibility::Hidden
+            && !line.is_in_closed_group(),
         forced: false,
         sound: false,
         status: None,

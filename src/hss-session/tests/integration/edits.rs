@@ -9,7 +9,8 @@ use hikari_hss::{
 };
 use hikari_hss_session::{FsIncludeResolver, HssSaveRefusal, UnsupportedEdit};
 use hikari_subtitle::{
-    AttachmentKind, Extradata, Line, OpaqueRecord, Record, SectionKind, SharedLine, SourceSpan,
+    AttachmentKind, Extradata, GroupMarker, Line, LineId, OpaqueRecord, Record, SectionKind,
+    SharedLine, SourceSpan,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -487,5 +488,198 @@ fn a_style_renamed_and_later_restyled_keeps_what_the_document_cant_show() {
         assert!(doc.edit_style(2, fields));
         let written = String::from_utf8(encode(&doc).unwrap().bytes).unwrap();
         assert_eq!(written.matches("direction: rtl").count(), 1, "{written}");
+    }
+}
+
+const GROUPED: &str = "HikariSub Source 1
+include: op.hss
+
+[style Default]
+font: 72 Gandhi Sans
+
+[group g4h2k7ma] Cold open
+
+@k3m5x2qa 1 2
+group: g4h2k7ma
+> One
+
+@p7d4n2ce 2 3
+group: g4h2k7ma
+> Two
+
+@x2b6t7mq 3 4
+> Three
+
+[karaoke r6m2q4za] 4 5
+~ 0 La
+translation: Song
+";
+
+fn regroup(doc: &mut SubtitleDocument, id: &str, nth: usize, markers: &[GroupMarker]) {
+    let mut line = line_of(doc, id, nth);
+    let names_one = line.group == GroupMarker::Description;
+    line.set_group_markers(markers.to_vec(), names_one);
+    assert!(doc.replace_line(SharedLine::new(line)));
+}
+
+fn add_group(doc: &mut SubtitleDocument, after: LineId, name: &str, outer: &[GroupMarker]) {
+    let mut line = Line {
+        comment: true,
+        text: name.as_bytes().to_vec(),
+        ..Line::default()
+    };
+    line.set_group_markers(outer.to_vec(), true);
+    assert!(
+        doc.insert_line_after(after, &SharedLine::new(line))
+            .is_some()
+    );
+}
+
+fn outline(doc: &SubtitleDocument) -> Vec<String> {
+    doc.lines()
+        .map(|line| {
+            let name = if line.group == GroupMarker::Description {
+                "+"
+            } else {
+                ""
+            };
+            format!(
+                "{}{name}{}",
+                "-".repeat(line.group_depth()),
+                text(&line.text)
+            )
+        })
+        .collect()
+}
+
+const OPENED: GroupMarker = GroupMarker::Opened;
+
+#[test]
+fn groups_are_edited_as_the_documents_group_lines() {
+    let edits: [(&str, Edit, &[&str]); 7] = [
+        (
+            "rename",
+            |d| change(d, "g4h2k7ma", |l| l.text = b"Opening".to_vec()),
+            &["+Opening", "-One", "-Two", "Three", "La", "Song"],
+        ),
+        (
+            "make",
+            |d| {
+                add_group(d, line_of(d, "p7d4n2ce", 0).id, "Street", &[]);
+                regroup(d, "x2b6t7mq", 0, &[OPENED]);
+            },
+            &[
+                "+Cold open",
+                "-One",
+                "-Two",
+                "+Street",
+                "-Three",
+                "La",
+                "Song",
+            ],
+        ),
+        (
+            "nest",
+            |d| {
+                add_group(d, line_of(d, "k3m5x2qa", 0).id, "Signs", &[OPENED]);
+                regroup(d, "p7d4n2ce", 0, &[OPENED, OPENED]);
+            },
+            &[
+                "+Cold open",
+                "-One",
+                "-+Signs",
+                "--Two",
+                "Three",
+                "La",
+                "Song",
+            ],
+        ),
+        (
+            "move a line out",
+            |d| regroup(d, "p7d4n2ce", 0, &[]),
+            &["+Cold open", "-One", "Two", "Three", "La", "Song"],
+        ),
+        (
+            "move lines and karaoke in",
+            |d| {
+                regroup(d, "x2b6t7mq", 0, &[OPENED]);
+                regroup(d, "r6m2q4za", 0, &[OPENED]);
+                regroup(d, "r6m2q4za", 1, &[OPENED]);
+            },
+            &["+Cold open", "-One", "-Two", "-Three", "-La", "-Song"],
+        ),
+        (
+            "ungroup",
+            |d| {
+                assert!(d.remove_line(line_of(d, "g4h2k7ma", 0).id));
+                regroup(d, "k3m5x2qa", 0, &[]);
+                regroup(d, "p7d4n2ce", 0, &[]);
+            },
+            &["One", "Two", "Three", "La", "Song"],
+        ),
+        (
+            "delete the group with its lines",
+            |d| {
+                for id in ["g4h2k7ma", "k3m5x2qa", "p7d4n2ce"] {
+                    assert!(d.remove_line(line_of(d, id, 0).id));
+                }
+            },
+            &["Three", "La", "Song"],
+        ),
+    ];
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    for (name, edit, expected) in edits {
+        let mut doc = open(GROUPED, &includes);
+        edit(&mut doc);
+        let save = encode(&doc).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let written = String::from_utf8(save.bytes).unwrap();
+        let reopened = outline(&open(&written, &includes));
+        assert_eq!(reopened[2..], *expected, "{name}\n{written}");
+        let groups = expected.iter().filter(|line| line.contains('+')).count();
+        assert_eq!(written.matches("[group ").count(), groups, "{name}");
+    }
+}
+
+#[test]
+fn folding_a_group_leaves_the_file_as_it_was() {
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    let mut doc = open(GROUPED, &includes);
+    for id in ["k3m5x2qa", "p7d4n2ce"] {
+        regroup(&mut doc, id, 0, &[GroupMarker::Closed]);
+    }
+    let bytes = encode(&doc).unwrap().bytes;
+    assert_eq!(String::from_utf8(bytes).unwrap(), GROUPED);
+}
+
+#[test]
+fn a_group_change_the_file_cant_hold_refuses_the_save() {
+    let edits: [(&str, usize, Edit); 3] = [
+        ("x2b6t7mq", 0, |d| {
+            assert!(d.remove_line(line_of(d, "g4h2k7ma", 0).id));
+            regroup(d, "k3m5x2qa", 0, &[]);
+            regroup(d, "p7d4n2ce", 0, &[]);
+            regroup(d, "x2b6t7mq", 0, &[OPENED]);
+        }),
+        ("r6m2q4za", 1, |d| {
+            add_group(d, line_of(d, "r6m2q4za", 0).id, "Between", &[]);
+            regroup(d, "r6m2q4za", 1, &[OPENED]);
+        }),
+        ("c2b3c4d5", 0, |d| {
+            add_group(d, line_of(d, "b2b3c4d5", 0).id, "Song", &[]);
+            regroup(d, "c2b3c4d5", 0, &[OPENED]);
+        }),
+    ];
+    let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
+    for (id, nth, edit) in edits {
+        let mut doc = open(GROUPED, &includes);
+        let line = line_of(&doc, id, nth).id;
+        edit(&mut doc);
+        let Err(HssSaveRefusal::Unsupported(problems)) = encode(&doc) else {
+            panic!("{id} saved");
+        };
+        assert!(
+            problems.contains(&UnsupportedEdit::GroupMarkers { line }),
+            "{id}: {problems:?}"
+        );
     }
 }

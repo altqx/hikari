@@ -1,4 +1,4 @@
-use crate::{MemoryIncludes, open};
+use crate::{MemoryIncludes, line_of, open};
 use hikari_ass::load_ass;
 use hikari_document::SubtitleDocument;
 use hikari_grid_core::RowKind;
@@ -112,13 +112,7 @@ fn row_kinds_cover_every_hss_and_inferred_ass_row() {
             (K::GeneratedLine, Some(L::Generated), None, 1),
         ]
     );
-    assert_eq!(
-        rows[1].row,
-        RowRef::Group {
-            id: HssId::parse("g4h2k7ma").unwrap(),
-            name: "Cold open".to_owned()
-        }
-    );
+    assert_eq!(rows[1].row, RowRef::Line(line_of(&doc, "g4h2k7ma", 0).id));
     let run = rows[7].run.as_ref().unwrap();
     assert_eq!(
         run.generator,

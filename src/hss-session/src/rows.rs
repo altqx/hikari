@@ -78,7 +78,6 @@ pub struct GeneratedRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowRef {
     Line(LineId),
-    Group { id: HssId, name: String },
     GeneratedRun { source: LineId },
     GeneratedLine { source: LineId, index: usize },
 }
@@ -104,53 +103,6 @@ impl RowFacts {
             depth,
             run: None,
         }
-    }
-}
-
-const MAX_GROUP_DEPTH: usize = 64;
-
-struct Groups<'a> {
-    by_id: HashMap<&'a HssId, (&'a str, Option<&'a HssId>)>,
-    open: Vec<&'a HssId>,
-}
-
-impl<'a> Groups<'a> {
-    fn chain(&self, innermost: &'a HssId) -> Vec<&'a HssId> {
-        let mut chain = vec![innermost];
-        while chain.len() < MAX_GROUP_DEPTH
-            && let Some((_, Some(parent))) = chain.last().and_then(|id| self.by_id.get(id))
-            && !chain.contains(parent)
-        {
-            chain.push(parent);
-        }
-        chain.reverse();
-        chain
-    }
-
-    fn enter(&mut self, group: Option<&'a HssId>, rows: &mut Vec<RowFacts>) -> usize {
-        let chain = group.map(|g| self.chain(g)).unwrap_or_default();
-        let shared = self
-            .open
-            .iter()
-            .zip(&chain)
-            .take_while(|(a, b)| a == b)
-            .count();
-        for (depth, id) in chain.iter().enumerate().skip(shared) {
-            let name = self.by_id.get(id).map_or("", |(name, _)| name);
-            rows.push(RowFacts {
-                row: RowRef::Group {
-                    id: (*id).clone(),
-                    name: name.to_owned(),
-                },
-                kind: HssRowKind::GroupHeader,
-                lock: None,
-                include: None,
-                depth,
-                run: None,
-            });
-        }
-        self.open = chain;
-        self.open.len()
     }
 }
 
@@ -212,6 +164,9 @@ impl HssBinding {
     fn origin_row(&self, line: &Line, origin: Option<&Origin>, depth: usize) -> RowFacts {
         let lock = origin.and_then(Self::lock_of);
         match origin.map(|origin| &origin.kind) {
+            _ if line.group == GroupMarker::Description => {
+                RowFacts::line(line.id, HssRowKind::GroupHeader, None, depth)
+            }
             Some(OriginKind::Karaoke { .. }) => {
                 RowFacts::line(line.id, HssRowKind::KaraokeBlock, lock, depth)
             }
@@ -222,22 +177,13 @@ impl HssBinding {
                 include: Some(file.clone()),
                 ..RowFacts::line(line.id, HssRowKind::IncludedLine, lock, depth)
             },
-            Some(OriginKind::Own { .. }) | None if line.comment => {
+            Some(OriginKind::Own { .. } | OriginKind::Group { .. }) | None if line.comment => {
                 RowFacts::line(line.id, HssRowKind::CommentLine, None, depth)
             }
-            Some(OriginKind::Own { .. }) | None => {
+            Some(OriginKind::Own { .. } | OriginKind::Group { .. }) | None => {
                 RowFacts::line(line.id, HssRowKind::Line, None, depth)
             }
         }
-    }
-
-    fn group_of(&self, origin: Option<&Origin>) -> Option<&HssId> {
-        let id = &origin?.id;
-        self.hss.blocks.iter().find_map(|b| match b {
-            HssBlock::Line(l) if &l.id == id => l.group.as_ref(),
-            HssBlock::Karaoke(k) if &k.id == id => k.group.as_ref(),
-            _ => None,
-        })
     }
 
     fn push_run(
@@ -280,18 +226,6 @@ impl HssBinding {
         document: &SubtitleDocument,
         generated: Option<&GeneratedLines>,
     ) -> Vec<RowFacts> {
-        let mut groups = Groups {
-            by_id: self
-                .hss
-                .blocks
-                .iter()
-                .filter_map(|b| match b {
-                    HssBlock::Group(g) => Some((&g.id, (g.name.as_str(), g.parent.as_ref()))),
-                    _ => None,
-                })
-                .collect(),
-            open: Vec::new(),
-        };
         let sources: HashMap<LineId, &HssId> = generated
             .into_iter()
             .flat_map(|g| g.keys())
@@ -309,18 +243,7 @@ impl HssBinding {
                 self.push_run(&mut rows, source, id, generated, depth);
                 pending = None;
             }
-            let included = matches!(
-                origin.map(|origin| &origin.kind),
-                Some(OriginKind::Included { .. })
-            );
-            let depth = groups.enter(
-                if included {
-                    None
-                } else {
-                    self.group_of(origin)
-                },
-                &mut rows,
-            );
+            let depth = line.group_depth();
             rows.push(self.origin_row(line, origin, depth));
             if let Some(id) = sources.get(&line.id) {
                 pending = Some((line.id, id, depth));

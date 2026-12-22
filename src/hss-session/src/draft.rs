@@ -47,6 +47,17 @@ impl<'a> Draft<'a> {
         }
     }
 
+    /// Adds `groups` after the last group, or where groups go when there is none.
+    pub(crate) fn add_groups(&mut self, groups: Vec<DraftBlock<'a>>) {
+        let order = groups.first().map_or(0, |group| group.canonical_order());
+        let at = self
+            .blocks
+            .iter()
+            .rposition(|block| block.canonical_order() <= order)
+            .map_or(0, |last| last + 1);
+        self.blocks.splice(at..at, groups);
+    }
+
     pub(crate) fn encode(&self) -> Vec<u8> {
         encode_with_blocks(
             self.opened,

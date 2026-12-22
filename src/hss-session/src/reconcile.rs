@@ -1,10 +1,9 @@
-use crate::binding::UnsupportedEdit;
 use crate::draft::{Draft, DraftBlock};
 use crate::project::{LineData, projected_line, shown_style_name};
 use hikari_hss::{
     AssBlock, AssExtraDataEntry, BlockMeta, HssBlock, HssId, LineBlock, StyleBlock, format_hss_time,
 };
-use hikari_subtitle::{DocumentTime, Extradata, GroupMarker, Line, LineVisibility};
+use hikari_subtitle::{DocumentTime, Extradata, Line, LineVisibility};
 use std::collections::{HashMap, HashSet};
 
 const TM_ORDER_KEY: &[u8] = b"_hikari_tm_order";
@@ -22,15 +21,14 @@ pub(crate) fn kept_line(line: &Line, read: &Line) -> bool {
         && same_beyond_times(line, read)
 }
 
+/// Leaves the groups out: they are compared by id. A closed group hides its Lines, which `.hss` doesn't store.
 fn same_beyond_times(a: &Line, b: &Line) -> bool {
     a.comment == b.comment
         && a.layer.value == b.layer.value
         && a.style == b.style
         && a.actor == b.actor
         && a.bookmark == b.bookmark
-        && a.visibility == b.visibility
-        && a.group == b.group
-        && a.outer_groups == b.outer_groups
+        && (a.visibility == b.visibility || a.is_in_closed_group() || b.is_in_closed_group())
         && a.margin_left.value == b.margin_left.value
         && a.margin_right.value == b.margin_right.value
         && a.margin_vertical.value == b.margin_vertical.value
@@ -136,12 +134,6 @@ pub(crate) fn reconcile_data(hss: &mut Draft, before: &LineData, data: LineData)
     hss.blocks.splice(at..(at + 1).min(hss.blocks.len()), block);
 }
 
-fn check_groups(line: &Line, problems: &mut Vec<UnsupportedEdit>) {
-    if line.group != GroupMarker::None || !line.outer_groups.is_empty() {
-        problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
-    }
-}
-
 /// The `.hss` names of the styles a Document shows.
 pub(crate) struct StyleNames(HashMap<String, String>);
 
@@ -172,9 +164,7 @@ pub(crate) fn apply_line(
     line: &Line,
     styles: &StyleNames,
     data: &mut LineData,
-    problems: &mut Vec<UnsupportedEdit>,
 ) {
-    check_groups(line, problems);
     if line.text != shown.text || line.translation != shown.translation {
         let (written, source) = if line.translation.is_empty() {
             (&line.text, None)
@@ -208,7 +198,9 @@ pub(crate) fn apply_line(
     block.start = line.start.value;
     block.end = line.end.value;
     block.bookmark = line.bookmark;
-    block.hidden = line.visibility == LineVisibility::Hidden;
+    if !line.is_in_closed_group() {
+        block.hidden = line.visibility == LineVisibility::Hidden;
+    }
     block.margin_left = line.margin_left.value;
     block.margin_right = line.margin_right.value;
     block.margin_vertical = line.margin_vertical.value;
@@ -217,10 +209,10 @@ pub(crate) fn apply_line(
 
 pub(crate) fn new_line_block(
     id: HssId,
+    group: Option<HssId>,
     line: &Line,
     styles: &StyleNames,
     data: &mut LineData,
-    problems: &mut Vec<UnsupportedEdit>,
 ) -> LineBlock {
     let mut block = LineBlock {
         id,
@@ -234,7 +226,7 @@ pub(crate) fn new_line_block(
         margin_left: 0,
         margin_right: 0,
         margin_vertical: 0,
-        group: None,
+        group,
         comment: false,
         bookmark: false,
         hidden: false,
@@ -252,7 +244,7 @@ pub(crate) fn new_line_block(
         meta: BlockMeta::edited_default(),
     };
     let shown = projected_line(&block, data);
-    apply_line(&mut block, &shown, line, styles, data, problems);
+    apply_line(&mut block, &shown, line, styles, data);
     block
 }
 
