@@ -124,7 +124,6 @@ options-load-audio-into-ram = โหลดเสียงลงในแรม
 
 options-device = อุปกรณ์
 
-options-api = API
 
 options-lead-in = ช่วงนำ
 
@@ -522,7 +521,6 @@ options-warn-when-the-video-has-9c878c26 = เตือนเมื่อวิ�
 
 options-output = เอาต์พุต
 
-options-applies-when-the-output-opens = มีผลเมื่อเปิดเอาต์พุตอีกครั้ง
 
 options-audio-delay = ความหน่วงเสียง
 
