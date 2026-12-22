@@ -34,12 +34,12 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, CurrentMisspellGlobal,
     DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow,
-    I18nEntity, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
-    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
-    SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
-    ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowDocumentChanged,
-    WindowSpelling, WorkspaceHandle, active_theme, controls::TextField, shell_window_of,
-    show_context_menu, shown_lines_changed, window_spell_checker,
+    I18nEntity, KeymapHandle, LineJump, LineJumpGlobal, LocaleChanged, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
+    SettingsHandle, ShellPreferences, ShowFocusedContextMenu, StatusBarHandle,
+    WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme, controls::TextField,
+    shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
@@ -1545,6 +1545,13 @@ impl GridView {
             self.row_count(),
             !self.prefs.dont_center_active_line,
         );
+    }
+
+    pub fn make_line_visible(&mut self, line: LineId, cx: &mut Context<Self>) {
+        if let Some(row) = self.row_of_line(line) {
+            self.layout.make_row_visible(row, self.row_count());
+            cx.notify();
+        }
     }
 
     pub fn reveal_active_row(&mut self, cx: &mut Context<Self>) {
@@ -3587,6 +3594,7 @@ impl GridPanelView {
 
         subs.push(cx.observe_global::<SearchHitsGlobal>(Self::sync_search_hits));
         subs.push(cx.observe_global::<CurrentMisspellGlobal>(Self::sync_current_misspell));
+        subs.push(cx.observe_global::<LineJumpGlobal>(Self::follow_line_jump));
 
         panel._subs = subs;
         panel.register_perf_commands(cx);
@@ -3801,6 +3809,14 @@ impl GridPanelView {
             g.minimap.set_search_hits(lines);
             cx.notify();
         });
+    }
+
+    fn follow_line_jump(&mut self, cx: &mut Context<Self>) {
+        let LineJump { document, line } = cx.global::<LineJumpGlobal>().0;
+        if Some(document) == self.shown_document {
+            self.grid
+                .update(cx, |grid, cx| grid.make_line_visible(line, cx));
+        }
     }
 
     fn sync_current_misspell(&mut self, cx: &mut Context<Self>) {

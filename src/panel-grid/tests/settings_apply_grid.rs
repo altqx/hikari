@@ -22,7 +22,7 @@ use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
     SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
-    panel_menu_rows,
+    panel_menu_rows, show_line_in_grid,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
@@ -581,6 +581,45 @@ fn tab_switch_restores_per_document_scroll_and_saved_scroll_position(cx: &mut Te
     cx.read(|cx| {
         assert_eq!(panel.read(cx).grid().read(cx).top_visible_row(), 3);
     });
+}
+
+#[gpui::test]
+fn a_jump_scrolls_to_a_line_out_of_view_and_a_new_active_line_does_not(cx: &mut TestAppContext) {
+    let (session, document, panel) = cx.update(|cx| {
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        let document = ws.update(cx, |w, cx| w.create_unsaved(many_lines_doc(60), cx));
+        cx.set_global(WorkspaceHandle(ws.clone()));
+        let session = ws.read(cx).active_session_entity().expect("active");
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        (session, document, panel)
+    });
+    cx.run_until_parked();
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    let top = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.read(|cx| panel.read(cx).grid().read(cx).top_visible_row())
+    };
+    let go_to = |row: usize, jump: bool, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            session.update(cx, |s, cx| s.set_selection(Selection::single(ids[row]), cx));
+            if jump {
+                show_line_in_grid(document, ids[row], cx);
+            }
+        });
+        top(cx)
+    };
+    assert_eq!(go_to(40, false, cx), 0);
+    let rows = cx.read(|cx| {
+        let layout = &panel.read(cx).grid().read(cx).layout;
+        (layout.viewport_height() / layout.geometry.row_height) as usize
+    });
+    let near_the_middle = 41 - rows / 2;
+    assert_eq!(go_to(40, true, cx), near_the_middle);
+    assert_eq!(go_to(39, true, cx), near_the_middle);
+    assert_eq!(go_to(0, false, cx), near_the_middle);
+    assert_eq!(go_to(0, true, cx), 0);
 }
 
 #[gpui::test]

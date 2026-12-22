@@ -456,6 +456,16 @@ impl ColumnLayout {
         }
     }
 
+    /// Leaves the view alone when the row is in it, else puts the row near the middle.
+    pub fn make_row_visible(&mut self, proxy_row: usize, row_count: usize) {
+        let rows = (self.viewport_height() / self.geometry.row_height) as usize;
+        let top = self.geometry.first_visible_row(self.content_y);
+        if top > proxy_row || top + rows < proxy_row + 2 {
+            let new_top = (proxy_row + 1).saturating_sub(rows / 2);
+            self.set_content_y(new_top as f32 * self.geometry.row_height, row_count);
+        }
+    }
+
     pub fn reveal_row(&mut self, proxy_row: usize, row_count: usize, center: bool) {
         if !center {
             self.ensure_row_visible(proxy_row, row_count);

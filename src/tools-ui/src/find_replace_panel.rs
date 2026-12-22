@@ -23,6 +23,7 @@ use hikari_shell::{
     PanelDescriptor, PanelRegistration, SearchHits, ServiceRegistryGlobal, SettingsChanged,
     SettingsEntity, SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _,
     WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, set_search_hits,
+    show_line_in_grid,
 };
 use hikari_tools::find_replace::{
     FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
@@ -288,6 +289,7 @@ impl WorkspaceFindHost {
                     );
                 });
             }
+            show_line_in_grid(show.document, show.line, cx);
             editor_focus.update(cx, |focus, cx| {
                 focus.request(
                     Some(show.line),
