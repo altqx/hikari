@@ -7,10 +7,11 @@ use gpui::{
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, visual_focus};
 use super::style::{
-    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_ring, over,
+    CONTROL_HEIGHT, ControlColours, INDICATOR, LABEL_SPACING, RADIUS, focus_outline, over,
     paint_check_mark, rgba, transparent, with_opacity,
 };
 use super::tooltip::with_tooltip;
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 
 pub type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type IndexHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -172,7 +173,7 @@ impl RenderOnce for CheckBox {
                 .group_active(group.clone(), move |s| s.bg(rgba(down)));
         }
         if ring {
-            indicator = indicator.shadow(focus_ring(&c));
+            indicator = indicator.child(focus_outline(indicator_radius, 1.0, &c));
         }
         let ink_rgba = rgba(ink);
         indicator = match (self.shape, self.state) {
@@ -212,7 +213,7 @@ impl RenderOnce for CheckBox {
             .aria_label(self.label.clone())
             .aria_toggled(toggled)
             .flex()
-            .flex_row()
+            .flex_row_for(program_direction(cx))
             .items_center()
             .min_h(px(CONTROL_HEIGHT))
             .px(px(6.0))
@@ -397,7 +398,8 @@ impl RenderOnce for SegmentedButtons {
                     .active(move |s| s.bg(rgba(down)));
             }
             if ring {
-                cell = cell.shadow(focus_ring(&c));
+                let rule_width = if index > 0 { 1.0 } else { 0.0 };
+                cell = cell.child(focus_outline(0.0, 0.0, &c).left(px(-1.0 - rule_width)));
             }
             if let Some(role) = &segment.icon
                 && let Some(icon) =

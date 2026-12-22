@@ -16,7 +16,7 @@ use super::focus::{
 };
 use super::style::{
     CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS, RADIUS,
-    button_height, darker, focus_ring, offset_shadow, over, paint_check_mark, rgba, transparent,
+    button_height, darker, focus_outline, offset_shadow, over, paint_check_mark, rgba, transparent,
 };
 use super::tooltip::with_tooltip;
 use crate::adapters::I18nEntity;
@@ -342,7 +342,8 @@ impl RenderOnce for TierSaveArrow {
 
         if let Some(focus) = &arrow_focus {
             if arrow_ring {
-                arrow = arrow.shadow(focus_ring(&c));
+                let radius = if self.primary { 0.0 } else { RADIUS };
+                arrow = arrow.child(focus_outline(radius, 0.0, &c));
             }
             note_push_button(focus, window, cx);
             arrow = arrow.track_focus(focus);

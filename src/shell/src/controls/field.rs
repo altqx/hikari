@@ -12,7 +12,7 @@ use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
 
@@ -61,7 +61,7 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
         });
     }
     if look.keyboard_focus {
-        frame = frame.shadow(focus_ring(colours));
+        frame = frame.child(focus_outline(RADIUS, 1.0, colours));
     }
     frame
 }
