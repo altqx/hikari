@@ -92,8 +92,8 @@ use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_or_forward, app_key_store,
-    install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
-    session_scope_key,
+    install_panic_record_hook, lua_node_sandbox, print_to_callers_terminal,
+    run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -625,6 +625,7 @@ fn build_service_registry_with_audio(
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf));
     let unidic_dirs = unidic_candidate_dirs(env_dir.as_deref(), user_folder, exe_dir.as_deref());
+    let lua_helper = lua_helper_path();
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
@@ -637,7 +638,8 @@ fn build_service_registry_with_audio(
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
         .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            lua_helper_path(),
+            lua_helper.clone(),
+            lua_node_sandbox(&lua_helper),
         ))))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));

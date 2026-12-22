@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod confined_start;
 pub mod editor;
 pub mod problems;
 pub mod sandbox;
@@ -9,6 +10,7 @@ pub mod timeline;
 pub mod viewport;
 
 pub use clock::{PlaybackClock, PlaybackRangeUs};
+pub use confined_start::{StartRefusal, passed_on_environment, start_confined, start_host};
 pub use editor::{EditorField, EditorFocusChannel, EditorFocusRequest, TextOffsetSpace};
 pub use problems::{
     ComparisonSnapshot, LineComparisonMarks, MarkColour, ProblemCounts, ProblemFix, ProblemMarker,
