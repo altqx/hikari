@@ -18,7 +18,7 @@ pub use backend::{
 };
 pub use bridge::{
     ForwardedShortcut, InitPayload, IpcEnvelope, IpcParseError, MAX_IPC_ENVELOPE_BYTES,
-    ThemeTokens, build_init_script, locale_push_script, open_page_script,
+    ThemeTokens, VIEW_FAILED_MESSAGE, build_init_script, locale_push_script, open_page_script,
     panel_message_push_script, parse_ipc_envelope, reply_script, theme_push_script,
 };
 pub use controller::{

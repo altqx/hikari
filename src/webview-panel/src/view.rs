@@ -68,6 +68,7 @@ pub struct WebViewPanelView {
     ipc_tx: Sender<(u64, String)>,
     ipc_rx: Receiver<(u64, String)>,
     creating: Option<Task<()>>,
+    displayed: bool,
     snap_tx: Sender<SnapshotReady>,
     snap_rx: Receiver<SnapshotReady>,
     last_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -151,15 +152,14 @@ impl WebViewPanelView {
             .map(|h| h.0.clone());
 
         if let Some(occ) = occlusion_entity.clone() {
-            subscriptions.push(cx.subscribe(
-                &occ,
-                |this, occ, event: &OverlayOcclusionEvent, cx| {
+            subscriptions.push(
+                cx.subscribe(&occ, |this, _, event: &OverlayOcclusionEvent, cx| {
                     let OverlayOcclusionEvent::Changed { window_id } = *event;
                     if window_id == this.window_id {
-                        this.sync_occlusion_state(&occ, cx);
+                        this.sync_occlusion_state(cx);
                     }
-                },
-            ));
+                }),
+            );
 
             let weak_self = cx.entity().downgrade();
             let hook_window = window_id;
@@ -215,6 +215,7 @@ impl WebViewPanelView {
             ipc_tx,
             ipc_rx,
             creating: None,
+            displayed: true,
             snap_tx,
             snap_rx,
             last_bounds: Rc::new(RefCell::new(None)),
@@ -520,12 +521,19 @@ impl WebViewPanelView {
         PrepareOutcome::Pending
     }
 
-    fn sync_occlusion_state(&mut self, occ: &Entity<OverlayOcclusion>, cx: &mut Context<Self>) {
-        let Some(bounds) = *self.last_bounds.borrow() else {
+    fn set_displayed(&mut self, displayed: bool, cx: &mut Context<Self>) {
+        if self.displayed == displayed {
             return;
-        };
-        let occluded = occ.read(cx).is_occluded(self.window_id, bounds);
-        if !occluded && self.session.is_parked() {
+        }
+        self.displayed = displayed;
+        if !displayed && self.session.is_open() {
+            let _ = self.session.park_for_overlay();
+        }
+        self.sync_occlusion_state(cx);
+    }
+
+    fn sync_occlusion_state(&mut self, cx: &mut Context<Self>) {
+        if self.session.is_parked() && !self.is_hidden(cx) {
             let _ = self.session.restore_from_overlay();
             self.clear_snapshot_after_frames = 2;
             cx.notify();
@@ -628,8 +636,11 @@ impl WebViewPanelView {
                     }
                     SessionEvent::LimitsChecked(false) => self.refuse_without_limits(cx),
                     SessionEvent::LimitsChecked(true) => self.open_checked_page(cx),
+                    SessionEvent::ViewFailed => {
+                        self.with_ledger(cx, WebViewPanelSession::close_failed_view);
+                    }
                     SessionEvent::PageOpened => {
-                        let _ = self.session.reveal(self.is_covered(cx));
+                        let _ = self.session.reveal(self.is_hidden(cx));
                     }
                     SessionEvent::LimitsCheckStarted
                     | SessionEvent::WarningLogged(_)
@@ -639,6 +650,10 @@ impl WebViewPanelView {
                 cx.notify();
             }
         }
+    }
+
+    fn is_hidden(&self, cx: &App) -> bool {
+        !self.displayed || self.is_covered(cx)
     }
 
     fn is_covered(&self, cx: &App) -> bool {
@@ -892,6 +907,14 @@ impl BasePanel for WebViewPanelView {
         "plugin-webview"
     }
 
+    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.set_displayed(active, cx);
+    }
+
+    fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.set_displayed(false, cx);
+    }
+
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.session.spec().dock_id.clone());
         state.info = PanelInfo::panel(json!({
@@ -928,6 +951,7 @@ impl Panel for WebViewPanelView {
 impl Render for WebViewPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale_factor = window.scale_factor();
+        self.set_displayed(true, cx);
         let resolved_theme = active_theme(cx);
         self.session
             .push_theme(theme_tokens_from_resolved(&resolved_theme));
@@ -1152,6 +1176,19 @@ mod tests {
         tell(cx, r#"{"kind":"page_opened"}"#);
         assert!(panel.read_with(cx, |panel, _| panel.session.is_open()));
         assert_eq!(backend.0.records().len(), 1);
+
+        let parked = |cx: &mut VisualTestContext| {
+            next_tick(cx);
+            panel.read_with(cx, |panel, _| panel.is_parked())
+        };
+        panel.update_in(cx, |panel, window, cx| panel.on_removed(window, cx));
+        assert!(parked(cx));
+        panel.update(cx, |_, cx| cx.notify());
+        assert!(!parked(cx));
+
+        tell(cx, hikari_webview_core::VIEW_FAILED_MESSAGE);
+        assert!(panel.read_with(cx, |panel, _| panel.load_error().is_some()));
+        assert!(!panel.read_with(cx, |panel, _| panel.has_live_webview()));
 
         panel.update(cx, |panel, cx| panel.close_panel(cx));
         APP.set(None);

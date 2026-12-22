@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "windows")]
 mod engine;
+mod failure;
 mod snapshot;
 mod text_menu;
 
@@ -78,6 +79,7 @@ impl WebViewBackend for WryWebViewBackend {
         let plugin_root = config.spec.plugin_root.clone();
         let navigation = AllowedNavigation::new(&plugin_id, &config.initial_url);
         let on_ipc = callbacks.on_ipc;
+        let on_failure = std::sync::Arc::clone(&on_ipc);
         let on_blocked_nav = callbacks.on_blocked_navigation;
         let on_blocked_popup = callbacks.on_blocked_popup;
 
@@ -151,6 +153,7 @@ impl WebViewBackend for WryWebViewBackend {
                 .build_as_child(&parent_handle)
                 .map_err(|e| format!("wry build_as_child failed: {e}"))?;
             apply_webkit_limits(&webview)?;
+            failure::report(&webview, on_failure);
             webview
         };
 
@@ -163,18 +166,20 @@ impl WebViewBackend for WryWebViewBackend {
             let parent_handle = Win32ParentHandle(hwnd);
             let webview = builder.build_as_child(&parent_handle).map_err(|e| {
                 engine::forget();
+                engine::pass_on_quit(&e);
                 format!("wry build_as_child failed: {e}")
             })?;
             if let Some(engine) = &engine {
                 engine.close_spare_view();
             }
             text_menu::install(&webview)?;
+            failure::report(&webview, on_failure)?;
             webview
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let webview = {
-            let _ = (parent, builder);
+            let _ = (parent, builder, on_failure);
             return Err("wry child web views are only supported on Linux X11 and Windows".into());
         };
 

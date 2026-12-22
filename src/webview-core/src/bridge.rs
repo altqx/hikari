@@ -87,6 +87,7 @@ pub enum IpcEnvelope {
         payload: Value,
     },
     PageOpened,
+    ViewFailed,
     LimitsCheckStarted,
     LimitsChecked {
         #[serde(default)]
@@ -304,6 +305,9 @@ pub fn theme_push_script(theme: &ThemeTokens) -> String {
     let encoded = serde_json::to_string(theme).expect("theme serializes");
     format!("window.__hikariTheme({encoded});")
 }
+
+/// Sent by a backend whose web view has died.
+pub const VIEW_FAILED_MESSAGE: &str = r#"{"kind":"view_failed"}"#;
 
 /// Leaves no history entry to go back to.
 pub fn open_page_script(url: &str) -> String {

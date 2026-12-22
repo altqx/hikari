@@ -15,7 +15,7 @@ use windows::Win32::Globalization::{
     GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, MAX_LOCALE_NAME,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
+use windows::Win32::UI::WindowsAndMessaging::{HWND_MESSAGE, PostQuitMessage};
 use windows::core::PCWSTR;
 
 thread_local! {
@@ -72,6 +72,14 @@ pub(crate) fn running() -> Option<Rc<Engine>> {
 
 pub(crate) fn forget() {
     ENGINE.set(Weak::new());
+}
+
+/// webview2-com's wait takes the app's quit message off the queue and only reports it.
+pub(crate) fn pass_on_quit(error: &wry::Error) {
+    if let wry::Error::WebView2Error(webview2_com::Error::TaskCanceled) = error {
+        // SAFETY: posts to the calling thread's own message queue.
+        unsafe { PostQuitMessage(0) };
+    }
 }
 
 impl Engine {

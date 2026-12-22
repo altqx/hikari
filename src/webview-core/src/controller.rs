@@ -42,6 +42,8 @@ pub enum SessionEvent {
     LimitsChecked(bool),
     /// The plugin's page has loaded: `reveal` it.
     PageOpened,
+    /// The web view has died: `close_failed_view`.
+    ViewFailed,
 }
 
 /// A page that crashed or didn't load never answers.
@@ -433,8 +435,25 @@ impl WebViewPanelSession {
         bridge: &dyn PluginApiBridge,
         ledger: Option<&mut LoadedPanelsLedger>,
     ) -> Option<String> {
+        self.close_with_error(LIMITS_MISSING_ERROR, bridge, ledger)
+    }
+
+    pub fn close_failed_view(
+        &mut self,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
+        self.close_with_error("The web view stopped working.", bridge, ledger)
+    }
+
+    fn close_with_error(
+        &mut self,
+        reason: &str,
+        bridge: &dyn PluginApiBridge,
+        ledger: Option<&mut LoadedPanelsLedger>,
+    ) -> Option<String> {
         self.close_handle(bridge);
-        self.fail_load(LIMITS_MISSING_ERROR.to_owned(), bridge);
+        self.fail_load(reason.to_owned(), bridge);
         ledger.and_then(|l| l.mark_unloaded(&self.spec.plugin_id).err())
     }
 
@@ -534,7 +553,9 @@ impl WebViewPanelSession {
         };
         let from_check = matches!(
             env,
-            IpcEnvelope::LimitsCheckStarted | IpcEnvelope::LimitsChecked { .. }
+            IpcEnvelope::LimitsCheckStarted
+                | IpcEnvelope::LimitsChecked { .. }
+                | IpcEnvelope::ViewFailed
         );
         if self.check.is_some() && !from_check {
             return None;
@@ -580,6 +601,7 @@ impl WebViewPanelSession {
                 Some(SessionEvent::WarningLogged(formatted))
             }
             IpcEnvelope::PanelMessage { payload } => Some(SessionEvent::PanelMessage(payload)),
+            IpcEnvelope::ViewFailed => Some(SessionEvent::ViewFailed),
             IpcEnvelope::PageOpened => self.page_has_opened(),
             IpcEnvelope::LimitsCheckStarted => Some(self.start_check_clock(now)),
             IpcEnvelope::LimitsChecked { contained } => Some(self.finish_check(contained)),
