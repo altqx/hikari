@@ -199,6 +199,7 @@ pub fn keep_shell_keys_reachable<T: 'static>(
         }
         window.defer(cx, |window, _| window.refresh());
     });
+    focus_if_none(fallback, window, cx);
     let fallback = fallback.clone();
     let activation = cx.observe_window_activation(window, move |_, window, cx| {
         if !window.is_window_active() {
@@ -207,12 +208,16 @@ pub fn keep_shell_keys_reachable<T: 'static>(
             }
             return;
         }
-        let fallback = fallback.clone();
-        window.defer(cx, move |window, cx| {
-            if window.focused(cx).is_none() {
-                window.focus(&fallback, cx);
-            }
-        });
+        focus_if_none(&fallback, window, cx);
     });
     Subscription::join(focus_lost, activation)
+}
+
+fn focus_if_none(fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let fallback = fallback.clone();
+    window.defer(cx, move |window, cx| {
+        if window.is_window_active() && window.focused(cx).is_none() {
+            window.focus(&fallback, cx);
+        }
+    });
 }

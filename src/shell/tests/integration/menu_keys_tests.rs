@@ -543,7 +543,7 @@ impl Render for ClosingPanel {
 }
 
 #[gpui::test]
-fn shortcuts_still_run_after_the_focused_panel_is_gone(cx: &mut TestAppContext) {
+fn shortcuts_run_without_a_focused_panel(cx: &mut TestAppContext) {
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_cb = runs.clone();
     cx.update(|cx| {
@@ -557,7 +557,6 @@ fn shortcuts_still_run_after_the_focused_panel_is_gone(cx: &mut TestAppContext) 
     });
     let (root, vcx) = cx.add_window_view(|window, cx| {
         let (panel, fallback) = (cx.focus_handle(), cx.focus_handle());
-        window.focus(&panel, cx);
         ClosingPanel {
             _focus_lost: keep_shell_keys_reachable(&fallback, window, cx),
             panel: Some(panel),
@@ -569,6 +568,9 @@ fn shortcuts_still_run_after_the_focused_panel_is_gone(cx: &mut TestAppContext) 
     vcx.simulate_keystrokes("ctrl-s");
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 
+    let panel = root.update(vcx, |root, _| root.panel.clone().unwrap());
+    vcx.update(|window, cx| window.focus(&panel, cx));
+    vcx.run_until_parked();
     let closed = root.update(vcx, |root, cx| {
         cx.notify();
         root.panel.take().unwrap()
