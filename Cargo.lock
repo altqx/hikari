@@ -3813,6 +3813,7 @@ dependencies = [
  "hikari-ffms2",
  "hikari-font-sys",
  "hikari-fonts-ui",
+ "hikari-grid-core",
  "hikari-hotkeys",
  "hikari-hunspell",
  "hikari-i18n",
@@ -4867,6 +4868,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
@@ -4876,6 +4878,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "hikari-ass",
  "hikari-document",
+ "hikari-settings",
  "hikari-subtitle",
  "hikari-task-pool",
  "unicode-segmentation",
