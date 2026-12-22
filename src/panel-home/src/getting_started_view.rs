@@ -348,7 +348,7 @@ impl GettingStartedView {
         let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
             .root()
             .to_path_buf();
-        let imported = BringOver::discover(&user_folder, cx);
+        let imported = BringOver::discover(&user_folder, &setup.renderers, cx);
         let opened = getting_started_state(&live, &lists, &BTreeMap::new());
         let mut pages = vec![Page::Language];
         if imported.is_some() {
@@ -589,7 +589,7 @@ impl GettingStartedView {
         }
         if self.importing
             && let Some(bring) = self.imported.as_mut()
-            && !bring.import(&getting_started_page_settings(&self.values), cx)
+            && !bring.import(&getting_started_page_settings(&self.values))
         {
             if let Some(page) = self.pages.iter().position(|p| *p == Page::Import) {
                 self.page = page;

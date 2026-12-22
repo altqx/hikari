@@ -35,6 +35,7 @@ mod projects;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
+mod settings_start;
 mod tab_media;
 mod tab_menu;
 mod typeset_wiring;
@@ -708,7 +709,7 @@ fn install_standard_globals(
     if !cx.has_global::<SettingsHandle>() {
         let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
         let settings = match user_folder {
-            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, defaults)),
+            Some(folder) => cx.new(|_| settings_start::open(folder, defaults)),
             None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
         cx.set_global(SettingsHandle(settings));
