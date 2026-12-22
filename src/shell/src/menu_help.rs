@@ -644,6 +644,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_TRANSLATION_MODE",
+        "translation-shows-and-saves-the-original",
+        "",
+    ),
+    (
         "GLOBAL_TYPESETTING_GRAPH",
         "node-effects-opens-node-effects-with-the",
         "",
