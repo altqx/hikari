@@ -596,7 +596,7 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         }
     };
     export_dialog::write_export(&dest, &bytes)
-        .map_err(|err| CommandError::Execution(format!("failed to write export: {err}")))?;
+        .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
         "path": path_str,

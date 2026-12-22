@@ -1,10 +1,10 @@
+mod run;
 mod srv3_table;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use encoding_rs::Encoding;
 use gpui::{
@@ -18,7 +18,7 @@ use hikari_document::{
 };
 use hikari_export::{
     ExportFormat, ExportLoss, ExportOptions, ExportResult, Srv3StyleOptions, TtmlProfile,
-    export_document, set_srv3_style_options, srv3_style_options,
+    set_srv3_style_options, srv3_style_options,
 };
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, TextOffsetSpace};
@@ -31,12 +31,12 @@ use hikari_shell::{
     UiFont, WorkspaceEntity, active_theme, colour_to_rgba, commit_pending_edits,
 };
 
-use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
+use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
 use crate::qt_controls::{role_px, text_width, text_width_at};
 use hikari_tools::export_steps::{
     AvailableStep, ExportFilterRunner, ExportRecipe, ExportScriptInfo, ExportStep,
-    ExportStepSettings, ExportStepState, ExportStepValue, ExportStepsContext, available_steps,
-    export_filters_line, lua_step_parts, new_step_list, run_export_steps,
+    ExportStepOutcome, ExportStepSettings, ExportStepState, ExportStepValue, available_steps,
+    export_filters_line, lua_step_parts, new_step_list,
 };
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
@@ -44,12 +44,21 @@ use serde_json::{Map, Value, json};
 
 use crate::translation_matching::shown_lines;
 
+use run::{ExportJob, ExportOutcome, PROGRESS_INTERVAL, RunSignals, RunningExport, WrittenExport};
+
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
+const DIALOG_ID: &str = "export";
 
 #[derive(Default)]
 struct ExportFiltersToSave(HashMap<DocumentId, String>);
 
 impl Global for ExportFiltersToSave {}
+
+/// The export whose window was closed while it ran; the next Export shows it again.
+#[derive(Default)]
+struct RunsOn(Option<Entity<ExportDialogView>>);
+
+impl Global for RunsOn {}
 
 /// The `[Aegisub Project Garbage]` `Export Filters` value qt-final writes when `document` is saved:
 /// the Before Export steps that were on in its last successful export, `|`-separated in Aegisub's
@@ -955,6 +964,8 @@ pub struct ExportDialogView {
     problem_details: String,
     reported: bool,
     report: ExportReport,
+    running: Option<RunningExport>,
+    stopped: bool,
 
     dialog_height_px: f32,
     form_top_px: f32,
@@ -1012,6 +1023,8 @@ impl ExportDialogView {
             problem_details: String::new(),
             reported: false,
             report: ExportReport::default(),
+            running: None,
+            stopped: false,
             dialog_height_px: BASE_DIALOG_HEIGHT_PX,
             form_top_px: 0.0,
             widgets: None,
@@ -1186,8 +1199,12 @@ impl ExportDialogView {
         self.reported && self.report.nothing_lost
     }
 
+    pub fn exporting(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub fn run_enabled(&self) -> bool {
-        if self.destination.trim().is_empty() {
+        if self.exporting() || self.destination.trim().is_empty() {
             return false;
         }
         if self.fps_visible() {
@@ -1223,6 +1240,7 @@ impl ExportDialogView {
         self.visible = true;
         self.reported = false;
         self.report = ExportReport::default();
+        self.stopped = false;
         self.question = None;
         self.problem.clear();
         self.write_failed = false;
@@ -1678,13 +1696,23 @@ impl ExportDialogView {
             .or_else(|| ws.active_session_entity())
     }
 
-    /// Validates inputs, runs enabled Before Export steps on a working copy, encodes the target format,
-    /// prompts if needed (overwrite or unencodable characters), writes the output file, and builds the report.
-    pub fn run_export(&mut self, cx: &mut Context<Self>) -> bool {
-        self.export_with(ExportConsent::default(), cx)
+    /// Starts an export of the document as it is now; it runs in the background.
+    pub fn run_export(&mut self, cx: &mut Context<Self>) {
+        self.export_with(ExportConsent::default(), cx);
     }
 
-    fn export_with(&mut self, consent: ExportConsent, cx: &mut Context<Self>) -> bool {
+    /// Stops the running export before it writes anything.
+    pub fn stop_export(&self) {
+        if let Some(running) = &self.running {
+            running.signals.stop();
+        }
+    }
+
+    fn export_with(&mut self, consent: ExportConsent, cx: &mut Context<Self>) {
+        if !self.run_enabled() {
+            return;
+        }
+        self.stopped = false;
         self.question = None;
         self.problem.clear();
         self.write_failed = false;
@@ -1692,197 +1720,181 @@ impl ExportDialogView {
         self.problem_details.clear();
         self.before_export.failed_step_index = None;
         self.before_export.failed_step_title.clear();
-
-        if !self.run_enabled() {
-            return false;
+        match self.export_job(consent, cx) {
+            Ok(job) => self.start(job, cx),
+            Err(problem) => self.problem = problem,
         }
-        let dest = PathBuf::from(&self.destination);
-        if !dest.is_absolute() {
-            self.problem =
-                crate::with_app_i18n(cx, |rt| rt.get("export-enter-the-file-s-full").into_owned());
-            cx.notify();
-            return false;
+        cx.notify();
+    }
+
+    fn export_job(
+        &mut self,
+        consent: ExportConsent,
+        cx: &mut Context<Self>,
+    ) -> Result<ExportJob, String> {
+        let text = |key: &str, cx: &App| crate::with_app_i18n(cx, |rt| rt.get(key).into_owned());
+        let destination = PathBuf::from(&self.destination);
+        if !destination.is_absolute() {
+            return Err(text("export-enter-the-file-s-full", cx));
         }
         if is_ttml_format(self.format) && !is_valid_language_tag(&self.language_text) {
-            self.problem = crate::with_app_i18n(cx, |rt| {
-                rt.get("export-enter-a-language-code-such").into_owned()
-            });
-            cx.notify();
-            return false;
+            return Err(text("export-enter-a-language-code-such", cx));
         }
-
         let Some(session_entity) = self.target_session(cx) else {
-            self.problem = crate::with_app_i18n(cx, |rt| {
-                rt.get("export-there-is-nothing-to-export").into_owned()
-            });
-            cx.notify();
-            return false;
+            return Err(text("export-there-is-nothing-to-export", cx));
         };
-
-        let with_steps = self.before_export.steps.iter().any(|s| s.on);
-        if with_steps {
+        if self.before_export.steps.iter().any(|step| step.on) {
             commit_pending_edits(cx);
         }
 
-        let mut opts = self.options.clone();
+        let mut options = self.options.clone();
         if let Some(fps) = self.parsed_fps() {
-            opts.fps = fps;
+            options.fps = fps;
         }
-        opts.language = self.language_text.as_bytes().to_vec();
+        options.language = self.language_text.as_bytes().to_vec();
         self.take_shown_lines_while_active(cx);
-        opts.lines = match self.line_scope {
+        options.lines = match self.line_scope {
             ExportLineScope::Shown => self.shown_lines.clone(),
             scope => scope.lines(&session_entity, cx),
         };
 
-        let mut working_doc = document_with_draft(session_entity.read(cx));
-        let srv3_changed = self.changed_srv3_options(&working_doc);
+        let mut document = document_with_draft(session_entity.read(cx));
+        let srv3_changed = self.changed_srv3_options(&document);
         if let Some(changed) = &srv3_changed
-            && !set_srv3_style_options(&mut working_doc, changed)
+            && !set_srv3_style_options(&mut document, changed)
         {
-            self.problem = crate::with_app_i18n(cx, |rt| {
-                rt.get("export-the-style-options-can-t").into_owned()
-            });
-            cx.notify();
-            return false;
+            return Err(text("export-the-style-options-can-t", cx));
         }
-        let mut ran_before_names = Vec::new();
-        if with_steps {
-            let recipe = ExportRecipe {
+        Ok(ExportJob {
+            document,
+            destination,
+            format: self.format,
+            encoding: self.encoding_name(),
+            options,
+            recipe: ExportRecipe {
                 steps: self.before_export.steps.clone(),
-            };
-            let cancel = AtomicBool::new(false);
-            let ctx = ExportStepsContext {
-                timecodes: None,
-                filters: self.filter_runner.as_deref(),
-                started: None,
-            };
-            let steps_result = run_export_steps(
-                working_doc,
-                &recipe,
-                &self.before_export.available,
-                ctx,
-                &cancel,
-            );
-            if steps_result.failed {
-                if let Some(failed) = steps_result
-                    .steps
-                    .iter()
-                    .find(|s| s.state == ExportStepState::Failed)
-                {
-                    self.before_export.failed_step_index = self
-                        .before_export
-                        .steps
-                        .iter()
-                        .position(|s| s.id == failed.id);
-                    self.before_export.failed_step_title = crate::with_app_i18n(cx, |rt| {
-                        let mut args = FluentArgs::new();
-                        args.set("arg1", FluentValue::from(failed.name.as_str()));
-                        rt.format("export-not-saved-failed", &args)
-                    });
-                }
-                cx.notify();
-                return false;
-            }
-            for step in &steps_result.steps {
-                if step.state == ExportStepState::Done {
-                    ran_before_names.push(step.name.clone());
+            },
+            available: self.before_export.available.clone(),
+            filters: self.filter_runner.clone(),
+            srv3_changed,
+            consent,
+        })
+    }
+
+    fn start(&mut self, job: ExportJob, cx: &mut Context<Self>) {
+        let signals = Arc::new(RunSignals::default());
+        let progress = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_INTERVAL).await;
+                let shown = this.update(cx, |this, cx| {
+                    if let Some(running) = &mut this.running {
+                        running.progress_shown = true;
+                    }
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    return;
                 }
             }
-            keep_step_lines(
-                &mut opts.lines,
-                session_entity.read(cx).document(),
-                &steps_result.document,
-            );
-            working_doc = steps_result.document;
-        }
-
-        let exported = export_document(&working_doc, self.format, &opts);
-        if !exported.refusal.is_empty() {
-            self.problem = refusal_text(&exported.refusal, cx);
-            cx.notify();
-            return false;
-        }
-        let final_bytes = if format_takes_encoding(self.format) {
-            let encoded = encode_text_for_export(&exported.bytes, self.encoding_name());
-            if !encoded.unencodable.is_empty() && !consent.write_unencodable {
-                let sample: String = encoded
-                    .unencodable
-                    .iter()
-                    .map(|c| c.to_string())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let encoding_name = self.encoding_name();
-                let detail = crate::with_app_i18n(cx, |rt| {
-                    let mut head_args = FluentArgs::new();
-                    head_args.set("arg1", FluentValue::from(encoding_name));
-                    let head = rt.format("export-can-t-hold-every-character", &head_args);
-                    let mut sample_args = FluentArgs::new();
-                    sample_args.set("arg1", FluentValue::from(sample.as_str()));
-                    let body = rt.format("export-these-are-written-as-a", &sample_args);
-                    format!("{head}\n{body}")
-                });
-                self.question = Some(ExportQuestion {
-                    kind: ExportQuestionKind::UnencodableChars,
-                    detail,
-                    destination: dest,
-                    consent,
-                });
-                cx.notify();
-                return false;
-            }
-            encoded.bytes
-        } else {
-            exported.bytes.clone()
-        };
-
-        if dest.exists() && consent.replace.as_ref() != Some(&dest) {
-            let dest_display = dest.display().to_string();
-            let detail = crate::with_app_i18n(cx, |rt| {
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(dest_display.as_str()));
-                rt.format("export-replace-19ff6690", &args)
-            });
-            self.question = Some(ExportQuestion {
-                kind: ExportQuestionKind::ReplaceExisting,
-                detail,
-                destination: dest,
-                consent,
-            });
-            cx.notify();
-            return false;
-        }
-
-        if let Err(err) = write_export(&dest, &final_bytes) {
-            let file_name = dest
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| self.destination.clone());
-            self.write_failed = true;
-            self.write_failed_text = crate::with_app_i18n(cx, |rt| {
-                let mut args = FluentArgs::new();
-                args.set("arg1", FluentValue::from(file_name.as_str()));
-                args.set("arg2", FluentValue::from(err.as_str()));
-                rt.format("export-couldn-t-write", &args)
-            });
-            self.problem_details = format!("{}\n{err}", dest.display());
-            cx.notify();
-            return false;
-        }
-
-        let srv3_saved_count = srv3_changed.map_or(0, |changed| {
-            save_srv3_options(&changed, &session_entity, cx)
         });
+        self.running = Some(RunningExport {
+            signals: Arc::clone(&signals),
+            progress_shown: false,
+            _progress: progress,
+        });
+        let this = cx.entity();
+        cx.default_global::<RunsOn>().0 = Some(this.clone());
+        let ran = cx
+            .background_executor()
+            .spawn(async move { (job.run(&signals), job) });
+        cx.spawn(async move |_, cx| {
+            let (outcome, job) = ran.await;
+            this.update(cx, |this, cx| this.finish(job, outcome, cx));
+        })
+        .detach();
+    }
+
+    fn finish(&mut self, job: ExportJob, outcome: ExportOutcome, cx: &mut Context<Self>) {
+        self.running = None;
+        if is_dialog_open(DIALOG_ID, cx) {
+            cx.default_global::<RunsOn>().0 = None;
+        }
+        self.destination = job.destination.to_string_lossy().into_owned();
+        match outcome {
+            ExportOutcome::StepsFailed(steps) => self.show_failed_step(&steps, cx),
+            ExportOutcome::Stopped => self.stopped = true,
+            ExportOutcome::Refused(reason) => self.problem = refusal_text(&reason, cx),
+            ExportOutcome::Unencodable(characters) => {
+                let detail = unencodable_text(job.encoding, &characters, cx);
+                self.ask(ExportQuestionKind::UnencodableChars, detail, job);
+            }
+            ExportOutcome::AskReplace => {
+                let detail = crate::with_app_i18n(cx, |rt| {
+                    let mut args = FluentArgs::new();
+                    args.set("arg1", FluentValue::from(self.destination.as_str()));
+                    rt.format("export-replace-19ff6690", &args)
+                });
+                self.ask(ExportQuestionKind::ReplaceExisting, detail, job);
+            }
+            ExportOutcome::WriteFailed(error) => {
+                self.write_failed = true;
+                self.write_failed_text = error.text(&job.destination, cx);
+                self.problem_details = match error {
+                    ExportWriteError::System(reason) => format!("{}\n{reason}", self.destination),
+                    ExportWriteError::Other => self.destination.clone(),
+                };
+            }
+            ExportOutcome::Written(written) => self.show_report(&job, &written, cx),
+        }
+        cx.notify();
+    }
+
+    fn ask(&mut self, kind: ExportQuestionKind, detail: String, job: ExportJob) {
+        self.question = Some(ExportQuestion {
+            kind,
+            detail,
+            destination: job.destination,
+            consent: job.consent,
+        });
+    }
+
+    fn show_failed_step(&mut self, steps: &[ExportStepOutcome], cx: &App) {
+        let Some(failed) = steps
+            .iter()
+            .find(|step| step.state == ExportStepState::Failed)
+        else {
+            return;
+        };
+        self.before_export.failed_step_index = self
+            .before_export
+            .steps
+            .iter()
+            .position(|step| step.id == failed.id);
+        self.before_export.failed_step_title = crate::with_app_i18n(cx, |rt| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(failed.name.as_str()));
+            rt.format("export-not-saved-failed", &args)
+        });
+    }
+
+    fn show_report(&mut self, job: &ExportJob, written: &WrittenExport, cx: &mut Context<Self>) {
+        let session = self
+            .document_id
+            .and_then(|id| self.workspace.read(cx).session_entity(id));
+        let srv3_saved = match (&job.srv3_changed, session) {
+            (Some(changed), Some(session)) => save_srv3_options(changed, &session, cx),
+            _ => 0,
+        };
         self.save_remembered_choice(cx);
-        self.record_export_filters(cx);
+        self.record_export_filters(&job.recipe, cx);
         self.report = crate::with_app_i18n(cx, |rt| {
             build_export_report(
-                &working_doc,
-                &dest,
-                self.format,
-                &exported,
-                &ran_before_names,
-                srv3_saved_count,
+                &written.document,
+                &job.destination,
+                job.format,
+                &written.result,
+                &written.ran_before,
+                srv3_saved,
                 rt,
             )
         });
@@ -1892,19 +1904,14 @@ impl ExportDialogView {
         } else {
             BASE_DIALOG_HEIGHT_PX + REPORT_EXTRA_HEIGHT_PX
         };
-        cx.emit(ExportDialogEvent::Exported(dest));
-        cx.notify();
-        true
+        cx.emit(ExportDialogEvent::Exported(job.destination.clone()));
     }
 
-    fn record_export_filters(&self, cx: &mut Context<Self>) {
+    fn record_export_filters(&self, recipe: &ExportRecipe, cx: &mut Context<Self>) {
         let Some(document) = self.document_id else {
             return;
         };
-        let recipe = ExportRecipe {
-            steps: self.before_export.steps.clone(),
-        };
-        let line = export_filters_line(&recipe, &self.before_export.available);
+        let line = export_filters_line(recipe, &self.before_export.available);
         let open = self.workspace.read(cx).open_documents().to_vec();
         let saved = cx.default_global::<ExportFiltersToSave>();
         saved.0.retain(|id, _| open.contains(id));
@@ -1925,6 +1932,21 @@ impl ExportDialogView {
     }
 }
 
+fn unencodable_text(encoding: &str, characters: &[char], cx: &App) -> String {
+    let sample: Vec<String> = characters.iter().map(char::to_string).collect();
+    crate::with_app_i18n(cx, |rt| {
+        let mut head = FluentArgs::new();
+        head.set("arg1", FluentValue::from(encoding));
+        let mut body = FluentArgs::new();
+        body.set("arg1", FluentValue::from(sample.join(" ")));
+        format!(
+            "{}\n{}",
+            rt.format("export-can-t-hold-every-character", &head),
+            rt.format("export-these-are-written-as-a", &body)
+        )
+    })
+}
+
 pub(crate) fn document_with_draft(session: &DocumentSessionEntity) -> SubtitleDocument {
     let mut document = session.document().clone();
     if let Some(line) = session.draft_record() {
@@ -1933,19 +1955,61 @@ pub(crate) fn document_with_draft(session: &DocumentSessionEntity) -> SubtitleDo
     document
 }
 
-pub(crate) fn write_export(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut target = dest.to_path_buf();
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ExportWriteError {
+    /// The operating system's own message.
+    System(String),
+    Other,
+}
+
+impl ExportWriteError {
+    fn from_message(message: &str) -> Self {
+        message
+            .rsplit_once(" (os error ")
+            .map_or(Self::Other, |(reason, _)| Self::System(reason.to_owned()))
+    }
+
+    pub(crate) fn text(&self, destination: &Path, cx: &App) -> String {
+        let name = destination.file_name().unwrap_or(destination.as_os_str());
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(name.to_string_lossy()));
+        let key = match self {
+            Self::System(reason) => {
+                args.set("arg2", FluentValue::from(reason.as_str()));
+                "export-couldn-t-write"
+            }
+            Self::Other => "export-couldn-t-write-try-again",
+        };
+        crate::with_app_i18n(cx, |rt| rt.format(key, &args))
+    }
+}
+
+impl From<std::io::Error> for ExportWriteError {
+    fn from(err: std::io::Error) -> Self {
+        Self::from_message(&err.to_string())
+    }
+}
+
+impl From<SaveError> for ExportWriteError {
+    fn from(err: SaveError) -> Self {
+        match err {
+            SaveError::Io(message) => Self::from_message(&message),
+            SaveError::Refused(_) => Self::Other,
+        }
+    }
+}
+
+pub(crate) fn write_export(dest: &Path, bytes: &[u8]) -> Result<(), ExportWriteError> {
     if let Some(folder) = dest.parent() {
-        fs::metadata(folder).map_err(|err| err.to_string())?;
+        fs::metadata(folder)?;
     }
-    if dest.is_symlink() {
-        target = fs::canonicalize(dest).map_err(|err| err.to_string())?;
-    }
-    match atomic_write(&target, bytes, None) {
-        Ok(_) => Ok(()),
-        Err(SaveError::Io(reason)) => Err(reason),
-        Err(err) => Err(format!("{err:?}")),
-    }
+    let target = if dest.is_symlink() {
+        fs::canonicalize(dest)?
+    } else {
+        dest.to_path_buf()
+    };
+    atomic_write(&target, bytes, None)?;
+    Ok(())
 }
 
 fn save_srv3_options(
@@ -2646,6 +2710,79 @@ fn label_cell(text: SharedString, width: Pixels, top: bool, cx: &App) -> gpui::D
         .when(top, |d| d.h(px(24.0)).flex().items_center())
 }
 
+impl ExportDialogView {
+    fn progress_shown(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.progress_shown)
+    }
+
+    fn running_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let roles = active_theme(cx).roles;
+        let t = |key: &str, cx: &App| crate::with_app_i18n(cx, |i| i.get(key).into_owned());
+        let step = self
+            .running
+            .as_ref()
+            .and_then(|running| running.signals.started());
+        let (doing, progress) = match step {
+            None => (t("export-exporting", cx), 0.0),
+            Some(step) => {
+                let mut args = FluentArgs::new();
+                args.set("arg1", FluentValue::from(step.name.as_str()));
+                args.set("arg2", FluentValue::from(step.step as i64));
+                args.set("arg3", FluentValue::from(step.count as i64));
+                (
+                    crate::with_app_i18n(cx, |i| i.format("export-before-export-step-of", &args)),
+                    (step.step - 1) as f32 / step.count as f32,
+                )
+            }
+        };
+        let closing = t("export-closing-the-window-keeps-it", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        export_hint(doing, cx)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colour_to_rgba(roles.text())),
+                    )
+                    .child(export_hint(closing, cx).w_auto().flex_none())
+                    .child(
+                        Button::new("exportStop", t("export-stop", cx))
+                            .flat()
+                            .on_click(cx.listener(|this, _, _, _| this.stop_export())),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(2.0))
+                    .w_full()
+                    .bg(colour_to_rgba(roles.line()))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui::relative(progress))
+                            .bg(colour_to_rgba(roles.accent())),
+                    ),
+            )
+    }
+
+    fn show_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.visible = true;
+        self.widgets = None;
+        self.widgets(window, cx);
+    }
+}
+
 impl Render for ExportDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
@@ -2812,7 +2949,23 @@ impl Render for ExportDialogView {
                     cx,
                 ));
         }
-        let mut layout = DialogLayout::new(760.0).child(form);
+        let mut layout = DialogLayout::new(760.0);
+        layout = if self.exporting() {
+            layout.child(
+                div()
+                    .relative()
+                    .child(form.when(self.progress_shown(), |form| form.opacity(0.5)))
+                    .child(div().absolute().inset_0().occlude()),
+            )
+        } else {
+            layout.child(form)
+        };
+        if self.progress_shown() {
+            layout = layout.child(self.running_row(cx));
+        }
+        if self.stopped {
+            layout = layout.child(export_hint(t("export-stopped-nothing-was-written", cx), cx));
+        }
         if !self.problem.is_empty() && !self.write_failed {
             layout = layout.child(FieldError::new("exportProblem", self.problem.clone()));
         }
@@ -3008,18 +3161,27 @@ pub fn open_export_window(
         .unwrap_or_else(|| cx.new(|_| EditorFocusEntity::new()));
     let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
     let spec = DialogWindowSpec {
-        id: "export",
+        id: DIALOG_ID,
         title: title.into(),
         size: gpui::size(px(760.0), px(396.0)),
         modal: true,
         resizable: false,
         plain_initial_focus: false,
     };
-    open_dialog_window(spec, opener, cx, move |window, cx| {
-        let mut view = ExportDialogView::new(workspace, settings, editor_focus, cx);
-        view.open_for_active_document(cx);
-        view.widgets(window, cx);
-        view
+    open_dialog_view(spec, opener, cx, move |window, cx| {
+        if let Some(view) = cx.default_global::<RunsOn>().0.clone() {
+            if !view.read(cx).exporting() {
+                cx.default_global::<RunsOn>().0 = None;
+            }
+            view.update(cx, |view, cx| view.show_again(window, cx));
+            return view;
+        }
+        cx.new(|cx| {
+            let mut view = ExportDialogView::new(workspace, settings, editor_focus, cx);
+            view.open_for_active_document(cx);
+            view.widgets(window, cx);
+            view
+        })
     });
     Ok(())
 }
@@ -3028,7 +3190,9 @@ pub fn open_export_window(
 mod tests {
     use serde_json::json;
 
-    use super::{fps_text, remembered_fps, remembered_netflix};
+    use hikari_document::{SaveError, SaveRefusal};
+
+    use super::{ExportWriteError, fps_text, remembered_fps, remembered_netflix};
 
     #[test]
     fn remembered_choices_from_qt_and_from_earlier_betas_both_read() {
@@ -3042,5 +3206,25 @@ mod tests {
         }
         assert_eq!(fps_text(24_000.0 / 1_001.0), "23.976");
         assert_eq!(fps_text(25.0), "25");
+    }
+
+    #[test]
+    fn a_write_error_shows_the_systems_words_and_never_rusts() {
+        for (error, shown) in [
+            (
+                SaveError::Io("Permission denied (os error 13)".into()),
+                ExportWriteError::System("Permission denied".into()),
+            ),
+            (
+                SaveError::Io("failed to write whole buffer".into()),
+                ExportWriteError::Other,
+            ),
+            (
+                SaveError::Refused(SaveRefusal::WriteInProgress),
+                ExportWriteError::Other,
+            ),
+        ] {
+            assert_eq!(ExportWriteError::from(error), shown);
+        }
     }
 }
