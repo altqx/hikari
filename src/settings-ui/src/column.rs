@@ -16,6 +16,7 @@ use hikari_shell::{SettingsPageId, SettingsTab};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::ProjectSection;
 use crate::qt_page::{HEADING_TEXT, body_text_px, line_of};
+use crate::section_views::has_own_view;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
 
 const CONTENT_X: f32 = 24.0;
@@ -474,8 +475,14 @@ impl SettingsPanelView {
             .map(|(index, (item, place))| {
                 let near = place.top <= to && (place.top + place.height >= from || !place.known);
                 let around_focus = focused.is_some_and(|at| index.abs_diff(at) <= 1);
+                let has_other_fields = match &item.content {
+                    Content::Page(_) | Content::Shortcuts => true,
+                    Content::Section(_, section, _) => has_own_view(section),
+                    Content::Project(_, section) => section.has_other_fields(),
+                    _ => false,
+                };
                 let maybe_focused = focus_in_view
-                    && matches!(item.content, Content::Page(_) | Content::Shortcuts)
+                    && has_other_fields
                     && self
                         .column
                         .drawn

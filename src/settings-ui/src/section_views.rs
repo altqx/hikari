@@ -11,6 +11,10 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
 ];
 
+pub(crate) fn has_own_view(section: &str) -> bool {
+    OWN_SECTIONS.contains(&section)
+}
+
 /// Whether `section` is its page's first, which has no line above its title.
 pub(crate) fn opens_page(section: &str) -> bool {
     let page = parent_page_of(section);
@@ -63,7 +67,7 @@ impl SettingsPanelView {
                 let found = self
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
-                let drawn = !own.is_empty() || (found && OWN_SECTIONS.contains(&id));
+                let drawn = !own.is_empty() || (found && has_own_view(id));
                 drawn.then_some((id, own))
             })
             .collect()
