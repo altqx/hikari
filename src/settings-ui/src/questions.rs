@@ -66,7 +66,14 @@ impl SettingsPanelView {
             detail: Some(self.text("options-shortcuts-and-the-appearance-stay", cx)),
             action: self.text("options-reset-all-b4e682e5", cx),
         };
-        self.ask_first(question, Self::reset_all, cx);
+        self.ask_first(
+            question,
+            |this, cx| {
+                this.show_stored_values();
+                this.reset_all(cx);
+            },
+            cx,
+        );
     }
 
     pub(crate) fn text(&self, id: &str, cx: &App) -> String {
