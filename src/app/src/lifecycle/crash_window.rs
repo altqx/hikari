@@ -15,6 +15,7 @@ use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
 use hikari_crash_report::{CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink};
 use hikari_os_hooks::RecoveryCallback;
 use hikari_settings::WindowId;
+use hikari_shell::controls::Button;
 use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
 use serde_json::Value;
 
@@ -883,23 +884,12 @@ impl Render for CrashReportWindow {
         let mut contents = div().flex().flex_col().gap(px(8.0)).child(toggle);
         if expanded {
             let copy_text = report_text.clone();
-            let mut copy = plain_button(
-                "crashReportCopy",
-                SharedString::default(),
-                true,
-                cx,
-                move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone())),
-            )
-            .absolute()
-            .top(px(4.0))
-            .right(px(4.0))
-            .min_w(px(0.0))
-            .w(px(40.0))
-            .h(px(24.0))
-            .px(px(0.0));
-            if let Some(glyph) = icon("edit-copy", 16.0, p.raw_text, p.raw_accent, window, cx) {
-                copy = copy.child(glyph);
-            }
+            let copy = Button::new("crashReportCopy", "")
+                .icon("edit-copy")
+                .tooltip(tr(cx, "reports-copy-the-report"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
+                });
             contents = contents
                 .child(
                     div()
@@ -916,7 +906,7 @@ impl Render for CrashReportWindow {
                                 .text_size(px(BODY_TEXT_PX))
                                 .child(SharedString::from(report_text)),
                         )
-                        .child(copy),
+                        .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
                 )
                 .child(
                     div()
