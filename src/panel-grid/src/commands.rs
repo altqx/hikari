@@ -25,6 +25,7 @@ use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
 use crate::view::GridView;
 
 const EXTRADATA_MIME: &str = "application/x-hikarisub-extradata";
@@ -260,7 +261,7 @@ fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         .active_session_entity()
 }
 
-fn require_session(cx: &App) -> Result<Entity<DocumentSessionEntity>, CommandError> {
+pub(crate) fn require_session(cx: &App) -> Result<Entity<DocumentSessionEntity>, CommandError> {
     active_session(cx).ok_or_else(|| CommandError::Execution("no active document".into()))
 }
 
@@ -273,7 +274,7 @@ fn shown_frame(cx: &App) -> Option<(i64, i64)> {
     Some((start, next))
 }
 
-fn video_position_ms(cx: &App) -> i64 {
+pub(crate) fn video_position_ms(cx: &App) -> i64 {
     cx.try_global::<MediaSessionHandle>()
         .and_then(|h| {
             let media = h.0.read(cx);
@@ -289,7 +290,7 @@ fn video_position_ms(cx: &App) -> i64 {
         .unwrap_or(0)
 }
 
-fn timebase(cx: &App) -> LegacyTimebase {
+pub(crate) fn timebase(cx: &App) -> LegacyTimebase {
     let Some(media) = cx.try_global::<MediaSessionHandle>() else {
         return LegacyTimebase::default();
     };
@@ -786,41 +787,25 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             c.edit(cx, |s, visible| set_fps_from_video(s, at, visible))
         });
         register(reg, c, "GRID_SELECT_VISIBLE_LINES", Session, |c, cx| {
-            let session = require_session(cx)?;
-            let tell_ms = video_position_ms(cx);
-            let grid = c.grid.upgrade();
-            let shown = |id: LineId| {
-                grid.as_ref().is_none_or(|g| {
-                    let g = g.read(cx);
-                    g.ignore_filtering() || g.row_of_line(id).is_some()
-                })
-            };
-            let next = {
-                let s = session.read(cx);
-                let active = s.selection().active;
-                let draft = s.draft_record().filter(|d| Some(d.id) == active);
-                let ms = |t: &hikari_subtitle::TimeField| t.value.microseconds() / 1_000;
-                let found: Vec<LineId> = s
-                    .document()
-                    .lines()
-                    .filter(|l| shown(l.id) && !l.unparsed && !l.comment)
-                    .filter(|l| {
-                        let line = draft.as_ref().filter(|d| d.id == l.id).unwrap_or(l);
-                        tell_ms >= ms(&line.start) - 5 && tell_ms < ms(&line.end) - 5
-                    })
-                    .map(|l| l.id)
-                    .collect();
-                let mut next = s.selection().clone();
-                next.selected.clear();
-                next.selected.extend(found.iter().copied());
-                if let Some(&first) = found.first() {
-                    next.active = Some(first);
-                }
-                next
-            };
-            let applied = session.update(cx, |s, cx| s.set_selection(next, cx));
-            Ok(json!({ "applied": applied }))
+            let ignores_filter = c
+                .grid
+                .upgrade()
+                .is_none_or(|g| g.read(cx).ignore_filtering());
+            let shown = c.shown(cx).filter(|_| !ignores_filter);
+            select_visible_lines(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
         });
+        register(reg, c, "GLOBAL_SELECT_FROM_VIDEO", Session, |c, cx| {
+            let shown = c.shown(cx);
+            select_line_from_video(|id| shown.as_ref().is_none_or(|s| s.contains(&id)), cx)
+        });
+        for (id, snap_start) in [
+            ("GLOBAL_SNAP_WITH_START", true),
+            ("GLOBAL_SNAP_WITH_END", false),
+        ] {
+            register(reg, c, id, Session, move |c, cx| {
+                snap_to_keyframe(snap_start, c.shown(cx), cx)
+            });
+        }
         register(reg, c, "GRID_HIDE_SELECTED", Selection, |c, cx| {
             c.filter(cx, hide_selected_lines)
         });

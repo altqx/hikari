@@ -14,6 +14,7 @@ pub mod minimap;
 mod run_marks;
 pub mod settings;
 mod tab_scroll;
+mod video_commands;
 pub mod view;
 
 pub use a11y::{GridTableSource, format_grid_panel_description};

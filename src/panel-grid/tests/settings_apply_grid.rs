@@ -13,11 +13,11 @@ use hikari_panel_grid::{
     format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
     parse_column_tag_names, parse_column_widths, parse_split_every,
 };
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
-    I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals,
+    CommandRegistry, I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity,
+    WorkspaceEntity, WorkspaceHandle, install_shell_globals,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
@@ -855,4 +855,100 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
     session.update(cx, |s, cx| s.set_selection(Selection::single(ids[5]), cx));
     cx.run_until_parked();
     assert_eq!(shown(cx), [1, 2, 3, 4, 5, 6]);
+}
+
+#[gpui::test]
+fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
+    let (session, media, _panel) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Dialogue: 0,0:00:00.90,0:00:01.90,Default,,0,0,0,,first\n\
+                     Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,second\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        let media = cx.new(|_| MediaSessionEntity::new());
+        media.update(cx, |media, cx| {
+            media.update_timeline(
+                |timeline| {
+                    let timecodes = Timecodes::Cfr {
+                        fps_num: 24,
+                        fps_den: 1,
+                        frame_count: 240,
+                    };
+                    let video = VideoMetadata {
+                        duration_ms: 10_000,
+                        ..VideoMetadata::default()
+                    };
+                    timeline.set_video(None, video, timecodes, vec![0, 24, 48]);
+                    timeline.set_current_frame(Some(125));
+                },
+                cx,
+            );
+        });
+        cx.set_global(MediaSessionHandle(media.clone()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, cx));
+        (session, media, panel)
+    });
+    cx.run_until_parked();
+    let run = |id: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| CommandRegistry::dispatch_global(id, &serde_json::Value::Null, None, cx))
+            .expect("registered command");
+        cx.run_until_parked();
+    };
+    let times = |cx: &mut TestAppContext| -> Vec<i64> {
+        cx.read(|cx| {
+            let document = session.read(cx).document();
+            let line = document.lines().next().expect("first line");
+            [&line.start, &line.end]
+                .map(|time| time.value.microseconds() / 1_000)
+                .to_vec()
+        })
+    };
+    let first = cx.read(|cx| session.read(cx).document().lines().next().unwrap().id);
+    session.update(cx, |s, cx| s.set_selection(Selection::single(first), cx));
+
+    run("GLOBAL_SNAP_WITH_START", cx);
+    assert_eq!(times(cx), [900, 1900], "snapping needs audio");
+    media.update(cx, |media, cx| {
+        media.update_timeline(
+            |timeline| timeline.set_audio(None, AudioMetadata::default()),
+            cx,
+        );
+    });
+    run("GLOBAL_SNAP_WITH_START", cx);
+    run("GLOBAL_SNAP_WITH_END", cx);
+    let snapped = times(cx);
+    assert!((959..=1000).contains(&snapped[0]), "{snapped:?}");
+    assert!((1959..=2000).contains(&snapped[1]), "{snapped:?}");
+
+    let saved_text = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let line = session.read(cx).document().lines().next().unwrap().clone();
+            String::from_utf8_lossy(&line.text).into_owned()
+        })
+    };
+    session.update(cx, |s, cx| while s.undo(cx) {});
+    session.update(cx, |s, cx| {
+        assert!(s.edit_draft_text(first, b"still typing".to_vec(), cx));
+    });
+    run("GLOBAL_SNAP_WITH_START", cx);
+    assert_eq!(times(cx), [snapped[0], 1900]);
+    assert_eq!(saved_text(cx), "still typing");
+    assert!(session.update(cx, |s, cx| s.undo(cx)));
+    assert_eq!(times(cx), [900, 1900], "one undo step");
+    assert_eq!(saved_text(cx), "first", "one undo step");
+
+    run("GLOBAL_SELECT_FROM_VIDEO", cx);
+    let selected = cx.read(|cx| session.read(cx).selection().active);
+    assert_ne!(selected, Some(first));
 }
