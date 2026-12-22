@@ -19,16 +19,16 @@ use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
     ExtendAt, ExtendFailure, ExtendProblem, ExtendTrackingOptions, FitConfidence, FrameTimes,
     MotionProblem, MotionSettings, PolynomialFit, SeriesFits, Track as MotionTrack, apply_motion,
-    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines, revert_motion,
-    worst_confidence,
+    check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines,
+    extrapolate_moves, revert_motion, worst_confidence,
 };
 use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, I18nHandle, MediaSessionHandle, Modality, OpenFileRequest,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, colour_to_rgba,
-    open_dialog_window,
+    CommandAvailability, CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec,
+    FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, MediaSessionHandle, Modality,
+    OpenFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    colour_to_rgba, open_dialog_window,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_video::analysis::{
@@ -43,6 +43,7 @@ use crate::dialog_kit::{
 };
 use crate::grid_lines::ShownLines;
 use crate::host::editable_session_entity;
+use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder,
@@ -1680,6 +1681,27 @@ fn revert_motion_data(cx: &mut App) -> Result<(), String> {
     done.map_err(|_| translate(cx, "tracking-no-selected-line-has-motion").to_string())
 }
 
+fn extrapolate_selected_moves(cx: &mut App) -> Result<String, String> {
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
+    let changed = editable_session_entity(cx).and_then(|entity| {
+        entity
+            .update(cx, |e, ecx| {
+                e.update_session(ecx, |s| extrapolate_moves(s, Some(&shown)))
+            })
+            .ok()
+    });
+    match changed {
+        Some(lines) => Ok(tr(
+            cx,
+            "tracking-extrapolated-move-on-line-s",
+            Some(i64::from(lines)),
+            &[],
+        )),
+        None => Err(translate(cx, "tracking-no-selected-line-has-a").to_string()),
+    }
+}
+
 fn copy_motion_data(cx: &mut App) -> Result<String, String> {
     let (Some(entity), Some(times)) = (editable_session_entity(cx), motion_times(cx)) else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
@@ -2885,6 +2907,17 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
     Ok(())
 }
 
+fn when_video_and_editing(cx: &App) -> CommandAvailability {
+    let has_video = cx
+        .try_global::<MediaSessionHandle>()
+        .is_some_and(|h| h.0.read(cx).timeline().video().is_some());
+    if has_video {
+        when_editing(cx)
+    } else {
+        CommandAvailability::Disabled(Some("main-window-open-a-video-first"))
+    }
+}
+
 pub(crate) fn register(reg: &mut CommandRegistry) {
     reg.register_handler("GLOBAL_APPLY_MOTION_DATA", |_args, window, cx| {
         let opened = window.is_some_and(|w| open_motion_data(w, cx));
@@ -2907,6 +2940,24 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
         Ok(json!({ "copied": ok }))
     });
+    reg.register_handler("GLOBAL_EXTRAPOLATE_MOVE", |_args, _window, cx| {
+        let extrapolated = extrapolate_selected_moves(cx);
+        let ok = extrapolated.is_ok();
+        crate::blur_glow_window::toast(ok, extrapolated.unwrap_or_else(|e| e), cx);
+        Ok(json!({ "extrapolated": ok }))
+    });
+    for id in ["GLOBAL_EXTRAPOLATE_MOVE", "GLOBAL_REVERT_MOTION_DATA"] {
+        reg.set_availability(id, when_editing);
+    }
+    for id in [
+        "GLOBAL_APPLY_MOTION_DATA",
+        "GLOBAL_PERSPECTIVE_TRACKING",
+        "GLOBAL_COPY_MOTION_DATA",
+        "GLOBAL_COPY_POWER_PIN_TRACK",
+        "GLOBAL_EXTEND_TRACKED_LINES",
+    ] {
+        reg.set_availability(id, when_video_and_editing);
+    }
     reg.register_handler("GLOBAL_TRACK_COLOUR", |_args, window, cx| {
         let Some(window) = window else {
             return Ok(json!({ "opened": false }));
