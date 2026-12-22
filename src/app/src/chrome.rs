@@ -187,12 +187,10 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
 }
 
 fn setup_dictionaries(cx: &App) -> Vec<(String, String)> {
+    let i18n = cx.global::<I18nHandle>().0.read(cx);
     cx.try_global::<SpellingServiceHandle>()
-        .map(|spelling| spelling.0.read(cx).available_languages())
+        .map(|spelling| spelling.0.read(cx).dictionary_choices(i18n.runtime()))
         .unwrap_or_default()
-        .into_iter()
-        .map(|symbol| (symbol.clone(), symbol))
-        .collect()
 }
 
 fn after_getting_started(outcome: GettingStartedOutcome, window: &mut Window, cx: &mut App) {
