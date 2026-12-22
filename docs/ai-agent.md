@@ -132,6 +132,7 @@ Each thread has a mode. Qt decides every write a session sends, so a sidecar tha
 | Installing a plugin or granting full trust | `plugins.install` has its own card ([AI-written plugins](#ai-written-plugins)) | The Plugins window (`GLOBAL_PLUGINS`) installs and trusts only when the user clicks. |
 | Sending local files to the network | every `presence.set_text`, which shows text in the user's Discord status | Crash and issue reports send only from their own dialogs. |
 | Changing the Git repository | `commands.run` of every `source_control.` command that `changes_repository` in `hikari-hotkeys` doesn't name as view-only | `source_control.show_in_folder` only shows the folder. |
+| Exchanging commits with a Git server | `commands.run` of the `source_control.` commands that fetch, pull, push or clone | |
 | AI settings | `settings.set` of any `ai.` setting | |
 
   `settings.set` of a setting only the user may change ([API](api.md#operations)) is refused at once, without asking; the agent is told to have the user change it in Settings.
