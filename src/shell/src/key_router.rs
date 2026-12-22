@@ -8,6 +8,7 @@ use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
+use crate::pointer_focus::note_used_text_field;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
 pub const EDITOR_KEY_CONTEXT: &str = "HikariEditor";
@@ -70,6 +71,7 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             let details = PressDetails::of(event, window);
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
+        note_used_text_field(window, cx);
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }
@@ -227,6 +229,14 @@ fn move_focus_by_tab(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
 /// the menu hosts install.
 pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
     element
+        .capture_any_mouse_down(|_, window, cx| {
+            let before = window.focused(cx);
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx) != before {
+                    note_used_text_field(window, cx);
+                }
+            });
+        })
         .on_key_down(|event, window, cx| {
             if dispatch_shortcut(event, window, cx) || move_focus_by_tab(event, window, cx) {
                 cx.stop_propagation();
