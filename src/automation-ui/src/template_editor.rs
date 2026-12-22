@@ -8,11 +8,11 @@ use hikari_automation::karaoke_templates::{
     mode_of_line,
 };
 use hikari_automation::{
-    KaraokeTemplaterPort, PreviewRun, SharedLuaTrust, TemplateKind, TemplatePreviewWindow,
-    is_karaoke_line, line_of_macro, macro_line_of, macro_snapshot_of, template_kind_of,
-    template_owners, template_owners_snapshot, template_preview_document, template_preview_line_of,
-    template_preview_lines, template_preview_snapshot, template_preview_styles,
-    template_preview_window,
+    InsertOrigin, KaraokeTemplaterPort, PreviewRun, SharedLuaTrust, TemplateKind,
+    TemplatePreviewWindow, is_karaoke_line, line_of_macro, macro_line_of, macro_snapshot_of,
+    template_holds_lua, template_kind_of, template_owners, template_owners_snapshot,
+    template_preview_document, template_preview_line_of, template_preview_lines,
+    template_preview_snapshot, template_preview_styles, template_preview_window,
 };
 use hikari_dock::DockPanelMeta;
 use hikari_document::{Command, DocumentSession, Selection, SessionSerial, SubtitleDocument};
@@ -22,7 +22,7 @@ use hikari_lua_protocol::{MacroDialogueLine, MacroSnapshot, MacroStyleLine};
 use hikari_subtitle::{IntField, Line, LineFields, LineId, Record, SharedLine};
 
 use crate::template_presets::{
-    EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
+    BUILTIN_PRESETS, EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
     TemplateCompletion, VALUE_SEPARATOR, char_range, compute_completions, effect_in_mode,
     effect_parts, effect_with_class, effect_with_modifier, has_modifier, list_presets,
     load_preset_at, lua_message, stock_effect_of, strip_ass_tags_plain,
@@ -1470,7 +1470,13 @@ impl TemplateEditorController {
             ..Default::default()
         };
         let write_mode = self.karaok_mode(session) && self.mode_undecided(session);
-        self.insert_lines(b"New template", vec![d], write_mode, session)
+        self.insert_lines(
+            b"New template",
+            vec![d],
+            InsertOrigin::Editor,
+            write_mode,
+            session,
+        )
     }
 
     pub fn insert_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
@@ -1497,13 +1503,25 @@ impl TemplateEditorController {
             .collect();
         let write_mode =
             (self.karaok_mode(session) || preset.kara_ok) && self.mode_undecided(session);
-        self.insert_lines(b"New template from preset", lines, write_mode, session)
+        let origin = if index < BUILTIN_PRESETS.len() {
+            InsertOrigin::Shipped
+        } else {
+            InsertOrigin::Plugin
+        };
+        self.insert_lines(
+            b"New template from preset",
+            lines,
+            origin,
+            write_mode,
+            session,
+        )
     }
 
     fn insert_lines(
         &mut self,
         command_name: &[u8],
         made: Vec<MacroDialogueLine>,
+        origin: InsertOrigin,
         write_karaok_mode: bool,
         session: &mut DocumentSession,
     ) -> bool {
@@ -1544,7 +1562,8 @@ impl TemplateEditorController {
                 line_of_macro(&d)
             })
             .collect();
-        let chosen = self.trusted(session);
+        let keeps_trust = origin.keeps_lua_trust() || !fresh.iter().any(template_holds_lua);
+        let chosen = keeps_trust && self.trusted(session);
         let rev = session.revision();
         let mut touches = BTreeSet::new();
         if let Some(b) = before {
@@ -2474,6 +2493,39 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
             },
         );
         session.run(edit).expect("edits");
+    }
+
+    #[test]
+    fn inserted_templates_with_lua_ask_unless_their_origin_is_the_users_or_ours() {
+        for (origin, keeps) in [
+            (InsertOrigin::Editor, true),
+            (InsertOrigin::Shipped, true),
+            (InsertOrigin::OwnLibrary { lua_approved: true }, true),
+            (
+                InsertOrigin::OwnLibrary {
+                    lua_approved: false,
+                },
+                false,
+            ),
+            (InsertOrigin::ProjectLibrary, false),
+            (InsertOrigin::Plugin, false),
+            (InsertOrigin::Clipboard, false),
+        ] {
+            for (text, keeps) in [("{\\blur2}", true), ("{\\frz!syl.i!}", keeps)] {
+                let mut session = sample_session();
+                let mut ctrl = shown_for(&mut session);
+                ctrl.trust_document(&session);
+                let made = MacroDialogueLine {
+                    effect: "template syl".to_owned(),
+                    text: text.to_owned(),
+                    ..Default::default()
+                };
+                assert!(ctrl.insert_lines(b"insert", vec![made], origin, false, &mut session));
+                assert_eq!(ctrl.trusted(&session), keeps, "{text} from {origin:?}");
+                ctrl.trust_document(&session);
+                assert!(ctrl.trusted(&session));
+            }
+        }
     }
 
     #[test]

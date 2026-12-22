@@ -63,6 +63,7 @@ pub use frequency_peaks::{
     legacy_fft, legacy_frequency_peaks, legacy_spectrum_line,
 };
 pub use generated_runs::{GeneratedRun, generated_runs, is_foldable_generated_line, is_graph_name};
+pub use hikari_node_effects::InsertOrigin;
 pub use hotkeys::{
     MacroBinding, alias_of_legacy_name, legacy_name_of, parse_legacy_script_hotkeys, portable_keys,
 };
@@ -87,7 +88,7 @@ pub use lsp_connection::{
     LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
-pub use lua_trust::{LuaTrust, SharedLuaTrust};
+pub use lua_trust::{LuaTrust, SharedLuaTrust, template_holds_lua};
 pub use macro_runner::{
     AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector, measure_service_handler,
 };

@@ -85,6 +85,12 @@ impl LuaTrust {
     }
 }
 
+/// Whether `line` is a template that runs Lua: a code line, or one with an `!expression!`.
+pub fn template_holds_lua(line: &Line) -> bool {
+    template_kind_of(line)
+        .is_some_and(|kind| kind == TemplateKind::Code || macro_line_of(line).text.contains('!'))
+}
+
 fn form_of(line: &Line) -> String {
     let m = macro_line_of(line);
     format!("{}:{}{}\n{}", m.style.len(), m.style, m.effect, m.text)
@@ -180,11 +186,11 @@ fn state_of(session: &DocumentSession, with_draft: bool) -> TrustState {
     let mut out = TrustState::default();
     let mut whole = false;
     for_each_run_line(session, with_draft, |line| {
-        if let Some(kind) = template_kind_of(line) {
+        if template_kind_of(line).is_some() {
             let form = form_of(line);
             out.templates
                 .push_str(&format!("{}:{}:{form}", line.id.0, form.len()));
-            whole = whole || kind == TemplateKind::Code || macro_line_of(line).text.contains('!');
+            whole = whole || template_holds_lua(line);
         }
         if !whole && is_karaoke_line(line) {
             let m = macro_line_of(line);
