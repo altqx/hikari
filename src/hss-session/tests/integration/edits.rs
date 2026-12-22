@@ -503,17 +503,21 @@ font: 72 Gandhi Sans
 [group g4h2k7ma] Cold open
 
 @k3m5x2qa 1 2
+style: Default
 group: g4h2k7ma
 > One
 
 @p7d4n2ce 2 3
+style: Default
 group: g4h2k7ma
 > Two
 
 @x2b6t7mq 3 4
+style: Default
 > Three
 
 [karaoke r6m2q4za] 4 5
+style: Default
 ~ 0 La
 translation: Song
 ";
@@ -698,6 +702,7 @@ font: 48 Gandhi Sans
 srv3: bevel - - - -
 
 @k3m5x2qa 1 2
+style: Default
 > One
 
 [note k8d3m2qa] 12:40.5123
