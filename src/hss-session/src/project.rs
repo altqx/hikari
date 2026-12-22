@@ -1,4 +1,7 @@
-use hikari_hss::{HssBlock, HssDiagnostic, HssDocument, HssId, KaraokeBlock, StyleBlock};
+use crate::media::{PROJECT_GARBAGE, garbage_pairs};
+use hikari_hss::{
+    HssBlock, HssDiagnostic, HssDocument, HssId, KaraokeBlock, LineBlock, StyleBlock,
+};
 use hikari_subtitle::{
     DocumentParts, DocumentTime, FormatRecord, IntField, Line, LineId, PropertyRecord, Record,
     Section, SectionKind, Sections, SharedLine, SourceSpan, StyleRecord, SubtitleFormat,
@@ -138,6 +141,11 @@ pub(crate) fn info_pairs(hss: &HssDocument) -> Vec<(Vec<u8>, Vec<u8>)> {
     pairs
 }
 
+/// A style's name as the Document shows it: ASS fields can't hold a comma.
+pub(crate) fn shown_style_name(name: &str) -> String {
+    name.replace(',', ";")
+}
+
 pub(crate) fn style_records(styles: &[StyleBlock]) -> Vec<StyleRecord> {
     styles.iter().map(StyleBlock::to_ass_style_record).collect()
 }
@@ -148,7 +156,7 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
         layer: int_field(kara.layer),
         start: time_field(kara.start),
         end: time_field(kara.end),
-        style: style.as_bytes().to_vec(),
+        style: shown_style_name(style).into_bytes(),
         actor: kara.actor.as_bytes().to_vec(),
         margin_left: int_field(kara.margin_left),
         margin_right: int_field(kara.margin_right),
@@ -175,12 +183,17 @@ pub(crate) fn karaoke_lines(kara: &KaraokeBlock) -> Vec<(Line, Option<KaraokePar
     out
 }
 
+pub(crate) fn projected_line(block: &LineBlock) -> Line {
+    let mut line = block.to_subtitle_line(LineId(0));
+    line.style = shown_style_name(&block.style).into_bytes();
+    line.span = SourceSpan::default();
+    line
+}
+
 pub(crate) fn block_lines(block: &HssBlock) -> Vec<(Line, Option<KaraokePart>)> {
     match block {
         HssBlock::Line(line) => {
-            let mut projected = line.to_subtitle_line(LineId(0));
-            projected.span = SourceSpan::default();
-            vec![(projected, None)]
+            vec![(projected_line(line), None)]
         }
         HssBlock::Karaoke(kara) => karaoke_lines(kara),
         _ => Vec::new(),
@@ -188,18 +201,22 @@ pub(crate) fn block_lines(block: &HssBlock) -> Vec<(Line, Option<KaraokePart>)> 
 }
 
 pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> Projection {
-    let info: Vec<Record<SharedLine>> = info_pairs(hss)
-        .into_iter()
-        .map(|(key, value)| {
-            Record::Property(Box::new(PropertyRecord {
-                key,
-                value,
-                span: SourceSpan::default(),
-                edited: true,
-                inserted: true,
-            }))
-        })
-        .collect();
+    let properties = |pairs: Vec<(Vec<u8>, Vec<u8>)>| -> Vec<Record<SharedLine>> {
+        pairs
+            .into_iter()
+            .map(|(key, value)| {
+                Record::Property(Box::new(PropertyRecord {
+                    key,
+                    value,
+                    span: SourceSpan::default(),
+                    edited: true,
+                    inserted: true,
+                }))
+            })
+            .collect()
+    };
+    let info = properties(info_pairs(hss));
+    let garbage = properties(garbage_pairs(&hss.header));
 
     let mut styles = vec![format_record(&STYLE_FORMAT)];
     styles.extend(
@@ -255,18 +272,19 @@ pub(crate) fn project(hss: &HssDocument, included: Option<&IncludedContent>) -> 
         header_span: None,
         records: records.into_iter().collect(),
     };
-    let sections = Sections::from(vec![
-        section(SectionKind::ScriptInfo, b"[Script Info]", info),
-        section(SectionKind::Styles, b"[V4+ Styles]", styles),
-        section(SectionKind::Events, b"[Events]", events),
-    ]);
+    let mut sections = vec![section(SectionKind::ScriptInfo, b"[Script Info]", info)];
+    if !garbage.is_empty() {
+        sections.push(section(SectionKind::Unknown, PROJECT_GARBAGE, garbage));
+    }
+    sections.push(section(SectionKind::Styles, b"[V4+ Styles]", styles));
+    sections.push(section(SectionKind::Events, b"[Events]", events));
 
     Projection {
         parts: DocumentParts {
             source: Arc::from([] as [u8; 0]),
             encoding: TextEncoding::Utf8,
             format: SubtitleFormat::Ass,
-            sections,
+            sections: Sections::from(sections),
             extradata: Vec::new(),
             next_line_id: next_id,
             frame_rate: None,
