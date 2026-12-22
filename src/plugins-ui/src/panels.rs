@@ -1,0 +1,172 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui::{App, Global};
+use hikari_plugin_runtime::process::ProcessState;
+use hikari_shell::MenuItem;
+use serde_json::{Map, Value, json};
+
+use crate::processes::{deliver_to_plugin, plugin_process_state};
+use crate::runtime::PluginRuntimeGlobal;
+use crate::surface::values::{flag, items, take_event, text};
+
+const PANEL_EVENT: &str = "panel.event";
+/// The command behind the rows a plugin adds to its panel's ⋯ menu.
+pub const COMMAND_PANEL_MENU: &str = "PLUGIN_PANEL_MENU";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PanelStatus {
+    Missing,
+    Off,
+    Running,
+    Failed(String),
+    Stopped(String),
+}
+
+pub(crate) fn dock_id(plugin: &str, panel: &str) -> String {
+    format!("plugin:{plugin}/{panel}")
+}
+
+pub(crate) fn panel_status(plugin: &str, panel: &str, cx: &App) -> PanelStatus {
+    let known = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+        rt.with_state(|st| {
+            let known = st.plugins.get(plugin)?;
+            let declares = known.manifest.panels.iter().any(|p| p.id == panel);
+            declares.then(|| (known.enabled, known.last_error.clone().unwrap_or_default()))
+        })
+    });
+    match (known, plugin_process_state(plugin, cx)) {
+        (None, _) => PanelStatus::Missing,
+        (Some((false, _)), _) => PanelStatus::Off,
+        (Some((_, reason)), Some(ProcessState::LoadFailed)) => PanelStatus::Failed(reason),
+        (Some((_, reason)), Some(ProcessState::Stopped)) => PanelStatus::Stopped(reason),
+        _ => PanelStatus::Running,
+    }
+}
+
+/// Sends the plugin an event of its panel, with the panel's current `values`.
+pub(crate) fn send_panel_event(dock: &str, mut event: Map<String, Value>, cx: &mut App) {
+    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
+        return;
+    };
+    let known = rt.with_state_mut(|st, _| {
+        let panel = st.widget_panels.get_mut(dock)?;
+        let replaces = take_event(dock, &event, &mut panel.values);
+        event.insert("panel".to_owned(), json!(panel.panel_id));
+        event.insert("values".to_owned(), Value::Object(panel.values.clone()));
+        Some((panel.plugin_id.clone(), replaces))
+    });
+    if let Some((plugin, replaces)) = known {
+        deliver_to_plugin(&plugin, PANEL_EVENT, Value::Object(event), replaces, cx);
+    }
+}
+
+#[derive(Clone, Default)]
+struct ShownPanels(Rc<RefCell<BTreeMap<String, usize>>>);
+
+impl Global for ShownPanels {}
+
+/// Counts a panel as shown for as long as it lives.
+pub(crate) struct ShownMark {
+    dock: String,
+    shown: ShownPanels,
+}
+
+impl ShownMark {
+    pub(crate) fn new(dock: &str, cx: &mut App) -> Self {
+        let shown = cx.default_global::<ShownPanels>().clone();
+        *shown.0.borrow_mut().entry(dock.to_owned()).or_default() += 1;
+        let opened = dock.to_owned();
+        cx.defer(move |cx| send_show(&opened, cx));
+        Self {
+            dock: dock.to_owned(),
+            shown,
+        }
+    }
+}
+
+impl Drop for ShownMark {
+    fn drop(&mut self) {
+        let mut shown = self.shown.0.borrow_mut();
+        if let Some(count) = shown.get_mut(&self.dock) {
+            *count -= 1;
+            if *count == 0 {
+                shown.remove(&self.dock);
+            }
+        }
+    }
+}
+
+fn send_show(dock: &str, cx: &mut App) {
+    let event = Map::from_iter([("kind".to_owned(), json!("show"))]);
+    send_panel_event(dock, event, cx);
+}
+
+/// Tells a plugin that just started which of its panels are open.
+pub(crate) fn announce_shown_panels(plugin: &str, cx: &mut App) {
+    let own = dock_id(plugin, "");
+    let shown = cx.default_global::<ShownPanels>().clone();
+    let docks: Vec<String> = shown
+        .0
+        .borrow()
+        .keys()
+        .filter(|dock| dock.starts_with(&own))
+        .cloned()
+        .collect();
+    for dock in docks {
+        send_show(&dock, cx);
+    }
+}
+
+/// The rows a plugin puts first in its panel's ⋯ menu.
+pub fn plugin_panel_menu(dock: &str, cx: &App) -> Vec<MenuItem> {
+    let tree = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .and_then(|rt| rt.with_state(|st| st.widget_panels.get(dock).and_then(|p| p.tree.clone())));
+    let Some(tree) = tree else {
+        return Vec::new();
+    };
+    items(&tree, "menu")
+        .iter()
+        .map(|row| {
+            let args = json!({ "dock": dock, "row": text(row, "id") });
+            MenuItem::literal(COMMAND_PANEL_MENU, text(row, "text").to_owned())
+                .args(args)
+                .enabled(!flag(row, "disabled"))
+                .into()
+        })
+        .collect()
+}
+
+pub(crate) fn choose_panel_menu(args: &Value, cx: &mut App) {
+    let event = json!({ "kind": "menu", "widget": text(args, "row") });
+    if let Value::Object(event) = event {
+        send_panel_event(text(args, "dock"), event, cx);
+    }
+}
+
+pub type GrantDroppedFile = Rc<dyn Fn(&str, &Path, &mut App) -> Option<Value>>;
+
+/// Gives a plugin read access to a file dropped on its panel; returns the handle it gets.
+#[derive(Clone)]
+pub struct DroppedFileGrants(pub GrantDroppedFile);
+
+impl Global for DroppedFileGrants {}
+
+pub(crate) fn drop_files(dock: &str, plugin: &str, paths: &[std::path::PathBuf], cx: &mut App) {
+    let Some(grants) = cx.try_global::<DroppedFileGrants>().cloned() else {
+        return;
+    };
+    let files: Vec<Value> = paths
+        .iter()
+        .filter_map(|path| (grants.0)(plugin, path, cx))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    if let Value::Object(event) = json!({ "kind": "drop", "files": files }) {
+        send_panel_event(dock, event, cx);
+    }
+}

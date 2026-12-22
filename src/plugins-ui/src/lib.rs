@@ -8,11 +8,14 @@ pub mod installing;
 pub mod manager;
 mod manifest_text;
 pub mod marketplace;
+mod package_files;
 pub mod panel;
+pub mod panels;
 pub mod processes;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
+mod surface;
 pub mod widget_panel;
 pub mod wiring;
 
@@ -32,6 +35,7 @@ pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };
+pub use panels::{COMMAND_PANEL_MENU, DroppedFileGrants, GrantDroppedFile, plugin_panel_menu};
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
     end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,
@@ -51,8 +55,8 @@ pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginMarks,
     PluginsUnsandboxed, ShowPanel, clear_plugin_marks, install_dev_folder, load_installed_plugins,
-    plugin_marks, plugins_changed, register_plugins_wiring, report_program_refusal,
-    report_sandbox_refusal, set_plugin_enabled,
+    open_plugins_panel, plugin_marks, plugins_changed, register_plugins_wiring,
+    report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

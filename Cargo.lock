@@ -4859,6 +4859,7 @@ dependencies = [
  "hikari-base64",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
@@ -4871,6 +4872,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "svgtypes",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ use hikari_shell::{I18nHandle, ToastLevel};
 use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
+use crate::panels::announce_shown_panels;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::status_items::{hide_status_items, show_status_items};
 use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
@@ -41,9 +42,16 @@ impl PluginCall {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PluginsChanged;
 
+/// A plugin rendered one of its panels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelDrawn {
+    pub dock: String,
+}
+
 pub struct PluginsWatch;
 
 impl EventEmitter<PluginsChanged> for PluginsWatch {}
+impl EventEmitter<PanelDrawn> for PluginsWatch {}
 
 struct LockWaiter {
     call: PluginCall,
@@ -102,13 +110,23 @@ pub fn on_plugins_changed(
     cx: &mut App,
     mut f: impl FnMut(&mut App) + 'static,
 ) -> Option<Subscription> {
-    let watch = cx.try_global::<PluginProcesses>()?.watch.clone();
+    let watch = plugins_watch(cx)?;
     Some(cx.subscribe(&watch, move |_, _: &PluginsChanged, cx| f(cx)))
 }
 
+pub(crate) fn plugins_watch(cx: &App) -> Option<Entity<PluginsWatch>> {
+    cx.try_global::<PluginProcesses>().map(|p| p.watch.clone())
+}
+
 pub(crate) fn tell_plugins_changed(cx: &mut App) {
-    if let Some(watch) = cx.try_global::<PluginProcesses>().map(|p| p.watch.clone()) {
+    if let Some(watch) = plugins_watch(cx) {
         watch.update(cx, |_, cx| cx.emit(PluginsChanged));
+    }
+}
+
+pub(crate) fn tell_panel_drawn(dock: String, cx: &mut App) {
+    if let Some(watch) = plugins_watch(cx) {
+        watch.update(cx, |_, cx| cx.emit(PanelDrawn { dock }));
     }
 }
 
@@ -376,6 +394,7 @@ fn on_notice(plugin: &str, event: Notice, cx: &mut App) {
         Notice::Loaded => {
             show_status_items(plugin, cx);
             set_run_state(plugin, None, cx);
+            announce_shown_panels(plugin, cx);
         }
         Notice::LoadFailed(message) => {
             forget_running(plugin, cx);

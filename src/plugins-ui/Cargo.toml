@@ -16,6 +16,7 @@ gpui = { workspace = true }
 gpui-component = { workspace = true }
 hikari-dock = { workspace = true }
 hikari-document = { workspace = true }
+hikari-editor-core = { path = "../editor-core" }
 hikari-hotkeys = { workspace = true }
 hikari-i18n = { workspace = true }
 hikari-minisign = { workspace = true }
@@ -25,6 +26,7 @@ hikari-seams = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
 serde_json = { workspace = true }
+svgtypes = { workspace = true }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

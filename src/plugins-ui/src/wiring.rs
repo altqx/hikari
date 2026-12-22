@@ -25,9 +25,10 @@ use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::manifest_text::refusal_text;
 use crate::panel::PANEL_PLUGINS;
+use crate::panels::{COMMAND_PANEL_MENU, choose_panel_menu, dock_id};
 use crate::processes::{
     PluginCall, answer_plugin, install_plugin_processes, release_edit_turn, sync_processes,
-    take_edit_turn, tell_plugins_changed,
+    take_edit_turn, tell_panel_drawn, tell_plugins_changed,
 };
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
@@ -122,6 +123,7 @@ pub fn clear_plugin_marks(plugin: &str, document: DocumentId, cx: &mut App) {
 
 #[derive(Clone)]
 struct PluginsUiHooks {
+    show_panel: ShowPanel,
     ask: AskQuestion,
 }
 
@@ -277,6 +279,17 @@ fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App
     }
 }
 
+/// Shows the Plugins panel, at `plugin` when given.
+pub fn open_plugins_panel(plugin: Option<&str>, cx: &mut App) {
+    let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() else {
+        return;
+    };
+    if let Some(plugin) = plugin {
+        cx.set_global(PluginsPanelRequest(Some(plugin.to_owned())));
+    }
+    (hooks.show_panel)(PANEL_PLUGINS, cx);
+}
+
 pub(crate) fn plugin_name(plugin: &str, cx: &App) -> String {
     cx.try_global::<PluginRuntimeGlobal>()
         .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|p| p.name.clone())))
@@ -427,16 +440,17 @@ fn parsed(json: &str) -> Result<Value, PluginRpcError> {
 }
 
 fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceReply {
+    let dock = dock_id(plugin, panel);
     let rendered = parsed(tree).and_then(|tree| {
         let rt = cx
             .try_global::<PluginRuntimeGlobal>()
             .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
-        rt.with_state_mut(|st, _| st.render_widget_panel(&format!("plugin:{plugin}/{panel}"), tree))
+        rt.with_state_mut(|st, _| st.render_widget_panel(&dock, tree))
             .map_err(PluginRpcError::invalid_params)
     });
     match rendered {
         Ok(()) => {
-            cx.refresh_windows();
+            tell_panel_drawn(dock, cx);
             ServiceReply::done()
         }
         Err(error) => ServiceReply::refused(error),
@@ -566,7 +580,10 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
 
 /// Installs the plugin commands, loads installed plugins and wires `GLOBAL_PLUGINS` to the Plugins panel.
 pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut App) {
-    cx.set_global(PluginsUiHooks { ask });
+    cx.set_global(PluginsUiHooks {
+        show_panel: Arc::clone(&show_panel),
+        ask,
+    });
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         if let Some(sandbox) = rt.sandbox() {
             install_plugin_processes(Arc::new(ConfinedHostLauncher(sandbox)), cx);
@@ -575,12 +592,12 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
     }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
-            let show = Arc::clone(&show_panel);
-            registry.register_handler(COMMAND_PLUGINS, move |args, _, cx| {
-                if let Some(plugin) = args.get("plugin").and_then(Value::as_str) {
-                    cx.set_global(PluginsPanelRequest(Some(plugin.to_owned())));
-                }
-                show(PANEL_PLUGINS, cx);
+            registry.register_handler(COMMAND_PLUGINS, |args, _, cx| {
+                open_plugins_panel(args.get("plugin").and_then(Value::as_str), cx);
+                Ok(Value::Null)
+            });
+            registry.register_handler(COMMAND_PANEL_MENU, |args, _, cx| {
+                choose_panel_menu(args, cx);
                 Ok(Value::Null)
             });
             registry.register_handler(COMMAND_INSTALL_DEV, |args, _, cx| {

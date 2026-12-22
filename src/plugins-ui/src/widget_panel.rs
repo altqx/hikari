@@ -1,20 +1,32 @@
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    Render, SharedString, Window, div, prelude::*, px, size,
+    App, AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, DockPlacement, Panel, PanelEvent, PanelState,
 };
 use hikari_plugin_protocol::{DEFAULT_PANEL_ICON, PanelArea};
-use hikari_shell::{
-    I18nEntity, PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
+use hikari_shell::controls::{
+    BODY_TEXT, Button, ControlColours, LinkButton, ScrollBar, icon_element, rgba,
 };
-use hikari_theme::{IconBridge, ThemeMetrics};
-use serde_json::Value;
+use hikari_shell::{
+    I18nEntity, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, active_theme,
+    panel_padding_px, program_direction,
+};
+use hikari_theme::IconBridge;
 
+use crate::panels::{PanelStatus, ShownMark, drop_files, panel_status, send_panel_event};
+use crate::processes::{PanelDrawn, PluginsChanged, plugins_watch, start_plugin};
 use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
+use crate::surface::PluginSurface;
+use crate::surface::values::flag;
+use crate::wiring::{open_plugins_panel, report_error, set_plugin_enabled, tr};
+
+const PLACEHOLDER_WIDTH: f32 = 360.0;
+const PLACEHOLDER_ICON: f32 = 32.0;
 
 fn panel_placement(area: PanelArea) -> DockPlacement {
     match area {
@@ -25,101 +37,193 @@ fn panel_placement(area: PanelArea) -> DockPlacement {
     }
 }
 
-/// Dockable GPUI view rendering one plugin's declarative widget tree with its own panel icon (#1666).
+/// A dock panel that draws the widget tree its plugin renders, or says why there is none.
 pub struct PluginWidgetPanelView {
     spec: DeclarativePanelState,
+    plugin_name: String,
+    status: PanelStatus,
+    surface: Entity<PluginSurface>,
+    takes_files: bool,
+    scroll: ScrollHandle,
     focus_handle: FocusHandle,
+    _watches: Vec<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for PluginWidgetPanelView {}
 
 impl PluginWidgetPanelView {
     pub fn new(spec: DeclarativePanelState, cx: &mut Context<Self>) -> Self {
-        Self {
-            spec,
-            focus_handle: cx.focus_handle(),
+        let dock = spec.dock_id.clone();
+        let send = Rc::new(move |event, cx: &mut App| send_panel_event(&dock, event, cx));
+        let root = cx.try_global::<PluginRuntimeGlobal>().and_then(|rt| {
+            rt.with_state(|st| {
+                let plugin = st.plugins.get(&spec.plugin_id)?;
+                Some(plugin.package_root.clone())
+            })
+        });
+        let surface = cx.new(|_| PluginSurface::new(root.unwrap_or_default(), send));
+        let mut watches = Vec::new();
+        if let Some(watch) = plugins_watch(cx) {
+            watches.push(cx.subscribe(&watch, |this, _, _: &PluginsChanged, cx| this.refresh(cx)));
+            watches.push(cx.subscribe(&watch, |this, _, drawn: &PanelDrawn, cx| {
+                if drawn.dock == this.spec.dock_id {
+                    this.refresh(cx);
+                }
+            }));
         }
+        let mut this = Self {
+            plugin_name: String::new(),
+            status: PanelStatus::Missing,
+            surface,
+            takes_files: false,
+            scroll: ScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            _watches: watches,
+            spec,
+        };
+        this.refresh(cx);
+        this
     }
 
     pub fn spec(&self) -> &DeclarativePanelState {
         &self.spec
     }
 
-    fn render_widget_node(node: &Value, depth: usize, cx: &App) -> AnyElement {
-        if depth > 24 {
-            return div().into_any_element();
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.status = panel_status(&self.spec.plugin_id, &self.spec.panel_id, cx);
+        let live = cx.try_global::<PluginRuntimeGlobal>().map(|rt| {
+            rt.with_state(|st| {
+                let plugin = st.plugins.get(&self.spec.plugin_id);
+                let panel = st.widget_panels.get(&self.spec.dock_id);
+                (
+                    plugin.map(|p| (p.name.clone(), p.package_root.clone())),
+                    panel.cloned(),
+                )
+            })
+        });
+        let (plugin, panel) = live.unwrap_or_default();
+        if let Some(panel) = panel {
+            self.spec = panel;
+        } else {
+            self.spec.tree = None;
         }
-        let theme = active_theme(cx);
-        let roles = &theme.roles;
-        let text_col = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let control = colour_to_rgba(roles.control());
-        let line = colour_to_rgba(roles.line());
+        let tree = self.spec.tree.clone();
+        self.takes_files = tree.as_deref().is_some_and(|tree| flag(tree, "drop"));
+        self.surface.update(cx, |surface, cx| {
+            if let Some((name, root)) = plugin {
+                self.plugin_name = name;
+                surface.set_package_root(root);
+            }
+            surface.set_tree(tree, cx);
+        });
+        cx.notify();
+    }
 
-        match node.get("kind").and_then(Value::as_str).unwrap_or("") {
-            "column" => {
-                let mut col = div().flex().flex_col().gap(px(ThemeMetrics::SPACING[1]));
-                for child in node
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    col = col.child(Self::render_widget_node(child, depth + 1, cx));
+    fn placeholder(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = ControlColours::active(cx);
+        let plugin = self.spec.plugin_id.clone();
+        let named = |id: &str| {
+            let name = if self.plugin_name.is_empty() {
+                tr(cx, "plugins-its-plugin", &[])
+            } else {
+                self.plugin_name.clone()
+            };
+            tr(cx, id, &[("arg1", name)])
+        };
+        let (says, detail, action, action_icon, troubled) = match &self.status {
+            PanelStatus::Missing => (
+                named("plugins-isn-t-installed"),
+                tr(
+                    cx,
+                    "plugins-the-layout-keeps-this-place",
+                    &[("arg1", self.spec.title.clone())],
+                ),
+                "plugins-open-plugins",
+                "plugins",
+                false,
+            ),
+            PanelStatus::Off => (
+                named("plugins-is-turned-off"),
+                String::new(),
+                "plugins-turn-on",
+                "plugin-turn-on",
+                false,
+            ),
+            PanelStatus::Failed(reason) => (
+                named("plugins-didn-t-start-6ba6a093"),
+                reason.clone(),
+                "plugins-start-again",
+                "restart",
+                true,
+            ),
+            PanelStatus::Stopped(reason) => (
+                named("plugins-stopped-a051c57e"),
+                reason.clone(),
+                "plugins-start-again",
+                "restart",
+                true,
+            ),
+            PanelStatus::Running => Default::default(),
+        };
+        let (icon, tint) = if troubled {
+            ("notice-warning", c.warning)
+        } else {
+            ("plugins", c.muted)
+        };
+        let status = self.status.clone();
+        let (act_on, details_of) = (plugin.clone(), plugin);
+        let action = Button::new("pluginPanelAction", tr(cx, action, &[]))
+            .icon(action_icon)
+            .on_click(move |_, _, cx| match &status {
+                PanelStatus::Missing => open_plugins_panel(Some(&act_on), cx),
+                PanelStatus::Off => {
+                    if let Err(reason) = set_plugin_enabled(&act_on, true, cx) {
+                        report_error("plugins-the-plugin-didn-t-start", &reason, cx);
+                    }
                 }
-                col.into_any_element()
-            }
-            "row" => {
-                let mut row = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(ThemeMetrics::SPACING[1]));
-                for child in node
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    row = row.child(Self::render_widget_node(child, depth + 1, cx));
-                }
-                row.into_any_element()
-            }
-            "label" => {
-                let text = node
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let style = node.get("style").and_then(Value::as_str).unwrap_or("body");
-                let mut el = div().text_color(if style == "muted" { muted } else { text_col });
-                if style == "heading" {
-                    el = el.font_weight(gpui::FontWeight::SEMIBOLD);
-                } else if style == "small" {
-                    el = el.text_xs();
-                }
-                el.child(text).into_any_element()
-            }
-            "button" => {
-                let label = node
-                    .get("label")
-                    .or_else(|| node.get("text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
+                _ => start_plugin(&act_on, cx),
+            });
+        let details = troubled.then(|| {
+            let link = LinkButton::new("pluginPanelDetails", tr(cx, "plugins-details", &[]));
+            link.on_click(move |_, _, cx| open_plugins_panel(Some(&details_of), cx))
+        });
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(12.0))
+            .child(
                 div()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(control)
-                    .text_color(text_col)
-                    .text_xs()
-                    .child(label)
-                    .into_any_element()
-            }
-            "separator" => div().h(px(1.0)).w_full().bg(line).into_any_element(),
-            _ => div().into_any_element(),
-        }
+                    .w_full()
+                    .max_w(px(PLACEHOLDER_WIDTH))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_center()
+                    .children(icon_element(
+                        icon,
+                        PLACEHOLDER_ICON,
+                        tint,
+                        false,
+                        window,
+                        cx,
+                    ))
+                    .child(div().w_full().child(says))
+                    .when(!detail.is_empty(), |column| {
+                        column.child(div().w_full().text_color(rgba(c.muted)).child(detail))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_for(program_direction(cx))
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(action)
+                            .children(details),
+                    ),
+            )
     }
 }
 
@@ -143,25 +247,12 @@ impl Panel for PluginWidgetPanelView {
     fn title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = &theme.roles;
-        let icon = IconBridge::try_global(cx).and_then(|b| {
-            b.icon_element(
-                &self.spec.icon_role,
-                px(16.0),
-                roles.text(),
-                roles.accent(),
-                false,
-                window,
-            )
-            .or_else(|| {
-                b.icon_element(
-                    DEFAULT_PANEL_ICON,
-                    px(16.0),
-                    roles.text(),
-                    roles.accent(),
-                    false,
-                    window,
-                )
-            })
+        let icon = IconBridge::try_global(cx).and_then(|bridge| {
+            [self.spec.icon_role.as_str(), DEFAULT_PANEL_ICON]
+                .into_iter()
+                .find_map(|role| {
+                    bridge.icon_element(role, px(16.0), roles.text(), roles.accent(), false, window)
+                })
         });
         div()
             .flex()
@@ -173,39 +264,47 @@ impl Panel for PluginWidgetPanelView {
 }
 
 impl Render for PluginWidgetPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let bg = colour_to_rgba(theme.roles.panel());
-        let text = colour_to_rgba(theme.roles.text());
-        let live_tree = cx
-            .try_global::<PluginRuntimeGlobal>()
-            .and_then(|rt| {
-                rt.with_state(|st| {
-                    st.widget_panels
-                        .get(&self.spec.dock_id)
-                        .and_then(|p| p.tree.clone())
-                })
-            })
-            .or_else(|| self.spec.tree.clone());
-
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let dock = self.spec.dock_id.clone();
+        window.use_keyed_state("shown", cx, |_, cx| ShownMark::new(&dock, cx));
         let mut root = div()
             .id(SharedString::from(self.spec.dock_id.clone()))
+            .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .bg(bg)
-            .text_color(text)
-            .p(panel_padding_px())
+            .bg(rgba(c.panel))
+            .text_color(rgba(c.text))
+            .text_size(px(BODY_TEXT))
             .track_focus(&self.focus_handle);
-        if let Some(tree) = live_tree {
-            root = root.child(Self::render_widget_node(&tree, 0, cx));
+        if self.status != PanelStatus::Running {
+            return root.child(self.placeholder(window, cx));
         }
-        root
+        if self.takes_files {
+            let plugin = self.spec.plugin_id.clone();
+            root = root
+                .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style.border_2().border_color(rgba(c.accent))
+                })
+                .on_drop(move |paths: &ExternalPaths, _, cx| {
+                    drop_files(&dock, &plugin, paths.paths(), cx);
+                });
+        }
+        root.child(
+            div()
+                .id("scroll")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .p(panel_padding_px())
+                .child(self.surface.clone()),
+        )
+        .child(ScrollBar::vertical("bar", &self.scroll))
     }
 }
 
-/// Lazy `PanelRegistration` for a plugin's declarative widget panel carrying its resolved icon (#1666).
+/// Builds a plugin's widget panel when the dock first needs it.
 pub struct PluginWidgetPanelRegistration {
     spec: DeclarativePanelState,
 }

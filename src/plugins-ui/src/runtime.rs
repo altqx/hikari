@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use hikari_plugin_protocol::manifest::{
     DEFAULT_PANEL_ICON, Manifest, Panel, PanelArea, PanelIcon, TrustTier, WebViewPanelSpec,
 };
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
-use hikari_plugin_protocol::surface::panel_tree_problem;
+use hikari_plugin_protocol::surface::{input_values, panel_tree_problem};
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::process::HostLaunchConfig;
 use hikari_plugin_runtime::registry_bridge::{PluginRegistryBridge, plugin_nodes_run};
@@ -23,6 +23,8 @@ use hikari_seams::{EditorCompletionProvider, NodePluginProvider, SandboxLauncher
 use hikari_shell::KeymapHandle;
 use hikari_theme::{IconBridge, plugin_icon_role};
 use serde_json::{Map, Value};
+
+use crate::package_files::package_file;
 
 pub const CANCEL_GRACE: Duration = Duration::from_secs(2);
 pub const PROGRESS_COALESCE_INTERVAL: Duration = Duration::from_millis(50);
@@ -88,7 +90,9 @@ pub struct DeclarativePanelState {
     pub icon_role: String,
     pub area: PanelArea,
     pub minimum_size: (u32, u32),
-    pub tree: Option<Value>,
+    pub tree: Option<Arc<Value>>,
+    /// The current value of every input in `tree`, by widget id.
+    pub values: Map<String, Value>,
 }
 
 /// Project-scoped plugin recommendations and trust cues.
@@ -157,40 +161,15 @@ pub fn resolved_panel_icon_role(plugin_id: &str, panel: &Panel, manifest: &Manif
 }
 
 fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
-    if relative.is_empty() || !relative.to_ascii_lowercase().ends_with(".svg") {
+    if !relative.to_ascii_lowercase().ends_with(".svg") {
         return None;
     }
-    let rel = Path::new(relative);
-    if rel.is_absolute() {
-        return None;
-    }
-    let mut cur = root.to_path_buf();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(part) => {
-                cur.push(part);
-                let meta = std::fs::symlink_metadata(&cur).ok()?;
-                if meta.file_type().is_symlink() {
-                    return None;
-                }
-            }
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    let meta = std::fs::symlink_metadata(&cur).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_PLUGIN_ICON_BYTES {
-        return None;
-    }
-    let file = File::open(&cur).ok()?;
-    let mut buf = Vec::with_capacity(meta.len().min(MAX_PLUGIN_ICON_BYTES) as usize);
+    let file = File::open(package_file(root, relative)?).ok()?;
+    let mut buf = Vec::new();
     file.take(MAX_PLUGIN_ICON_BYTES + 1)
         .read_to_end(&mut buf)
         .ok()?;
-    if buf.len() as u64 > MAX_PLUGIN_ICON_BYTES {
-        return None;
-    }
-    Some(buf)
+    (buf.len() as u64 <= MAX_PLUGIN_ICON_BYTES).then_some(buf)
 }
 
 fn nodes_run(plugin: &ManagedPluginSnapshot) -> bool {
@@ -286,8 +265,9 @@ impl PluginRuntimeState {
                         title: panel.title.clone(),
                         icon_role,
                         area: panel.area,
-                        minimum_size: (220, 100),
+                        minimum_size: (160, 120),
                         tree: None,
+                        values: Map::new(),
                     },
                 );
             } else if let Some(mut spec) = panel.web_view_spec(manifest, package_root.to_path_buf())
@@ -408,6 +388,7 @@ impl PluginRuntimeState {
         self.jobs.retain(|j| j.plugin_id != plugin_id);
         for panel in self.widget_panels.values_mut() {
             if panel.plugin_id == plugin_id {
+                panel.values.clear();
                 panel.tree = None;
             }
         }
@@ -436,7 +417,11 @@ impl PluginRuntimeState {
         let Some(panel) = self.widget_panels.get_mut(dock_id) else {
             return Err(format!("unknown panel {dock_id}"));
         };
-        panel.tree = Some(tree);
+        panel.values = match input_values(&tree) {
+            Value::Object(values) => values,
+            _ => Map::new(),
+        };
+        panel.tree = Some(Arc::new(tree));
         Ok(())
     }
 

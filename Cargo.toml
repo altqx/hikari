@@ -52,6 +52,7 @@ raw-window-handle = "=0.6.2"
 realfft = "=3.5.1"
 regex = "=1.13.2"
 resvg = { version = "=0.51.0", default-features = false }
+svgtypes = "=0.16.2"
 ring = "=0.17.14"
 rubato = "=5.1.0"
 rustfft = "=6.4.0"

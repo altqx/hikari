@@ -432,6 +432,7 @@ fn is_package_image(s: &str) -> bool {
 struct JsonSurfaceChecker {
     nodes: usize,
     rows: usize,
+    draw_ops: usize,
     ids: HashSet<String>,
 }
 
@@ -601,9 +602,17 @@ impl JsonSurfaceChecker {
                     depth,
                 )
             }),
-            FieldType::Draw => self.check_list(v, at, MAX_DRAW_OPS, |this, op, place| {
-                this.draw_op(op, &place, depth)
-            }),
+            FieldType::Draw => {
+                self.draw_ops += v.as_array().map_or(0, Vec::len);
+                if self.draw_ops > MAX_DRAW_OPS {
+                    return Some(format!(
+                        "{at}: the tree draws more than {MAX_DRAW_OPS} operations"
+                    ));
+                }
+                self.check_list(v, at, MAX_DRAW_OPS, |this, op, place| {
+                    this.draw_op(op, &place, depth)
+                })
+            }
             FieldType::Menu => {
                 let mut menu_ids = HashSet::new();
                 self.check_list(v, at, 32, |this, item, place| {
@@ -1259,6 +1268,16 @@ mod tests {
             panel_tree_problem(&wide)
                 .unwrap_or_default()
                 .contains("more than 2000 widgets")
+        );
+
+        let line = json!({"op": "line", "x1": 0, "y1": 0, "x2": 9, "y2": 9, "stroke": "line"});
+        let canvas = |id: &str, ops: usize| json!({"kind": "canvas", "id": id, "name": id, "height": 9, "draw": vec![line.clone(); ops]});
+        let drawn = |second: usize| json!({"kind": "column", "children": [canvas("a", MAX_DRAW_OPS / 2), canvas("b", second)]});
+        assert_eq!(panel_tree_problem(&drawn(MAX_DRAW_OPS / 2)), None);
+        assert!(
+            panel_tree_problem(&drawn(MAX_DRAW_OPS / 2 + 1))
+                .unwrap_or_default()
+                .contains("more than 10000 operations")
         );
     }
 
