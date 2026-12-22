@@ -402,6 +402,9 @@ impl NodeEffects {
             Confirmation::SavedToLibrary { project: false } => {
                 tr(cx, "node-effects-saved-to-your-library")
             }
+            Confirmation::NotSavedToLibrary { name } => {
+                tr_args(cx, "node-effects-couldn-t-save-to-the", &[name])
+            }
             Confirmation::DeletedNodes(n) => tr_count(cx, "node-effects-deleted-node-s", *n, &[]),
             Confirmation::DeletedGraph { name, lines: 0 } => {
                 tr_args(cx, "node-effects-deleted", &[name])
@@ -425,12 +428,16 @@ impl NodeEffects {
                     });
                 }) as ToastAction
             });
+        let level = match done {
+            Confirmation::NotSavedToLibrary { .. } => ToastLevel::Error,
+            _ => ToastLevel::Info,
+        };
         let title = tr(cx, "node-effects-node-effects");
         let actions = undo
             .map(|run| vec![ToastButton::new("node-effects-undo", Some(run))])
             .unwrap_or_default();
         toasts.update(cx, |t, cx| {
-            t.push_notice_with_actions(ToastLevel::Info, title, message, actions, cx);
+            t.push_notice_with_actions(level, title, message, actions, cx);
         });
     }
 

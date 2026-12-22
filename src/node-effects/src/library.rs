@@ -93,7 +93,7 @@ impl NodeGraphLibrary {
 
     fn mark_lua_asks(&self, name: &str) -> bool {
         fs::create_dir_all(&self.folder).is_ok()
-            && fs::write(self.lua_asks_file_of(name), b"").is_ok()
+            && File::create(self.lua_asks_file_of(name)).is_ok_and(|mark| mark.sync_all().is_ok())
     }
 
     fn clear_lua_asks(&self, name: &str) -> bool {

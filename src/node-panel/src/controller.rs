@@ -239,13 +239,17 @@ fn run_has_errors(run: &NodeEffectRun) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmation {
     SavedToLibrary { project: bool },
+    NotSavedToLibrary { name: String },
     DeletedNodes(usize),
     DeletedGraph { name: String, lines: usize },
 }
 
 impl Confirmation {
     pub fn undoable(&self) -> bool {
-        !matches!(self, Self::SavedToLibrary { .. })
+        !matches!(
+            self,
+            Self::SavedToLibrary { .. } | Self::NotSavedToLibrary { .. }
+        )
     }
 }
 
@@ -3954,11 +3958,13 @@ impl NodeEffectsController {
         };
         let lua_asks = tier == "user" && !self.trusted();
         let saved = NodeGraphLibrary::new(folder).save(&g.name, &graph, lua_asks);
-        if saved {
-            self.last_confirmation = Some(Confirmation::SavedToLibrary {
+        self.last_confirmation = Some(if saved {
+            Confirmation::SavedToLibrary {
                 project: tier == "project",
-            });
-        }
+            }
+        } else {
+            Confirmation::NotSavedToLibrary { name: g.name }
+        });
         saved
     }
 
@@ -4779,6 +4785,17 @@ mod tests {
         assert!(!runs_when_added("user", "lib"));
         assert!(c.rename_in_library("user", "lib", "renamed"));
         assert!(!runs_when_added("user", "renamed"));
+
+        std::fs::create_dir(root.join("user/node.lua-asks")).expect("blocks the mark");
+        assert!(c.rename_graph("node", &mut stranger));
+        assert!(!c.save_to_library("user", &mut stranger));
+        assert!(!c.library_holds("user", "node"));
+        assert_eq!(
+            c.take_confirmation(),
+            Some(Confirmation::NotSavedToLibrary {
+                name: "node".to_owned()
+            })
+        );
 
         assert!(c.move_in_library("project", "lib"));
         assert!(!runs_when_added("user", "lib"));
