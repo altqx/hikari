@@ -1,30 +1,10 @@
+use crate::atomic::SaveTarget;
 use crate::loader::WakeFn;
 use crate::state::DocumentId;
 use hikari_task_pool::TaskPool;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-
-/// A file as the queue tells files apart: links followed, also when the file itself doesn't exist yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SaveTarget(PathBuf);
-
-impl SaveTarget {
-    pub fn of(path: &Path) -> Self {
-        let found = fs::canonicalize(path).ok().or_else(|| {
-            let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-            let folder = fs::canonicalize(parent.unwrap_or(Path::new("."))).ok()?;
-            Some(folder.join(path.file_name()?))
-        });
-        let path = found.unwrap_or_else(|| path.to_path_buf());
-        if cfg!(windows) {
-            Self(path.to_string_lossy().to_lowercase().into())
-        } else {
-            Self(path)
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SaveTicket(u64);
