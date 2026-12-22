@@ -1261,6 +1261,7 @@ impl AutomationPanelView {
         let mut popup = div()
             .id("automation-row-menu")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .min_w(px(180.0))
             .py(px(4.0))
             .bg(raised)

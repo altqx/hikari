@@ -4,6 +4,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use crate::status_bar::set_status_text;
 
 const MENU_HELP: &[(&str, &str, &str)] = &[
+    ("EDIT_SET_UP_AGENT", "agent-shows-the-agent-panel-where", ""),
     ("GLOBAL_ABOUT", "main-window-shows-program-info", ""),
     (
         "GLOBAL_ADD_LEAD_IN",
@@ -645,6 +646,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "GLOBAL_TRACK_COLOUR",
         "main-window-follows-a-picked-point-s",
+        "",
+    ),
+    (
+        "GLOBAL_TRANSLATION_MODE",
+        "translation-shows-and-saves-the-original",
         "",
     ),
     (

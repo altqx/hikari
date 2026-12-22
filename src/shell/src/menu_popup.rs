@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::Entity;
 use gpui::{
-    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, Context, FontWeight,
+    HighlightStyle, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
     Pixels, Point, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, accesskit,
     anchored, canvas, deferred, div, hsla, point, prelude::*, px,
 };
@@ -268,6 +268,15 @@ impl MenuNav {
         true
     }
 
+    fn enter_submenu(&mut self, root: &[MenuItem], level: usize, idx: usize, cx: &App) {
+        self.hover(root, level, idx, cx);
+        if self.path.get(level) == Some(&idx) {
+            self.path.truncate(level + 1);
+            self.levels.truncate(level + 2);
+            self.set_deepest(root, |items| step_selectable(items, None, 1, cx));
+        }
+    }
+
     fn accepts_hover(&mut self, pointer: Point<Pixels>) -> bool {
         self.hover_guard
             .as_mut()
@@ -486,10 +495,12 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
         registry.map_or((CommandAvailability::Enabled, MenuCheck::None), |reg| {
             let check = if let Some(on) = reg.menu_row(id, cx).checked {
                 MenuCheck::Check(on)
-            } else if reg.is_checkable(id) {
-                MenuCheck::Check(reg.is_checked(id, cx))
-            } else {
+            } else if !reg.is_checkable(id) {
                 MenuCheck::None
+            } else if RADIO_COMMANDS.contains(&id) {
+                MenuCheck::Radio(reg.is_checked(id, cx))
+            } else {
+                MenuCheck::Check(reg.is_checked(id, cx))
             };
             (reg.availability(id, cx), check)
         })
@@ -667,7 +678,7 @@ fn click_row<V: MenuPopupHost>(
         };
         if matches!(item, MenuItem::Submenu { .. }) {
             nav.hover_guard = None;
-            nav.hover(&root, level, idx, cx);
+            nav.enter_submenu(&root, level, idx, cx);
             None
         } else if row_state(&item, cx).enabled {
             Some(item)
@@ -999,6 +1010,7 @@ fn render_level<V: MenuPopupHost>(
         .id((props.id_prefix, level))
         .a11y_menu(a11y_name)
         .occlude()
+        .child(crate::covers_web_views())
         .flex()
         .flex_col()
         .min_w(px(POPUP_MIN_WIDTH))
@@ -1363,12 +1375,9 @@ fn render_row<V: MenuPopupHost>(
         hover_row(this, level, idx, ev.position, cx);
         show_menu_help(Some(help.clone()), cx);
     }))
-    .on_mouse_up(
-        MouseButton::Left,
-        cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
-            click_row(this, level, idx, ev.modifiers, window, cx);
-        }),
-    )
+    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+        click_row(this, level, idx, ev.modifiers(), window, cx);
+    }))
     .into_any_element()
 }
 
@@ -1529,6 +1538,15 @@ const CLOSING_CHECK_COMMANDS: &[&str] = &[
     "GLOBAL_TOGGLE_LOCK_LAYOUT",
     "GLOBAL_VIDEO_ZOOM",
     "VIDEO_FULL_SCREEN",
+];
+
+const RADIO_COMMANDS: &[&str] = &[
+    "GLOBAL_GRID_TAGS_HIDE",
+    "GLOBAL_GRID_TAGS_REPLACE",
+    "GLOBAL_GRID_TAGS_SHOW",
+    "session.restore.0",
+    "session.restore.1",
+    "session.restore.2",
 ];
 
 pub(crate) fn row_action(item: &MenuItem, modifiers: Modifiers, cx: &App) -> RowAction {
