@@ -40,8 +40,6 @@ plugins-the-signature-s-trusted-comment = கையொப்பத்தின�
 
 plugins-the-minisig-file-beside-the = தொகுப்பின் அருகிலுள்ள .minisig கோப்பு ஒரு minisign கையொப்பம் அல்ல.
 
-plugins-full-trust-it-may-run = முழு நம்பிக்கை: இது HikariSub இன் வரம்புகளுக்கு வெளியே நேட்டிவ் குறியீட்டை இயக்கக்கூடும்.
-
 plugins-shows-its-own-panels-inside = HikariSub இனுள் தனது சொந்தப் பலகங்களைக் காட்டுகிறது
 
 plugins-read-and-edit-every-open = திறந்துள்ள ஒவ்வொரு வசனக் கோப்பையும் படித்துத் திருத்துதல்: { $arg1 }
@@ -120,13 +118,9 @@ plugins-it-asks-for-these-permissions = இது இந்த அனுமத�
 
 plugins-it-asks-for-no-permissions = செயலில் உள்ள வசனக் கோப்பைத் தவிர வேறு எந்த அனுமதியையும் இது கேட்கவில்லை.
 
-plugins-install-it-only-if-you = { $arg1 } மீது நம்பிக்கை இருந்தால் மட்டுமே நிறுவவும். இது உங்கள் கணினியை முழுமையாக அணுகும்.
-
 plugins-signed-by-and-checked-against = { $arg1 } கையொப்பமிட்டது, சந்தையுடன் சரிபார்க்கப்பட்டது.
 
 plugins-trust-and-install = நம்பி நிறுவு
-
-plugins-install-with-full-access = முழு அணுகலுடன் நிறுவு
 
 plugins-cancelling = ரத்துசெய்கிறது…
 

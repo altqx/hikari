@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
-use crate::panels::layout_rows;
+use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use crate::translation_question::TranslationQuestion;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
@@ -487,12 +487,15 @@ impl WindowChrome {
 
     fn layout_label(cx: &App) -> (SharedString, bool) {
         let reg = cx.global::<CommandRegistry>();
-        let ftl = LAYOUT_PRESETS
-            .iter()
-            .find(|(_, command, _)| reg.is_checked(command, cx))
-            .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
         let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned();
+        let label = current_saved_layout(cx).unwrap_or_else(|| {
+            let preset = current_preset(cx).unwrap_or_default();
+            let ftl = LAYOUT_PRESETS
+                .iter()
+                .find(|(name, _, _)| *name == preset)
+                .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
+            cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
+        });
         (label.into(), locked)
     }
 
