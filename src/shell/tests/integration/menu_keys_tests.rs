@@ -783,15 +783,6 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 #[gpui::test]
 fn the_escape_that_closes_a_menu_closes_nothing_else(cx: &mut TestAppContext) {
     cx.update(install_shell_globals);
-    let free = Arc::new(AtomicUsize::new(0));
-    let heard = free.clone();
-    let _keys = cx.update(|cx| {
-        cx.intercept_keystrokes(move |event, window, cx| {
-            if escape_is_free(&event.context_stack, window, cx) {
-                heard.fetch_add(1, Ordering::SeqCst);
-            }
-        })
-    });
     let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
     let menu = cx.new(|_| ContextMenuHost::new(i18n, Keymap::with_defaults()));
     let shown = menu.clone();
@@ -799,6 +790,15 @@ fn the_escape_that_closes_a_menu_closes_nothing_else(cx: &mut TestAppContext) {
         text: cx.focus_handle(),
         panel: cx.focus_handle(),
         menu,
+    });
+    let free = Arc::new(AtomicUsize::new(0));
+    let heard = free.clone();
+    let _keys = vcx.update(|_, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if escape_is_free(&event.context_stack, window, cx) {
+                heard.fetch_add(1, Ordering::SeqCst);
+            }
+        })
     });
     vcx.update(|window, cx| {
         window.activate_window();
