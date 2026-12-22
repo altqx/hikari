@@ -16,8 +16,10 @@ hikari-ass.workspace = true
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true
 hikari-tool-process.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true

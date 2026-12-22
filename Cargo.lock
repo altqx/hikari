@@ -5054,8 +5054,10 @@ dependencies = [
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
+ "rustls-native-certs",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]
