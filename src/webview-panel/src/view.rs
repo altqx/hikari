@@ -682,6 +682,15 @@ impl WebViewPanelView {
             .is_occluded(self.window.window_id(), bounds)
     }
 
+    fn shows_page(&self) -> bool {
+        !self.closed
+            && matches!(
+                self.session.state(),
+                PanelLifecycleState::Idle | PanelLifecycleState::Ready
+            )
+            && self.session.support().is_ready()
+    }
+
     fn open_checked_page(&mut self, cx: &mut Context<Self>) {
         self.with_ledger(cx, WebViewPanelSession::open_checked_page);
     }
@@ -968,7 +977,7 @@ impl Render for WebViewPanelView {
             .push_theme(theme_tokens_from_resolved(&resolved_theme));
 
         let pending = self.pending_show_bounds.borrow_mut().take();
-        if !self.closed
+        if self.shows_page()
             && let Some(bounds) = pending
         {
             self.ensure_shown(bounds, window, cx);
@@ -979,14 +988,7 @@ impl Render for WebViewPanelView {
             self.snapshot_painted_frames = self.snapshot_painted_frames.saturating_add(1);
         }
 
-        let is_webview_active = !self.closed
-            && matches!(
-                self.session.state(),
-                PanelLifecycleState::Idle | PanelLifecycleState::Ready
-            )
-            && self.session.support().is_ready();
-
-        if !is_webview_active {
+        if !self.shows_page() {
             return div().size_full().child(self.render_non_webview_body(cx));
         }
 
@@ -1303,7 +1305,11 @@ mod tests {
             ] {
                 let found = command_for_page_key(&shortcut(key, shift), cx).unwrap();
                 assert_eq!(found, command);
-                assert!(CommandRegistry::new().descriptor(&found).is_some());
+                assert!(
+                    CommandRegistry::with_builtin_actions()
+                        .descriptor(&found)
+                        .is_some()
+                );
             }
             assert_eq!(command_for_page_key(&shortcut("o", false), cx), None);
         });
