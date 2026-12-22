@@ -669,7 +669,7 @@ impl PluginsSettingsPageView {
             .child(
                 div().flex().child(
                     Button::new(
-                        part_id("settingListAdd", &key),
+                        part_id("settingListAdd", key),
                         tr(cx, "options-add-40552307"),
                     )
                     .icon("add")
@@ -707,13 +707,13 @@ impl PluginsSettingsPageView {
             .flex_1()
             .child(
                 div().flex_1().child(
-                    TextField::new(part_id("setting", &key), &state)
+                    TextField::new(part_id("setting", key), &state)
                         .aria_label(row.setting.title.clone()),
                 ),
             )
             .child(
                 Button::new(
-                    part_id("settingSecretShow", &key),
+                    part_id("settingSecretShow", key),
                     tr(
                         cx,
                         if shown {
@@ -736,7 +736,7 @@ impl PluginsSettingsPageView {
                 }),
             )
             .child(
-                Button::new(part_id("settingSecretClear", &key), tr(cx, "options-clear"))
+                Button::new(part_id("settingSecretClear", key), tr(cx, "options-clear"))
                     .icon("clear")
                     .disabled(!kept)
                     .on_click(move |_, _, cx| {

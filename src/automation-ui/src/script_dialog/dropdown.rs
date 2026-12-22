@@ -427,7 +427,7 @@ impl Render for ScriptDropdown {
         let recorder = self.face.clone();
         let rtl = self.dir.is_rtl();
         let chevron = rgba(c.muted);
-        let (start, end) = if rtl { (26.0, 8.0) } else { (8.0, 26.0) };
+        let (start, end) = if rtl { (30.0, 12.0) } else { (12.0, 30.0) };
         let down = over(c.pressed, Some(c.raised));
         let face = field_frame(look, &c)
             .id("dropdownFace")

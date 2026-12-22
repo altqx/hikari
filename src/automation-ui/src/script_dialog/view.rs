@@ -44,7 +44,8 @@ const SCROLL_ROOM: f32 = 10.0;
 const SECTION_GAP: f32 = 12.0;
 const STEPPER_WIDTH: f32 = 18.0;
 const SWATCH_BUTTON_WIDTH: f32 = 40.0;
-const MONOSPACE: &str = "monospace";
+const CONTENT_TOP: f32 = 12.0;
+const STEP_ICON: f32 = 12.0;
 const HINT_LINES: f32 = 3.0;
 const HOLD_DELAY: Duration = Duration::from_millis(800);
 const HOLD_REPEAT: Duration = Duration::from_millis(60);
@@ -572,14 +573,20 @@ impl ScriptDialogView {
         self.step(index, steps, cx);
     }
 
-    fn stepper(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn stepper(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = ControlColours::active(cx);
         let arrow = |up: bool, cx: &mut Context<Self>| {
             let steps = if up { 1 } else { -1 };
             div()
                 .id((if up { "numberUp" } else { "numberDown" }, index))
-                .relative()
                 .flex_1()
+                .min_h_0()
+                .overflow_hidden()
                 .border_l_1()
                 .when(!up, |d| d.border_t_1())
                 .border_color(rgba(c.line))
@@ -605,21 +612,17 @@ impl ScriptDialogView {
                     MouseButton::Left,
                     cx.listener(|this, _, _, _| this.hold = None),
                 )
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            let size = gpui::size(px(8.0), px(4.0));
-                            let at = Bounds::new(
-                                bounds.center() - point(size.width / 2.0, size.height / 2.0),
-                                size,
-                            );
-                            hikari_shell::controls::paint_chevron(window, at, up, rgba(c.text));
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(icon_element(
+                    if up { "chevron-up" } else { "chevron-down" },
+                    STEP_ICON,
+                    c.text,
+                    false,
+                    window,
+                    cx,
+                ))
         };
         div()
             .absolute()
@@ -633,7 +636,13 @@ impl ScriptDialogView {
             .child(arrow(false, cx))
     }
 
-    fn number(&self, index: usize, name: String, cx: &mut Context<Self>) -> AnyElement {
+    fn number(
+        &self,
+        index: usize,
+        name: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let control = &self.controller.controls()[index];
         let steps = control.step().is_some();
         let whole = control.spec.kind == "intedit";
@@ -647,7 +656,7 @@ impl ScriptDialogView {
             .child(self.text_field(index, name, right, cx));
         if steps {
             cell = cell
-                .child(self.stepper(index, cx))
+                .child(self.stepper(index, window, cx))
                 .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                     let steps = match event.keystroke.key.as_str() {
                         "up" => 1,
@@ -702,7 +711,7 @@ impl ScriptDialogView {
             .invalid(control.bad)
             .trailing(div(), right);
         if control.spec.kind == "alpha" || is_colour_kind(&control.spec.kind) {
-            field = field.font(MONOSPACE, BODY_TEXT);
+            field = field.font(UiFont::mono_family(cx), BODY_TEXT);
         }
         field.into_any_element()
     }
@@ -749,6 +758,7 @@ impl ScriptDialogView {
         let mut frame = field_frame(look, &ControlColours::active(cx))
             .items_start()
             .size_full()
+            .line_height(UiFont::label_height(cx))
             .min_w(px(120.0))
             .min_h(px(2.0 * BODY_TEXT * 1.5 + 12.0))
             .capture_action(move |_: &IndentInline, window, cx| next(window, cx))
@@ -848,7 +858,10 @@ impl ScriptDialogView {
         let name = self.controller.name_for(index);
         match &self.widgets[index] {
             Widget::Label => {
-                let mut lines = div().whitespace_nowrap().text_align_for(self.dir(cx));
+                let mut lines = div()
+                    .whitespace_nowrap()
+                    .pr(px(1.0))
+                    .text_align_for(self.dir(cx));
                 let mut marked = false;
                 for line in control.spec.label.split('\n') {
                     let line = line.strip_suffix('\r').unwrap_or(line);
@@ -862,7 +875,9 @@ impl ScriptDialogView {
                 }
                 lines.into_any_element()
             }
-            Widget::Field(_) if is_numeric_kind(&control.spec.kind) => self.number(index, name, cx),
+            Widget::Field(_) if is_numeric_kind(&control.spec.kind) => {
+                self.number(index, name, window, cx)
+            }
             Widget::Field(_) => div()
                 .w_full()
                 .min_w(px(120.0))
@@ -898,7 +913,7 @@ impl ScriptDialogView {
             Widget::List(list) => list.read(cx).is_open(),
             _ => false,
         };
-        let hint = Some(SharedString::from(spec.hint.clone())).filter(|_| !open);
+        let hint = (!open).then(|| SharedString::from(spec.hint.clone()));
         let valued = dialog_value_type(&spec.kind) != DialogValueType::None;
         let marker = (valued && self.controller.differs(index)).then(|| {
             let accent = ControlColours::active(cx).accent;
@@ -1626,6 +1641,7 @@ impl Render for ScriptDialogView {
             .flex_col()
             .flex_grow_1()
             .min_h_0()
+            .pt(px(CONTENT_TOP))
             .gap(px(SECTION_GAP))
             .font_weight(FontWeight::NORMAL)
             .children(notice)
