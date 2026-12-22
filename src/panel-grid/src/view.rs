@@ -3838,7 +3838,7 @@ impl Render for GridPanelView {
         div()
             .size_full()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .child(self.grid.clone())
     }
 }
