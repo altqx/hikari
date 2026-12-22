@@ -3779,7 +3779,9 @@ impl GridPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.grid.read(cx).editing_group_description() {
+        let grid = self.grid.focus_handle(cx);
+        let in_ai_bar = !self.focus_handle.is_focused(window) && !grid.contains_focused(window, cx);
+        if in_ai_bar || self.grid.read(cx).editing_group_description() {
             return;
         }
         let ks = &event.keystroke;
@@ -3836,7 +3838,7 @@ impl Render for GridPanelView {
             .flex()
             .flex_col()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
+            .capture_key_down(cx.listener(Self::on_key_down))
             .children(self.ai_progress.clone())
             .child(div().flex_1().min_h_0().child(self.grid.clone()))
     }
