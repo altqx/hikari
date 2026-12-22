@@ -850,7 +850,7 @@ fn install_standard_globals(
             }
             if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
                 let entity = cats.0.clone();
-                let _ = entity.update(cx, |c, _| c.save_if_dirty());
+                entity.update(cx, |c, _| c.finish_saving());
             }
             async {}
         })
