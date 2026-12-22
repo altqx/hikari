@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod api;
 pub mod client;
 pub mod sign_in;
+pub mod transport;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -510,11 +511,22 @@ impl fmt::Debug for HttpRequest {
 }
 
 /// HTTP response returned by [`HttpTransport`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its body can hold tokens, so `Debug` leaves it out.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpResponse {
