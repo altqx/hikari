@@ -24,7 +24,7 @@ pub use colors::{
 };
 pub use commands::{
     grid_action_lines, grid_filter_style_choices, grid_ignores_filter_in_actions,
-    grid_panel_menu_items, register_grid_commands,
+    grid_panel_menu_items, register_grid_commands, update_grid_original_columns,
 };
 pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{

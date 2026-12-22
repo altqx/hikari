@@ -11,8 +11,9 @@ use hikari_i18n::I18n;
 use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, I18nHandle, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, WorkspaceHandle,
+    DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionHandle, ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel,
+    WorkspaceHandle,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -47,12 +48,14 @@ pub struct NodeEffects {
     mode_on: bool,
     graph_panels: usize,
     commit_task: Option<Task<()>>,
+    timed_edits: u64,
     poll_task: Option<Task<()>>,
     preview_revision: u64,
     preview_pushed: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
+    flush_hook: Option<u64>,
 }
 
 #[derive(Default)]
@@ -104,12 +107,14 @@ impl NodeEffects {
             mode_on: false,
             graph_panels: 0,
             commit_task: None,
+            timed_edits: 0,
             poll_task: None,
             preview_revision: 0,
             preview_pushed: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
             _session_sub: None,
+            flush_hook: None,
         };
         this.attach_services(cx);
         this.attach_globals(cx);
@@ -264,7 +269,17 @@ impl NodeEffects {
             return;
         }
         self.commit(cx);
+        if let (Some(old), Some(hook)) = (&self.session, self.flush_hook.take()) {
+            old.update(cx, |s, _| s.remove_before_history_move_hook(hook));
+        }
         self.session = session.clone();
+        self.flush_hook = session.as_ref().map(|session| {
+            let this = cx.weak_entity();
+            let commit: DraftFlushHook = Arc::new(move |session, cx| {
+                let _ = this.update(cx, |this, _| this.controller.commit(session));
+            });
+            session.update(cx, |s, _| s.add_before_history_move_hook(commit))
+        });
         self._session_sub = session.as_ref().map(|entity| {
             cx.subscribe(entity, |this, _, event: &DocumentSessionChanged, cx| {
                 if event.diff.document || event.diff.selection || event.diff.history {
@@ -272,17 +287,13 @@ impl NodeEffects {
                 }
             })
         });
-        if self.session.is_none() && self.mode_on {
-            self.mode_on = false;
-            cx.emit(NodeEffectsEvent::ModeChanged(false));
-        }
         self.refresh(cx);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            let session = session.read(cx).session();
-            self.controller.refresh(session);
+        match &self.session {
+            Some(session) => self.controller.refresh(session.read(cx).session()),
+            None => self.controller.document_closed(),
         }
         self.after_change(cx);
     }
@@ -346,7 +357,9 @@ impl NodeEffects {
 
     fn after_change(&mut self, cx: &mut Context<Self>) {
         if self.controller.has_pending_edit() {
-            if self.commit_task.is_none() {
+            let edits = self.controller.edits();
+            if self.commit_task.is_none() || edits != self.timed_edits {
+                self.timed_edits = edits;
                 self.commit_task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(COMMIT_DELAY).await;
                     let _ = this.update(cx, |this, cx| {
@@ -389,6 +402,9 @@ impl NodeEffects {
             Confirmation::SavedToLibrary { project: false } => {
                 tr(cx, "node-effects-saved-to-your-library")
             }
+            Confirmation::NotSavedToLibrary { name } => {
+                tr_args(cx, "node-effects-couldn-t-save-to-the", &[name])
+            }
             Confirmation::DeletedNodes(n) => tr_count(cx, "node-effects-deleted-node-s", *n, &[]),
             Confirmation::DeletedGraph { name, lines: 0 } => {
                 tr_args(cx, "node-effects-deleted", &[name])
@@ -412,12 +428,16 @@ impl NodeEffects {
                     });
                 }) as ToastAction
             });
+        let level = match done {
+            Confirmation::NotSavedToLibrary { .. } => ToastLevel::Error,
+            _ => ToastLevel::Info,
+        };
         let title = tr(cx, "node-effects-node-effects");
         let actions = undo
             .map(|run| vec![ToastButton::new("node-effects-undo", Some(run))])
             .unwrap_or_default();
         toasts.update(cx, |t, cx| {
-            t.push_notice_with_actions(ToastLevel::Info, title, message, actions, cx);
+            t.push_notice_with_actions(level, title, message, actions, cx);
         });
     }
 
@@ -518,4 +538,170 @@ pub fn register_node_effects_command(cx: &mut App) {
             NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).mode_on())
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_node_effects::{GraphEnd, GraphNode, GraphWire, document_graphs, edit_graph};
+    use hikari_seams::{
+        LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
+    };
+    use hikari_shell::WorkspaceEntity;
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct CountedLua(AtomicUsize);
+
+    impl CountedLua {
+        fn runs(&self) -> usize {
+            self.0.load(Ordering::Relaxed)
+        }
+    }
+
+    impl LuaNodeExecutor for CountedLua {
+        fn run(&self, call: &NodeCall) -> Result<NodeRows, NodeFailure> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(call
+                .rows
+                .iter()
+                .map(|_| vec![NodeValue::Number(1.0)])
+                .collect())
+        }
+    }
+
+    #[gpui::test]
+    fn lua_that_another_caller_puts_in_a_trusted_graph_asks_again(cx: &mut TestAppContext) {
+        let song = load_ass(
+            b"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\k50}ki{\\k50}ra\n",
+        );
+        let session = cx.new(|_| DocumentSessionEntity::new(DocumentSession::from_loaded(song)));
+        let lua = Arc::new(CountedLua::default());
+        let effects = cx.new(NodeEffects::new);
+        effects.update(cx, |e, cx| {
+            let port = Arc::clone(&lua);
+            let c = e.controller_mut(cx);
+            c.set_measure(Some(Arc::new(NoopTextMeasurePort)));
+            c.set_lua_factory(Some(Box::new(move || port.clone())));
+            e.bind_session(Some(session.clone()), cx);
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+        });
+        let entry = session.read_with(cx, |s, _| document_graphs(s.document()).remove(0));
+        let mut graph = entry.graph.expect("readable");
+        graph.nodes.push(GraphNode::new("lua", "lua.code"));
+        let end = |node: &str, port: &str| GraphEnd {
+            node: node.to_owned(),
+            port: port.to_owned(),
+        };
+        graph.wires.push(GraphWire {
+            from: end("lua", "n"),
+            to: end("emit", "layer"),
+            via: Vec::new(),
+        });
+        let mut put_code = |code: &str, cx: &mut TestAppContext| {
+            graph.nodes.last_mut().expect("added").fields =
+                json!({ "code": code, "outputs": [{ "name": "n", "type": "Number" }] });
+            session.update(cx, |s, cx| {
+                s.update_session(cx, |s| edit_graph(s, entry.line, &graph).expect("edits"));
+            });
+        };
+        let trusted = |cx: &mut TestAppContext| {
+            effects.read_with(cx, |e, _| {
+                assert!(e.controller().has_lua());
+                e.controller().trusted()
+            })
+        };
+
+        put_code("n = 1", cx);
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), 0);
+        effects.update(cx, |e, cx| {
+            e.edit(cx, |c, doc| c.trust_document(doc));
+        });
+        assert!(trusted(cx));
+        let approved_runs = lua.runs();
+        assert!(approved_runs > 0);
+
+        put_code("n = 2", cx);
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), approved_runs);
+
+        assert!(session.update(cx, |s, cx| s.undo(cx)));
+        assert!(trusted(cx));
+        let approved_runs = lua.runs();
+        assert!(session.update(cx, |s, cx| s.redo(cx)));
+        assert!(!trusted(cx));
+        assert_eq!(lua.runs(), approved_runs);
+    }
+
+    #[gpui::test]
+    fn closing_the_last_document_keeps_the_mode_on_and_forgets_its_graph(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let effects = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            NodeEffects::global(cx)
+        });
+        let document = workspace.update(cx, |w, cx| w.create_new(cx));
+        effects.update(cx, |e, cx| {
+            e.set_mode(true, cx);
+            assert_eq!(e.edit(cx, |c, doc| c.new_graph(doc)), Some(true));
+            assert_eq!(e.controller().graphs().len(), 1);
+        });
+
+        workspace.update(cx, |w, cx| w.close(document, cx));
+        effects.read_with(cx, |e, _| {
+            assert!(e.mode_on() && !e.has_document());
+            assert!(e.controller().graphs().is_empty() && e.controller().view().is_none());
+        });
+
+        workspace.update(cx, |w, cx| w.create_new(cx));
+        effects.read_with(cx, |e, _| {
+            assert!(e.mode_on() && e.has_document());
+            assert!(e.controller().graphs().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn a_save_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let effects = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            NodeEffects::global(cx)
+        });
+        let document = workspace.update(cx, |w, cx| w.create_new(cx));
+        let session = workspace
+            .read_with(cx, |w, _| w.session_entity(document))
+            .expect("open");
+        effects.update(cx, |e, cx| {
+            e.edit(cx, |c, doc| c.new_graph(doc));
+            e.with_document(cx, |c, doc| c.set_seed(4711, doc));
+            assert!(e.controller().has_pending_edit());
+        });
+
+        let saved = session
+            .update(cx, |s, cx| s.prepare_save_with_flush(cx))
+            .expect("saves");
+        let file = encode_ass(&saved.parts, SaveOptions::default());
+        assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
+        assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+
+        for seed in [815, 816] {
+            effects.update(cx, |e, cx| {
+                e.with_document(cx, |c, doc| c.set_seed(seed, doc));
+            });
+            cx.executor().advance_clock(COMMIT_DELAY * 3 / 4);
+            cx.run_until_parked();
+            assert!(effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
+        }
+        assert!(session.update(cx, |s, cx| s.undo(cx)));
+        cx.run_until_parked();
+        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
+    }
 }
