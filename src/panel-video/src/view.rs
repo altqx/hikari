@@ -1152,6 +1152,9 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
+            has_chapters: cx
+                .try_global::<MediaSessionHandle>()
+                .is_some_and(|media| !media.0.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
@@ -3368,7 +3371,7 @@ impl VideoPanelView {
         pal: &TransportPalette,
         props: TimeFieldProps,
         has_video: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
@@ -3382,7 +3385,7 @@ impl VideoPanelView {
             .gap(px(4.0))
             .ml(px(4.0))
             .flex_shrink_0();
-        if let Some(input) = self.render_jump_to(pal, props, cx) {
+        if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
         } else {
             let time = if has_video {

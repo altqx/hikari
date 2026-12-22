@@ -233,6 +233,18 @@ pub enum RowMarkKind {
     Changed,
     Removed,
     ReviewThread { thread_id: String },
+    Noted { colour: MarkColour, note: String },
+}
+
+/// A theme role a plugin colours its Grid row mark with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MarkColour {
+    #[default]
+    Accent,
+    Warning,
+    Danger,
+    Success,
+    Muted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
