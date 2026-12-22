@@ -1,7 +1,7 @@
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId,
-    Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -11,8 +11,8 @@ use hikari_document::DocumentId;
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
-    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
-    I18nHandle, WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID, TIMING_POSTPROCESSOR_PANEL_NAME,
