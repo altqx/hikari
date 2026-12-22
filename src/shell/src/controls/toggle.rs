@@ -54,6 +54,7 @@ pub struct CheckBox {
     label_spacing: f32,
     wrap: bool,
     disabled: bool,
+    aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
     aria_label: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -74,6 +75,7 @@ impl CheckBox {
             label_spacing: LABEL_SPACING,
             wrap: false,
             disabled: false,
+            aria_label: None,
             tooltip: None,
             aria_label: None,
             focus: None,
@@ -107,6 +109,12 @@ impl CheckBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// `Accessible.name`, where qt-final set one that differs from the shown text.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 

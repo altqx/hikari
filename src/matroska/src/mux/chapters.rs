@@ -3,7 +3,7 @@ use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use serde::{Deserialize, Serialize};
 
-use crate::mux::{MuxError, MuxProblem};
+use crate::mux::{EDITION_NAMES_MIN_VERSION, MkvToolNixVersion, MuxError};
 use crate::timecodes::Timecodes;
 
 /// One localized display name on a Matroska chapter atom.
@@ -27,12 +27,14 @@ pub struct ChapterAtom {
 }
 
 /// One Matroska `EditionEntry`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChapterEdition {
     pub uid: Option<u64>,
     pub default: bool,
     pub hidden: bool,
     pub ordered: bool,
+    #[serde(default)]
+    pub displays: Vec<ChapterDisplay>,
     pub atoms: Vec<ChapterAtom>,
 }
 
@@ -67,22 +69,13 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                 let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
                 match name.as_str() {
                     "EditionEntry" => {
-                        cur_edition = Some(ChapterEdition {
-                            uid: None,
-                            default: false,
-                            hidden: false,
-                            ordered: false,
-                            atoms: Vec::new(),
-                        });
+                        cur_edition = Some(ChapterEdition::default());
                     }
                     "ChapterAtom" => {
                         if atom_stack.len() >= MAX_CHAPTER_DEPTH {
-                            return Err(MuxError::new(
-                                MuxProblem::InvalidInput,
-                                format!(
-                                    "Chapter nesting exceeds maximum depth of {MAX_CHAPTER_DEPTH}"
-                                ),
-                            ));
+                            return Err(bad_chapters(format!(
+                                "Chapter nesting exceeds maximum depth of {MAX_CHAPTER_DEPTH}"
+                            )));
                         }
                         atom_stack.push(ChapterAtom {
                             uid: None,
@@ -94,7 +87,7 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                             children: Vec::new(),
                         });
                     }
-                    "ChapterDisplay" => {
+                    "ChapterDisplay" | "EditionDisplay" => {
                         cur_display = Some(ChapterDisplay {
                             title: String::new(),
                             language_bcp47: String::new(),
@@ -169,12 +162,12 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                             atom.enabled = text != "0";
                         }
                     }
-                    "ChapterString" => {
+                    "ChapterString" | "EditionString" => {
                         if let Some(disp) = cur_display.as_mut() {
                             disp.title = text.to_owned();
                         }
                     }
-                    "ChapLanguageIETF" => {
+                    "ChapLanguageIETF" | "EditionLanguageIETF" => {
                         if let Some(disp) = cur_display.as_mut() {
                             disp.language_bcp47 = text.to_owned();
                         }
@@ -184,17 +177,20 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
                             disp.language_legacy = Some(text.to_owned());
                         }
                     }
-                    "ChapterDisplay" => {
-                        if let (Some(mut disp), Some(atom)) =
-                            (cur_display.take(), atom_stack.last_mut())
-                        {
+                    "ChapterDisplay" | "EditionDisplay" => {
+                        let displays = if name == "ChapterDisplay" {
+                            atom_stack.last_mut().map(|atom| &mut atom.displays)
+                        } else {
+                            cur_edition.as_mut().map(|edition| &mut edition.displays)
+                        };
+                        if let (Some(mut disp), Some(displays)) = (cur_display.take(), displays) {
                             if disp.language_bcp47.is_empty() {
                                 disp.language_bcp47 = disp
                                     .language_legacy
                                     .clone()
                                     .unwrap_or_else(|| "und".to_owned());
                             }
-                            atom.displays.push(disp);
+                            displays.push(disp);
                         }
                     }
                     "ChapterAtom" => {
@@ -216,10 +212,7 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
             }
             Ok(Event::Eof) => break,
             Err(e) => {
-                return Err(MuxError::new(
-                    MuxProblem::InvalidInput,
-                    format!("Malformed chapter XML: {e}"),
-                ));
+                return Err(bad_chapters(format!("Malformed chapter XML: {e}")));
             }
             _ => {}
         }
@@ -229,16 +222,24 @@ pub fn parse_chapters_xml(xml: &[u8]) -> Result<ChapterSet, MuxError> {
     Ok(ChapterSet { editions })
 }
 
-fn bad_text(e: impl std::fmt::Display) -> MuxError {
-    MuxError::new(MuxProblem::InvalidInput, format!("XML text error: {e}"))
+fn bad_chapters(reason: impl Into<String>) -> MuxError {
+    MuxError::BadChapters {
+        reason: reason.into(),
+    }
 }
 
-/// Serializes [`ChapterSet`] to Matroska Chapters XML accepted by `mkvmerge --chapters`.
-pub fn write_chapters_xml(chapters: &ChapterSet) -> Result<String, MuxError> {
+fn bad_text(e: impl std::fmt::Display) -> MuxError {
+    bad_chapters(format!("XML text error: {e}"))
+}
+
+/// Writes the chapter file `mkvmerge --chapters` takes. An MKVToolNix before
+/// [`EDITION_NAMES_MIN_VERSION`] refuses a file with edition names, so those are left out for it.
+pub fn write_chapters_xml(
+    chapters: &ChapterSet,
+    version: MkvToolNixVersion,
+) -> Result<String, MuxError> {
     let mut writer = Writer::new_with_indent(Vec::new(), b' ', 2);
-    let err = |e: std::io::Error| {
-        MuxError::new(MuxProblem::InvalidInput, format!("XML write error: {e}"))
-    };
+    let err = |e: std::io::Error| bad_chapters(format!("XML write error: {e}"));
 
     writer
         .write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))
@@ -257,6 +258,11 @@ pub fn write_chapters_xml(chapters: &ChapterSet) -> Result<String, MuxError> {
         write_text_elem(&mut writer, "EditionFlagDefault", flag01(ed.default)).map_err(err)?;
         write_text_elem(&mut writer, "EditionFlagHidden", flag01(ed.hidden)).map_err(err)?;
         write_text_elem(&mut writer, "EditionFlagOrdered", flag01(ed.ordered)).map_err(err)?;
+        if version >= EDITION_NAMES_MIN_VERSION {
+            for name in &ed.displays {
+                write_edition_name(&mut writer, name).map_err(err)?;
+            }
+        }
         for atom in &ed.atoms {
             write_atom_xml(&mut writer, atom).map_err(err)?;
         }
@@ -269,8 +275,7 @@ pub fn write_chapters_xml(chapters: &ChapterSet) -> Result<String, MuxError> {
         .write_event(Event::End(BytesEnd::new("Chapters")))
         .map_err(err)?;
 
-    String::from_utf8(writer.into_inner())
-        .map_err(|e| MuxError::new(MuxProblem::InvalidInput, format!("UTF-8 error: {e}")))
+    String::from_utf8(writer.into_inner()).map_err(|e| bad_chapters(format!("UTF-8 error: {e}")))
 }
 
 fn write_atom_xml(writer: &mut Writer<Vec<u8>>, atom: &ChapterAtom) -> std::io::Result<()> {
@@ -305,6 +310,15 @@ fn write_atom_xml(writer: &mut Writer<Vec<u8>>, atom: &ChapterAtom) -> std::io::
     writer.write_event(Event::End(BytesEnd::new("ChapterAtom")))
 }
 
+fn write_edition_name(writer: &mut Writer<Vec<u8>>, name: &ChapterDisplay) -> std::io::Result<()> {
+    writer.write_event(Event::Start(BytesStart::new("EditionDisplay")))?;
+    write_text_elem(writer, "EditionString", &name.title)?;
+    if !name.language_bcp47.is_empty() {
+        write_text_elem(writer, "EditionLanguageIETF", &name.language_bcp47)?;
+    }
+    writer.write_event(Event::End(BytesEnd::new("EditionDisplay")))
+}
+
 fn write_text_elem(writer: &mut Writer<Vec<u8>>, tag: &str, text: &str) -> std::io::Result<()> {
     writer.write_event(Event::Start(BytesStart::new(tag)))?;
     writer.write_event(Event::Text(BytesText::new(text)))?;
@@ -333,12 +347,8 @@ pub fn parse_chapters_ogm(text: &str, default_language: &str) -> Result<ChapterS
             if let Some(num) = rest.strip_suffix("NAME") {
                 names.insert(num.to_owned(), val.trim().to_owned());
             } else if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
-                let ns = parse_timestamp_ns(val.trim()).ok_or_else(|| {
-                    MuxError::new(
-                        MuxProblem::InvalidInput,
-                        format!("Invalid OGM timestamp: {val}"),
-                    )
-                })?;
+                let ns = parse_timestamp_ns(val.trim())
+                    .ok_or_else(|| bad_chapters(format!("Invalid OGM timestamp: {val}")))?;
                 times.push((rest.to_owned(), ns));
             }
         }
@@ -371,11 +381,9 @@ pub fn parse_chapters_ogm(text: &str, default_language: &str) -> Result<ChapterS
             Vec::new()
         } else {
             vec![ChapterEdition {
-                uid: None,
                 default: true,
-                hidden: false,
-                ordered: false,
                 atoms,
+                ..ChapterEdition::default()
             }]
         },
     })
@@ -421,11 +429,9 @@ pub fn chapters_from_marked_lines(lines: &[(i64, &str, &str)], language: &str) -
             Vec::new()
         } else {
             vec![ChapterEdition {
-                uid: None,
                 default: true,
-                hidden: false,
-                ordered: false,
                 atoms,
+                ..ChapterEdition::default()
             }]
         },
     }
@@ -464,11 +470,9 @@ pub fn chapters_every_interval(
     }
     ChapterSet {
         editions: vec![ChapterEdition {
-            uid: None,
             default: true,
-            hidden: false,
-            ordered: false,
             atoms,
+            ..ChapterEdition::default()
         }],
     }
 }

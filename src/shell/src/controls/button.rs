@@ -569,7 +569,9 @@ pub struct ToolButton {
     id: ElementId,
     icon: SharedString,
     label: SharedString,
+    tip: Option<SharedString>,
     icon_size: f32,
+    side: Option<f32>,
     checked: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
@@ -587,7 +589,9 @@ impl ToolButton {
             id: id.into(),
             icon: icon.into(),
             label: label.into(),
+            tip: None,
             icon_size: ICON,
+            side: None,
             checked: false,
             disabled: false,
             focus: None,
@@ -604,6 +608,18 @@ impl ToolButton {
 
     pub fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = size;
+        self
+    }
+
+    /// Qt's `implicitWidth` and `implicitHeight`, for a button smaller than a control row.
+    pub fn side(mut self, side: f32) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Tooltip text, when it isn't the accessible name.
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
         self
     }
 
@@ -635,7 +651,9 @@ impl RenderOnce for ToolButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
         let base = (self.checked && !self.disabled).then_some(c.select);
-        let side = (self.icon_size + 8.0).max(CONTROL_HEIGHT);
+        let side = self
+            .side
+            .unwrap_or_else(|| (self.icon_size + 8.0).max(CONTROL_HEIGHT));
         let focus_id = self.id.clone();
         let space = space_held(&self.id, window, cx);
         let base = if *space.read(cx) && !self.disabled {
@@ -705,7 +723,7 @@ impl RenderOnce for ToolButton {
                 }
             });
         }
-        with_tooltip(button, Some(self.label))
+        with_tooltip(button, self.tip.or(Some(self.label)))
     }
 }
 

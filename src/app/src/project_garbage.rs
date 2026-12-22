@@ -7,6 +7,7 @@ use hikari_document::DocumentId;
 use hikari_document::document_files::{ProjectGarbageEdit, aegisub_decimal, aspect_garbage};
 use hikari_panel_video::active_video_panel;
 use hikari_shell::WorkspaceHandle;
+use hikari_tools_ui::export_filters_to_save;
 use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY, is_dummy_video};
 
 use crate::audio_wiring::AppAudioHandle;
@@ -132,11 +133,6 @@ fn media_file_garbage(
 
 // MUST KILL: always None until W4's grid exposes its top row; the file's Scroll Position is kept as loaded.
 fn grid_scroll_position(_document: DocumentId, _cx: &App) -> Option<i32> {
-    None
-}
-
-// MUST KILL: always None until W6's Export keeps the chosen filters per document.
-fn export_filters_to_save(_document: DocumentId, _cx: &App) -> Option<Vec<u8>> {
     None
 }
 

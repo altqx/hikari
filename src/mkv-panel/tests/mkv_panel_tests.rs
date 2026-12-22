@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use hikari_matroska::Timecodes;
 use hikari_matroska::mux::runner::MuxJobState;
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MuxPlan, MuxProblem, MuxSource, MuxTrackPlan, SourceTrack, TrackFlags,
-    TrackType,
+    ChapterSourceChoice, MkvToolNixVersion, MuxError, MuxPlan, MuxSource, MuxTrackPlan,
+    SourceTrack, TrackFlags, TrackType,
 };
 use hikari_mkv_panel::{
     ChaptersController, FontCheckSummary, MuxQueueController, MuxStepSeverity, MuxWindowController,
@@ -28,6 +28,7 @@ fn sample_source() -> MuxSource {
                 flags: TrackFlags::default(),
                 pixel_width: Some(1920),
                 pixel_height: Some(1080),
+                bytes: None,
                 from_earlier_hikarisub_mux: false,
             },
             SourceTrack {
@@ -43,13 +44,13 @@ fn sample_source() -> MuxSource {
                 },
                 pixel_width: None,
                 pixel_height: None,
+                bytes: None,
                 from_earlier_hikarisub_mux: false,
             },
         ],
         attachments: Vec::new(),
         chapter_count: 6,
         global_tags_count: 0,
-        hikarisub_mux_input_hash: None,
     }
 }
 
@@ -60,30 +61,13 @@ fn sample_plan(video_path: &str, out_path: &str) -> MuxPlan {
         deterministic_seed: Some(42),
         tracks: vec![
             MuxTrackPlan {
-                source_file: PathBuf::from(video_path),
-                source_track_id: 0,
-                track_type: TrackType::Video,
-                codec: "HEVC".to_owned(),
-                keep: true,
                 from_source: true,
                 name: Some("1080p".to_owned()),
                 language: Some("und".to_owned()),
                 flags: TrackFlags::default(),
-                delay_ms: None,
-                stretch_by: None,
-                default_duration: None,
-                timestamps_file: None,
-                charset: None,
-                cues: None,
-                compression: None,
-                additional_options: Vec::new(),
+                ..MuxTrackPlan::new(video_path, 0, TrackType::Video, "HEVC")
             },
             MuxTrackPlan {
-                source_file: PathBuf::from(video_path),
-                source_track_id: 1,
-                track_type: TrackType::Audio,
-                codec: "FLAC".to_owned(),
-                keep: true,
                 from_source: true,
                 name: Some("Japanese".to_owned()),
                 language: Some("ja".to_owned()),
@@ -91,21 +75,9 @@ fn sample_plan(video_path: &str, out_path: &str) -> MuxPlan {
                     default: Some(true),
                     ..TrackFlags::default()
                 },
-                delay_ms: None,
-                stretch_by: None,
-                default_duration: None,
-                timestamps_file: None,
-                charset: None,
-                cues: None,
-                compression: None,
-                additional_options: Vec::new(),
+                ..MuxTrackPlan::new(video_path, 1, TrackType::Audio, "FLAC")
             },
             MuxTrackPlan {
-                source_file: PathBuf::from("/tmp/ep04.compiled.ass"),
-                source_track_id: 0,
-                track_type: TrackType::Subtitles,
-                codec: "ASS".to_owned(),
-                keep: true,
                 from_source: false,
                 name: Some("English".to_owned()),
                 language: Some("en".to_owned()),
@@ -113,27 +85,11 @@ fn sample_plan(video_path: &str, out_path: &str) -> MuxPlan {
                     default: Some(true),
                     ..TrackFlags::default()
                 },
-                delay_ms: None,
-                stretch_by: None,
-                default_duration: None,
-                timestamps_file: None,
-                charset: None,
-                cues: None,
-                compression: None,
-                additional_options: Vec::new(),
+                ..MuxTrackPlan::new("/tmp/ep04.compiled.ass", 0, TrackType::Subtitles, "ASS")
             },
         ],
-        keep_source_attachments: true,
-        attachments: Vec::new(),
         chapters_choice: ChapterSourceChoice::Video,
-        chapters_file: None,
-        global_tags_file: None,
-        legacy_font_types: false,
-        webm_mode: false,
-        stop_after_video_ends: false,
-        split_args: Vec::new(),
-        additional_options: Vec::new(),
-        input_hash: None,
+        ..MuxPlan::default()
     }
 }
 
@@ -166,7 +122,7 @@ fn mux_window_controller_enforces_safety_hss_rejection_and_edit_in_place() {
     let err = ctrl
         .add_attachment(PathBuf::from("/work/ep04.hss"), None)
         .expect_err(".hss attachments must be refused");
-    assert_eq!(err.problem, MuxProblem::HssForbidden);
+    assert!(matches!(err, MuxError::HssForbidden { .. }));
 
     ctrl.add_attachment(
         PathBuf::from("/fonts/NotoSans.ttf"),
@@ -198,7 +154,7 @@ fn mux_window_controller_enforces_safety_hss_rejection_and_edit_in_place() {
     let preset = ctrl.save_as_preset(Some("mux/{video}.mkv".to_owned()));
     assert_eq!(preset.output.as_deref(), Some("mux/{video}.mkv"));
     let exported = ctrl
-        .export_recipe("mkvmerge")
+        .export_recipe("mkvmerge", MkvToolNixVersion::new(104, 0))
         .expect("recipe bundle exports cleanly");
     assert!(!exported.options_json.is_empty());
     assert!(exported.command_txt.contains("mkvmerge"));
