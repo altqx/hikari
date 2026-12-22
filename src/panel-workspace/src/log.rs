@@ -17,7 +17,7 @@ use hikari_shell::{
     I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, LogNoticeRequest, LogPost,
     PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel, active_theme, colour_to_rgba,
 };
-use hikari_theme::{Colour, Roles, ThemeMetrics, TypeRole, UiFontStyled};
+use hikari_theme::{Colour, Roles, TypeRole, UiFontStyled};
 
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
