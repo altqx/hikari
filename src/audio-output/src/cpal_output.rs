@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{Device, HostId, SampleFormat, Stream, StreamConfig};
+use cpal::{Device, Host, HostId, SampleFormat, Stream, StreamConfig};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 
@@ -117,10 +117,10 @@ impl CpalOutput {
             } else {
                 None
             };
-            let Ok(devs) = host.output_devices() else {
+            let Ok(devs) = playable_devices(&host) else {
                 continue;
             };
-            for (index, dev) in devs.enumerate() {
+            for (index, dev) in devs.into_iter().enumerate() {
                 let Some(key) = device_key(&dev) else {
                     continue;
                 };
@@ -183,11 +183,10 @@ impl CpalOutput {
             .find(|&id| host_api_name(id) == target.host_api)
             .ok_or(OutputError::DeviceUnavailable)?;
         let host = cpal::host_from_id(host_id).map_err(|_| OutputError::DeviceUnavailable)?;
-        let mut devices = host
-            .output_devices()
-            .map_err(|_| OutputError::DeviceUnavailable)?;
+        let devices = playable_devices(&host).map_err(|_| OutputError::DeviceUnavailable)?;
         let target_key = scoped_device_key(&target.id);
         let dev = devices
+            .into_iter()
             .find(|d| device_key(d).as_deref() == target_key)
             .ok_or(OutputError::DeviceUnavailable)?;
         Ok((dev, target))
@@ -428,6 +427,20 @@ fn host_api_name(id: HostId) -> &'static str {
         "PipeWire" => "PipeWire",
         _ => "Host",
     }
+}
+
+/// The host's outputs, with its default even when it isn't listed: ALSA lists only PCMs that have a
+/// `hint`, which a `pcm.!default` in `~/.asoundrc` usually lacks.
+fn playable_devices(host: &Host) -> Result<Vec<Device>, cpal::Error> {
+    let mut devices: Vec<Device> = host.output_devices()?.collect();
+    if let Some(default) = host.default_output_device()
+        && !devices
+            .iter()
+            .any(|dev| device_key(dev) == device_key(&default))
+    {
+        devices.push(default);
+    }
+    Ok(devices)
 }
 
 fn device_key(dev: &Device) -> Option<String> {
