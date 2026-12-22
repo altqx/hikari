@@ -266,7 +266,7 @@ fn registry_bridge_implements_completion_and_rpc_seams() {
             .dispatch_rpc("com.example.bridge", "vcs.refs", json!({}))
             .unwrap_err()
             .kind,
-        "permission_denied"
+        "not_granted"
     );
     bridge.notify_panel_ready("com.example.bridge", "main");
     bridge.notify_panel_closed("com.example.bridge", "main");

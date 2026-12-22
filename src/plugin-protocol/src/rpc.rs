@@ -29,7 +29,7 @@ impl PluginRpcError {
     pub fn permission_denied(message: impl Into<String>) -> Self {
         Self {
             code: -32001,
-            kind: "permission_denied".into(),
+            kind: "not_granted".into(),
             message: message.into(),
             data: None,
         }
@@ -166,7 +166,7 @@ mod tests {
 
         let denied = check_rpc_grant(&grants, "vcs.refs", &json!({})).unwrap_err();
         assert_eq!(denied.code, -32001);
-        assert_eq!(denied.kind, "permission_denied");
+        assert_eq!(denied.kind, "not_granted");
 
         grants.allow(GrantScope::VcsRead);
         assert!(check_rpc_grant(&grants, "vcs.refs", &json!({})).is_ok());

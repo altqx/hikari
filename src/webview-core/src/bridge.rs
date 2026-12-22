@@ -380,7 +380,7 @@ mod tests {
         let reply = RpcResponse::err(Some(json!(2)), PluginRpcError::permission_denied("denied"));
         let js = reply_script(&reply);
         assert!(js.starts_with("window.__hikariReply("));
-        assert!(js.contains("permission_denied"));
+        assert!(js.contains("not_granted"));
 
         assert!(theme_push_script(&ThemeTokens::light_default()).contains("#2563eb"));
         assert_eq!(
