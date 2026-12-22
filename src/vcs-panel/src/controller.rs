@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_vcs::ass_diff::{AssDiff, LineDiffKind, LineDiffRow, build_patched_ass, diff_ass};
+use hikari_vcs::ass_diff::{AssDiff, LineDiffKind, LineDiffRow, diff_ass};
 use hikari_vcs::ass_merge::{
     AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way,
 };

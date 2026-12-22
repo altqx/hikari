@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::{App, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use hikari_vcs::{
     ChangeGroups, GitEngine, GitProgress, GitVersion, JobId, RepoEvent, RepoLocation, RepoSession,
     RepoSnapshot, SideBar, TrustMode, VcsFailure, VcsProblem,
