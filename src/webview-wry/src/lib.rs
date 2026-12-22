@@ -1,6 +1,7 @@
 //! GPUI-free L1 `wry 0.58` backend implementing `hikari_webview_core::WebViewBackend`.
 
 mod snapshot;
+mod text_menu;
 
 #[cfg(target_os = "linux")]
 use hikari_webview_core::LIMITS_MISSING_ERROR;
@@ -117,7 +118,6 @@ impl WebViewBackend for WryWebViewBackend {
                 .with_https_scheme(config.https_scheme)
                 .with_additional_browser_args(windows_browser_args())
                 .with_browser_accelerator_keys(false)
-                .with_default_context_menus(false)
         };
 
         #[cfg(target_os = "linux")]
@@ -147,9 +147,11 @@ impl WebViewBackend for WryWebViewBackend {
                 other => return Err(format!("expected Win32 handle, got {other:?}")),
             };
             let parent_handle = Win32ParentHandle(hwnd);
-            builder
+            let webview = builder
                 .build_as_child(&parent_handle)
-                .map_err(|e| format!("wry build_as_child failed: {e}"))?
+                .map_err(|e| format!("wry build_as_child failed: {e}"))?;
+            text_menu::install(&webview)?;
+            webview
         };
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
@@ -196,11 +198,12 @@ fn apply_webkit_limits(webview: &WebView) -> Result<(), String> {
     settings.set_enable_webrtc(false);
     settings.set_enable_media_stream(false);
     settings.set_enable_dns_prefetching(false);
-    view.connect_context_menu(|_, _, _, _| true);
+    text_menu::install(&view);
     Ok(())
 }
 
 /// Replaces wry's own arguments, so its `--disable-features` list is repeated here.
+/// Without a network, WebRTC gathers nothing and never ends unless loopback counts as one.
 #[cfg(target_os = "windows")]
 fn windows_browser_args() -> String {
     [
@@ -209,6 +212,7 @@ fn windows_browser_args() -> String {
         "--proxy-bypass-list=<-loopback>",
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--allow-loopback-in-peer-connection",
     ]
     .join(" ")
 }

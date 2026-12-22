@@ -17,7 +17,7 @@ use hikari_plugin_protocol::{
 use raw_window_handle::RawWindowHandle;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelLifecycleState {
@@ -38,14 +38,21 @@ pub enum SessionEvent {
     WarningLogged(String),
     WarningSuppressed,
     InvalidIpc(String),
+    LimitsCheckStarted,
     /// Whether the panel may open: `show` it again, or `refuse_without_limits`.
     LimitsChecked(bool),
 }
+
+/// A page that crashed or didn't load never answers.
+const CHECK_PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than the check page's own waits.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct RunningCheck {
     _view: Box<dyn WebViewHandle>,
     listeners: LimitsCheck,
     proof: LimitsProof,
+    deadline: Instant,
 }
 
 /// Manages one full-trust plugin web view panel's lifecycle, trust/entry validation,
@@ -263,9 +270,18 @@ impl WebViewPanelSession {
             _view: backend.create_child(parent, config, callbacks)?,
             listeners,
             proof: backend.limits_proof().clone(),
+            deadline: Instant::now() + CHECK_PAGE_TIMEOUT,
         });
         self.state = PanelLifecycleState::Idle;
         Ok(())
+    }
+
+    fn start_check_clock(&mut self, now: Instant) -> SessionEvent {
+        let Some(check) = self.check.as_mut().filter(|_| self.limits.is_none()) else {
+            return SessionEvent::InvalidIpc("no limits check is running".to_owned());
+        };
+        check.deadline = now + CHECK_TIMEOUT;
+        SessionEvent::LimitsCheckStarted
     }
 
     fn finish_check(&mut self, contained: bool) -> SessionEvent {
@@ -275,6 +291,12 @@ impl WebViewPanelSession {
         let passed = contained && check.listeners.nothing_arrived();
         self.limits = passed.then(|| check.proof.prove());
         SessionEvent::LimitsChecked(passed)
+    }
+
+    /// Whether the limits check should have answered by `now`: `refuse_without_limits` then.
+    pub fn limits_check_overdue(&self, now: Instant) -> bool {
+        let running = self.check.as_ref().filter(|_| self.limits.is_none());
+        running.is_some_and(|check| now >= check.deadline)
     }
 
     /// Shows the error for a web view that can't apply its limits. The plugin's page never opened.
@@ -428,6 +450,7 @@ impl WebViewPanelSession {
                 Some(SessionEvent::WarningLogged(formatted))
             }
             IpcEnvelope::PanelMessage { payload } => Some(SessionEvent::PanelMessage(payload)),
+            IpcEnvelope::LimitsCheckStarted => Some(self.start_check_clock(now)),
             IpcEnvelope::LimitsChecked { contained } => Some(self.finish_check(contained)),
         }
     }
@@ -622,22 +645,35 @@ mod tests {
         refused.refuse_without_limits(&bridge, None);
         assert_eq!(refused.load_error(), Some(LIMITS_MISSING_ERROR));
 
+        let mut silent = checked_session(&base);
+        show_checked(&mut silent, &backend);
+        let shown = Instant::now();
+        assert!(!silent.limits_check_overdue(shown + CHECK_TIMEOUT));
+        assert!(silent.limits_check_overdue(shown + CHECK_PAGE_TIMEOUT));
+        let loaded = shown + CHECK_PAGE_TIMEOUT / 2;
+        silent.handle_ipc_raw(r#"{"kind":"limits_check_started"}"#, loaded, &bridge);
+        assert!(!silent.limits_check_overdue(loaded));
+        assert!(silent.limits_check_overdue(loaded + CHECK_TIMEOUT));
+        silent.refuse_without_limits(&bridge, None);
+        assert_eq!(silent.load_error(), Some(LIMITS_MISSING_ERROR));
+        assert!(!silent.limits_check_overdue(shown + CHECK_PAGE_TIMEOUT));
+
         let mut first = checked_session(&base);
         show_checked(&mut first, &backend);
-        assert_ne!(opened(1), page);
+        assert_ne!(opened(2), page);
         let event = first.handle_ipc_raw(contained, Instant::now(), &bridge);
         assert_eq!(event, Some(SessionEvent::LimitsChecked(true)));
         show_checked(&mut first, &backend);
-        assert_eq!(opened(2), page);
+        assert_eq!(opened(3), page);
 
         let mut second = checked_session(&base);
         show_checked(&mut second, &backend);
-        assert_eq!(opened(3), page);
+        assert_eq!(opened(4), page);
 
         first.close(&bridge, None);
         second.close(&bridge, None);
         show_checked(&mut second, &backend);
-        assert_ne!(opened(4), page);
+        assert_ne!(opened(5), page);
         let _ = std::fs::remove_dir_all(&base);
     }
 

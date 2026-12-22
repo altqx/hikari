@@ -86,13 +86,15 @@ impl<'a> Panel<'a> {
     }
 
     fn next_event(&mut self) -> SessionEvent {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(60);
         loop {
             assert!(Instant::now() < deadline, "the page never answered");
             self.backend.pump_events();
             window::pump();
             let raw = self.receiver.recv_timeout(Duration::from_millis(10));
             let event = raw.ok().and_then(|raw| {
+                eprintln!("after {:?}: {raw}", started.elapsed());
                 self.session
                     .handle_ipc_raw(&raw, Instant::now(), &LineCount)
             });
@@ -100,8 +102,7 @@ impl<'a> Panel<'a> {
                 Some(event @ (SessionEvent::PanelMessage(_) | SessionEvent::LimitsChecked(_))) => {
                     return event;
                 }
-                Some(other) => eprintln!("{other:?}"),
-                None => {}
+                Some(_) | None => {}
             }
         }
     }

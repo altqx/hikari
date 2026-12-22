@@ -541,6 +541,9 @@ impl WebViewPanelView {
         }
         self.drain_snapshots(cx);
         self.drain_ipc(cx);
+        if self.session.limits_check_overdue(Instant::now()) {
+            self.refuse_without_limits(cx);
+        }
 
         if self.waiting_park_after_paint {
             if self.snapshot_painted_frames >= 2 {
@@ -571,9 +574,9 @@ impl WebViewPanelView {
     }
 
     pub fn drain_ipc(&mut self, cx: &mut Context<Self>) {
-        let Some((bridge, ledger)) = cx
+        let Some(bridge) = cx
             .try_global::<WebViewRuntime>()
-            .map(|rt| (Arc::clone(&rt.bridge), Arc::clone(&rt.ledger)))
+            .map(|rt| Arc::clone(&rt.bridge))
         else {
             return;
         };
@@ -588,17 +591,9 @@ impl WebViewPanelView {
                     SessionEvent::PanelMessage(payload) => {
                         self.panel_messages.push(payload);
                     }
-                    SessionEvent::LimitsChecked(false) => {
-                        let mut ledger = ledger.lock().unwrap_or_else(|e| e.into_inner());
-                        let warning = self
-                            .session
-                            .refuse_without_limits(bridge.as_ref(), Some(&mut ledger));
-                        if let Some(message) = warning {
-                            let spec = self.session.spec();
-                            bridge.log_panel_warning(&spec.plugin_id, &spec.title, &message);
-                        }
-                    }
-                    SessionEvent::LimitsChecked(true)
+                    SessionEvent::LimitsChecked(false) => self.refuse_without_limits(cx),
+                    SessionEvent::LimitsCheckStarted
+                    | SessionEvent::LimitsChecked(true)
                     | SessionEvent::WarningLogged(_)
                     | SessionEvent::WarningSuppressed
                     | SessionEvent::InvalidIpc(_) => {}
@@ -606,6 +601,23 @@ impl WebViewPanelView {
                 cx.notify();
             }
         }
+    }
+
+    fn refuse_without_limits(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = cx.try_global::<WebViewRuntime>() else {
+            return;
+        };
+        let bridge = Arc::clone(&runtime.bridge);
+        let warning = {
+            let mut ledger = runtime.ledger.lock().unwrap_or_else(|e| e.into_inner());
+            self.session
+                .refuse_without_limits(bridge.as_ref(), Some(&mut ledger))
+        };
+        if let Some(message) = warning {
+            let spec = self.session.spec();
+            bridge.log_panel_warning(&spec.plugin_id, &spec.title, &message);
+        }
+        cx.notify();
     }
 
     fn dispatch_forwarded_shortcut(&self, sc: &ForwardedShortcut, cx: &mut Context<Self>) {
