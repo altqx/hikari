@@ -61,6 +61,10 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
         return;
     }
     let subscription = cx.intercept_keystrokes(|event, window, cx| {
+        if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
+            let shift = window.modifiers().shift;
+            keymap.update(cx, |keymap, _| keymap.set_shift_held(shift));
+        }
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
         }

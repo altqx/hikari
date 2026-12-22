@@ -18,12 +18,22 @@ const SUBMENU: &str = "file-recently-opened-subtitles";
 const ROWS: usize = 10;
 const OPEN_RECENT: &str = "file.open_recent";
 
-struct Recent {
-    files: RecentFiles,
-    seen: HashMap<DocumentId, PathBuf>,
-}
+#[derive(Default)]
+struct SeenDestinations(HashMap<DocumentId, PathBuf>);
 
-impl Global for Recent {}
+impl Global for SeenDestinations {}
+
+fn load(cx: &App) -> RecentFiles {
+    let mut files = RecentFiles::new();
+    if let Some(settings) = cx.try_global::<SettingsHandle>() {
+        files.load_from_hub(
+            settings.0.read(cx).hub(),
+            WindowId(0),
+            RecentKind::Subtitles,
+        );
+    }
+    files
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -46,17 +56,11 @@ fn rows(files: &RecentFiles) -> Vec<String> {
         .collect()
 }
 
-fn store(cx: &mut App) {
+fn store(files: &RecentFiles, cx: &mut App) {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let (paths, opened) = {
-        let recent = cx.global::<Recent>();
-        (
-            recent.files.entries().to_vec(),
-            recent.files.opened_records(),
-        )
-    };
+    let (paths, opened) = (files.entries().to_vec(), files.opened_records());
     settings.update(cx, |s, cx| {
         let _ = s.set(
             RecentKind::Subtitles.paths_setting_id(),
@@ -72,9 +76,7 @@ fn store(cx: &mut App) {
 }
 
 fn submenu_rows(cx: &App) -> Vec<MenuItem> {
-    cx.try_global::<Recent>()
-        .map(|recent| rows(&recent.files))
-        .unwrap_or_default()
+    rows(&load(cx))
         .into_iter()
         .enumerate()
         .map(|(i, path)| {
@@ -99,25 +101,27 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
             .filter_map(|&id| ws.destination(id).map(|p| (id, p.to_path_buf())))
             .collect()
     };
-    let mut changed = false;
-    cx.update_global::<Recent, _>(|recent, _| {
-        recent
-            .seen
-            .retain(|id, _| current.iter().any(|(c, _)| c == id));
-        for (id, path) in current {
-            if recent.seen.get(&id) == Some(&path) {
-                continue;
-            }
-            let text = path.to_string_lossy().into_owned();
-            let kept = recent.files.opened(&text);
-            recent.files.add(text, Some(kept.unwrap_or_else(now_ms)));
-            recent.seen.insert(id, path);
-            changed = true;
-        }
-    });
-    if changed {
-        store(cx);
+    let gained: Vec<(PathBuf, bool)> =
+        cx.update_global::<SeenDestinations, _>(|SeenDestinations(seen), _| {
+            seen.retain(|id, _| current.iter().any(|(c, _)| c == id));
+            current
+                .into_iter()
+                .filter_map(|(id, path)| {
+                    let before = seen.insert(id, path.clone());
+                    (before.as_ref() != Some(&path)).then_some((path, before.is_none()))
+                })
+                .collect()
+        });
+    if gained.is_empty() {
+        return;
     }
+    let mut files = load(cx);
+    for (path, just_opened) in gained {
+        let text = path.to_string_lossy().into_owned();
+        let kept = files.opened(&text).filter(|_| !just_opened);
+        files.add(text, Some(kept.unwrap_or_else(now_ms)));
+    }
+    store(&files, cx);
 }
 
 fn open_recent(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
@@ -143,18 +147,7 @@ fn open_recent(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
 }
 
 pub(crate) fn install(cx: &mut App) {
-    let mut files = RecentFiles::new();
-    if let Some(settings) = cx.try_global::<SettingsHandle>() {
-        files.load_from_hub(
-            settings.0.read(cx).hub(),
-            WindowId(0),
-            RecentKind::Subtitles,
-        );
-    }
-    cx.set_global(Recent {
-        files,
-        seen: HashMap::new(),
-    });
+    cx.set_global(SeenDestinations::default());
     if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.observe(&ws, |ws, cx| note_destinations(&ws, cx))
             .detach();

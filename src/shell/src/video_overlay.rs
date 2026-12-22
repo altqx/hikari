@@ -30,17 +30,28 @@ pub struct VideoPointerEvent {
 pub enum VideoOverlayOutcome {
     #[default]
     Ignored,
+    /// The overlay changed what it draws; the event is still the Video panel's.
+    NeedsRepaint,
     Consumed,
     ConsumedAndNeedsRepaint,
 }
 
 impl VideoOverlayOutcome {
     pub const fn is_consumed(self) -> bool {
-        !matches!(self, Self::Ignored)
+        matches!(self, Self::Consumed | Self::ConsumedAndNeedsRepaint)
     }
 
     pub const fn needs_repaint(self) -> bool {
-        matches!(self, Self::ConsumedAndNeedsRepaint)
+        matches!(self, Self::NeedsRepaint | Self::ConsumedAndNeedsRepaint)
+    }
+
+    /// The same outcome with the event left to the Video panel.
+    pub const fn unclaimed(self) -> Self {
+        if self.needs_repaint() {
+            Self::NeedsRepaint
+        } else {
+            Self::Ignored
+        }
     }
 }
 
@@ -488,6 +499,7 @@ impl VideoOverlayRegistry {
             }
         }
 
+        let mut repaint = false;
         if let Some(active_id) = self.active_tool.as_deref()
             && let Some(tool) = self.tools.iter_mut().find(|t| t.tool_id() == active_id)
             && tool.is_enabled()
@@ -496,6 +508,7 @@ impl VideoOverlayRegistry {
             if outcome.is_consumed() {
                 return outcome;
             }
+            repaint |= outcome.needs_repaint();
         }
 
         for slot in self.overlays.iter_mut().rev() {
@@ -506,8 +519,13 @@ impl VideoOverlayRegistry {
             if outcome.is_consumed() {
                 return outcome;
             }
+            repaint |= outcome.needs_repaint();
         }
-        VideoOverlayOutcome::Ignored
+        if repaint {
+            VideoOverlayOutcome::NeedsRepaint
+        } else {
+            VideoOverlayOutcome::Ignored
+        }
     }
 
     pub fn paint_all(&mut self, viewport: &VideoViewport, window: &mut Window, cx: &mut App) {

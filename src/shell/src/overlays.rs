@@ -537,6 +537,7 @@ pub struct DialogSpec {
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
     pub button_state: Option<DialogButtonState>,
+    pub button_min_widths: HashMap<Cow<'static, str>, f32>,
     /// The button Enter presses while it is enabled; `None` means the first `Primary` button.
     pub default_button: Option<Cow<'static, str>>,
     /// Focused when the dialog opens; `None` focuses the default button, else the dialog.
@@ -554,6 +555,7 @@ impl DialogSpec {
             body: None,
             buttons: Vec::new(),
             button_state: None,
+            button_min_widths: HashMap::new(),
             default_button: None,
             initial_focus: None,
             dismissible_with_escape: true,
@@ -613,6 +615,13 @@ impl DialogSpec {
         state: impl Fn(&str, &gpui::App) -> Option<DialogButtonLook> + 'static,
     ) -> Self {
         self.button_state = Some(Rc::new(state));
+        self
+    }
+
+    /// Gives button `id` a least width, sized for its longest label, so a later
+    /// [`Self::button_state`] label never clips in the window measured at open.
+    pub fn button_min_width(mut self, id: impl Into<Cow<'static, str>>, min_width: f32) -> Self {
+        self.button_min_widths.insert(id.into(), min_width);
         self
     }
 
@@ -1240,8 +1249,9 @@ impl DialogHost {
                     buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
                     let (btn_id, label, role, enabled) = buttons[index].clone();
+                    let min_width = spec.button_min_widths.get(btn_id.as_str()).copied();
                     let chooser = entity.clone();
-                    let button = Button::new(("hikari-dialog-btn", index), label)
+                    let mut button = Button::new(("hikari-dialog-btn", index), label)
                         .kind(role.button_kind())
                         .disabled(!enabled)
                         .track_focus(&button_focus[index])
@@ -1250,6 +1260,9 @@ impl DialogHost {
                                 this.finish(serial, Outcome::Button(Some(btn_id.clone())), cx);
                             });
                         });
+                    if let Some(min_width) = min_width {
+                        button = button.min_width(min_width);
+                    }
                     card = card.button(button);
                 }
             }
@@ -1693,10 +1706,16 @@ fn open_dialog_window_for(
             });
             false
         });
+        let i18n = view_host.read(cx).i18n.clone();
+        let keymap = cx
+            .try_global::<KeymapHandle>()
+            .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
+        let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
         cx.new(|_| DialogWindow {
             host: view_host,
             serial,
             title,
+            context_menu,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1719,6 +1738,7 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
+    context_menu: Entity<ContextMenuHost>,
 }
 
 impl Render for DialogWindow {
@@ -1736,9 +1756,11 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
-            root.relative().children(resize_edges(window, cx))
-        })
+        dialog_window_root(content, follow_height, cx)
+            .when(!follow_height, |root| {
+                root.relative().children(resize_edges(window, cx))
+            })
+            .child(self.context_menu.clone())
     }
 }
 
