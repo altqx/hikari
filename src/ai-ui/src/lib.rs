@@ -8,6 +8,7 @@ pub mod agent_panel;
 pub mod commands;
 pub mod component_section;
 pub mod inline_ui;
+pub mod model_picker;
 pub mod search_suggestions;
 pub mod settings_bridge;
 pub mod settings_page;
@@ -56,6 +57,7 @@ pub use inline_ui::{
     INLINE_AI_OVERLAY_ID, InlineAiBarEvent, InlineAiBarView, InlineAiBoxView, InlineAiMenuItem,
     attach_inline_notify, build_inline_ai_menu, format_inline_doing, format_inline_money,
 };
+pub use model_picker::{ModelPickerEvent, ModelPickerItems, ModelPickerView, model_picker_texts};
 pub use search_suggestions::{SearchSuggestionActivated, SearchSuggestionsView};
 pub use settings_bridge::{
     AI_BRIDGED_SETTING_IDS, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsTargets,

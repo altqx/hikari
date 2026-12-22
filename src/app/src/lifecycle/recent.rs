@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{App, BorrowAppContext as _, Entity, Global};
+use gpui::{App, BorrowAppContext as _, Entity, Global, Modifiers, Window};
 use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
@@ -124,26 +124,23 @@ fn note_destinations(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
     store(&files, cx);
 }
 
-fn open_recent(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
+/// Ctrl+click shows the file in its folder, as qt-final's `revealRecent`.
+fn open_recent(
+    args: &Value,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let path = args
         .get("path")
         .and_then(Value::as_str)
         .filter(|p| !p.is_empty())
-        .ok_or_else(|| CommandError::InvalidArgs("file.open_recent needs `path`".into()))?
-        .to_owned();
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        let open = ws
-            .read(cx)
-            .open_documents()
-            .iter()
-            .copied()
-            .find(|&id| ws.read(cx).destination(id) == Some(Path::new(&path)));
-        if let Some(id) = open {
-            ws.update(cx, |ws, cx| ws.set_active(id, cx));
-            return Ok(json!({ "revealed": path }));
-        }
+        .ok_or_else(|| CommandError::InvalidArgs("file.open_recent needs `path`".into()))?;
+    let modifiers = window.as_deref().map(Window::modifiers);
+    if modifiers == Some(Modifiers::control()) {
+        cx.reveal_path(Path::new(path));
+        return Ok(json!({ "revealed": path }));
     }
-    CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &json!({ "file": path }), None, cx)
+    CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &json!({ "file": path }), window, cx)
 }
 
 pub(crate) fn install(cx: &mut App) {
@@ -153,7 +150,7 @@ pub(crate) fn install(cx: &mut App) {
             .detach();
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(OPEN_RECENT, |args, _, cx| open_recent(args, cx));
+        reg.register_handler(OPEN_RECENT, open_recent);
     });
     register_submenu_provider(cx, SUBMENU, |cx| submenu_rows(cx));
     register_session_restore(cx);

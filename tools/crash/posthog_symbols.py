@@ -33,12 +33,13 @@ ELF_DEBUG_INFO = 6
 ZSTD = 1
 MAX_UPLOAD = 100 * 1024 * 1024
 MAX_PAYLOAD = 512 * 1024 * 1024
+WARN_AT_PERCENT = 85
 DEFAULT_HOST = "https://eu.posthog.com"
 MAIN_BINARIES = ("hikarisub.debug", "HikariSub.pdb", "hikarisub.pdb")
 DWARF_REDUCE = Path(os.environ.get("HIKARI_DWARF_REDUCE")
                     or Path(__file__).resolve().parent / "dwarf_reduce" / "target" / "release" / "dwarf-reduce")
-NOT_FOR_SYMBOLS = (".debug_loc", ".debug_loclists", ".debug_aranges", ".debug_names", ".gdb_index", ".debug_pubnames",
-                   ".debug_pubtypes", ".debug_gnu_pubnames", ".debug_gnu_pubtypes", ".debug_types")
+NOT_FOR_SYMBOLS = (".debug_loc", ".debug_loclists", ".debug_aranges", ".debug_macro", ".debug_names", ".gdb_index",
+                   ".debug_pubnames", ".debug_pubtypes", ".debug_gnu_pubnames", ".debug_gnu_pubtypes", ".debug_types")
 
 
 def debug_id(guid, age=0):
@@ -138,14 +139,15 @@ def debug_data(path, dwarf_reduce=DWARF_REDUCE):
     if path.suffix.lower() == ".pdb":
         return path.read_bytes()
     with tempfile.TemporaryDirectory() as scratch:
-        plain, info, abbrev, out = (Path(scratch) / name for name in ("plain", "info", "abbrev", "out"))
+        plain, reduced, out = (Path(scratch) / name for name in ("plain", "reduced", "out"))
+        reduced.mkdir()
         subprocess.run(["objcopy", "--decompress-debug-sections", str(path), str(plain)], check=True)
         updated = []
         with plain.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
             has_dwarf = ".debug_info" in elf_section_names(data)
         if has_dwarf:
-            subprocess.run([str(dwarf_reduce), str(plain), str(info), str(abbrev)], check=True)
-            updated = [f"--update-section=.debug_info={info}", f"--update-section=.debug_abbrev={abbrev}"]
+            subprocess.run([str(dwarf_reduce), str(plain), str(reduced)], check=True)
+            updated = [f"--update-section={section.name}={section}" for section in sorted(reduced.iterdir())]
         removed = [f"--remove-section={name}" for name in NOT_FOR_SYMBOLS]
         subprocess.run(["objcopy", *updated, *removed, str(plain), str(out)], check=True)
         return out.read_bytes()
@@ -180,6 +182,14 @@ def container(data):
 def skipped(name, reason):
     level = "error" if name.name in MAIN_BINARIES else "warning"
     print(f"::{level}::{name} {reason}; skipped")
+
+
+def warn_when_nearly_full(name, unpacked, packed):
+    for verb, size, limit in (("unpacks", unpacked, MAX_PAYLOAD), ("packs", packed, MAX_UPLOAD)):
+        percent = size * 100 // limit
+        if name.name in MAIN_BINARIES and percent >= WARN_AT_PERCENT:
+            print(f"::warning::{name} {verb} to {size} bytes, {percent} % of the {limit} PostHog takes; "
+                  "above that its crashes lose their stacks")
 
 
 class Api:
@@ -266,6 +276,7 @@ def main(argv):
                 failed += 1
                 continue
             data = container(debug)
+            warn_when_nearly_full(name, unpacked, len(data))
             if len(data) > MAX_UPLOAD:
                 skipped(name, f"packs to {len(data)} bytes, over PostHog's {MAX_UPLOAD}")
                 failed += 1
@@ -273,7 +284,7 @@ def main(argv):
                 print(f"::error::{name} packs to {len(data)} bytes, over the {args.fail_above} the release allows")
                 failed += 1
             elif api is None:
-                print(f"{chunk_id} {name}: {len(data)} bytes")
+                print(f"{chunk_id} {name}: {len(data)} bytes, unpacks to {unpacked}")
             else:
                 print(f"{chunk_id} {name}: {'uploaded' if api.upload(chunk_id, data) else 'already there'}")
         except (OSError, subprocess.CalledProcessError) as error:

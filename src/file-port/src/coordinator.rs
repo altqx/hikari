@@ -97,7 +97,10 @@ impl<'a, P: FileWritePort> WriteCoordinator<'a, P> {
         if !active.started {
             return;
         }
-        if outcome == WriteOutcome::Written {
+        if matches!(
+            outcome,
+            WriteOutcome::Written | WriteOutcome::DurabilityUncertain
+        ) {
             self.associations
                 .insert(active.document, active.destination.clone());
         }
