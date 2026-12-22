@@ -798,6 +798,12 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
+        setting: "video.subtitleProvider",
+        section: "video.subtitlesOnVideo",
+        label_ftl: "options-subtitle-display-filter",
+        description_ftl: None,
+    },
+    CatalogueRow {
         setting: "video.previewSubtitlesAt",
         section: "video.subtitlesOnVideo",
         label_ftl: "options-preview-subtitles-at",

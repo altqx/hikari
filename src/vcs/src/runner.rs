@@ -1,11 +1,13 @@
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::ops::ControlFlow;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::time::Duration;
+
+use hikari_tool_process::{ToolEnd, ToolLimits, ToolStream, run_tool};
+
+use crate::progress::{GitProgress, ProgressReader};
 
 /// Raw outcome of running one Git subprocess.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,18 +31,21 @@ pub struct RunOptions<'a> {
     pub stdout_cap: usize,
     pub stderr_cap: usize,
     pub timeout_ms: u64,
+    /// Replaces `timeout_ms` with a limit on the time without output.
     pub stall_timeout_ms: Option<u64>,
-    pub cancel: Option<Arc<AtomicBool>>,
+    pub prompts_open: Option<&'a AtomicUsize>,
+    pub cancel: Option<&'a AtomicBool>,
+    pub on_progress: Option<&'a (dyn Fn(GitProgress) + Send + Sync)>,
 }
 
-/// Runs `git` with bounded stdout/stderr, hard or stall timeout, and optional cooperative cancellation.
+/// Runs `git` with bounded stdout/stderr, a hard or stall timeout, progress, and cancellation.
 pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
+    let not_started = GitCommandOutput {
+        exit_code: -1,
+        ..Default::default()
+    };
     if opts.program.as_os_str().is_empty() {
-        return GitCommandOutput {
-            started: false,
-            exit_code: -1,
-            ..Default::default()
-        };
+        return not_started;
     }
     if !opts.cwd.is_dir() {
         return GitCommandOutput {
@@ -50,157 +55,70 @@ pub fn run_git_command(opts: RunOptions<'_>) -> GitCommandOutput {
             ..Default::default()
         };
     }
-    if opts
-        .cancel
-        .as_ref()
-        .is_some_and(|c| c.load(Ordering::SeqCst))
-    {
-        return GitCommandOutput {
-            started: true,
-            cancelled: true,
-            exit_code: -1,
-            ..Default::default()
-        };
-    }
 
-    let mut cmd = Command::new(opts.program);
-    cmd.args(opts.args)
+    let mut command = Command::new(opts.program);
+    command
+        .args(opts.args)
         .current_dir(opts.cwd)
         .env_clear()
-        .envs(opts.env.iter().map(|(k, v)| (k, v)))
-        .stdin(if opts.stdin.is_empty() {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let Ok(mut child) = cmd.spawn() else {
-        return GitCommandOutput {
-            started: false,
-            exit_code: -1,
-            ..Default::default()
-        };
+        .envs(opts.env.iter().map(|(k, v)| (k, v)));
+    let stall = opts.stall_timeout_ms.map(Duration::from_millis);
+    let limits = ToolLimits {
+        total: stall
+            .is_none()
+            .then(|| Duration::from_millis(opts.timeout_ms)),
+        quiet: stall,
+        prompts_open: opts.prompts_open,
+        cancel: opts.cancel,
     };
 
-    if !opts.stdin.is_empty()
-        && let Some(mut stdin_pipe) = child.stdin.take()
-    {
-        let input = opts.stdin.to_vec();
-        thread::spawn(move || {
-            let _ = stdin_pipe.write_all(&input);
-        });
-    }
-
-    let epoch = Instant::now();
-    let last_activity_ms = Arc::new(AtomicU64::new(0));
-    let too_large = Arc::new(AtomicBool::new(false));
-
-    let stdout_pipe = child.stdout.take();
-    let stdout_cap = opts.stdout_cap;
-    let out_activity = Arc::clone(&last_activity_ms);
-    let out_too_large = Arc::clone(&too_large);
-    let stdout_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe {
-            let mut chunk = [0u8; 8192];
-            loop {
-                match pipe.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        out_activity.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-                        if buf.len().saturating_add(n) > stdout_cap {
-                            let take = stdout_cap.saturating_sub(buf.len());
-                            buf.extend_from_slice(&chunk[..take]);
-                            out_too_large.store(true, Ordering::SeqCst);
-                            break;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                    }
-                    Err(_) => break,
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut progress = ProgressReader::default();
+    let end = run_tool(command, opts.stdin.to_vec(), limits, |stream, bytes| {
+        match stream {
+            ToolStream::Stdout => {
+                if stdout.len() + bytes.len() > opts.stdout_cap {
+                    return ControlFlow::Break(());
                 }
+                stdout.extend_from_slice(bytes);
+            }
+            ToolStream::Stderr => {
+                if let Some(on_progress) = opts.on_progress {
+                    progress.read(bytes, on_progress);
+                }
+                let room = opts.stderr_cap.saturating_sub(stderr.len());
+                stderr.extend_from_slice(&bytes[..room.min(bytes.len())]);
             }
         }
-        buf
+        ControlFlow::Continue(())
     });
 
-    let stderr_pipe = child.stderr.take();
-    let stderr_cap = opts.stderr_cap;
-    let err_activity = Arc::clone(&last_activity_ms);
-    let stderr_handle = thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe {
-            let mut chunk = [0u8; 4096];
-            loop {
-                match pipe.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        err_activity.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-                        if buf.len() < stderr_cap {
-                            let take = (stderr_cap - buf.len()).min(n);
-                            buf.extend_from_slice(&chunk[..take]);
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-        buf
-    });
-
-    let mut timed_out = false;
-    let mut cancelled = false;
-    let exit_code = loop {
-        if opts
-            .cancel
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::SeqCst))
-        {
-            cancelled = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break -1;
-        }
-        if too_large.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break -1;
-        }
-        let elapsed_ms = epoch.elapsed().as_millis() as u64;
-        let hit_hard = opts.stall_timeout_ms.is_none() && elapsed_ms >= opts.timeout_ms;
-        let hit_stall = opts.stall_timeout_ms.is_some_and(|stall| {
-            elapsed_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed)) >= stall
-        });
-        if hit_hard || hit_stall {
-            timed_out = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break -1;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(-1),
-            Ok(None) => thread::sleep(Duration::from_millis(2)),
-            Err(_) => break -1,
-        }
-    };
-
-    let exceeded = too_large.load(Ordering::SeqCst);
-    let (stdout, stderr) = if timed_out || cancelled || exceeded {
-        (Vec::new(), Vec::new())
-    } else {
-        (
-            stdout_handle.join().unwrap_or_default(),
-            stderr_handle.join().unwrap_or_default(),
-        )
-    };
-    GitCommandOutput {
+    let ended_early = GitCommandOutput {
         started: true,
-        timed_out,
-        cancelled,
-        too_large: exceeded,
-        exit_code,
-        stdout,
-        stderr,
+        exit_code: -1,
+        ..Default::default()
+    };
+    match end {
+        Err(_) => not_started,
+        Ok(ToolEnd::Exited(status)) => GitCommandOutput {
+            started: true,
+            exit_code: status.code().unwrap_or(-1),
+            stdout,
+            stderr,
+            ..Default::default()
+        },
+        Ok(ToolEnd::Cancelled) => GitCommandOutput {
+            cancelled: true,
+            ..ended_early
+        },
+        Ok(ToolEnd::TimedOut) => GitCommandOutput {
+            timed_out: true,
+            ..ended_early
+        },
+        Ok(ToolEnd::Stopped) => GitCommandOutput {
+            too_large: true,
+            ..ended_early
+        },
     }
 }
