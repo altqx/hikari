@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, Context,
-    DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, canvas, div, px, size,
+    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, ClickEvent,
+    ClipboardItem, Context, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Image, ImageFormat, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    Render, ScrollDelta, ScrollEvent, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, canvas, div, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_dock::{
@@ -21,7 +21,9 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::controls::{ControlColours, ProgressBar, focus_outline, tab_focused};
+use hikari_shell::controls::{
+    Button, CheckBox, ControlColours, ProgressBar, focus_outline, tab_focused,
+};
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
     LayoutDirection, LocaleChanged, LocaleDirectionExt as _, MediaSessionChanged,
@@ -410,24 +412,6 @@ fn top_bar(id: &'static str, dir: LayoutDirection, pal: &TransportPalette) -> St
         .items_center()
         .gap(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-}
-
-fn bar_button(id: &'static str, label: SharedString, pal: &TransportPalette) -> Stateful<Div> {
-    let (hover, pressed) = (pal.hover, pal.pressed);
-    div()
-        .id(id)
-        .h(px(26.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(pal.line)
-        .bg(pal.control)
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
-        .child(label.clone())
-        .a11y_button(label)
 }
 
 impl VideoPanelView {
@@ -1253,9 +1237,8 @@ impl VideoPanelView {
                     ),
                 )
                 .child(
-                    bar_button("video-cancel-indexing", self.t("video-cancel", cx), pal)
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            cx.stop_propagation();
+                    Button::new("video-cancel-indexing", self.t("video-cancel", cx)).on_click(
+                        |_, window, cx| {
                             window.defer(cx, |window, cx| {
                                 let _ = CommandRegistry::dispatch_global(
                                     CANCEL_VIDEO_OPEN_COMMAND,
@@ -1264,7 +1247,8 @@ impl VideoPanelView {
                                     cx,
                                 );
                             });
-                        }),
+                        },
+                    ),
                 ),
         )
     }
@@ -1309,36 +1293,19 @@ impl VideoPanelView {
             .items_center()
             .gap(px(6.0));
         if !report_only {
-            let checked = self.offer_apply_to_all;
+            let panel = cx.entity().downgrade();
             actions = actions.child(
-                div()
-                    .id("video-association-apply-to-all")
-                    .flex()
-                    .flex_row_for(program_direction(cx))
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .size(px(16.0))
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_color(pal.line)
-                            .bg(if checked { pal.accent } else { pal.field })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(checked.then_some("✓")),
-                    )
-                    .child(self.t("documents-apply-to-all", cx))
-                    .a11y_checkbox(self.t("documents-apply-to-all", cx), checked)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation();
-                            this.offer_apply_to_all = !this.offer_apply_to_all;
-                            cx.notify();
-                        }),
-                    ),
+                CheckBox::new(
+                    "video-association-apply-to-all",
+                    self.t("documents-apply-to-all", cx),
+                )
+                .checked(self.offer_apply_to_all)
+                .on_toggle(move |checked, _, cx| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.offer_apply_to_all = checked;
+                        cx.notify();
+                    });
+                }),
             );
         }
         let dismiss = if report_only {
@@ -1363,17 +1330,17 @@ impl VideoPanelView {
             if label.is_empty() {
                 continue;
             }
-            actions = actions.child(bar_button(id, label, pal).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
+            actions = actions.child(Button::new(id, label).on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
                     this.answer_association_offer(answer, window, cx);
-                }),
-            ));
+                },
+            )));
         }
         Some(
             top_bar("video-association-offer", program_direction(cx), pal)
                 .flex_wrap()
+                .p(px(8.0))
+                .gap(px(5.0))
                 .child(
                     div()
                         .flex_1()
