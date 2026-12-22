@@ -8,7 +8,6 @@ use futures::channel::mpsc::{self, UnboundedSender};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, SharedString, Task,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{LoadCompletion, LoadError, WakeFn};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_panel_tabs::{CancelOpenCallback, OpenToastSync};
@@ -23,7 +22,7 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
-use crate::video_wiring::LiveVideoHandle;
+use crate::video_wiring::{LiveVideoHandle, renderer_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
 
@@ -213,7 +212,7 @@ impl BackgroundOpenService {
                     }
                 }
                 LoadCompletion::Loaded(staged) => {
-                    let encoded = encode_ass(&staged.loaded.document, SaveOptions::default());
+                    let encoded = renderer_script(&staged.loaded.document, cx);
                     let activated = cx
                         .try_global::<WorkspaceHandle>()
                         .map(|h| h.0.clone())

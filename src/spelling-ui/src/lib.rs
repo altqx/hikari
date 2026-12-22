@@ -4,6 +4,7 @@ pub mod controller;
 pub mod grammar;
 pub mod panel;
 pub mod settings_page;
+pub mod windows;
 
 pub use controller::{
     AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
@@ -25,9 +26,12 @@ pub use settings_page::{
     SpellingSettingsPageRegistration, SpellingSettingsPageView, credits_entries,
     register_spelling_settings_page,
 };
+pub use windows::window_spelling_service;
 
 use gpui::{App, Entity};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
+
+use crate::windows::install_window_spelling;
 
 /// Registers the Spellchecker dock panel and the Spelling & Grammar settings page in `hikari-shell`.
 pub fn register_spelling_ui(
@@ -35,6 +39,7 @@ pub fn register_spelling_ui(
     grammar: Entity<GrammarServiceEntity>,
     cx: &mut App,
 ) {
+    install_window_spelling(&spelling, &grammar, cx);
     register_spellchecker_panel(spelling.clone(), grammar.clone(), cx);
     register_spelling_settings_page(spelling, grammar, cx);
 }
