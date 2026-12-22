@@ -363,8 +363,9 @@ pub(crate) fn path_from(folder: &str, path: &str) -> String {
     if folder.is_empty() || is_dummy || is_absolute_path(path) {
         return path.to_owned();
     }
-    let root = &folder[..folder.len() - folder.trim_start_matches('/').len()];
-    let path = resolve_relative(&format!("{folder}/"), path);
+    let inner = folder.trim_start_matches('/');
+    let root = &folder[..folder.len() - inner.len()];
+    let path = resolve_relative(&format!("{inner}/"), path);
     if root.is_empty() && path.is_empty() {
         ".".to_owned()
     } else {
