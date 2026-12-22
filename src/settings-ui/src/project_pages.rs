@@ -23,7 +23,7 @@ use hikari_theme::UiFont;
 
 use crate::catalogue_text;
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{RowInput, SaveTyped, body_text_px, input_look, sized_input};
+use crate::qt_page::{RowInput, SaveTyped, body_text_px, input_frame, sized_input};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -728,7 +728,7 @@ impl SettingsPanelView {
             Control::Check => div().into_any_element(),
             Control::Field(placeholder) => {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
-                field_frame(input_look(&input, !enabled, window, cx), &c)
+                input_frame(&input, !enabled, window, cx)
                     .flex_1()
                     .child(sized_input(&input, font_px, cx))
                     .into_any_element()
@@ -763,7 +763,6 @@ impl SettingsPanelView {
                     window,
                     cx,
                 );
-                let look = input_look(&input, !enabled, window, cx);
                 div()
                     .flex()
                     .flex_row()
@@ -772,7 +771,7 @@ impl SettingsPanelView {
                     .flex_1()
                     .child(check)
                     .child(
-                        field_frame(look, &c)
+                        input_frame(&input, !enabled, window, cx)
                             .flex_1()
                             .child(sized_input(&input, font_px, cx)),
                     )

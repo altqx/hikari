@@ -25,8 +25,9 @@ use crate::control_specs::number_spec;
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::project_pages::SCRIPT_FIELDS;
 use crate::qt_page::{
-    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_look, sized_input,
+    InputKind, NOTE_LINE, RowControl, RowFrame, body_text_px, input_frame, sized_input,
 };
+use crate::questions::Question;
 use crate::renderers::subtitle_renderers;
 
 const INDENT: f32 = 24.0;
@@ -307,47 +308,22 @@ impl SettingsPanelView {
         )
         .icon("clear")
         .disabled(!kept)
-        .on_click(cx.listener(|this, _, window, cx| {
+        .on_click(cx.listener(|this, _, _, cx| {
+            let question = Question {
+                title: this.text("options-clear-last-answers-9a0f6ba8", cx),
+                text: this.text("options-forget-the-answers-given-in", cx),
+                detail: Some(this.text("options-repeat-last-run-is-off", cx)),
+                action: this.text("options-clear", cx),
+            };
             this.ask_first(
-                [
-                    "options-clear-last-answers-9a0f6ba8",
-                    "options-forget-the-answers-given-in",
-                    "options-repeat-last-run-is-off",
-                    "options-clear",
-                ],
+                question,
                 |this, cx| this.clear_list(ids::AUTOMATION_DIALOG_ANSWERS, cx),
-                window,
                 cx,
             );
         }));
         let mut frame = RowFrame::plain("last-answers", self.tr("options-last-answers", cx));
         frame.note = self.tr("options-presets-are-kept-delete-them", cx);
         self.render_frame(frame, vec![clear.into_any_element()], cx)
-    }
-
-    /// Asks with the title, text, detail and button texts of `texts`, then runs `then`.
-    pub(crate) fn ask_first(
-        &self,
-        texts: [&str; 4],
-        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let [title, text, detail, action] = texts.map(|id| self.tr(id, cx));
-        let cancel = self.tr("options-cancel", cx);
-        let answer = window.prompt(
-            gpui::PromptLevel::Warning,
-            &format!("{title}\n\n{text}"),
-            Some(&detail),
-            &[&*action, &*cancel],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                let _ = this.update(cx, then);
-            }
-        })
-        .detach();
     }
 
     /// Whether this copy of HikariSub shows the row at all.
@@ -694,7 +670,6 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
         let (text, written) = {
             let settings = self.settings.read(cx);
             (
@@ -715,10 +690,10 @@ impl SettingsPanelView {
             });
         });
         let input = self.input_for(&text_id, InputKind::Text, &text, window, cx);
-        let field = field_frame(input_look(&input, false, window, cx), &c)
+        let field = input_frame(&input, false, window, cx)
             .flex_1()
             .min_w_0()
-            .child(sized_input(&input, body_text_px(cx)));
+            .child(sized_input(&input, body_text_px(cx), cx));
         let mut frame = RowFrame::plain(text_id.clone(), self.tr(name, cx));
         frame.settings = vec![text_id, switch_id];
         self.render_frame(

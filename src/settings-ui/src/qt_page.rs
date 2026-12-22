@@ -17,7 +17,7 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
     label_height, paint_chevron, rgba, spin_box_height, tab_focused,
 };
-use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
+use hikari_shell::{SettingsPageId, SettingsTab, active_theme, with_text_menu};
 use hikari_theme::IconBridge;
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
@@ -288,6 +288,12 @@ impl SettingsPanelView {
             }
         }
         Some(field)
+    }
+
+    pub(crate) fn show_stored_values(&mut self) {
+        for input in self.inputs.values_mut() {
+            input.shown = None;
+        }
     }
 
     pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
@@ -705,7 +711,6 @@ impl SettingsPanelView {
                     n => n.to_string(),
                 };
                 let input = self.input_for(id, InputKind::Number(spec), &current, window, cx);
-                let look = input_look(&input, false, window, cx);
                 let step_id = id.to_owned();
                 let this = cx.entity().downgrade();
                 let stepper = spin_arrows(&format!("spin-{id}"), &c, move |delta, _window, cx| {
@@ -718,7 +723,7 @@ impl SettingsPanelView {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        field_frame(look, &c)
+                        input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
                             .h(px(spin_box_height(window, cx)))
                             .pr(px(12.0))
@@ -739,9 +744,9 @@ impl SettingsPanelView {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        field_frame(input_look(&input, false, window, cx), &c)
+                        input_frame(&input, false, window, cx)
                             .w(px(NUMBER_WIDTH))
-                            .child(sized_input(&input, font_px)),
+                            .child(sized_input(&input, font_px, cx)),
                     )
                     .child(div().text_color(rgba(c.muted)).child("%"))
                     .into_any_element()
@@ -753,7 +758,7 @@ impl SettingsPanelView {
                     _ => String::new(),
                 };
                 let input = self.input_for(id, InputKind::Text, &current, window, cx);
-                field_frame(input_look(&input, false, window, cx), &c)
+                input_frame(&input, false, window, cx)
                     .w(px(if id == ids::GRID_TAGS_SWAP_CHARACTER {
                         NUMBER_WIDTH
                     } else {
@@ -836,7 +841,7 @@ impl SettingsPanelView {
             .px(px(12.0))
             .bg(rgba(c.panel))
             .child(
-                field_frame(input_look(search, false, window, cx), &c)
+                input_frame(search, false, window, cx)
                     .flex_1()
                     .pl(px(22.0))
                     .child(
@@ -983,12 +988,19 @@ pub(crate) fn sized_input(state: &Entity<InputState>, font_px: Pixels, cx: &App)
         .h(px(22.0))
 }
 
-pub(crate) fn input_look(
-    state: &Entity<InputState>,
+/// The frame of a text field, with its look and its text menu.
+pub(crate) fn input_frame(
+    input: &Entity<InputState>,
     disabled: bool,
-    window: &Window,
-    cx: &App,
-) -> FieldLook {
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let look = input_look(input, disabled, window, cx);
+    let frame = field_frame(look, &ControlColours::active(cx));
+    with_text_menu(frame, input, window, cx)
+}
+
+fn input_look(state: &Entity<InputState>, disabled: bool, window: &Window, cx: &App) -> FieldLook {
     let focus = state.read(cx).focus_handle(cx);
     let editing = !disabled && focus.is_focused(window);
     FieldLook {
