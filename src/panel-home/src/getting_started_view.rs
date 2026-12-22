@@ -523,6 +523,9 @@ impl GettingStartedView {
                 .cloned()
                 .unwrap_or_default();
             preview_language(&tag, cx);
+            if let Some(dialog) = &self.dialog {
+                dialog.set_title(tr("getting-started-getting-started", cx), cx);
+            }
         }
     }
 
