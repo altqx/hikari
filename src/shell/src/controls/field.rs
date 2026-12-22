@@ -4,12 +4,14 @@ use std::time::Duration;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, RenderOnce,
-    ScrollHandle, SharedString, Subscription, Task, Window, accesskit, anchored, canvas, deferred,
-    div, point, prelude::*, px,
+    ScrollHandle, SharedString, Stateful, Subscription, Task, Window, accesskit, anchored, canvas,
+    deferred, div, point, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
+use hikari_i18n::{FluentArgs, I18n};
+use hikari_settings::Tier;
 use hikari_theme::Colour;
 
 use super::focus::{control_focus, tab_focused, tab_key_focused};
@@ -18,6 +20,9 @@ use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
+use super::tier_chip::TierChip;
+use super::tooltip::with_tooltip;
+use crate::adapters::I18nEntity;
 
 const COMBO_TEXT_LEFT: f32 = 11.0;
 const COMBO_TEXT_RIGHT: f32 = 29.0;
@@ -418,6 +423,101 @@ impl RenderOnce for TextArea {
 
 pub type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// The tier of one [`ComboBox::presets`] row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComboTier {
+    pub tier: Tier,
+    /// Whether the Project's preset of the same name hides this one.
+    pub hidden: bool,
+}
+
+#[derive(Clone)]
+struct ComboPresets {
+    i18n: Entity<I18nEntity>,
+    tiers: Rc<[ComboTier]>,
+    show_tiers: bool,
+}
+
+impl ComboPresets {
+    const ROW_HEIGHT: f32 = 30.0;
+    const HEADING_HEIGHT: f32 = 22.0;
+
+    fn heading(&self, index: usize) -> Option<Tier> {
+        let tier = self.tiers.get(index)?.tier;
+        let first = index == 0 || self.tiers[index - 1].tier != tier;
+        (self.show_tiers && first).then_some(tier)
+    }
+
+    fn row_height(&self, index: usize) -> f32 {
+        match self.heading(index) {
+            Some(_) => Self::HEADING_HEIGHT + Self::ROW_HEIGHT,
+            None => Self::ROW_HEIGHT,
+        }
+    }
+
+    fn text(&self, key: &str, cx: &App) -> SharedString {
+        self.i18n.read(cx).get(key).into_owned().into()
+    }
+
+    fn row(
+        &self,
+        row: Stateful<Div>,
+        id: &ElementId,
+        index: usize,
+        name: &SharedString,
+        c: &ControlColours,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let Some(&ComboTier { tier, hidden }) = self.tiers.get(index) else {
+            return row.child(name.clone());
+        };
+        let heading = self.heading(index).map(|tier| {
+            let key = match tier {
+                Tier::Project => "time-shift-this-project",
+                Tier::Mine => "time-shift-yours",
+            };
+            div()
+                .absolute()
+                .left(px(10.0))
+                .top(px(6.0))
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(11.0))
+                .text_color(rgba(c.muted))
+                .child(self.text(key, cx))
+        });
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .text_ellipsis()
+            .when(hidden, |label| label.italic().text_color(rgba(c.muted)))
+            .child(name.clone());
+        let chip = self.show_tiers.then(|| {
+            TierChip::new((id.clone(), format!("tier-{index}")), &self.i18n, tier).disabled(hidden)
+        });
+        let row = row
+            .relative()
+            .h(px(self.row_height(index)))
+            .pt(px(self.row_height(index) - Self::ROW_HEIGHT + 4.0))
+            .pb(px(6.0))
+            .gap(px(8.0))
+            .children(heading)
+            .child(label)
+            .children(chip);
+        if !hidden {
+            return row;
+        }
+        let mut args = FluentArgs::new();
+        args.set("arg1", name.to_string());
+        let spoken = self
+            .i18n
+            .read(cx)
+            .format("time-shift-hidden-by-the-project-s-ac978967", &args);
+        let tip = self.text("time-shift-hidden-by-the-project-s-e3b6cf8d", cx);
+        with_tooltip(row.aria_label(spoken), Some(tip))
+    }
+}
+
 struct ComboPopup {
     open: bool,
     bounds: Option<Bounds<Pixels>>,
@@ -435,10 +535,27 @@ pub struct ComboBox {
     min_width: f32,
     disabled: bool,
     focus: Option<FocusHandle>,
+    presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
 }
 
 impl ComboBox {
+    /// Draws the popup rows as qt-final's preset lists do. With `show_tiers` each row has a
+    /// [`TierChip`] and each tier a heading; `tiers` matches the items.
+    pub fn presets(
+        mut self,
+        i18n: &Entity<I18nEntity>,
+        tiers: Vec<ComboTier>,
+        show_tiers: bool,
+    ) -> Self {
+        self.presets = Some(ComboPresets {
+            i18n: i18n.clone(),
+            tiers: tiers.into(),
+            show_tiers,
+        });
+        self
+    }
+
     pub const ROW_HEIGHT: f32 = 24.0;
     /// qt-final's `FieldBackground` implicit width, the narrowest a combo box draws by default.
     pub const MIN_WIDTH: f32 = 120.0;
@@ -453,6 +570,7 @@ impl ComboBox {
             min_width: Self::MIN_WIDTH,
             disabled: false,
             focus: None,
+            presets: None,
             on_select: None,
         }
     }
@@ -687,6 +805,7 @@ impl RenderOnce for ComboBox {
                 }
                 window.refresh();
             });
+            list.presets = self.presets;
             if let Some(handler) = on_select {
                 list = list.on_select(move |index, window, cx| handler(index, window, cx));
             }
@@ -929,6 +1048,7 @@ pub struct ComboPopupList {
     anchor: Bounds<Pixels>,
     items: Rc<[SharedString]>,
     current: Option<usize>,
+    presets: Option<ComboPresets>,
     on_select: Option<SelectHandler>,
     on_dismiss: Option<DismissHandler>,
 }
@@ -946,6 +1066,7 @@ impl ComboPopupList {
             anchor,
             items: items.into(),
             current,
+            presets: None,
             on_select: None,
             on_dismiss: None,
         }
@@ -986,7 +1107,11 @@ impl RenderOnce for ComboPopupList {
             state.update(cx, |s, _| s.focused = true);
         }
         let room = f32::from(window.viewport_size().height) - 12.0;
-        let height = (self.items.len() as f32 * ComboBox::ROW_HEIGHT + 4.0).min(room.max(0.0));
+        let rows_height: f32 = match &self.presets {
+            Some(presets) => (0..self.items.len()).map(|i| presets.row_height(i)).sum(),
+            None => self.items.len() as f32 * ComboBox::ROW_HEIGHT,
+        };
+        let height = (rows_height + 4.0).min(room.max(0.0));
         let items = Rc::clone(&self.items);
         let len = items.len();
         let pick: SelectHandler = {
@@ -1095,9 +1220,12 @@ impl RenderOnce for ComboPopupList {
                         hover_state.update(cx, |s, _| s.highlighted = Some(index));
                         window.refresh();
                     }
-                })
-                .child(text.clone());
-            if Some(index) == current {
+                });
+            row = match &self.presets {
+                Some(presets) => presets.row(row, &self.id, index, text, &c, cx),
+                None => row.child(text.clone()),
+            };
+            if Some(index) == current && self.presets.is_none() {
                 row = row.font_weight(FontWeight::SEMIBOLD);
             }
             if Some(index) == highlighted {
@@ -1131,6 +1259,17 @@ enum SpinArrow {
 }
 
 type SpinFormat = Box<dyn Fn(&str) -> String>;
+
+const NUMBER_PLACE: &str = "\u{1}";
+
+/// A [`SpinBox::set_format`] text from a message whose `$arg1` is the number, such as "10 ms".
+/// Set it again when the language changes.
+pub fn number_format(i18n: &I18n, message: &str) -> impl Fn(&str) -> String + 'static {
+    let mut args = FluentArgs::new();
+    args.set("arg1", NUMBER_PLACE);
+    let text = i18n.format(message, &args);
+    move |number| text.replace(NUMBER_PLACE, number)
+}
 
 impl SpinArrow {
     const fn steps(self) -> i64 {
@@ -1239,7 +1378,8 @@ impl SpinBox {
         cx.notify();
     }
 
-    /// Puts text around the shown number, such as a unit; typing takes the number out of it again.
+    /// Puts text around the shown number, such as a unit; typing takes the number out of it again,
+    /// and text without one is 0.
     pub fn set_format(
         &mut self,
         format: impl Fn(&str) -> String + 'static,
@@ -1341,7 +1481,8 @@ impl SpinBox {
     }
 
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.parse_text(cx).unwrap_or(self.value);
+        let unread = if self.format.is_some() { 0 } else { self.value };
+        let value = self.parse_text(cx).unwrap_or(unread);
         self.set_value(value, window, cx);
     }
 
@@ -1552,6 +1693,8 @@ mod tests {
         }
         assert_eq!(parse_value("1,25", 2), Some(125));
         assert_eq!(parse_value("12 frames", 0), Some(12));
+        assert_eq!(parse_value("25 ms", 0), Some(25));
+        assert_eq!(parse_value("-40 ms", 0), Some(-40));
         assert_eq!(parse_value("2.50 s", 2), Some(250));
         assert_eq!(parse_value("1.5", 0), Some(15));
         assert_eq!(parse_value("", 2), None);

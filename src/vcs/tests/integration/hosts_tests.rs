@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -8,12 +9,13 @@ use std::time::Duration;
 
 use hikari_seams::{CredentialStore, ServiceError};
 use hikari_vcs::hosts::accounts::{
-    DeviceCodeChallenge, DevicePollStatus, HOST_CREDENTIAL_SERVICE, build_pkce_request,
-    exchange_pkce_code, pkce_s256_challenge, poll_device_code, probe_unknown_host, read_host_token,
-    sign_in_with_token, sign_out_host, start_device_code,
+    DeviceCodeChallenge, DevicePollStatus, HOST_CREDENTIAL_SERVICE, TokenGrant, build_pkce_request,
+    exchange_pkce_code, pkce_s256_challenge, poll_device_code, probe_unknown_host, sign_in,
+    start_device_code,
 };
 use hikari_vcs::hosts::api::{HostsApiCaller, HostsApiContext, handle_hosts_operation};
 use hikari_vcs::hosts::client::RestHostClient;
+use hikari_vcs::hosts::sign_in::{HostSignIn, HostSignIns, Keep};
 use hikari_vcs::hosts::{
     CheckStatus, CreatePullRequest, GitHostClient, HostInstance, HostKind, HttpRequest,
     HttpResponse, HttpTransport, MergeMethod, NewComment, PullRequestState, RemoteRepoRef,
@@ -24,12 +26,14 @@ use serde_json::json;
 
 struct FakeCredentialStore {
     map: Mutex<HashMap<(String, String), String>>,
+    is_full: AtomicBool,
 }
 
 impl FakeCredentialStore {
     fn new() -> Self {
         Self {
             map: Mutex::new(HashMap::new()),
+            is_full: AtomicBool::new(false),
         }
     }
 }
@@ -45,6 +49,9 @@ impl CredentialStore for FakeCredentialStore {
     }
 
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
+        if self.is_full.load(Ordering::SeqCst) {
+            return Err(ServiceError::unsupported("full"));
+        }
         self.map
             .lock()
             .unwrap()
@@ -60,6 +67,21 @@ impl CredentialStore for FakeCredentialStore {
             .remove(&(service.to_owned(), account.to_owned()))
             .is_some())
     }
+}
+
+fn lock_folder() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sign-in-locks")
+}
+
+/// Pasted tokens kept in `creds`.
+fn signed_in(creds: &Arc<FakeCredentialStore>, tokens: &[(&str, &str)]) -> Arc<HostSignIns> {
+    let sign_ins = HostSignIns::new(creds.clone(), lock_folder());
+    for (host, token) in tokens {
+        let grant = TokenGrant::pasted(token);
+        let sign_in = HostSignIn::new("ana".to_owned(), SignInMethod::Token, grant);
+        sign_ins.save(host, &sign_in, Keep::Stored).unwrap();
+    }
+    Arc::new(sign_ins)
 }
 
 type ServerHandler =
@@ -361,22 +383,18 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         .unwrap(),
         DevicePollStatus::Pending
     );
-    let DevicePollStatus::Authorized {
-        access_token,
-        scopes,
-    } = poll_device_code(
+    let DevicePollStatus::Authorized(grant) = poll_device_code(
         &transport,
         &format!("{}/login/oauth/access_token", server.base_url()),
         "cid",
         &challenge.device_code,
     )
-    .unwrap()
-    else {
+    .unwrap() else {
         panic!("expected authorized");
     };
-    assert_eq!(access_token, "gho_secret_tok");
+    assert_eq!(grant.access_token, "gho_secret_tok");
 
-    let (pkce_tok, _) = exchange_pkce_code(
+    let pkce = exchange_pkce_code(
         &transport,
         &format!("{}/oauth/pkce/token", server.base_url()),
         "cid",
@@ -385,42 +403,36 @@ fn device_code_pkce_and_keychain_signin_store_tokens_only_in_credential_store() 
         "ver-1",
     )
     .unwrap();
-    assert_eq!(pkce_tok, "fj_pkce_tok");
+    assert_eq!(pkce.access_token, "fj_pkce_tok");
 
-    let creds = FakeCredentialStore::new();
+    let creds = Arc::new(FakeCredentialStore::new());
+    let sign_ins = signed_in(&creds, &[]);
     let instance = HostInstance {
         host: "github.example".to_owned(),
         kind: HostKind::GitHub,
         api_url: server.base_url(),
         client_id: None,
     };
-    let account = sign_in_with_token(
+    let account = sign_in(
         &transport,
-        &creds,
+        &sign_ins,
         &instance,
-        &access_token,
+        grant,
         SignInMethod::DeviceCode,
-        scopes,
+        Keep::Stored,
     )
     .unwrap();
     assert_eq!(account.username, "ana");
     let serialized = serde_json::to_string(&account).unwrap();
     assert!(!serialized.contains("gho_secret_tok"));
-    assert_eq!(
-        read_host_token(&creds, "github.example")
-            .unwrap()
-            .as_deref(),
-        Some("gho_secret_tok")
-    );
-    assert_eq!(
+    let stored = || {
         creds
             .read(HOST_CREDENTIAL_SERVICE, "github.example")
             .unwrap()
-            .as_deref(),
-        Some("gho_secret_tok")
-    );
-    assert!(sign_out_host(&creds, "github.example").unwrap());
-    assert_eq!(read_host_token(&creds, "github.example").unwrap(), None);
+    };
+    assert!(stored().unwrap().contains("gho_secret_tok"));
+    assert!(sign_ins.sign_out("github.example").unwrap());
+    assert_eq!(stored(), None);
 }
 
 #[test]
@@ -556,16 +568,14 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
         }
     });
 
-    let creds = Arc::new(FakeCredentialStore::new());
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "github.com", "gh-tok")
-        .unwrap();
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "gitlab.example", "gl-tok")
-        .unwrap();
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "codeberg.org", "fj-tok")
-        .unwrap();
+    let sign_ins = signed_in(
+        &Arc::new(FakeCredentialStore::new()),
+        &[
+            ("github.com", "gh-tok"),
+            ("gitlab.example", "gl-tok"),
+            ("codeberg.org", "fj-tok"),
+        ],
+    );
 
     let gh = RestHostClient::new(
         HostInstance {
@@ -575,7 +585,7 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
             client_id: None,
         },
         LoopbackTransport,
-        creds.clone(),
+        sign_ins.clone(),
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
     let prs = gh.list_pull_requests(&repo).unwrap();
@@ -634,7 +644,7 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
             client_id: None,
         },
         LoopbackTransport,
-        creds.clone(),
+        sign_ins.clone(),
     );
     let gl_repo = parse_remote_url("https://gitlab.example/team/show.git").unwrap();
     assert_eq!(gl.list_pull_requests(&gl_repo).unwrap()[0].number, 7);
@@ -647,7 +657,7 @@ fn github_gitlab_forgejo_clients_and_hosts_api_work_without_leaking_tokens() {
             client_id: None,
         },
         LoopbackTransport,
-        creds.clone(),
+        sign_ins.clone(),
     );
     let fj_repo = parse_remote_url("https://codeberg.org/team/show.git").unwrap();
     assert_eq!(fj.list_pull_requests(&fj_repo).unwrap()[0].number, 9);
@@ -727,20 +737,17 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
     }
 
     let calls = Arc::new(AtomicUsize::new(0));
-    let creds = Arc::new(FakeCredentialStore::new());
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "github.com", "gh-secret")
-        .unwrap();
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "gitlab.example", "gl-secret")
-        .unwrap();
+    let sign_ins = signed_in(
+        &Arc::new(FakeCredentialStore::new()),
+        &[("github.com", "gh-secret"), ("gitlab.example", "gl-secret")],
+    );
 
     let gh = RestHostClient::new(
         HostInstance::github_com(),
         CountingRejectTransport {
             calls: Arc::clone(&calls),
         },
-        creds.clone(),
+        sign_ins.clone(),
     );
     let valid_repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
 
@@ -809,7 +816,7 @@ fn rejects_path_traversal_and_cross_host_remote_urls() {
         CountingRejectTransport {
             calls: Arc::clone(&calls),
         },
-        creds,
+        sign_ins,
     );
     let bad_gl = RemoteRepoRef {
         host: "gitlab.example".to_owned(),
@@ -880,7 +887,7 @@ fn percent_encodes_interpolated_path_segments() {
         seen_clone.lock().unwrap().push(path.to_owned());
         (200, json!({"check_runs": []}).to_string())
     });
-    let creds = Arc::new(FakeCredentialStore::new());
+    let sign_ins = signed_in(&Arc::new(FakeCredentialStore::new()), &[]);
     let gh = RestHostClient::new(
         HostInstance {
             host: "github.com".to_owned(),
@@ -889,7 +896,7 @@ fn percent_encodes_interpolated_path_segments() {
             client_id: None,
         },
         LoopbackTransport,
-        creds,
+        sign_ins,
     );
     let repo = RemoteRepoRef {
         host: "github.com".to_owned(),
@@ -937,28 +944,26 @@ fn rejects_non_https_origins_and_api_urls() {
         api_url: "http://git.example.com/api/v3".to_owned(),
         client_id: None,
     };
+    let sign_ins = signed_in(&creds, &[]);
     assert!(
-        sign_in_with_token(
+        sign_in(
             &transport,
-            creds.as_ref(),
+            &sign_ins,
             &http_instance,
-            "secret-tok",
+            TokenGrant::pasted("secret-tok"),
             SignInMethod::Token,
-            vec!["repo".to_owned()],
+            Keep::Stored,
         )
         .is_err()
     );
-    assert_eq!(
-        read_host_token(creds.as_ref(), "git.example.com").unwrap(),
-        None
-    );
+    assert_eq!(sign_ins.read("git.example.com").unwrap(), None);
 
     let client = RestHostClient::new(
         http_instance,
         CountingRejectTransport {
             calls: Arc::clone(&calls),
         },
-        creds,
+        sign_ins,
     );
     let repo = parse_remote_url("https://git.example.com/altqx/hikari.git").unwrap();
     assert!(client.list_pull_requests(&repo).is_err());
@@ -991,12 +996,13 @@ fn rejects_non_https_origins_and_api_urls() {
 
 #[test]
 fn redacts_secrets_in_debug_and_http_error_excerpts() {
-    let poll = DevicePollStatus::Authorized {
-        access_token: "gho_super_secret_token_999".to_owned(),
-        scopes: vec!["repo".to_owned()],
-    };
+    let mut grant = TokenGrant::pasted("gho_super_secret_token_999");
+    grant.refresh_token = Some("ghr_super_secret_token_999".to_owned());
+    let signed_in_as = HostSignIn::new("ana".to_owned(), SignInMethod::Token, grant.clone());
+    assert!(!format!("{signed_in_as:?}").contains("secret_token_999"));
+    let poll = DevicePollStatus::Authorized(grant);
     let poll_dbg = format!("{poll:?}");
-    assert!(!poll_dbg.contains("gho_super_secret_token_999"));
+    assert!(!poll_dbg.contains("secret_token_999"));
     assert!(poll_dbg.contains("[redacted]"));
 
     let pkce = build_pkce_request(
@@ -1026,10 +1032,10 @@ fn redacts_secrets_in_debug_and_http_error_excerpts() {
     let server = FakeHttpServer::start(move |_, _, _, _| {
         (500, format!("echo {token} {padding} tail {token}"))
     });
-    let creds = Arc::new(FakeCredentialStore::new());
-    creds
-        .write(HOST_CREDENTIAL_SERVICE, "github.com", token)
-        .unwrap();
+    let sign_ins = signed_in(
+        &Arc::new(FakeCredentialStore::new()),
+        &[("github.com", token)],
+    );
     let gh = RestHostClient::new(
         HostInstance {
             host: "github.com".to_owned(),
@@ -1038,11 +1044,211 @@ fn redacts_secrets_in_debug_and_http_error_excerpts() {
             client_id: None,
         },
         LoopbackTransport,
-        creds,
+        sign_ins,
     );
     let repo = parse_remote_url("https://github.com/altqx/hikari.git").unwrap();
     let err = gh.list_pull_requests(&repo).unwrap_err();
     assert!(!err.message.contains(token));
     assert!(!err.message.contains("gho_echoed"));
     assert!(err.message.contains("[redacted]"));
+}
+
+fn site(server: &FakeHttpServer, kind: HostKind) -> HostInstance {
+    HostInstance {
+        host: "git.example".to_owned(),
+        kind,
+        api_url: server.base_url(),
+        client_id: Some("cid".to_owned()),
+    }
+}
+
+fn grant(access: &str, refresh: &str, expires_in: u64) -> TokenGrant {
+    TokenGrant {
+        refresh_token: Some(refresh.to_owned()),
+        expires_in: Some(expires_in),
+        ..TokenGrant::pasted(access)
+    }
+}
+
+/// Takes `refresh-1` once, as Forgejo and GitLab do, and gives `access-2` for it.
+fn site_that_renews_once(status_before: u16) -> (FakeHttpServer, Arc<AtomicUsize>) {
+    let renewals = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&renewals);
+    let server = FakeHttpServer::start(move |_, path, _, body| {
+        assert_eq!(path, "/login/oauth/access_token");
+        let form = String::from_utf8_lossy(body);
+        if status_before != 200 {
+            (status_before, "{}".to_owned())
+        } else if form.contains("refresh_token=refresh-1&")
+            && seen.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            let next = json!({
+                "access_token": "access-2", "refresh_token": "refresh-2", "expires_in": 3600
+            });
+            (200, next.to_string())
+        } else {
+            (400, json!({"error": "invalid_grant"}).to_string())
+        }
+    });
+    (server, renewals)
+}
+
+#[test]
+fn copies_that_share_a_store_renew_an_ending_token_once_and_a_dead_one_signs_out() {
+    let (server, renewals) = site_that_renews_once(200);
+    let instance = site(&server, HostKind::Forgejo);
+    let creds = Arc::new(FakeCredentialStore::new());
+    let ending = HostSignIn::new(
+        "ana".to_owned(),
+        SignInMethod::BrowserPkce,
+        grant("access-1", "refresh-1", 0),
+    );
+    let copies = [(); 4].map(|()| HostSignIns::new(creds.clone(), lock_folder()));
+    copies[0]
+        .save("git.example", &ending, Keep::Stored)
+        .unwrap();
+
+    thread::scope(|scope| {
+        for copy in &copies {
+            scope.spawn(|| {
+                let now = copy.current(&LoopbackTransport, &instance).unwrap();
+                assert_eq!(now.unwrap().access_token(), "access-2");
+            });
+        }
+    });
+    assert_eq!(renewals.load(Ordering::SeqCst), 1);
+
+    let renewed = copies[1].read("git.example").unwrap().unwrap();
+    let ended = copies[2].replace(&LoopbackTransport, &instance, &renewed);
+    assert_eq!(ended.unwrap_err().problem, VcsProblem::SignInNeeded);
+    assert_eq!(copies[3].read("git.example").unwrap(), None);
+}
+
+#[test]
+fn a_site_that_is_down_keeps_the_sign_in_and_a_full_store_keeps_the_new_one_in_memory() {
+    let ending = HostSignIn::new(
+        "ana".to_owned(),
+        SignInMethod::BrowserPkce,
+        grant("access-1", "refresh-1", 0),
+    );
+    let (down, _) = site_that_renews_once(503);
+    let sign_ins = signed_in(&Arc::new(FakeCredentialStore::new()), &[]);
+    sign_ins.save("git.example", &ending, Keep::Stored).unwrap();
+    let failure = sign_ins
+        .current(&LoopbackTransport, &site(&down, HostKind::Forgejo))
+        .unwrap_err();
+    assert_eq!(failure.problem, VcsProblem::Failed);
+    assert_eq!(sign_ins.read("git.example").unwrap(), Some(ending.clone()));
+
+    let creds = Arc::new(FakeCredentialStore::new());
+    let sign_ins = signed_in(&creds, &[]);
+    sign_ins.save("git.example", &ending, Keep::Stored).unwrap();
+    creds.is_full.store(true, Ordering::SeqCst);
+    let (server, _) = site_that_renews_once(200);
+    let instance = site(&server, HostKind::Forgejo);
+    for _ in 0..2 {
+        let now = sign_ins.current(&LoopbackTransport, &instance).unwrap();
+        assert_eq!(now.unwrap().access_token(), "access-2");
+    }
+    assert!(sign_ins.is_only_in_memory("git.example"));
+}
+
+#[test]
+fn each_kind_of_token_goes_out_as_its_site_wants_it() {
+    let sign_in = |method| HostSignIn::new("ana".to_owned(), method, TokenGrant::pasted("tok"));
+    let bearer = ("Authorization", "Bearer tok");
+    for (kind, method, header, git_user) in [
+        (HostKind::GitHub, SignInMethod::Token, bearer, "ana"),
+        (HostKind::GitHub, SignInMethod::DeviceCode, bearer, "ana"),
+        (
+            HostKind::GitLab,
+            SignInMethod::Token,
+            ("PRIVATE-TOKEN", "tok"),
+            "ana",
+        ),
+        (HostKind::GitLab, SignInMethod::DeviceCode, bearer, "oauth2"),
+        (
+            HostKind::Forgejo,
+            SignInMethod::Token,
+            ("Authorization", "token tok"),
+            "ana",
+        ),
+        (HostKind::Forgejo, SignInMethod::BrowserPkce, bearer, "ana"),
+    ] {
+        let signed_in = sign_in(method);
+        let (name, value) = signed_in.header(kind);
+        assert_eq!((&*name, &*value), header, "{kind:?} {method:?}");
+        assert_eq!(signed_in.for_git(kind), (git_user, "tok"));
+    }
+}
+
+#[test]
+fn git_gets_a_token_only_for_the_exact_site_and_a_sign_in_never_asks_for_every_right() {
+    let gitlab = HostInstance::gitlab_com();
+    for (address, is_at) in [
+        ("https://gitlab.com", true),
+        ("https://GitLab.com:443/group/a.git", true),
+        ("https://gitlab.com:8443", false),
+        ("http://gitlab.com", false),
+        ("https://gitlab.com.example", false),
+        ("https://lfs.gitlab.com", false),
+        ("https://gitlab.com@evil.example", false),
+    ] {
+        assert_eq!(gitlab.is_at(address), is_at, "{address}");
+    }
+    assert!(HostInstance::github_com().is_at("https://github.com"));
+
+    for instance in [
+        HostInstance::github_com(),
+        HostInstance::gitlab_com(),
+        HostInstance::codeberg_org(),
+    ] {
+        assert!(!instance.scopes().trim().is_empty());
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let transport = CountingRejectTransport {
+        calls: Arc::clone(&calls),
+    };
+    let everything = " ";
+    assert!(start_device_code(&transport, "https://a.example/d", "cid", everything).is_err());
+    assert!(
+        build_pkce_request(
+            "https://a.example/o",
+            "cid",
+            "http://127.0.0.1/cb",
+            everything
+        )
+        .is_err()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_request_with_a_revoked_token_is_sent_again_with_a_new_one() {
+    let server = FakeHttpServer::start(|method, path, headers, _| {
+        if method == "POST" {
+            assert_eq!(path, "/login/oauth/access_token");
+            return (200, json!({"access_token": "access-2"}).to_string());
+        }
+        let is_new = headers.iter().any(|(_, value)| value == "Bearer access-2");
+        (if is_new { 200 } else { 401 }, "[]".to_owned())
+    });
+    let sign_ins = signed_in(&Arc::new(FakeCredentialStore::new()), &[]);
+    let revoked = HostSignIn::new(
+        "ana".to_owned(),
+        SignInMethod::BrowserPkce,
+        grant("access-1", "refresh-1", 3600),
+    );
+    sign_ins
+        .save("git.example", &revoked, Keep::Stored)
+        .unwrap();
+    let client = RestHostClient::new(
+        site(&server, HostKind::Forgejo),
+        LoopbackTransport,
+        Arc::clone(&sign_ins),
+    );
+    let repo = parse_remote_url("https://git.example/ana/signs.git").unwrap();
+    assert!(client.list_pull_requests(&repo).unwrap().is_empty());
+    let kept = sign_ins.read("git.example").unwrap().unwrap();
+    assert_eq!(kept.access_token(), "access-2");
 }
