@@ -3,14 +3,17 @@
 mod common;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{App, AppContext as _, TestAppContext};
+use hikari_document::Selection;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::CommandRegistry;
+use hikari_shell::{CommandAvailability, CommandRegistry};
 use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
+use hikari_tools::style_manager::document_styles;
 use hikari_tools_ui::{
     EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, ProblemsPanelView,
-    ScriptPropertiesDialogView, StyleManagerView,
+    RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
+    STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, StyleManagerView, StyleStep,
 };
 use serde_json::{Value, json};
 
@@ -446,11 +449,6 @@ Dialogue: 0,0:00:03.00,0:00:04.00,MissingStyle,,0,0,0,,Line 2 plain
             "no window here has a Find panel to open"
         );
 
-        let open_dialog =
-            CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &Value::Null, None, cx)
-                .expect("dialog opener");
-        assert_eq!(open_dialog, json!({ "dialog": "export" }));
-
         assert!(
             CommandRegistry::dispatch_global(
                 FIND_REPLACE_COMMAND_ID,
@@ -599,4 +597,165 @@ Dialogue: 0,0:00:03.00,0:00:04.00,MissingStyle,,0,0,0,,Line 2 plain
             );
         }
     });
+}
+
+fn two_style_script(main_size: &str) -> String {
+    format!(
+        "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: Main,Arial,{main_size},&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+         Style: Sign,Arial,30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+         Dialogue: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,One\n"
+    )
+}
+
+#[gpui::test]
+fn leaving_a_changed_style_waits_for_the_answer_and_touches_only_its_own_file(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("style-unsaved");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    let choose = |store, row| StyleStep::Choose {
+        store,
+        row,
+        name_focus: false,
+    };
+    let ways_out = [
+        ("another style", choose(false, 1), (false, Some(1))),
+        ("a catalogue style", choose(true, 0), (true, Some(0))),
+        ("new", StyleStep::New { store: false }, (false, None)),
+        (
+            "duplicate",
+            StyleStep::Duplicate {
+                store: false,
+                row: None,
+            },
+            (false, Some(2)),
+        ),
+        (
+            "copy to the catalogue",
+            StyleStep::CopyAcross {
+                to_store: true,
+                row: None,
+            },
+            (true, Some(2)),
+        ),
+        (
+            "another catalogue",
+            StyleStep::ChooseCatalog {
+                name: "Default".into(),
+                tier: "mine".into(),
+            },
+            (false, Some(0)),
+        ),
+        ("another file", StyleStep::FollowDocument, (false, Some(0))),
+    ];
+    for (way, step, arrives_at) in ways_out {
+        for answer in ["apply", "discard", "cancel"] {
+            let case = format!("{way}, {answer}");
+            let size_of_main = |document, cx: &gpui::App| {
+                let session = env.workspace.read(cx).session_entity(document);
+                let session = session.expect("open document").read(cx);
+                let styles = document_styles(session.session()).expect("ASS styles");
+                String::from_utf8(styles[0].fontsize.clone()).expect("size")
+            };
+            cx.update(|window, cx| {
+                let file = format!("{way}-{answer}.ass").replace(' ', "-");
+                let edited =
+                    open_ass_in_workspace(&env.workspace, &dir, &file, &two_style_script("48"), cx)
+                        .0;
+                let view = cx.new(|cx| {
+                    StyleManagerView::new(
+                        dir.join(format!("styles-{way}-{answer}")),
+                        env.workspace.clone(),
+                        env.settings.clone(),
+                        env.i18n.clone(),
+                        cx,
+                    )
+                });
+                let other = view.update(cx, |view, cx| {
+                    view.add_to_store(&[1], &Default::default(), cx);
+                    view.begin_edit(false, 0, cx).expect("style to edit");
+                    view.editor_mut().draft.fontsize = b"60".to_vec();
+                    if step == StyleStep::FollowDocument {
+                        let name = format!("other-{answer}.ass");
+                        let other = open_ass_in_workspace(
+                            &env.workspace,
+                            &dir,
+                            &name,
+                            &two_style_script("20"),
+                            cx,
+                        );
+                        view.follow_active_document(window, cx);
+                        Some(other.0)
+                    } else {
+                        view.leave_for(step.clone(), window, cx);
+                        None
+                    }
+                });
+                assert_eq!(
+                    size_of_main(edited, cx),
+                    "48",
+                    "{case}: nothing before the answer"
+                );
+                view.update(cx, |view, cx| view.answer_unsaved(Some(answer), window, cx));
+
+                let (applied, moved) = (answer == "apply", answer != "cancel");
+                assert_eq!(
+                    size_of_main(edited, cx),
+                    if applied { "60" } else { "48" },
+                    "{case}: the edited file"
+                );
+                if let Some(other) = other {
+                    assert_eq!(size_of_main(other, cx), "20", "{case}: the other file");
+                }
+                let editor = view.read(cx).editor();
+                let expected = if moved { arrives_at } else { (false, Some(0)) };
+                assert_eq!(
+                    (editor.in_store, editor.row),
+                    expected,
+                    "{case}: where it ends"
+                );
+                if !moved {
+                    assert_eq!(editor.draft.fontsize, b"60", "{case}: the edit is kept");
+                }
+            });
+        }
+    }
+}
+
+#[gpui::test]
+fn every_dialog_command_opens_one_window_and_brings_it_back(cx: &mut TestAppContext) {
+    let dir = temp_dir("dialog-commands");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    cx.update(|cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_EPISODE, cx);
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let select_lines = |cx: &App| {
+            cx.global::<CommandRegistry>()
+                .availability(SELECT_LINES_COMMAND_ID, cx)
+        };
+        let opened = session.read(cx).selection().clone();
+        assert_eq!(select_lines(cx), CommandAvailability::Enabled);
+        session.update(cx, |s, cx| s.set_selection(Selection::default(), cx));
+        assert_ne!(select_lines(cx), CommandAvailability::Enabled);
+        session.update(cx, |s, cx| s.set_selection(opened, cx));
+    });
+    for command in [
+        EXPORT_COMMAND_ID,
+        SELECT_LINES_COMMAND_ID,
+        SCRIPT_PROPERTIES_COMMAND_ID,
+        RESAMPLE_COMMAND_ID,
+        STYLE_MANAGER_COMMAND_ID,
+    ] {
+        let before = cx.windows().len();
+        for _ in 0..2 {
+            cx.update(|cx| CommandRegistry::dispatch_global(command, &Value::Null, None, cx))
+                .expect(command);
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), before + 1, "{command}");
+        }
+    }
 }

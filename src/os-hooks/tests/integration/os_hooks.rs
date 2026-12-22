@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -91,10 +91,16 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A process has one crash handler, so tests that attach it take turns.
+fn the_one_crash_handler() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn attach_to_monitor(socket: &Path) -> CrashGuard {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        match CrashGuard::attach_to_server(socket, None) {
+        match CrashGuard::attach_to_server(socket) {
             Ok(guard) => return guard,
             Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
             Err(err) => panic!("failed to attach to crash monitor: {err}"),
@@ -104,6 +110,7 @@ fn attach_to_monitor(socket: &Path) -> CrashGuard {
 
 #[test]
 fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
+    let _turn = the_one_crash_handler();
     let dir = unique_temp_dir("crash-app-ends");
     let socket = dir.join("crash.sock");
     let (app_input, app) = std::io::pipe().expect("app pipe");
@@ -126,6 +133,7 @@ fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
 
 #[test]
 fn crash_monitor_round_trip_and_pending_dump_discovery() {
+    let _turn = the_one_crash_handler();
     let dir = unique_temp_dir("crash");
     let socket = dir.join("crash.sock");
     let dumps = dir.join("dumps");

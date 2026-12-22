@@ -31,9 +31,8 @@ pub fn window_spelling_service(window: WindowId, cx: &mut App) -> Entity<Spellin
     }
     let parts = first.read(cx).parts();
     let service = cx.new(|cx| SpellingServiceEntity::for_window(parts, window, cx));
-    if let Some(project) = window_project(window, cx) {
-        service.update(cx, |s, cx| s.set_project_root(Some(project.root), cx));
-    }
+    let root = window_project(window, cx).map(|project| project.root);
+    service.update(cx, |s, cx| s.set_project_root(root, cx));
     watch(&service, cx);
     cx.default_global::<WindowServices>()
         .0
@@ -45,6 +44,21 @@ fn open_services(cx: &mut App) -> Vec<Entity<SpellingServiceEntity>> {
     let first = cx.global::<SpellingServiceHandle>().0.clone();
     let others = cx.default_global::<WindowServices>().0.values().cloned();
     std::iter::once(first).chain(others).collect()
+}
+
+/// Runs `prepare` on the dictionary folders in the background, then loads the dictionary of every
+/// window. Until then no window reads or writes them.
+pub fn load_dictionaries(prepare: impl FnOnce() + Send + 'static, cx: &mut App) {
+    let prepared = cx.background_spawn(async move { prepare() });
+    cx.spawn(async move |cx| {
+        prepared.await;
+        cx.update(|cx| {
+            for service in open_services(cx) {
+                service.update(cx, |s, cx| s.files_ready(cx));
+            }
+        });
+    })
+    .detach();
 }
 
 fn watch(service: &Entity<SpellingServiceEntity>, cx: &mut App) {
@@ -213,6 +227,11 @@ mod tests {
         install_window_spelling(&first, &grammar, cx);
     }
 
+    fn load(cx: &mut TestAppContext) {
+        cx.update(|cx| load_dictionaries(|| {}, cx));
+        cx.run_until_parked();
+    }
+
     fn set_project(
         window: WindowId,
         root: Option<PathBuf>,
@@ -228,6 +247,7 @@ mod tests {
             let projects = cx.global::<ProjectsHandle>().0.clone();
             projects.update(cx, |p, cx| p.set_project(window, project, cx));
         });
+        cx.run_until_parked();
     }
 
     fn accepts(window: WindowId, word: &str, cx: &mut TestAppContext) -> bool {
@@ -240,6 +260,8 @@ mod tests {
         folder.write_words("Hikaru\n");
         let (a, b) = (folder.0.join("a"), folder.0.join("b"));
         cx.update(|cx| install(&folder.0, cx));
+        assert!(accepts(FIRST_WINDOW, "Hikaru", cx));
+        load(cx);
         assert!(!accepts(FIRST_WINDOW, "Hikaru", cx));
 
         set_project(FIRST_WINDOW, Some(a.clone()), false, cx);
@@ -276,6 +298,7 @@ mod tests {
     fn a_check_reads_the_line_still_being_typed(cx: &mut TestAppContext) {
         let folder = Folder::new("typed-line");
         cx.update(|cx| install(&folder.0, cx));
+        load(cx);
         assert!(accepts(FIRST_WINDOW, "fine", cx));
         let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,fine\n";
         let mut session = DocumentSession::from_loaded(load_ass(ass.as_bytes()));

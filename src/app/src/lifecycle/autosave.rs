@@ -182,18 +182,6 @@ fn key(session: &str, id: DocumentId) -> String {
     format!("{session}-{}", id.0)
 }
 
-fn document_title(id: DocumentId, cx: &App) -> String {
-    cx.try_global::<WorkspaceHandle>()
-        .and_then(|h| {
-            let ws = h.0.read(cx);
-            match ws.destination(id) {
-                Some(path) => Some(path.file_name()?.to_string_lossy().into_owned()),
-                None => ws.title(id).map(str::to_owned),
-            }
-        })
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
-}
-
 /// Qt's `scheduleAutosave`: a dirty document is written once `autosave.intervalSeconds` after
 /// its first unsaved change, then again after the next change.
 fn tick(cx: &mut App) {
@@ -239,7 +227,7 @@ fn write_autosave(id: DocumentId, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let title = document_title(id, cx);
+    let title = super::saving::tab_title(id, cx);
     let state = cx.global::<Autosave>();
     if !state.store.enabled() {
         return;

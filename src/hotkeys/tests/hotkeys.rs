@@ -649,7 +649,7 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
         SavedScriptBinding {
             id: "Script clean.lua-0".to_owned(),
             window: HotkeyWindow::Grid,
-            shortcut: "Ctrl+Alt+C".to_owned(),
+            shortcut: "Ctrl-Num +".to_owned(),
         },
         SavedScriptBinding {
             id: "plugin.missing.old".to_owned(),
@@ -671,7 +671,7 @@ fn script_shortcut_registry_handles_defaults_conflicts_tombstones_and_disabled_p
     assert!(reg.taken_defaults()["plugin.hello.clashes_save"].contains("Save"));
     assert_eq!(
         reg.active_shortcut("Script clean.lua-0"),
-        Some((HotkeyWindow::Grid, "Alt-Ctrl-C"))
+        Some((HotkeyWindow::Grid, "Ctrl-Num +"))
     );
 
     reg.clear_keys("plugin.hello.greet");

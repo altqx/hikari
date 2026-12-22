@@ -1,0 +1,9 @@
+{
+  "_about": "GPUI app overrides: these controls sit a few pixels off qt-final's place. An entry goes when the layouts match again.",
+  "grid_first_line": {"template": "rust/grid_first_line.png", "region": [0, 30, 1280, 770]},
+  "grid_row1": {"relative_to": "hdr_grid", "rel": [266, 52]},
+  "edit_style": {"relative_to": "hdr_editor", "rel": [89, 148]},
+  "edit_style_first_item": {"relative_to": "hdr_editor", "rel": [14, 151]},
+  "st_shortcut_row1": {"window": "^Settings$", "rel": [330, 250]},
+  "st_map_shortcut": {"window": "^Settings$", "rel": [337, 521]}
+}

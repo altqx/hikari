@@ -1,9 +1,9 @@
 #![no_main]
 
 use hikari_matroska::{
-    AttachmentReadLimits, MatroskaCodec, TimecodesRules, matroska_codec, matroska_document,
-    matroska_line, offered_tracks, parse_attachments_bytes, parse_subtitles_bytes, parse_timecodes,
-    parse_tracks_bytes,
+    AttachmentReadLimits, MatroskaCodec, TimecodesRules, list_attachments, matroska_codec,
+    matroska_document, matroska_line, offered_tracks, parse_attachments_bytes,
+    parse_subtitles_bytes, parse_timecodes, parse_tracks_bytes,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -14,6 +14,7 @@ fuzz_target!(|input: &[u8]| {
         max_attachments: 64,
     };
     let _ = parse_attachments_bytes(input, limits);
+    let _ = list_attachments(std::io::Cursor::new(input));
     if let Ok(tracks) = parse_tracks_bytes(input) {
         let offered = offered_tracks(&tracks);
         if let Some(first) = offered.first()

@@ -14,10 +14,12 @@ use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, LastDirMemory, Modality, SaveFileRequest, SettingsHandle,
-    ToastHandle, ToastLevel, WorkspaceHandle, document_settings_window,
+    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    document_settings_window,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
+use hikari_workspace::needs_save_dialog_for_video_name;
 use serde_json::{Value, json};
 
 use super::ass_conversion::{self, format_of, own_extension, save_target};
@@ -25,7 +27,7 @@ use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, document_title, edited_documents, is_untitled, save_failed};
+use super::file_menu::{Unsaved, edited_documents, save_failed};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
 
@@ -99,14 +101,9 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
 }
 
 pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
-    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
-    ws.and_then(|ws| {
-        ws.destination(id)
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| ws.title(id).map(str::to_owned))
-    })
-    .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).name(id))
+        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
 
 struct DiskQuestion {
@@ -335,9 +332,10 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
         return;
     };
     let extension = own_extension(format);
-    let base = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from));
+    let base = video_to_name_after(id, cx).or_else(|| {
+        cx.try_global::<WorkspaceHandle>()
+            .and_then(|h| h.0.read(cx).source_file(id).map(PathBuf::from))
+    });
     let label = tab_title(id, cx);
     let suggested = base
         .as_deref()
@@ -356,7 +354,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let request = SaveFileRequest {
         role: FileDialogRole::Subtitles,
         prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: Vec::new(),
+        filters: save_filters(extension),
         suggested_name: Some(format!("{suggested}.{extension}")),
         default_extension: None,
         initial_dir: None,
@@ -389,6 +387,23 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
             );
         }),
     );
+}
+
+fn save_filters(own: &'static str) -> Vec<FileFilter> {
+    let own_patterns: &[&str] = if own == "txt" {
+        &["txt", "sub"]
+    } else {
+        &[own]
+    };
+    let mut filters = vec![FileFilter::new(
+        "documents-subtitle-file",
+        own_patterns.iter().copied(),
+    )];
+    if own != "ass" {
+        filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
+    }
+    filters.push(all_files_filter());
+    filters
 }
 
 /// The chooser asked about the name it saw, so a file under the completed name needs its own question.
@@ -460,7 +475,11 @@ pub(super) fn save_as(id: DocumentId, then: Then, cx: &mut App) {
                 return;
             };
             if read_only(&path) {
-                let name = document_title(Some(&path), cx);
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 warn_read_only(name, again_or(id, then), cx);
                 return;
             }
@@ -508,6 +527,34 @@ fn destination_read_only(id: DocumentId, cx: &App) -> bool {
         .unwrap_or(false)
 }
 
+/// The video that names the file, when "Save with the video's name" is on.
+fn video_to_name_after(id: DocumentId, cx: &App) -> Option<PathBuf> {
+    let window = document_settings_window(id, cx);
+    let on = cx.try_global::<SettingsHandle>().is_some_and(|s| {
+        s.0.read(cx)
+            .boolean(ids::SUBTITLES_SAVE_WITH_VIDEO_NAME, window)
+    });
+    let shown = cx
+        .try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_document()
+        == Some(id);
+    if !on || !shown {
+        return None;
+    }
+    let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
+    media.timeline().video_path().map(Path::to_path_buf)
+}
+
+fn needs_dialog(id: DocumentId, cx: &App) -> bool {
+    let video = video_to_name_after(id, cx);
+    let destination = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).destination(id));
+    needs_save_dialog_for_video_name(video.is_some(), destination, video.as_deref())
+}
+
 fn save_now(id: DocumentId) -> Then {
     Box::new(move |cx| save_to(id, None, cx))
 }
@@ -520,7 +567,7 @@ fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) {
 
 pub(crate) fn save_active(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let id = document_to_save(window, cx)?;
-    if is_untitled(id, cx) {
+    if needs_dialog(id, cx) {
         save_as(id, Box::new(|_| {}), cx);
         return Ok(json!({ "picker": true }));
     }
@@ -556,7 +603,7 @@ pub(super) fn save_all(cx: &mut App) -> Value {
     let count = docs.len();
     let direct: Vec<DocumentId> = docs
         .iter()
-        .filter(|d| !d.untitled && !destination_read_only(d.id, cx))
+        .filter(|d| !needs_dialog(d.id, cx) && !destination_read_only(d.id, cx))
         .map(|d| d.id)
         .collect();
     confirm_over_disk(
@@ -564,7 +611,7 @@ pub(super) fn save_all(cx: &mut App) -> Value {
         Box::new(move |cx| {
             let mut later = Vec::new();
             for doc in docs {
-                if doc.untitled {
+                if needs_dialog(doc.id, cx) {
                     later.push((doc, Later::Dialog));
                 } else if destination_read_only(doc.id, cx) {
                     later.push((doc, Later::ReadOnly));

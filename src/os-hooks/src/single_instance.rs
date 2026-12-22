@@ -34,6 +34,7 @@ pub struct SingleInstancePayload {
 /// Platform-local IPC endpoint for single-instance coordination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceEndpoint {
+    id: String,
     #[cfg(unix)]
     socket_path: PathBuf,
     #[cfg(windows)]
@@ -43,20 +44,26 @@ pub struct InstanceEndpoint {
 impl InstanceEndpoint {
     /// Derives a scoped endpoint from `runtime_dir` (Unix socket parent) and `scope_key`.
     pub fn for_scope(runtime_dir: &Path, scope_key: &str) -> io::Result<Self> {
-        let hash = fnv1a_64(scope_key.as_bytes());
+        let id = format!("{:016x}", fnv1a_64(scope_key.as_bytes()));
         #[cfg(unix)]
         {
             ensure_private_dir(runtime_dir)?;
-            let socket_path = runtime_dir.join(format!("hikari-{hash:016x}.sock"));
-            Ok(Self { socket_path })
+            let socket_path = runtime_dir.join(format!("hikari-{id}.sock"));
+            Ok(Self { id, socket_path })
         }
         #[cfg(windows)]
         {
             let _ = runtime_dir;
             Ok(Self {
-                pipe_name: format!("hikarisub-{hash:016x}.sock"),
+                pipe_name: format!("hikarisub-{id}.sock"),
+                id,
             })
         }
+    }
+
+    /// Names this endpoint's scope in file names.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     #[cfg(unix)]
@@ -148,6 +155,21 @@ impl SingleInstanceServer {
 
 impl Drop for SingleInstanceServer {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl SingleInstanceServer {
+    /// Stops listening and returns the launches that no [`Self::drain`] has taken.
+    pub fn close(mut self) -> Vec<SingleInstancePayload> {
+        self.stop();
+        self.drain()
+    }
+
+    fn stop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
         self.stop.store(true, Ordering::Release);
         let woke = self
             .endpoint
@@ -159,8 +181,8 @@ impl Drop for SingleInstanceServer {
                 let _ = stream.flush();
                 true
             });
-        if woke && let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+        if woke {
+            let _ = worker.join();
         }
         self.endpoint.remove_stale();
     }

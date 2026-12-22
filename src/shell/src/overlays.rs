@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, AvailableSpace, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Global, Modifiers, Pixels, Point, Render, SharedString, Size, Subscription,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowId, WindowKind, WindowOptions,
-    accesskit, canvas, div, point, prelude::*, px, size,
+    FocusHandle, Global, Modifiers, MouseButton, Pixels, Point, Render, SharedString, Size,
+    Subscription, TitlebarOptions, WeakEntity, WeakFocusHandle, Window, WindowBounds, WindowId,
+    WindowKind, WindowOptions, accesskit, canvas, div, point, prelude::*, px, size,
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
@@ -27,11 +27,12 @@ use crate::dialog_frame::{
     replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
-use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
+use crate::guide::{GuideSurface, has_guide_page, open_guide};
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::key_router::is_user_guide_key;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
-use crate::menu_help::set_menu_help;
+use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
@@ -885,6 +886,14 @@ pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
     hosts.values().find_map(WeakEntity::upgrade)
 }
 
+/// Whether any window has a modal dialog over it.
+pub fn is_modal_dialog_open(cx: &gpui::App) -> bool {
+    cx.try_global::<DialogHosts>().is_some_and(|hosts| {
+        let mut open = hosts.0.values().filter_map(WeakEntity::upgrade);
+        open.any(|host| host.read(cx).is_modal_open())
+    })
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
 /// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
 /// measures the dialog before its window opens. `None` when there is no host.
@@ -1235,9 +1244,7 @@ impl DialogHost {
                 "help",
                 word("main-window-help-6d7d018d"),
                 move |_, _, cx| {
-                    if let Some(guide) = cx.try_global::<UserGuideRouter>() {
-                        guide.open_surface(GuideSurface::Window, &guide_id);
-                    }
+                    open_guide(GuideSurface::Window, &guide_id, cx);
                 },
             );
         }
@@ -1367,6 +1374,7 @@ impl DialogHost {
         };
         let facts = dialog.facts();
         let id = dialog.id().to_owned();
+        let guide_id = dialog.guide_id().to_owned();
         let title = self.title(index, cx);
         let card = self.card(index, granted_frame(window, cx), window, cx);
         let keys = cx.entity();
@@ -1378,6 +1386,11 @@ impl DialogHost {
                 .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if is_user_guide_key(&event.keystroke, window, cx) {
+                        open_guide(GuideSurface::Window, &guide_id, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if event.keystroke.modifiers.modified() {
                         return;
                     }
@@ -1688,6 +1701,7 @@ fn dialog_window_options(
         window_bounds: Some(WindowBounds::Windowed(placed.bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(title),
+            appears_transparent: frame == FrameMode::Custom,
             ..Default::default()
         }),
         kind: match facts.modality {
@@ -2074,6 +2088,7 @@ pub struct ToastItem {
     pub persistent: bool,
     pub actions: Vec<ToastButton>,
     pub expires_at: Option<Instant>,
+    focus: FocusHandle,
 }
 
 impl ToastItem {
@@ -2097,6 +2112,8 @@ pub struct ToastHost {
     enabled: bool,
     folded: usize,
     hovered: Option<u64>,
+    closed: Vec<FocusHandle>,
+    focus_outside: Option<WeakFocusHandle>,
     _i18n_sub: Option<Subscription>,
 }
 
@@ -2111,6 +2128,8 @@ impl ToastHost {
             enabled: true,
             folded: 0,
             hovered: None,
+            closed: Vec::new(),
+            focus_outside: None,
             _i18n_sub: None,
         }
     }
@@ -2127,8 +2146,8 @@ impl ToastHost {
         self.enabled = enabled;
         if !enabled {
             self.folded = 0;
-            while let Some(evicted) = self.toasts.pop_front() {
-                cx.emit(ToastHostEvent::Dismissed(evicted.id));
+            while !self.toasts.is_empty() {
+                self.close_at(0, cx);
             }
         }
         cx.notify();
@@ -2270,9 +2289,7 @@ impl ToastHost {
             if oldest_fading.is_none() {
                 self.folded += 1;
             }
-            if let Some(evicted) = self.toasts.remove(oldest_fading.unwrap_or(0)) {
-                cx.emit(ToastHostEvent::Dismissed(evicted.id));
-            }
+            self.close_at(oldest_fading.unwrap_or(0), cx);
         }
         let fades = matches!(toast.level, ToastLevel::Info | ToastLevel::Success)
             && !toast.persistent
@@ -2291,6 +2308,7 @@ impl ToastHost {
             persistent: toast.persistent,
             actions: toast.actions,
             expires_at,
+            focus: cx.focus_handle(),
         });
         cx.emit(ToastHostEvent::Shown(id));
         cx.notify();
@@ -2301,10 +2319,28 @@ impl ToastHost {
         let Some(pos) = self.toasts.iter().position(|t| t.id == id) else {
             return false;
         };
-        self.toasts.remove(pos);
-        cx.emit(ToastHostEvent::Dismissed(id));
-        cx.notify();
+        self.close_at(pos, cx);
         true
+    }
+
+    fn close_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(toast) = self.toasts.remove(index) {
+            self.closed.push(toast.focus);
+            cx.emit(ToastHostEvent::Dismissed(toast.id));
+            cx.notify();
+        }
+    }
+
+    fn give_focus_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let holds_focus = |notice: &FocusHandle| notice.contains_focused(window, cx);
+        if self.closed.drain(..).any(|notice| holds_focus(&notice)) {
+            let outside = self.focus_outside.as_ref().and_then(|f| f.upgrade());
+            if let Some(outside) = outside.filter(|outside| outside.is_rendered(window)) {
+                window.focus(&outside, cx);
+            }
+        } else if !self.toasts.iter().any(|toast| holds_focus(&toast.focus)) {
+            self.focus_outside = window.focused(cx).map(|focus| focus.downgrade());
+        }
     }
 
     fn schedule_prune(&self, after: Duration, cx: &mut Context<Self>) {
@@ -2348,16 +2384,11 @@ impl ToastHost {
             if self.hovered != Some(self.toasts[idx].id)
                 && self.toasts[idx].expires_at.is_some_and(|exp| now >= exp)
             {
-                if let Some(gone) = self.toasts.remove(idx) {
-                    cx.emit(ToastHostEvent::Dismissed(gone.id));
-                    removed += 1;
-                }
+                self.close_at(idx, cx);
+                removed += 1;
             } else {
                 idx += 1;
             }
-        }
-        if removed > 0 {
-            cx.notify();
         }
         removed
     }
@@ -2375,12 +2406,10 @@ impl ToastHost {
             .actions
             .get(index)
             .and_then(|button| button.action.clone());
-        self.toasts.remove(pos);
+        self.close_at(pos, cx);
         if let Some(cb) = action {
             cb(cx);
         }
-        cx.emit(ToastHostEvent::Dismissed(id));
-        cx.notify();
         true
     }
 }
@@ -2392,6 +2421,7 @@ impl Render for ToastHost {
                 cx.notify();
             }));
         }
+        self.give_focus_back(window, cx);
         let dir = self.i18n.read(cx).direction();
         let latest_polite = self
             .toasts
@@ -2522,6 +2552,8 @@ impl Render for ToastHost {
             let dismisser = entity.clone();
             let card = popover_surface(&colours)
                 .id(("hikari-toast", id as usize))
+                .track_focus(&toast.focus)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .role(card_role)
                 .aria_label(toast.message.clone())
                 .w_full()
@@ -2804,9 +2836,7 @@ impl ContextMenuHost {
         if self.active.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
-            if let Some(window) = self.window_id {
-                set_menu_help(window, None, cx);
-            }
+            clear_menu_help(cx);
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true

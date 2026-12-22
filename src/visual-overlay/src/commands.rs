@@ -84,6 +84,27 @@ pub fn register_commands(cx: &mut App) {
             Ok(json!({ "applied": applied }))
         });
 
+        reg.register_handler("GLOBAL_COPY_POWER_PIN_TRACK", |_args, _window, cx| {
+            let copied = crate::dialogs::copy_power_pin_track(cx);
+            let ok = copied.is_ok();
+            crate::blur_glow_window::toast(ok, copied.unwrap_or_else(|e| e), cx);
+            Ok(json!({ "copied": ok }))
+        });
+
+        reg.register_handler("GLOBAL_PERSPECTIVE_TRACKING", |_args, window, cx| {
+            let opened =
+                window.is_some_and(|w| crate::tracking_window::open_perspective_tracking(w, cx));
+            Ok(json!({ "opened": opened }))
+        });
+
+        crate::shapes_window::register(reg);
+        crate::all_tags_window::register(reg);
+        crate::blur_glow_window::register(reg);
+        crate::motion_window::register(reg);
+        crate::fullscreen_typesetting::register(reg);
+        crate::typeset_commands::register(reg);
+        crate::interpolate_window::register(reg);
+
         reg.register_handler("VIDEO_COPY_COORDS", |_args, _window, cx| {
             let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() else {
                 return Err(CommandError::Execution("VIDEO_COPY_COORDS".to_owned()));

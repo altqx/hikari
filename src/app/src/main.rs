@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod agent_host;
 mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
@@ -15,20 +16,32 @@ mod banners;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod crash_monitor_log;
 mod document_commands;
 mod file_bars;
+mod file_io;
+mod launch_handover;
 mod lifecycle;
+mod mcp_switch;
 mod media_association;
 mod media_commands;
+mod media_tabs;
+mod motion_wiring;
 mod node_mode;
 mod panels;
 mod project_garbage;
+mod project_key_providers;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod secondary_panels;
 mod tab_media;
 mod tab_menu;
+mod typeset_wiring;
 mod update_transport;
+mod video_dialogs;
+mod video_follow;
+mod video_open;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -43,11 +56,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
+use futures::channel::oneshot;
 use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
-use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
@@ -67,10 +81,9 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_if_free,
-    acquire_or_forward, app_key_store, install_panic_record_hook, run_crash_monitor_server,
-    session_scope_key,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
+    NativeScreenSampler, SingleInstancePayload, acquire_if_free, acquire_or_forward, app_key_store,
+    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -102,7 +115,7 @@ use hikari_spelling::{
 };
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
-    SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
+    SpellingServiceEntity, SpellingServiceHandle, load_dictionaries, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
@@ -112,6 +125,9 @@ use hikari_webview_core::WebViewBackend;
 use hikari_webview_panel::{WebViewRuntime, install_webview_runtime};
 
 mod docs_export;
+
+use mcp_switch::McpSwitch;
+
 const STRICT_SERVICES_ENV: &str = "HIKARISUB_STRICT_SERVICES";
 const UNIDIC_DIR_ENV: &str = "HIKARI_UNIDIC_DIR";
 
@@ -208,6 +224,7 @@ enum AppMode {
     Version,
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
+    Mcp(McpSwitch),
     Desktop(Config),
 }
 
@@ -259,6 +276,7 @@ impl Config {
         let mut window_request = WindowRequest::Default;
         let mut pick_folder = false;
         let mut health_file = None;
+        let mut mcp = McpSwitch::default();
         let mut positional = Vec::new();
         let mut after_double_dash = false;
         let mut idx = 0;
@@ -280,12 +298,19 @@ impl Config {
                         .map(PathBuf::from);
                     return AppMode::ExportDocs(target);
                 }
+                other if other.starts_with("--export-docs=") => {
+                    let target = &other["--export-docs=".len()..];
+                    return AppMode::ExportDocs((!target.is_empty()).then(|| target.into()));
+                }
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
                 "-n" | "--new-window" => window_request = WindowRequest::New,
                 "-r" | "--reuse-window" => window_request = WindowRequest::Current,
-                "--pick-folder" => pick_folder = true,
+                "--open-folder" => pick_folder = true,
+                "--mcp" | "--channel" | "--channel-url" => {
+                    idx += usize::from(mcp.take(arg, collected.get(idx + 1)));
+                }
                 "--idle-ms" => {
                     if let Some(v) = collected.get(idx + 1) {
                         idle_ms = v.parse().unwrap_or(0);
@@ -302,6 +327,10 @@ impl Config {
                 _ => {}
             }
             idx += 1;
+        }
+
+        if mcp.on {
+            return AppMode::Mcp(mcp);
         }
 
         let files = launch_files(&positional, cwd);
@@ -389,10 +418,6 @@ impl KeyStore for SeamKeyStore {
     }
 }
 
-struct AppAgentWorkspaceHost;
-
-impl AgentWorkspaceHost for AppAgentWorkspaceHost {}
-
 fn install_ai_runtime(
     cx: &mut App,
     user_folder: Option<&Path>,
@@ -425,12 +450,15 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
-        Arc::new(AppAgentWorkspaceHost),
+        agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
+    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -455,6 +483,7 @@ fn install_ai_runtime(
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(AgentPanelRegistration::new(agent_controller));
     });
+    project_key_providers::install(&features, cx);
     let features_on = features;
     cx.update_global::<CommandRegistry, _>(|commands, _| {
         register_ai_commands(
@@ -647,18 +676,6 @@ fn webview_ledger_path(user_folder: Option<&Path>) -> PathBuf {
     }
 }
 
-struct RunningInstance(SingleInstanceServer);
-
-impl Global for RunningInstance {}
-
-/// Lets the version an AppImage update starts become the running instance. The other packages are installed before
-/// this, so a file opened meanwhile comes here instead of starting a version that is being replaced.
-pub(crate) fn give_up_running_instance(cx: &mut App) {
-    if cx.has_global::<RunningInstance>() {
-        cx.remove_global::<RunningInstance>();
-    }
-}
-
 struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
 
 impl Global for SettingsLiveSyncGuard {}
@@ -731,11 +748,19 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    let index_file = user_folder.map(|_| {
+        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        audio_wiring::index_files_in(folders.cache())
+    });
+    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
+    video_dialogs::install(cx);
+    motion_wiring::install(decoders, cx);
+    typeset_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
@@ -756,9 +781,6 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
-        if let Some(folder) = user_folder {
-            merge_old_dictionary_folder(folder);
-        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -818,6 +840,7 @@ fn install_standard_globals(
         cx.set_global(ToastHandle(toasts));
     }
     background_open::install_background_open(cx);
+    file_io::install_file_io(cx);
     if !cx.has_global::<InlineOverlayHandle>() {
         let inline_overlay = cx.new(|_| InlineOverlayHost::new());
         cx.set_global(InlineOverlayHandle(inline_overlay));
@@ -831,6 +854,7 @@ fn install_standard_globals(
         store.register(LogPanelRegistration);
     });
     hikari_panel_workspace::app_log(cx);
+    secondary_panels::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();
@@ -1108,6 +1132,9 @@ impl ShellWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let win_id = window.window_handle().window_id();
         let shell_window = register_shell_window(window, cx);
+        if shell_window != WindowId(0) {
+            projects::attach_window(shell_window, window, cx);
+        }
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active()
                 && let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone())
@@ -1159,8 +1186,9 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
-        video_wiring::drain_launch_files(&dock, window, cx);
+        file_io::open_queued(file_io::Queued::NewWindow, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1220,26 +1248,31 @@ impl Render for ShellWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
-        hikari_shell::route_shell_keys(div())
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .ui_font(cx)
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(self.chrome.clone())
-            .children(self.node_mode.mode_bar(cx))
-            .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
-            .child(self.status_bar.clone())
-            .child(self.inline_overlay.clone())
-            .child(self.sheets.clone())
-            .child(self.dialogs.clone())
-            .child(self.toasts.clone())
-            .child(self.chrome.read(cx).quick_open())
-            .child(self.context_menu.clone())
-            .child(self.announcements.read(cx).render_regions())
-            .children(chrome::window_edges(window, cx))
+        hikari_shell::accept_file_drops(
+            hikari_shell::route_shell_keys(div()),
+            window,
+            cx,
+            file_io::open_dropped,
+        )
+        .relative()
+        .flex()
+        .flex_col()
+        .size_full()
+        .ui_font(cx)
+        .bg(colour_to_rgba(roles.background()))
+        .text_color(colour_to_rgba(roles.text()))
+        .child(self.chrome.clone())
+        .children(self.node_mode.mode_bar(cx))
+        .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
+        .child(self.status_bar.clone())
+        .child(self.inline_overlay.clone())
+        .child(self.sheets.clone())
+        .child(self.dialogs.clone())
+        .child(self.toasts.clone())
+        .child(self.chrome.read(cx).quick_open())
+        .child(self.context_menu.clone())
+        .child(self.announcements.read(cx).render_regions())
+        .children(chrome::window_edges(window, cx))
     }
 }
 
@@ -1260,19 +1293,20 @@ fn app_version() -> String {
     )
 }
 
-fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
+fn setup_crash_capture(
+    user_folder: &Path,
+    monitor_failed: oneshot::Sender<CrashError>,
+) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
     install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
-    let exe = env::current_exe().ok()?;
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    match CrashGuard::spawn_monitor_and_attach(&exe, &socket, &crash_dir) {
-        Ok(guard) => Some(guard),
-        Err(err) => {
+    CrashGuard::start(&socket, &crash_dir, move |settled| {
+        if let Err(err) = settled {
             eprintln!("crash monitor disabled: {err}");
-            None
+            let _ = monitor_failed.send(err);
         }
-    }
+    })
 }
 
 fn main() -> ExitCode {
@@ -1282,7 +1316,7 @@ fn main() -> ExitCode {
     }
     hikari_os_hooks::hold_running_mutex();
     let start = Instant::now();
-    let config = match Config::from_process() {
+    let mut config = match Config::from_process() {
         AppMode::Version => {
             let info = detect_current_package_kind();
             println!(
@@ -1314,6 +1348,7 @@ fn main() -> ExitCode {
                 }
             };
         }
+        AppMode::Mcp(switch) => return switch.run(),
         AppMode::Desktop(cfg) => cfg,
     };
 
@@ -1324,9 +1359,8 @@ fn main() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
-        .root()
-        .to_path_buf();
+    let located_folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+    let user_folder = located_folder.root().to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
@@ -1345,7 +1379,7 @@ fn main() -> ExitCode {
     );
 
     let mut single_instance: Option<(
-        SingleInstanceServer,
+        launch_handover::Handover,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
     if interactive && !config.no_single_instance {
@@ -1356,6 +1390,9 @@ fn main() -> ExitCode {
             let wake = Arc::new(move || {
                 let _ = wake_tx.unbounded_send(());
             });
+            let cache = located_folder.cache().to_path_buf();
+            let handover = launch_handover::Handover::new(cache, endpoint.id());
+            handover.take_kept(&mut config.files);
             let acquired = if config.health_file.is_some() {
                 acquire_if_free(endpoint, Some(wake))
             } else {
@@ -1366,14 +1403,20 @@ fn main() -> ExitCode {
                 }
             };
             match acquired {
-                Ok(server) => single_instance = server.map(|server| (server, wake_rx)),
+                Ok(Some(server)) => {
+                    handover.listen(server);
+                    single_instance = Some((handover, wake_rx));
+                }
+                Ok(None) => {}
                 Err(err) => eprintln!("single-instance IPC unavailable: {err}"),
             }
         }
     }
 
+    let handover = single_instance.as_ref().map(|(h, _)| h.clone());
+    let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
-        setup_crash_capture(&user_folder)
+        setup_crash_capture(&user_folder, monitor_failed)
     } else {
         None
     };
@@ -1392,8 +1435,9 @@ fn main() -> ExitCode {
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
             install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
+            crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
-            projects::install(user_folder_for_app.as_deref(), None, cx);
+            projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {
                     user_folder: user_folder_for_app.clone(),
@@ -1414,18 +1458,15 @@ fn main() -> ExitCode {
                 });
             }
 
-            if let Some((server, mut wake_rx)) = single_instance {
-                cx.set_global(RunningInstance(server));
+            if let Some((handover, mut wake_rx)) = single_instance {
+                handover.install(cx);
                 cx.spawn(async move |cx: &mut AsyncApp| {
                     while wake_rx.next().await.is_some() {
+                        let incoming = handover.received();
+                        if incoming.is_empty() {
+                            continue;
+                        }
                         cx.update(|cx| {
-                            let incoming = cx
-                                .try_global::<RunningInstance>()
-                                .map(|running| running.0.drain())
-                                .unwrap_or_default();
-                            if incoming.is_empty() {
-                                return;
-                            }
                             windows::take_forwarded(
                                 incoming.into_iter().map(payload_to_forwarded).collect(),
                                 cx,
@@ -1439,12 +1480,21 @@ fn main() -> ExitCode {
             let bounds =
                 lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
+            let old_dictionaries_in = user_folder_for_app.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::telemetry::app_started(window, start.elapsed(), cx);
                     lifecycle::first_frame(cx);
+                    load_dictionaries(
+                        move || {
+                            if let Some(folder) = &old_dictionaries_in {
+                                merge_old_dictionary_folder(folder);
+                            }
+                        },
+                        cx,
+                    );
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());
@@ -1576,7 +1626,7 @@ fn main() -> ExitCode {
             cx.activate(true);
         });
 
-    lifecycle::exec_exit_action();
+    lifecycle::exec_exit_action(handover.and_then(|h| h.start_again()));
     if failed.load(Ordering::Relaxed) {
         ExitCode::FAILURE
     } else {
