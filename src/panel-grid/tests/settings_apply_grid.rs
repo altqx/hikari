@@ -20,6 +20,7 @@ use hikari_shell::{
     WorkspaceHandle,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
+use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -449,6 +450,36 @@ fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppCont
         let g = grid.read(cx);
         assert_eq!(g.model.selection().selected.len(), 1);
     });
+}
+
+#[gpui::test]
+fn a_theme_switch_shapes_every_cell_in_the_new_colours(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        hikari_shell::install_shell_globals(cx);
+    });
+    let (grid, cx) = cx.add_window_view(|_, cx| {
+        let mut view = GridView::new(cx);
+        view.set_document(sample_doc(), None, cx);
+        view
+    });
+    let mut shaped_after = |theme: BuiltinTheme| {
+        cx.update(|window, cx| {
+            let resolved = builtin_resolved(theme, &ThemePicks::default());
+            hikari_shell::set_active_theme("test", resolved, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        cx.read(|cx| grid.read(cx).shaped_cell_count())
+    };
+    let first = shaped_after(BuiltinTheme::HighContrastWhite);
+    let kept = shaped_after(BuiltinTheme::HighContrastWhite);
+    let second = shaped_after(BuiltinTheme::HighContrastBlack);
+    let third = shaped_after(BuiltinTheme::HighContrastWhite);
+    assert!(first > 0);
+    assert_eq!(kept, first, "an unchanged theme keeps the cells");
+    assert!(second > kept);
+    assert_eq!(third - second, second - kept, "every cell, both ways");
 }
 
 #[gpui::test]

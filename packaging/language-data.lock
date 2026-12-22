@@ -1,0 +1,23 @@
+# Spelling dictionaries and harper-ls, shipped beside the executable and pinned by SHA-256.
+# A source without https:// is a file in this repository; an archive gives its member of the same name.
+#
+# platform  payload path  sha256  source
+all  Dictionary/en_US.aff                                1d1a827ce91d9eb061d5954ba325f8a538b386bd70704af431fbaac1c8e9623a  https://raw.githubusercontent.com/TypesettingTools/Aegisub-dictionaries/6d792f04521b3ac8823c8e8972fcfd757342da4d/dicts/en_US.aff
+all  Dictionary/en_US.dic                                b88263b1637b124d516dd3518a83a19e91dc73db6bf30d05e3aceb30e6ff4604  https://raw.githubusercontent.com/TypesettingTools/Aegisub-dictionaries/6d792f04521b3ac8823c8e8972fcfd757342da4d/dicts/en_US.dic
+all  licenses/dictionaries/en_US/README_en_US.txt        7fa76b7fe8c639b4995ced7088f157f3cf27499f2b1fda7fd80e1928221aab5f  https://raw.githubusercontent.com/TypesettingTools/Aegisub-dictionaries/6d792f04521b3ac8823c8e8972fcfd757342da4d/dicts/README_en_US.txt
+all  Dictionary/pl.aff                                   82973651651aa930335c865b339b98db376ca3dbf3a661b70b9eeb71fdf41dca  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/pl_PL/pl_PL.aff
+all  Dictionary/pl.dic                                   c0848440599eb88e5aca500418d5f389e562ec2c157b63dbe39d354658ffba49  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/pl_PL/pl_PL.dic
+all  licenses/dictionaries/pl/README_pl_PL.txt           e691ed1e79934293b0cd6996a14af1520ff893c02f920c09ed0c90aa5f0a8abc  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/pl_PL/README_pl_PL.txt
+all  Dictionary/th_TH.aff                                a99ba46a0899a9155cd0d4f7f823ef9f5686281220ae2eb355c8b576d166e243  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/th_TH/th_TH.aff
+all  Dictionary/th_TH.dic                                42e9f145eb6744a3a24c498e143229a7ce7fb2cb67c8e8e94b42fde808dbf28f  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/th_TH/th_TH.dic
+all  licenses/dictionaries/th_TH/README_th_TH.txt        87049058b4b6e4f22cf01720bcbb416dfe14bc7ca5f6ae7927821a231d559e10  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/th_TH/README_th_TH.txt
+all  Dictionary/ko_KR.aff                                43a984d8f1e2309490b69cfde31832d217a0b31164c67661e293efc096083688  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ko_KR/ko_KR.aff
+all  Dictionary/ko_KR.dic                                14117a72811ed6a083ed374ceb728b0846a689da6f4dbfe0a84d3b3bce124e80  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ko_KR/ko_KR.dic
+all  licenses/dictionaries/ko_KR/README_ko_KR.txt        e0b13b74b287a71bc668a756fe0d1bcfe5adafb860acab0d81e71593333e1724  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ko_KR/README_ko_KR.txt
+all  licenses/dictionaries/ko_KR/LICENSE.md              3e81dd90f6d8877ccb2ed2b262ce72ee8a6ccf3a21179a8949abf0d85ac7fda0  https://raw.githubusercontent.com/spellcheck-ko/hunspell-dict-ko/606164264399ca037325bd41750f9c108ed4c290/LICENSE.md
+all  Dictionary/ta_IN.aff                                40e52cffa070c82d952bf93a6aba6fad6e92a658c4343cf0b66c3020a7c47573  packaging/dictionaries/ta_IN.aff
+all  Dictionary/ta_IN.dic                                4c079bde24d3232d4195e78bd33bbe5fcb887ceb6363065574cec048d04bc756  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ta_IN/ta_IN.dic
+all  licenses/dictionaries/ta_IN/COPYING                 9fec7edfc79e99b210d43413ac1f309654c8c4c622ee8f51a24a3eb693f92a4e  https://raw.githubusercontent.com/LibreOffice/dictionaries/32b006a2c22a4ac7e8ed3f03346f7b3d85a970a4/ta_IN/COPYING
+all  licenses/harper/LICENSE                             fbc8f1bffe04ab962340fabb1324d57d8b875070f67759d606516144ee53ac19  https://raw.githubusercontent.com/Automattic/harper/v3.1.0/LICENSE
+linux-x86_64    harper-ls      5e431c4c1a9bae694dfeb7e72d094f9efb8d8e43da27124052acf5d9848f98be  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-ls-x86_64-unknown-linux-musl.tar.gz
+windows-x86_64  harper-ls.exe  0827f6940a1cc150335ea475307dfa0b7c1237a5e5dd24b1a506fab5839addf8  https://github.com/Automattic/harper/releases/download/v3.1.0/harper-ls-x86_64-pc-windows-msvc.zip
