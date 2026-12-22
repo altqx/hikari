@@ -125,7 +125,7 @@ impl AutomationPanelView {
         let log_filter = cx.new(|cx| TextField::new(log_hint, cx));
         let subs = vec![
             cx.subscribe(&runtime, |this, _, event: &AutomationRuntimeEvent, cx| {
-                if let AutomationRuntimeEvent::RunFinished { .. } = event {
+                if let AutomationRuntimeEvent::RunFinished(_) = event {
                     this.chosen_run = 0;
                 }
                 cx.notify();

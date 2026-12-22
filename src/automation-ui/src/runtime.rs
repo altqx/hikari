@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use hikari_automation::{
     RunOutcome, ScriptHostEvent, ServiceHandler, ServiceReply, automation_folders,
     choose_autoload_scripts, is_builtin_script, macro_snapshot_of, script_file_name,
 };
-use hikari_document::SessionSerial;
+use hikari_document::{DocumentId, SessionSerial};
 use hikari_helper_framing::MAX_PAYLOAD;
 use hikari_lua_protocol::{
     DialogRequest, DialogResult, HostServiceRequest, MacroCheck, MacroCheckVerdict, MacroSnapshot,
@@ -28,7 +29,9 @@ use crate::dialog_memory::{
     ScriptDialogMemory, cancel_answer, dialog_memory_key, last_dialog_answer, safe_prefill,
 };
 use crate::progress::AutomationProgressController;
-use crate::repeat::{AutomationRepeatController, DialogReplayDecision, RecordedDialogAnswer};
+use crate::repeat::{
+    AutomationRepeatController, DialogReplayDecision, GivenAnswers, RecordedDialogAnswer,
+};
 use crate::resolution_ui::ResolutionDialogHandle;
 use crate::script_dialog::{
     DialogShownOptions, ScriptDialogController, ScriptDialogHandle, ScriptDialogViewEvent,
@@ -36,11 +39,14 @@ use crate::script_dialog::{
 };
 
 mod listed;
+mod requested;
 mod runs;
 mod services;
 
 use listed::Listed;
 pub use listed::{AskedAbout, ScriptAnswer, ScriptQuestion};
+use requested::add_to_log;
+pub use requested::{FinishedRun, MacroOutcome, MacroRequest, NotStarted};
 pub use services::MediaAnswers;
 use services::{ServiceMemory, is_measuring};
 
@@ -115,15 +121,12 @@ impl AutomationRuntimeConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AutomationRuntimeEvent {
     Changed,
     /// [`AutomationRuntime::question`] has a new question for the user.
     Ask,
-    RunFinished {
-        ok: bool,
-        message: String,
-    },
+    RunFinished(Rc<FinishedRun>),
     Notice {
         error: bool,
         message: String,
@@ -136,6 +139,9 @@ struct ActiveRun {
     path: String,
     ordinal: usize,
     macro_name: String,
+    document: Option<DocumentId>,
+    log: String,
+    answers: Option<GivenAnswers>,
     project_root: Option<PathBuf>,
     dialogs: Arc<Mutex<Vec<RecordedDialogAnswer>>>,
     replaying: bool,
@@ -676,7 +682,8 @@ impl AutomationRuntime {
         for (path, event) in self.manager.drain_events() {
             match event {
                 ScriptHostEvent::Logged { text, level } => {
-                    if self.run.is_some() {
+                    if let Some(run) = self.run.as_mut() {
+                        add_to_log(&mut run.log, &text);
                         self.progress
                             .log_output(&text, RunLineLevel::from_raw(level));
                     }
@@ -730,33 +737,48 @@ impl AutomationRuntime {
         };
         let title = run.macro_name.clone();
         let source = run.path.clone();
-        let step = run
-            .dialogs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        let key = dialog_memory_key(&source, &request);
+        let script = run.active.clone();
+        let dialogs = Arc::clone(&run.dialogs);
+        let step = dialogs.lock().unwrap_or_else(PoisonError::into_inner).len();
+        let cancelled = Arc::clone(&run.cancelled_at_dialog);
+        let asked = request.clone();
+        let record = move |result: DialogResult| {
+            if cancel_answer(&asked, result.pressed) {
+                cancelled.store(true, Ordering::SeqCst);
+            }
+            let answer = RecordedDialogAnswer::from_answer(&script, asked, result);
+            let mut dialogs = dialogs.lock().unwrap_or_else(PoisonError::into_inner);
+            dialogs.push(answer);
+        };
+        let key = dialog_memory_key(&run.active, &request);
         let memory = ScriptDialogMemory::from_live(run.project_root.as_deref(), cx);
         let last = memory.as_ref().and_then(|m| m.last_answer(&key));
         let mut shown = DialogShownOptions {
             memory_key: key.clone(),
             ..DialogShownOptions::default()
         };
-        if run.replaying {
+        if let Some(answers) = &run.answers {
+            match answers.answer(step, &key, &request) {
+                DialogReplayDecision::AutoReply(result) => {
+                    record(result.clone());
+                    reply(result);
+                    return;
+                }
+                DialogReplayDecision::ShowDialog {
+                    prefill, notice, ..
+                } => {
+                    shown.values = Some(prefill);
+                    shown.notice = notice;
+                }
+            }
+        } else if run.replaying {
             match self
                 .repeat
                 .replay_step(step, run.replay_changed, last.as_ref(), &request)
             {
                 DialogReplayDecision::AutoReply(result) => {
                     remember_answer(&key, &request, &result, cx);
-                    run.dialogs
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(RecordedDialogAnswer::from_answer(
-                            &source,
-                            request,
-                            result.clone(),
-                        ));
+                    record(result.clone());
                     reply(result);
                     return;
                 }
@@ -773,21 +795,8 @@ impl AutomationRuntime {
         } else if memory.as_ref().is_some_and(|m| m.fill_last_answers()) {
             shown.values = last.map(|last| safe_prefill(&request, &last));
         }
-        let dialogs = Arc::clone(&run.dialogs);
-        let cancelled = Arc::clone(&run.cancelled_at_dialog);
-        let recorded_request = request.clone();
-        let recorded_source = source.clone();
         let reply: DialogReply = Box::new(move |result| {
-            if cancel_answer(&recorded_request, result.pressed) {
-                cancelled.store(true, Ordering::SeqCst);
-            }
-            dialogs.lock().unwrap_or_else(PoisonError::into_inner).push(
-                RecordedDialogAnswer::from_answer(
-                    &recorded_source,
-                    recorded_request,
-                    result.clone(),
-                ),
-            );
+            record(result.clone());
             reply(result);
         });
         let mut controller = ScriptDialogController::new();
@@ -838,6 +847,13 @@ impl AutomationRuntime {
         let _ = self.manager.shutdown(2_000);
         self.release_document(cx);
     }
+}
+
+fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    cx.try_global::<SharedSessionHandle>()?
+        .0
+        .read(cx)
+        .active_session()
 }
 
 fn active_project_root(cx: &App) -> Option<PathBuf> {

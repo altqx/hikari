@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,12 +12,13 @@ use hikari_automation::{
 };
 use hikari_document::CommandRefusal;
 use hikari_lua_protocol::MacroResult;
-use hikari_shell::{DocumentSessionEntity, SharedSessionHandle};
+use hikari_shell::{DocumentSessionEntity, WorkspaceHandle};
 
+use super::requested::{FinishedRun, MacroOutcome, add_to_log};
 use super::services::{show_status, status_shown};
 use super::{
-    ActiveRun, AutomationRuntime, AutomationRuntimeEvent, active_project_root, limit_megabytes,
-    megabytes, tr, tr_args,
+    ActiveRun, AutomationRuntime, AutomationRuntimeEvent, active_project_root, active_session,
+    limit_megabytes, megabytes, tr, tr_args,
 };
 use crate::progress::MacroFinishKind;
 
@@ -69,10 +71,7 @@ impl AutomationRuntime {
             return false;
         };
         let caller = CommandCaller::current(cx);
-        let Some(session) = cx
-            .try_global::<SharedSessionHandle>()
-            .and_then(|h| h.0.read(cx).active_session())
-        else {
+        let Some(session) = active_session(cx) else {
             self.last_message = tr(cx, "automation-open-a-document-to-run");
             cx.emit(AutomationRuntimeEvent::Changed);
             return false;
@@ -93,6 +92,11 @@ impl AutomationRuntime {
             path: path.to_owned(),
             ordinal,
             macro_name,
+            document: cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).active_document()),
+            log: String::new(),
+            answers: None,
             project_root: active_project_root(cx),
             dialogs: Arc::new(Mutex::new(Vec::new())),
             replaying,
@@ -217,7 +221,7 @@ impl AutomationRuntime {
                     }
                     (Some(session), Some(result)) => self.apply(&session, &mut run, &result, cx),
                     (None, _) => (MacroFinishKind::DocumentClosed, String::new()),
-                    (Some(_), None) => (MacroFinishKind::Failed, String::new()),
+                    (Some(_), None) => (MacroFinishKind::Refused, String::new()),
                 }
             }
             RunOutcome::Failed => (MacroFinishKind::Failed, message),
@@ -225,39 +229,56 @@ impl AutomationRuntime {
             RunOutcome::Cancelled => (MacroFinishKind::Cancelled, String::new()),
             RunOutcome::NotValid => (MacroFinishKind::ValidationRefused, message),
             RunOutcome::HelperLost => (
-                MacroFinishKind::Failed,
+                MacroFinishKind::Lost,
                 tr(cx, "automation-the-script-s-helper-ended"),
             ),
             RunOutcome::ForceStopped => (
-                MacroFinishKind::Failed,
+                MacroFinishKind::Stopped,
                 tr(cx, "automation-the-macro-was-force-stopped"),
             ),
         };
-        let ok = matches!(
-            kind,
-            MacroFinishKind::Applied | MacroFinishKind::AppliedWithProblems(_)
-        );
+        let dialogs =
+            std::mem::take(&mut *run.dialogs.lock().unwrap_or_else(PoisonError::into_inner));
         if matches!(outcome, RunOutcome::Ok | RunOutcome::Failed)
             && !run.cancelled_at_dialog.load(Ordering::SeqCst)
         {
-            let dialogs =
-                std::mem::take(&mut *run.dialogs.lock().unwrap_or_else(PoisonError::into_inner));
             let alias = format!("{}:{}", script_file_name(&run.path), run.ordinal);
             self.repeat.record_completed_run(
                 run.path.clone(),
                 run.ordinal,
                 run.macro_name.clone(),
                 alias,
-                dialogs,
+                dialogs.clone(),
                 false,
             );
         }
+        let id = self.progress.run_id();
         self.progress.finish_run(kind, &text);
         self.last_message = self.progress.card_text().to_owned();
-        cx.emit(AutomationRuntimeEvent::RunFinished {
-            ok,
-            message: self.last_message.clone(),
-        });
+        let message = match kind {
+            MacroFinishKind::Applied
+            | MacroFinishKind::AppliedWithProblems(_)
+            | MacroFinishKind::Declined
+            | MacroFinishKind::ValidationRefused => String::new(),
+            _ => self.last_message.clone(),
+        };
+        let mut log = run.log;
+        if !message.is_empty() {
+            if !log.is_empty() && !log.ends_with('\n') {
+                add_to_log(&mut log, "\n");
+            }
+            add_to_log(&mut log, &message);
+        }
+        cx.emit(AutomationRuntimeEvent::RunFinished(Rc::new(FinishedRun {
+            run: id,
+            outcome: MacroOutcome::of(kind),
+            message,
+            log,
+            script: run.path,
+            macro_name: run.macro_name,
+            document: run.document,
+            dialogs,
+        })));
     }
 
     fn apply(
@@ -276,7 +297,7 @@ impl AutomationRuntime {
             })
         });
         if let Err(failure) = applied {
-            return (MacroFinishKind::Failed, tr(cx, refusal_text(&failure)));
+            return (MacroFinishKind::Refused, tr(cx, refusal_text(&failure)));
         }
         let Some(report) = read_karaoke_report(&result.report) else {
             return (MacroFinishKind::Applied, String::new());

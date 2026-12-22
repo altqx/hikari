@@ -84,7 +84,7 @@ pub fn register_automation_runtime(
                     let runtime = runtime.clone();
                     move |cx| show_question(&runtime, cx)
                 }),
-                AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished { .. } => {}
+                AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished(_) => {}
             }
             sync_macro_menu(&runtime, cx);
             cx.refresh_windows();

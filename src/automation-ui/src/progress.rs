@@ -49,6 +49,12 @@ pub enum MacroFinishKind {
     /// The user closed a question the macro needs answered; nothing is said about it.
     Declined,
     Failed,
+    /// The document doesn't take the macro's changes.
+    Refused,
+    /// The user force stopped it.
+    Stopped,
+    /// The script's helper ended.
+    Lost,
     ValidationRefused,
     DocumentClosed,
     DocumentReloaded,
@@ -282,6 +288,9 @@ impl AutomationProgressController {
             }
             Kind::Cancelled | Kind::Declined => ProgressCardState::Cancelled,
             Kind::Failed
+            | Kind::Refused
+            | Kind::Stopped
+            | Kind::Lost
             | Kind::ValidationRefused
             | Kind::DocumentClosed
             | Kind::DocumentReloaded => ProgressCardState::Failed,
@@ -294,7 +303,9 @@ impl AutomationProgressController {
             }
             Kind::DocumentClosed => tr("automation-its-document-was-closed-while"),
             Kind::DocumentReloaded => tr("automation-the-subtitles-were-reloaded-while"),
-            Kind::Failed if message.is_empty() => tr("automation-the-macro-s-changes-could"),
+            Kind::Failed | Kind::Refused if message.is_empty() => {
+                tr("automation-the-macro-s-changes-could")
+            }
             _ => message.to_owned(),
         };
         let level = if state == ProgressCardState::Failed {

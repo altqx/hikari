@@ -56,13 +56,14 @@ pub use progress::{
     ProgressCardState,
 };
 pub use repeat::{
-    AutomationRepeatController, DialogReplayDecision, LastMacroRun, PluginDialogAnswerSpec,
-    PluginRunRefusal, RecordedDialogAnswer, ValueBearingControlSummary, dialog_values_as_map,
-    same_dialog_shape, shown_button_label, value_bearing_controls,
+    AutomationRepeatController, DialogControlInfo, DialogReplayDecision, GivenAnswer, GivenAnswers,
+    LastMacroRun, RecordedDialogAnswer, controls_with_values, dialog_values_as_map,
+    same_dialog_shape, shown_button_label,
 };
 pub use runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
-    AutomationRuntimeHandle, MediaAnswers, ScriptAnswer, ScriptQuestion, edit_script,
+    AutomationRuntimeHandle, FinishedRun, MacroOutcome, MacroRequest, MediaAnswers, NotStarted,
+    ScriptAnswer, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
