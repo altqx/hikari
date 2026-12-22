@@ -13,14 +13,19 @@ use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::window_frame::FrameMode;
 
 /// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
+#[track_caller]
 pub fn popover_surface(colours: &ControlColours) -> Div {
+    toast_surface(colours).child(crate::covers_web_views())
+}
+
+/// The same look for something that doesn't cover the panels around it.
+pub fn toast_surface(colours: &ControlColours) -> Div {
     div()
         .bg(rgba(colours.panel))
         .border_1()
         .border_color(rgba(colours.line))
         .rounded(px(RADIUS))
         .shadow(popover_shadow())
-        .child(crate::covers_web_views())
 }
 
 /// The surface of a combo box list or menu: panel colour, line border, radius 6.

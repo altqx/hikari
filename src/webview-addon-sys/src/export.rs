@@ -343,6 +343,22 @@ unsafe extern "C" fn park_offscreen_trampoline(
     })
 }
 
+unsafe extern "C" fn cut_out_trampoline(
+    handle: *mut c_void,
+    places: *const HikariRect,
+    len: usize,
+    err: HikariErrSink,
+) -> u8 {
+    let places: Vec<LogicalRect> = if places.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: the host passes `len` rectangles that stay valid for this call.
+        let places = unsafe { std::slice::from_raw_parts(places, len) };
+        places.iter().copied().map(to_logical_rect).collect()
+    };
+    run_handle_op_mut(handle, err, |c| c.handle_mut()?.cut_out(&places))
+}
+
 unsafe extern "C" fn evaluate_script_trampoline(
     handle: *mut c_void,
     js: HikariSlice,
@@ -446,6 +462,7 @@ pub fn export_backend_v1<B: WebViewBackend + Default + 'static>() -> *const Hika
         capture_snapshot: Some(capture_snapshot_trampoline),
         close: Some(close_trampoline),
         pump_events: Some(pump_events_trampoline::<B>),
+        cut_out: Some(cut_out_trampoline),
     });
     let ptr = Box::into_raw(table) as *const HikariWebViewAbiV1;
     guard.insert(key, ptr as usize);

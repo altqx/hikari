@@ -4,7 +4,7 @@
 mod engine;
 mod failure;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-mod keyboard;
+mod page_window;
 mod snapshot;
 mod text_menu;
 
@@ -139,7 +139,7 @@ impl WebViewBackend for WryWebViewBackend {
         };
 
         #[cfg(target_os = "linux")]
-        let (webview, keyboard) = {
+        let (webview, page_window) = {
             gtk::init().map_err(|e| format!("gtk::init failed: {e}"))?;
             let xid = match parent {
                 RawWindowHandle::Xcb(h) => h.window.get() as std::ffi::c_ulong,
@@ -156,12 +156,12 @@ impl WebViewBackend for WryWebViewBackend {
                 .map_err(|e| format!("wry build_as_child failed: {e}"))?;
             apply_webkit_limits(&webview)?;
             failure::report(&webview, on_failure);
-            let keyboard = {
+            let page_window = {
                 use wry::WebViewExtUnix as _;
                 let app = u32::try_from(xid).map_err(|e| e.to_string())?;
-                keyboard::Keyboard::of(&webview.webview(), app).map_err(|e| e.to_string())?
+                page_window::PageWindow::of(&webview.webview(), app).map_err(|e| e.to_string())?
             };
-            (webview, keyboard)
+            (webview, page_window)
         };
 
         #[cfg(target_os = "windows")]
@@ -194,7 +194,7 @@ impl WebViewBackend for WryWebViewBackend {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
             #[cfg(target_os = "linux")]
-            keyboard,
+            page_window,
             #[cfg(target_os = "windows")]
             app,
             #[cfg(target_os = "windows")]
@@ -213,7 +213,7 @@ impl WebViewBackend for WryWebViewBackend {
                 while gtk::events_pending() {
                     gtk::main_iteration_do(false);
                 }
-                keyboard::follow_focus();
+                page_window::follow_focus();
             }
         }
     }
@@ -258,7 +258,7 @@ struct WryWebViewHandle {
     webview: Option<WebView>,
     last_bounds: LogicalRect,
     #[cfg(target_os = "linux")]
-    keyboard: std::rc::Rc<keyboard::Keyboard>,
+    page_window: std::rc::Rc<page_window::PageWindow>,
     #[cfg(target_os = "windows")]
     app: std::num::NonZeroIsize,
     #[cfg(target_os = "windows")]
@@ -293,6 +293,27 @@ impl WebViewHandle for WryWebViewHandle {
             .map_err(|e| e.to_string())
     }
 
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+        let webview = self.inner()?;
+        let page_width = self.last_bounds.width;
+        #[cfg(target_os = "linux")]
+        {
+            let _ = webview;
+            self.page_window
+                .cut_out(places, page_width)
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            page_window::cut_out(webview, places, page_width).map_err(|e| e.to_string())
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            let _ = (webview, places, page_width);
+            Ok(())
+        }
+    }
+
     fn evaluate_script(&self, js: &str) -> Result<(), String> {
         self.inner()?.evaluate_script(js).map_err(|e| e.to_string())
     }
@@ -304,16 +325,20 @@ impl WebViewHandle for WryWebViewHandle {
     fn focus(&self) -> Result<(), String> {
         self.inner()?.focus().map_err(|e| e.to_string())?;
         #[cfg(target_os = "linux")]
-        self.keyboard.give_to_page().map_err(|e| e.to_string())?;
+        self.page_window
+            .give_keyboard_to_page()
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     fn focus_parent(&self) -> Result<(), String> {
         self.inner()?;
         #[cfg(target_os = "linux")]
-        self.keyboard.give_to_app().map_err(|e| e.to_string())?;
+        self.page_window
+            .give_keyboard_to_app()
+            .map_err(|e| e.to_string())?;
         #[cfg(target_os = "windows")]
-        keyboard::give_to_app(windows::Win32::Foundation::HWND(self.app.get() as _))?;
+        page_window::give_keyboard_to_app(windows::Win32::Foundation::HWND(self.app.get() as _))?;
         Ok(())
     }
 
@@ -342,6 +367,11 @@ impl WebViewHandle for WryWebViewHandle {
 
     fn close(&mut self) {
         self.webview = None;
+        // GTK ends the app if it touches its window after the app's window took that with it.
+        #[cfg(target_os = "linux")]
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.sync();
+        }
     }
 }
 

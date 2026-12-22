@@ -55,7 +55,7 @@ pub use style::{
 };
 pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
-    frame, list_surface, popover_surface, row_focus_frame,
+    frame, list_surface, popover_surface, row_focus_frame, toast_surface,
 };
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};

@@ -155,6 +155,7 @@ pub struct HikariWebViewAbiV1 {
     capture_snapshot: Option<unsafe extern "C" fn(*mut c_void, f32, HikariSnapshotSink)>,
     close: Option<unsafe extern "C" fn(*mut c_void)>,
     pump_events: Option<unsafe extern "C" fn()>,
+    cut_out: Option<unsafe extern "C" fn(*mut c_void, *const HikariRect, usize, HikariErrSink) -> u8>,
 }
 unsafe impl Sync for HikariWebViewAbiV1 {}
 
@@ -194,6 +195,7 @@ unsafe extern "C" fn capture_snapshot(_h: *mut c_void, _s: f32, sink: HikariSnap
 }
 unsafe extern "C" fn close(_h: *mut c_void) {}
 unsafe extern "C" fn pump_events() {}
+unsafe extern "C" fn cut_out(_h: *mut c_void, _r: *const HikariRect, _n: usize, _e: HikariErrSink) -> u8 { 1 }
 
 static NAME: &[u8] = b"wry";
 static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
@@ -215,6 +217,7 @@ static ABI: HikariWebViewAbiV1 = HikariWebViewAbiV1 {
     capture_snapshot: Some(capture_snapshot),
     close: Some(close),
     pump_events: Some(pump_events),
+    cut_out: Some(cut_out),
 };
 
 #[unsafe(no_mangle)]

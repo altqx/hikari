@@ -20,7 +20,7 @@ use hikari_plugin_protocol::{PluginApiBridge, PluginLifecycleEvent, WebViewPanel
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, KeymapHandle, LocaleChanged,
     OverlayOcclusion, OverlayOcclusionEvent, OverlayOcclusionHandle, PanelDescriptor,
-    PanelRegistration, active_theme, colour_to_rgba, is_under_popup, panel_padding_px,
+    PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PanelLifecycleState,
@@ -104,7 +104,6 @@ pub struct WebViewPanelView {
     pending_show_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     snapshot: Option<Arc<RenderImage>>,
     snapshot_painted_frames: u32,
-    under_popup: bool,
     covered_since: Option<Instant>,
     clear_snapshot_after_frames: u32,
     scale_factor: f32,
@@ -189,13 +188,14 @@ impl WebViewPanelView {
             );
         }
 
-        let weak_close = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_window, cx| {
-            if let Some(entity) = weak_close.upgrade() {
-                entity.update(cx, |view, cx| view.close_panel(cx));
-            }
-            true
-        });
+        let panel = cx.entity().downgrade();
+        subscriptions.push(cx.on_window_closed(move |cx, closed| {
+            let _ = panel.update(cx, |panel, cx| {
+                if panel.window.window_id() == closed {
+                    panel.leave_window(cx);
+                }
+            });
+        }));
 
         cx.on_release(|this, cx| this.teardown(cx)).detach();
 
@@ -229,7 +229,6 @@ impl WebViewPanelView {
             pending_show_bounds: Rc::new(RefCell::new(None)),
             snapshot: None,
             snapshot_painted_frames: 0,
-            under_popup: false,
             covered_since: None,
             clear_snapshot_after_frames: 0,
             scale_factor,
@@ -478,6 +477,16 @@ impl WebViewPanelView {
         self.covered_since = None;
     }
 
+    /// The page can't move to another window, so it opens again where the panel is drawn next.
+    fn leave_window(&mut self, cx: &mut Context<Self>) {
+        self.creating = None;
+        self.covered_since = None;
+        self.snapshot = None;
+        *self.last_bounds.borrow_mut() = None;
+        *self.pending_show_bounds.borrow_mut() = None;
+        self.with_ledger(cx, WebViewPanelSession::close);
+    }
+
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.teardown(cx);
         cx.notify();
@@ -497,12 +506,23 @@ impl WebViewPanelView {
         self.sync_occlusion_state(cx);
     }
 
-    fn note_popup(&mut self, under_popup: bool, cx: &mut Context<Self>) {
-        self.under_popup = under_popup;
-        self.sync_occlusion_state(cx);
+    fn make_room_for_notices(&mut self, cx: &App) {
+        let (Some(occlusion), Some(panel)) = (&self.occlusion_entity, *self.last_bounds.borrow())
+        else {
+            return;
+        };
+        let notices = occlusion
+            .read(cx)
+            .notices_in(self.window.window_id(), panel);
+        let places = notices
+            .into_iter()
+            .map(|notice| to_logical_rect(notice - panel.origin))
+            .collect();
+        let _ = self.session.cut_out(places);
     }
 
     fn sync_occlusion_state(&mut self, cx: &mut Context<Self>) {
+        self.make_room_for_notices(cx);
         let is_covered = self.is_covered(cx);
         if !is_covered {
             self.covered_since = None;
@@ -655,12 +675,11 @@ impl WebViewPanelView {
     fn is_covered(&self, cx: &App) -> bool {
         let (Some(occlusion), Some(bounds)) = (&self.occlusion_entity, *self.last_bounds.borrow())
         else {
-            return self.under_popup;
+            return false;
         };
-        self.under_popup
-            || occlusion
-                .read(cx)
-                .is_occluded(self.window.window_id(), bounds)
+        occlusion
+            .read(cx)
+            .is_occluded(self.window.window_id(), bounds)
     }
 
     fn open_checked_page(&mut self, cx: &mut Context<Self>) {
@@ -901,6 +920,10 @@ impl BasePanel for WebViewPanelView {
         "plugin-webview"
     }
 
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.leave_window(cx);
+    }
+
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.session.spec().dock_id.clone());
         state.info = PanelInfo::panel(json!({
@@ -948,6 +971,7 @@ impl Render for WebViewPanelView {
             && let Some(bounds) = pending
         {
             self.ensure_shown(bounds, window, cx);
+            self.sync_occlusion_state(cx);
         }
 
         if self.snapshot.is_some() {
@@ -968,7 +992,6 @@ impl Render for WebViewPanelView {
         let last_bounds = Rc::clone(&self.last_bounds);
         let pending_show = Rc::clone(&self.pending_show_bounds);
         let needs_show = !self.session.has_handle();
-        let was_under_popup = self.under_popup;
         let panel = cx.entity().downgrade();
         let snapshot_layer = self
             .snapshot
@@ -984,20 +1007,11 @@ impl Render for WebViewPanelView {
             .child(
                 canvas(
                     |_bounds, _window, _cx| (),
-                    move |bounds, (), window, cx| {
+                    move |bounds, (), window, _| {
                         let changed = *last_bounds.borrow() != Some(bounds);
                         *last_bounds.borrow_mut() = Some(bounds);
                         if needs_show || changed {
                             *pending_show.borrow_mut() = Some(bounds);
-                        }
-                        let under_popup = is_under_popup(bounds, window, cx);
-                        if under_popup != was_under_popup {
-                            let panel = panel.clone();
-                            cx.defer(move |cx| {
-                                let _ = panel.update(cx, |panel, cx| {
-                                    panel.note_popup(under_popup, cx);
-                                });
-                            });
                         }
                         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                             if phase.capture() {
@@ -1089,7 +1103,7 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext};
     use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
-    use hikari_shell::{covers_web_views, install_shell_globals};
+    use hikari_shell::{covers_web_views, cuts_into_web_views, install_shell_globals};
     use hikari_webview_core::{FakeWebViewBackend, LimitsProof, WebViewCreateConfig};
 
     thread_local! {
@@ -1132,19 +1146,40 @@ mod tests {
         }
     }
 
+    struct Popup;
+
+    impl Render for Popup {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(covers_web_views())
+        }
+    }
+
+    /// Draws the panel and the popup like the dock: only again when they change themselves.
     struct Workspace {
         panel: Entity<WebViewPanelView>,
-        shows_home: bool,
-        shows_popup: bool,
+        popup: Entity<Popup>,
+        shown: Shown,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Shown {
+        Panel,
+        Home,
+        Popup,
+        Toast,
     }
 
     impl Render for Workspace {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let docked = (!self.shows_home).then(|| self.panel.clone());
-            let popup = self
-                .shows_popup
-                .then(|| div().absolute().size_full().child(covers_web_views()));
-            div().size_full().children(docked).children(popup)
+            let full = gpui::StyleRefinement::default().absolute().size_full();
+            let toast = div().absolute().w(px(40.0)).h(px(20.0));
+            div()
+                .size_full()
+                .children(
+                    (self.shown != Shown::Home).then(|| self.panel.clone().cached(full.clone())),
+                )
+                .children((self.shown == Shown::Popup).then(|| self.popup.clone().cached(full)))
+                .children((self.shown == Shown::Toast).then(|| toast.child(cuts_into_web_views())))
         }
     }
 
@@ -1167,7 +1202,10 @@ mod tests {
             Arc::new(NoApi),
             root.join("plugin-panels.json"),
         );
-        cx.update(|cx| cx.set_global(runtime.with_support_override(DisplaySupport::ReadyX11)));
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            cx.set_global(runtime.with_support_override(DisplaySupport::ReadyX11));
+        });
         let spec = WebViewPanelSpec {
             plugin_id: "com.example.board".into(),
             panel_id: "board".into(),
@@ -1184,8 +1222,8 @@ mod tests {
         let i18n = cx.new(|_| I18nEntity::bundled());
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace {
             panel: cx.new(|cx| WebViewPanelView::new(spec, i18n, window, cx)),
-            shows_home: false,
-            shows_popup: false,
+            popup: cx.new(|_| Popup),
+            shown: Shown::Panel,
         });
         let panel = workspace.read_with(cx, |workspace, _| workspace.panel.clone());
         let tell = |cx: &mut VisualTestContext, message: &str| {
@@ -1202,23 +1240,37 @@ mod tests {
         assert!(panel.read_with(cx, |panel, _| panel.session.is_open()));
         assert_eq!(backend.0.records().len(), 1);
 
-        let is_parked_with = |cx: &mut VisualTestContext, shows_home, shows_popup| {
+        let show = |cx: &mut VisualTestContext, shown| {
             workspace.update(cx, |workspace, cx| {
-                workspace.shows_home = shows_home;
-                workspace.shows_popup = shows_popup;
+                workspace.shown = shown;
                 cx.notify();
             });
-            next_tick(cx);
-            next_tick(cx);
-            panel.read_with(cx, |panel, _| panel.is_parked())
+            for _ in 0..4 {
+                next_tick(cx);
+            }
+            let page = backend.0.records().pop().unwrap();
+            let page = page.lock().unwrap();
+            (page.parked, page.cut_out.len())
         };
-        assert!(!is_parked_with(cx, false, false));
-        assert!(is_parked_with(cx, true, false));
-        assert!(!is_parked_with(cx, false, false));
-        assert!(is_parked_with(cx, false, true));
-        assert!(!is_parked_with(cx, false, false));
+        assert_eq!(show(cx, Shown::Panel), (false, 0));
+        assert_eq!(show(cx, Shown::Home), (true, 0));
+        assert_eq!(show(cx, Shown::Panel), (false, 0));
+        assert_eq!(show(cx, Shown::Popup), (true, 0));
+        assert_eq!(show(cx, Shown::Panel), (false, 0));
+        assert_eq!(show(cx, Shown::Toast), (false, 1));
+        assert_eq!(show(cx, Shown::Panel), (false, 0));
 
-        tell(cx, hikari_webview_core::VIEW_FAILED_MESSAGE);
+        panel.update_in(cx, |panel, window, cx| panel.on_removed(window, cx));
+        for _ in 0..4 {
+            next_tick(cx);
+        }
+        assert!(backend.0.records()[0].lock().unwrap().closed);
+        assert_eq!(backend.0.records().len(), 2);
+
+        backend
+            .0
+            .emit_ipc(1, hikari_webview_core::VIEW_FAILED_MESSAGE);
+        next_tick(cx);
         assert!(panel.read_with(cx, |panel, _| panel.load_error().is_some()));
         assert!(!panel.read_with(cx, |panel, _| panel.has_live_webview()));
 

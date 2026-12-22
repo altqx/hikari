@@ -97,6 +97,10 @@ impl WebViewHandle for PlainView {
         Ok(())
     }
 
+    fn cut_out(&mut self, _places: &[LogicalRect]) -> Result<(), String> {
+        Ok(())
+    }
+
     fn evaluate_script(&self, _js: &str) -> Result<(), String> {
         Ok(())
     }

@@ -69,7 +69,7 @@ impl Render for TextTooltip {
             .border_color(colour_to_rgba(roles.line()))
             .text_color(colour_to_rgba(roles.text()))
             .text_size(type_role_size(12.0))
-            .child(crate::covers_web_views())
+            .child(crate::cuts_into_web_views())
             .child(self.text.clone())
     }
 }

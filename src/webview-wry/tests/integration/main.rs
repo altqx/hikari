@@ -51,6 +51,7 @@ struct Panel<'a> {
     session: WebViewPanelSession,
     sender: mpsc::Sender<String>,
     receiver: mpsc::Receiver<String>,
+    keys: Vec<String>,
 }
 
 impl<'a> Panel<'a> {
@@ -64,6 +65,7 @@ impl<'a> Panel<'a> {
             session,
             sender,
             receiver,
+            keys: Vec::new(),
         }
     }
 
@@ -105,6 +107,9 @@ impl<'a> Panel<'a> {
                 self.session
                     .handle_ipc_raw(&raw, Instant::now(), &LineCount)
             });
+            if let Some(SessionEvent::Shortcut(pressed)) = &event {
+                self.keys.push(pressed.key.clone());
+            }
             if let Some(event @ (SessionEvent::PanelMessage(_) | SessionEvent::LimitsChecked(_))) =
                 event
             {
@@ -177,6 +182,7 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
     panel.session.close(&LineCount, None);
     let _ = std::fs::remove_dir_all(&root);
 
+    assert_eq!(panel.keys, ["Escape"], "the page used the first one itself");
     assert_eq!(
         report,
         json!({ "before": [1, "", ""], "microphone": "refused", "lines": 2 })

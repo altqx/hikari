@@ -101,6 +101,7 @@ pub struct WebViewPanelSession {
     scripts_for_page: Vec<String>,
     limits: Option<LimitsToken>,
     last_bounds: Option<LogicalRect>,
+    cut_out: Vec<LogicalRect>,
     parked: bool,
     warnings: PanelWarningLimiter,
     theme: ThemeTokens,
@@ -141,6 +142,7 @@ impl WebViewPanelSession {
             scripts_for_page: Vec::new(),
             limits: None,
             last_bounds: None,
+            cut_out: Vec::new(),
             parked: false,
             warnings: PanelWarningLimiter::new(),
             theme,
@@ -384,7 +386,10 @@ impl WebViewPanelSession {
     pub fn reveal(&mut self, covered: bool) -> Result<(), String> {
         self.parked = covered;
         match (self.handle.as_mut(), self.last_bounds) {
-            (Some(handle), Some(bounds)) if !covered => handle.set_bounds(bounds),
+            (Some(handle), Some(bounds)) if !covered => {
+                handle.set_bounds(bounds)?;
+                handle.cut_out(&self.cut_out)
+            }
             _ => Ok(()),
         }
     }
@@ -501,8 +506,20 @@ impl WebViewPanelSession {
             && let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds)
         {
             handle.set_bounds(bounds)?;
+            handle.cut_out(&self.cut_out)?;
         }
         Ok(())
+    }
+
+    pub fn cut_out(&mut self, places: Vec<LogicalRect>) -> Result<(), String> {
+        if self.cut_out == places {
+            return Ok(());
+        }
+        self.cut_out = places;
+        match self.handle.as_mut() {
+            Some(handle) if self.page_opened => handle.cut_out(&self.cut_out),
+            _ => Ok(()),
+        }
     }
 
     pub fn capture_snapshot(&self, scale_factor: f32, done: SnapshotDone) -> bool {

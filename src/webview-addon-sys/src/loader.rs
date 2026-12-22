@@ -326,6 +326,21 @@ impl WebViewHandle for DynamicWebViewHandle {
         self.check_op(ok, err)
     }
 
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+        let places: Vec<HikariRect> = places.iter().copied().map(from_logical_rect).collect();
+        let mut err = String::new();
+        // SAFETY: `self.raw` is live and `places` stays valid for the synchronous FFI call.
+        let ok = unsafe {
+            (self.addon.vtable.cut_out)(
+                self.raw,
+                places.as_ptr(),
+                places.len(),
+                error_sink(&mut err),
+            )
+        };
+        self.check_op(ok, err)
+    }
+
     fn evaluate_script(&self, js: &str) -> Result<(), String> {
         let mut err = String::new();
         // SAFETY: `self.raw` is live and `js` stays valid for the synchronous FFI call.

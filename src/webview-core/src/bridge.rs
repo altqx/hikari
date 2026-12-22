@@ -269,6 +269,7 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     return origWarn.apply(this, args);
   }};
 
+  let dialogWasOpen = false;
   window.addEventListener('keydown', (e) => {{
     const target = e.target;
     const editable = target && (
@@ -280,8 +281,8 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     const isSave = (e.ctrlKey || e.metaKey) && !e.altKey && key === 's';
     const isPalette = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === 'p';
     const isUndo = (e.ctrlKey || e.metaKey) && !e.altKey && key === 'z';
-    const isEscape = key === 'escape';
-    if (isSave || isPalette || isEscape || (!editable && isUndo)) {{
+    if (key === 'escape') dialogWasOpen = !!document.querySelector('dialog[open]');
+    if (isSave || isPalette || (!editable && isUndo)) {{
       e.preventDefault();
       post({{
         kind: 'shortcut',
@@ -292,6 +293,14 @@ pub fn build_init_script(payload: &InitPayload) -> String {
       }});
     }}
   }}, true);
+
+  window.addEventListener('keydown', (e) => {{
+    if (e.key !== 'Escape' || e.isComposing || dialogWasOpen) return;
+    setTimeout(() => {{
+      if (e.defaultPrevented) return;
+      post({{ kind: 'shortcut', key: e.key, ctrl: false, shift: false, alt: false }});
+    }});
+  }});
 }})();"#
     )
 }

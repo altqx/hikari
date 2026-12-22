@@ -97,6 +97,8 @@ pub trait WebViewHandle {
     fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String>;
     fn set_visible(&mut self, visible: bool) -> Result<(), String>;
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String>;
+    /// Leaves these places of the page to the window behind it. They start at the page's corner.
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String>;
     fn evaluate_script(&self, js: &str) -> Result<(), String>;
     fn load_url(&self, url: &str) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
@@ -166,6 +168,7 @@ pub struct FakeWebViewRecord {
     pub bounds_history: Vec<LogicalRect>,
     pub visible: bool,
     pub parked: bool,
+    pub cut_out: Vec<LogicalRect>,
     pub scripts: Vec<String>,
     pub loaded_urls: Vec<String>,
     pub focus_calls: u32,
@@ -253,6 +256,11 @@ impl WebViewHandle for FakeWebViewHandle {
         let mut r = self.record.lock().expect("lock");
         r.parked = true;
         r.bounds_history.push(rect.parked_offscreen());
+        Ok(())
+    }
+
+    fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+        self.record.lock().expect("lock").cut_out = places.to_vec();
         Ok(())
     }
 

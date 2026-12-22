@@ -54,6 +54,15 @@
   await attempt(() => window.open(`http://${at('navigation')}/`));
   await pause(2000);
 
+  const pressEscape = async () => {
+    const options = { key: 'Escape', bubbles: true, cancelable: true };
+    document.body.dispatchEvent(new KeyboardEvent('keydown', options));
+    await pause(50);
+  };
+  window.addEventListener('keydown', (e) => e.preventDefault(), { once: true });
+  await pressEscape();
+  await pressEscape();
+
   const answer = await hikari.call('lines.count', {});
   hikari.postMessage({ before, microphone, lines: answer.count });
 })();

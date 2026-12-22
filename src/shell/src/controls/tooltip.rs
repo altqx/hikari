@@ -50,7 +50,7 @@ pub fn tooltip_body(text: SharedString, window: &Window, cx: &App) -> Div {
         .border_color(rgba(c.text))
         .text_color(rgba(c.text))
         .shadow(offset_shadow(c.shadow(), 0.5))
-        .child(crate::covers_web_views())
+        .child(crate::cuts_into_web_views())
         .child(text)
 }
 

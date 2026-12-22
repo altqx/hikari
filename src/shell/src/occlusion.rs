@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::panic::Location;
 
 use gpui::{
-    App, Bounds, Context, EventEmitter, Global, IntoElement, Pixels, Styled as _, Window, WindowId,
-    canvas,
+    App, Bounds, Context, ElementId, EventEmitter, IntoElement, Pixels, RenderOnce, Styled as _,
+    Window, WindowId, canvas,
 };
 
 /// Identifier for one active shell overlay occlusion entry.
@@ -14,14 +15,17 @@ pub struct OcclusionId(pub u64);
 pub enum OcclusionRegion {
     Window,
     Rect(Bounds<Pixels>),
+    /// A toast or tooltip. It covers only its own place.
+    Notice(Bounds<Pixels>),
 }
 
 impl OcclusionRegion {
     #[inline]
-    pub fn intersects(self, rect: Bounds<Pixels>) -> bool {
+    pub fn covers(self, rect: Bounds<Pixels>) -> bool {
         match self {
             Self::Window => true,
             Self::Rect(bounds) => bounds.intersects(&rect),
+            Self::Notice(_) => false,
         }
     }
 }
@@ -108,7 +112,24 @@ impl OverlayOcclusion {
     pub fn is_occluded(&self, window_id: WindowId, rect: Bounds<Pixels>) -> bool {
         self.entries
             .values()
-            .any(|entry| entry.window_id == window_id && entry.region.intersects(rect))
+            .any(|entry| entry.window_id == window_id && entry.region.covers(rect))
+    }
+
+    /// The places in `area` that toasts and tooltips need.
+    pub fn notices_in(&self, window_id: WindowId, area: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        let mut notices: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.window_id == window_id)
+            .filter_map(|(id, entry)| match entry.region {
+                OcclusionRegion::Notice(notice) if notice.intersects(&area) => {
+                    Some((id.0, notice.intersect(&area)))
+                }
+                _ => None,
+            })
+            .collect();
+        notices.sort_unstable_by_key(|(id, _)| *id);
+        notices.into_iter().map(|(_, notice)| notice).collect()
     }
 
     pub fn active_count(&self, window_id: WindowId) -> usize {
@@ -131,41 +152,85 @@ impl OverlayOcclusion {
     }
 }
 
-/// Where popups are in the frame that is being drawn.
-#[derive(Default)]
-struct PopupsInFrame(HashMap<WindowId, Vec<Bounds<Pixels>>>);
-
-impl Global for PopupsInFrame {}
-
-/// Add this to anything that is drawn over the panels: a web view is a native window above all that
-/// the app draws, so its panel moves it away from here.
-pub fn covers_web_views() -> impl IntoElement {
-    canvas(
-        |bounds, window, cx| {
-            let id = window.window_handle().window_id();
-            let popups = &mut cx.default_global::<PopupsInFrame>().0;
-            let is_first = !popups.contains_key(&id);
-            popups.entry(id).or_default().push(bounds);
-            if is_first {
-                window.defer(cx, move |_, cx| {
-                    cx.default_global::<PopupsInFrame>().0.remove(&id);
-                });
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+struct ShownPopup {
+    window_id: WindowId,
+    drawn_at: Option<Bounds<Pixels>>,
+    occlusion: Option<OcclusionId>,
 }
 
-/// Whether a popup is over `area`. Only known while the window is painted.
-pub fn is_under_popup(area: Bounds<Pixels>, window: &Window, cx: &App) -> bool {
-    let id = window.window_handle().window_id();
-    cx.try_global::<PopupsInFrame>()
-        .and_then(|popups| popups.0.get(&id))
-        .is_some_and(|popups| popups.iter().any(|popup| popup.intersects(&area)))
+impl ShownPopup {
+    fn drawn(&mut self, bounds: Bounds<Pixels>, region: RegionOf, cx: &mut Context<Self>) {
+        let is_first_part = self.drawn_at.is_none();
+        self.drawn_at = Some(self.drawn_at.map_or(bounds, |drawn| drawn.union(&bounds)));
+        if is_first_part {
+            let popup = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |popup, cx| popup.report(region, cx));
+            });
+        }
+    }
+
+    fn report(&mut self, region: RegionOf, cx: &mut App) {
+        let Some(bounds) = self.drawn_at.take() else {
+            return;
+        };
+        if self.occlusion.is_some() {
+            update_global_occlusion(self.occlusion, region(bounds), cx);
+        } else {
+            self.occlusion = acquire_global_occlusion(Some(self.window_id), region(bounds), cx);
+        }
+    }
+}
+
+type RegionOf = fn(Bounds<Pixels>) -> OcclusionRegion;
+
+#[derive(IntoElement)]
+struct OverWebViews {
+    key: ElementId,
+    region: RegionOf,
+}
+
+impl RenderOnce for OverWebViews {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let popup = window.use_keyed_state(self.key, cx, |window, cx| {
+            cx.on_release(|popup: &mut ShownPopup, cx| {
+                release_global_occlusion(&mut popup.occlusion, cx);
+            })
+            .detach();
+            ShownPopup {
+                window_id: window.window_handle().window_id(),
+                drawn_at: None,
+                occlusion: None,
+            }
+        });
+        canvas(
+            move |bounds, _, cx| popup.update(cx, |popup, cx| popup.drawn(bounds, self.region, cx)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
+/// Add this to every menu, list or dialog that is drawn over the panels: a web view is a native
+/// window above all that the app draws, so a picture of its page takes its place meanwhile.
+#[track_caller]
+pub fn covers_web_views() -> impl IntoElement {
+    OverWebViews {
+        key: ElementId::CodeLocation(*Location::caller()),
+        region: OcclusionRegion::Rect,
+    }
+}
+
+/// Like [`covers_web_views`] for toasts and tooltips, which leave the page around them usable.
+#[track_caller]
+pub fn cuts_into_web_views() -> impl IntoElement {
+    OverWebViews {
+        key: ElementId::CodeLocation(*Location::caller()),
+        region: OcclusionRegion::Notice,
+    }
 }
 
 pub(crate) fn acquire_global_occlusion(

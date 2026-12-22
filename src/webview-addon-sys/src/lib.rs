@@ -173,6 +173,13 @@ mod tests {
             Ok(())
         }
 
+        fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+            let widths: Vec<f32> = places.iter().map(|place| place.width).collect();
+            let event = format!("cut_out:{widths:?}");
+            test_state().events.lock().unwrap().push(event);
+            Ok(())
+        }
+
         fn evaluate_script(&self, js: &str) -> Result<(), String> {
             if test_state().panic_on_eval.load(Ordering::Relaxed) {
                 panic!("boom inside addon");
@@ -343,6 +350,10 @@ mod tests {
         handle
             .park_offscreen(LogicalRect::new(0.0, 0.0, 400.0, 300.0))
             .unwrap();
+        handle
+            .cut_out(&[5.0, 7.0].map(|width| LogicalRect::new(0.0, 0.0, width, 1.0)))
+            .unwrap();
+        handle.cut_out(&[]).unwrap();
         handle
             .load_url("hikari-plugin://demo-plugin/next.html")
             .unwrap();
