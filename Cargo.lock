@@ -4601,6 +4601,7 @@ dependencies = [
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-grid-core",
  "hikari-i18n",
  "hikari-perf",

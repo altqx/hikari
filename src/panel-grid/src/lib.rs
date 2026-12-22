@@ -9,6 +9,7 @@ pub mod comparison_source;
 pub mod context_menu;
 pub mod geometry;
 pub mod minimap;
+mod run_marks;
 pub mod settings;
 mod tab_scroll;
 pub mod view;
