@@ -504,15 +504,8 @@ fn cpu_planes_to_gpui(
     }))
 }
 
-fn overlay_area(overlay: &OverlayFrame) -> PixelRect {
-    overlay
-        .bounds
-        .unwrap_or_else(|| PixelRect::new(0, 0, overlay.width, overlay.height))
-}
-
 fn overlay_to_gpui(
     overlay: &OverlayFrame,
-    changed: PixelRect,
     generation: u64,
     pool: &mut GpuiPlanePool,
 ) -> Option<Arc<VideoFrameData>> {
@@ -521,12 +514,6 @@ fn overlay_to_gpui(
     }
     let w = overlay.width as u32;
     let h = overlay.height as u32;
-    let r = changed;
-    let x0 = r.x.max(0) as u32;
-    let y0 = r.y.max(0) as u32;
-    let x1 = r.x.saturating_add(r.width).clamp(0, overlay.width) as u32;
-    let y1 = r.y.saturating_add(r.height).clamp(0, overlay.height) as u32;
-    let dirty_rect = (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0]);
     Some(Arc::new(VideoFrameData {
         generation,
         width: w,
@@ -542,7 +529,8 @@ fn overlay_to_gpui(
             None,
             None,
         ],
-        dirty_rect,
+        // MUST KILL: gpui can drop a drawn frame, and the area a partial rect would have cleared with it.
+        dirty_rect: None,
     }))
 }
 
@@ -651,8 +639,6 @@ struct LiveState {
     subtitle_generation: u64,
     last_overlay_gen: u64,
     cached_subtitle: Option<Arc<VideoFrameData>>,
-    cached_subtitle_area: PixelRect,
-    area_drawn_since_shown: PixelRect,
     cached_meta: Option<VideoSourceMeta>,
     last_polled_video_gen: u64,
     last_polled_sub_gen: u64,
@@ -680,8 +666,6 @@ impl LiveState {
             subtitle_generation: 0,
             last_overlay_gen: 0,
             cached_subtitle: None,
-            cached_subtitle_area: PixelRect::default(),
-            area_drawn_since_shown: PixelRect::default(),
             cached_meta: None,
             last_polled_video_gen: 0,
             last_polled_sub_gen: 0,
@@ -809,15 +793,8 @@ impl LiveState {
                     self.last_overlay_gen = overlay.generation;
                     let prev_s = self.cached_subtitle.take();
                     self.gpui_pool.retire(prev_s);
-                    self.cached_subtitle_area = overlay_area(&overlay);
-                    self.area_drawn_since_shown =
-                        self.area_drawn_since_shown.unite(self.cached_subtitle_area);
-                    self.cached_subtitle = overlay_to_gpui(
-                        &overlay,
-                        self.area_drawn_since_shown,
-                        self.subtitle_generation,
-                        &mut self.gpui_pool,
-                    );
+                    self.cached_subtitle =
+                        overlay_to_gpui(&overlay, self.subtitle_generation, &mut self.gpui_pool);
                 }
             }
             _ => {
@@ -1241,10 +1218,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn current_subtitle_overlay(&self) -> Option<Arc<VideoFrameData>> {
-        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let shown = s.cached_subtitle.clone()?;
-        s.area_drawn_since_shown = s.cached_subtitle_area;
-        Some(shown)
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cached_subtitle
+            .clone()
     }
 
     fn poll_vsync(&self, now: Instant, pts_us: i64, playing: bool) -> bool {
@@ -1615,7 +1593,6 @@ mod tests {
 
     struct FakeSubtitleRenderer {
         script_loaded: bool,
-        text_width: u32,
         renders: Arc<AtomicUsize>,
     }
 
@@ -1630,7 +1607,6 @@ mod tests {
 
         fn set_script(&mut self, ass_bytes: &[u8]) -> Result<(), ServiceError> {
             self.script_loaded = !ass_bytes.is_empty();
-            self.text_width = if ass_bytes.ends_with(b"long") { 12 } else { 6 };
             Ok(())
         }
 
@@ -1656,7 +1632,7 @@ mod tests {
             let rect = SubtitleDirtyRect {
                 x: 2,
                 y: 1,
-                width: self.text_width,
+                width: 6,
                 height: 4,
             };
             Ok(SubtitleRenderStatus::Rendered {
@@ -1686,7 +1662,6 @@ mod tests {
         fn create(&self) -> Result<Box<dyn SubtitleRenderer>, ServiceError> {
             Ok(Box::new(FakeSubtitleRenderer {
                 script_loaded: false,
-                text_width: 6,
                 renders: Arc::clone(&self.renders),
             }))
         }
@@ -1720,18 +1695,14 @@ mod tests {
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
         let sub0 = source.current_subtitle_overlay().expect("rendered overlay");
         assert_eq!(sub0.format, VideoPixelFormat::Rgba8Premul);
-        assert_eq!(sub0.dirty_rect, Some([2, 1, 6, 4]));
+        assert_eq!(
+            sub0.dirty_rect, None,
+            "the whole picture replaces the last one"
+        );
         assert_eq!(
             &sub0.planes[0].as_ref().expect("rgba").bytes[..4],
             &[0xff, 0x80, 0x20, 0xff]
         );
-
-        source.set_subtitles(b"[Events]\nlong".to_vec()).unwrap();
-        assert!(source.current_subtitle_overlay().is_some());
-        source.set_subtitles(b"[Events]\nshort".to_vec()).unwrap();
-        source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
-        let sub0 = source.current_subtitle_overlay().expect("shorter overlay");
-        assert_eq!(sub0.dirty_rect, Some([2, 1, 12, 4]));
 
         // Unchanged subtitle keeps its generation stable across frame 1 (pts 40ms).
         let sub0_gen = sub0.generation;
@@ -1857,7 +1828,6 @@ mod tests {
         let mut port = SeamSubtitlePort::new(
             Box::new(FakeSubtitleRenderer {
                 script_loaded: true,
-                text_width: 6,
                 renders: Arc::new(AtomicUsize::new(0)),
             }),
             Arc::clone(&sub_pool_arc),
