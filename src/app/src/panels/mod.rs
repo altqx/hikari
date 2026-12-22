@@ -43,6 +43,7 @@ use hikari_shell::{
 use hikari_theme::{BuiltinTheme, ThemeMetrics};
 
 use hosted::HostedRegistration;
+pub(crate) use layout::PRESET_TYPESETTING;
 use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
@@ -560,6 +561,11 @@ pub(crate) fn current_preset(cx: &App) -> Option<String> {
         .before_node_effects
         .is_none()
         .then(|| panels.preset.clone())
+}
+
+pub(crate) fn base_preset(cx: &App) -> String {
+    cx.try_global::<Panels>()
+        .map_or_else(|| PRESET_EDITING.to_owned(), |panels| panels.preset.clone())
 }
 
 pub(crate) fn in_node_effects(cx: &App) -> bool {
