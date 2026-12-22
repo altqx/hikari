@@ -98,7 +98,7 @@ pub struct EditorPanel {
     focus_handle: FocusHandle,
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
-    settings_window: WindowId,
+    pub(crate) settings_window: WindowId,
     active_session: Option<Entity<DocumentSessionEntity>>,
     flush_hook_id: Option<u64>,
     state: LineEditorState,
