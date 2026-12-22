@@ -11,6 +11,8 @@ use hikari_matroska::mux::recipes::{
     build_mkvmerge_options, build_plan_from_preset, export_recipe_bundle, import_mtxcfg,
     parse_mux_preset_toml, preset_from_plan,
 };
+#[cfg(windows)]
+use hikari_matroska::mux::runner::run_mkvmerge;
 use hikari_matroska::mux::runner::{
     AttachmentEdit, GuiMessage, InPlaceTrackEdit, MuxCliCommand, MuxJobState, MuxQueue,
     VideoHashCache, build_attachment_propedit_args, build_header_propedit_args,
@@ -491,4 +493,30 @@ fn chapter_xml_nesting_depth_is_bounded() {
     assert!(parse_chapters_xml(build_nested(64).as_bytes()).is_ok());
     let err = parse_chapters_xml(build_nested(65).as_bytes()).unwrap_err();
     assert_eq!(err.problem, MuxProblem::InvalidInput);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_output_that_is_an_input_in_another_case_is_refused() {
+    let tmp = TempDir::new("case");
+    let source = tmp.path.join("Episode.mkv");
+    fs::write(&source, b"SOURCE").unwrap();
+    let plan = build_plan_from_preset(
+        &parse_mux_preset_toml("[mux]\n").unwrap().default_preset,
+        &source,
+        &parse_mkvmerge_identify_json(IDENTIFY_104_JSON.as_bytes()).unwrap(),
+        &[],
+        tmp.path.join("EPISODE.MKV"),
+    )
+    .unwrap();
+    let tools = MkvToolNixTools {
+        mkvmerge: tmp.path.join("mkvmerge"),
+        mkvextract: tmp.path.join("mkvextract"),
+        mkvpropedit: tmp.path.join("mkvpropedit"),
+        version: None,
+        bundled: false,
+    };
+    let refused = run_mkvmerge(&tools, &plan, true, None, |_| {}).unwrap_err();
+    assert_eq!(refused.problem, MuxProblem::OutputReplacesInput);
+    assert_eq!(fs::read(&source).unwrap(), b"SOURCE");
 }

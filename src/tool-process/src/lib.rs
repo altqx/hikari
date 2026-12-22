@@ -174,10 +174,12 @@ fn end_process_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// `taskkill` follows parent process ids, so it misses a process whose parent has already exited.
 #[cfg(windows)]
 fn end_process_tree(child: &mut Child) {
     use std::os::windows::process::CommandExt;
-    let _ = Command::new("taskkill")
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let _ = Command::new(std::path::Path::new(&windows).join(r"System32\taskkill.exe"))
         .args(["/F", "/T", "/PID", &child.id().to_string()])
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
@@ -276,5 +278,59 @@ mod tests {
         })
         .unwrap();
         assert_eq!(stalled, ToolEnd::TimedOut);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn is_running(pid: &str) -> bool {
+        let listed = Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&listed.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    #[test]
+    fn cancelling_ends_a_grandchild() {
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$p = Start-Process ping -ArgumentList '-n 600 127.0.0.1' -NoNewWindow -PassThru; \
+             'pid ' + $p.Id + '.'; $p.WaitForExit()",
+        ]);
+        let cancel = AtomicBool::new(false);
+        let limits = ToolLimits {
+            cancel: Some(&cancel),
+            ..ToolLimits::default()
+        };
+        let mut seen = String::new();
+        let mut grandchild = String::new();
+        let end = run_tool(command, Vec::new(), limits, |_, bytes| {
+            seen.push_str(&String::from_utf8_lossy(bytes));
+            let printed = seen
+                .split_once("pid ")
+                .and_then(|(_, rest)| rest.split_once('.'));
+            if let Some((pid, _)) = printed
+                && grandchild.is_empty()
+            {
+                assert!(is_running(pid));
+                grandchild = pid.to_owned();
+                cancel.store(true, Ordering::SeqCst);
+            }
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+
+        assert_eq!(end, ToolEnd::Cancelled, "{seen}");
+        let ended = Instant::now();
+        while is_running(&grandchild) && ended.elapsed() < Duration::from_secs(5) {
+            thread::sleep(POLL);
+        }
+        assert!(!is_running(&grandchild));
     }
 }
