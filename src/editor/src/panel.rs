@@ -4136,8 +4136,6 @@ impl Render for EditorPanel {
         let pane_name = self.pane_name(cx);
         div()
             .id("editor-panel")
-            .role(gpui::accesskit::Role::Pane)
-            .aria_label(pane_name)
             .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
@@ -4149,13 +4147,14 @@ impl Render for EditorPanel {
             .child(
                 div()
                     .id("editorContent")
+                    .role(gpui::accesskit::Role::Pane)
+                    .aria_label(pane_name)
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
                     .bottom_0()
                     .overflow_hidden()
-                    .p(px(view::BODY_MARGIN))
                     .child(
                         div()
                             .size_full()

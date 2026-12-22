@@ -8,7 +8,7 @@ impl EditorPanel {
     ) -> Stateful<Div> {
         let theme = active_theme(cx);
         let editable = self.state.editable() && self.state.has_line();
-        let strip_width = (self.panel_width - 2.0 * (BODY_MARGIN + COLUMN_MARGIN_X)).max(0.0);
+        let strip_width = (self.panel_width - 2.0 * COLUMN_MARGIN_X).max(0.0);
         let (shown, active) = self.shown_groups(strip_width, window, cx);
         let folded = |g: usize| active[g] && g >= shown;
         let any_folded = (0..4).any(folded);

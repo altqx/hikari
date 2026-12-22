@@ -570,7 +570,7 @@ impl EditorPanel {
             (InspectorSlot::Comment, comment),
         ];
         let max_row = layout.placements.iter().map(|p| p.row).max().unwrap_or(0);
-        let row_width = (self.panel_width - 2.0 * (BODY_MARGIN + COLUMN_MARGIN_X)).max(0.0);
+        let row_width = (self.panel_width - 2.0 * COLUMN_MARGIN_X).max(0.0);
         let mut column = div()
             .id("lineInspector")
             .flex()
