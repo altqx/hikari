@@ -1348,7 +1348,8 @@ pub(crate) fn started(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_shell::WorkspaceEntity;
 
     fn ids_only(id: &'static str, args: &[String]) -> String {
         format!("{id} {}", args.join(" "))
@@ -1382,11 +1383,63 @@ mod tests {
         }
     }
 
+    fn user_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("hikari-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        folder
+    }
+
+    #[gpui::test]
+    fn a_two_window_session_restores_and_saves_every_tab_from_one_window(cx: &mut TestAppContext) {
+        let folder = user_folder("two-window-session");
+        let paths = ["one.ass", "two.ass", "unplugged.ass"].map(|name| folder.join(name));
+        for path in &paths[..2] {
+            std::fs::write(path, "[Script Info]\nTitle: Tab\n").expect("subtitles");
+        }
+        let windows = json!([{ "x": 1, "maximized": false }, { "x": 2, "maximized": false }]);
+        let stored = json!({ "version": 1, "windows": windows, "tabs": [
+            { "subtitles": &paths[0], "active": true, "current": true },
+            { "subtitles": &paths[1], "window": 1, "current": true },
+            { "subtitles": &paths[2], "window": 1 },
+        ]});
+        let file = folder.join(LAST_SESSION);
+        std::fs::write(&file, stored.to_string()).expect("session");
+
+        let workspace = cx.update(|cx| {
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(CommandRegistry::with_builtin_actions());
+            install(Some(&folder), "test", false, cx);
+            load_last_session(cx).expect("load");
+            workspace
+        });
+        cx.run_until_parked();
+
+        let saved = cx.update(|cx| {
+            assert_eq!(workspace.read(cx).open_documents().len(), paths.len());
+            read_session_at(&file, cx).expect("saved session")
+        });
+        let tabs: Vec<_> = saved
+            .tabs
+            .iter()
+            .map(|t| (PathBuf::from(&t.subtitles), t.window, t.active))
+            .collect();
+        let [one, two, unplugged] = paths;
+        assert_eq!(
+            tabs,
+            [
+                (one, None, true),
+                (two, Some(1), false),
+                (unplugged, Some(1), false)
+            ]
+        );
+        assert_eq!(Value::from(saved.windows), windows);
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
     #[gpui::test]
     fn an_unreadable_last_session_is_never_written_over(cx: &mut TestAppContext) {
-        let folder =
-            std::env::temp_dir().join(format!("hikari-last-session-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("folder");
+        let folder = user_folder("unreadable-session");
         let file = folder.join(LAST_SESSION);
         let newer = r#"{"version":99,"tabs":[{"subtitles":"/s/kept.ass"}]}"#;
         std::fs::write(&file, newer).expect("newer session");
