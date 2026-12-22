@@ -501,6 +501,9 @@ impl Render for FloatingWindowView {
     }
 }
 
+/// Docks a panel that stopped floating.
+pub(crate) type DockHome = Rc<dyn Fn(&DockPanelEntry, &mut Window, &mut App)>;
+
 /// Manages secondary `WindowKind::Floating` GPUI windows for torn-out panels belonging to one main window.
 pub struct FloatingHost {
     main_window: AnyWindowHandle,
@@ -516,6 +519,7 @@ pub struct FloatingHost {
     system_frame_overrides: HashMap<WindowId, SystemFrame>,
     system_frame_changes: usize,
     pub(crate) menu_requester: Option<MenuRequester>,
+    pub(crate) dock_home: Option<DockHome>,
     pub(crate) open_menu: Option<String>,
     pub(crate) open_window_menu: Option<WindowId>,
     pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
@@ -542,6 +546,7 @@ impl FloatingHost {
             system_frame_overrides: HashMap::new(),
             system_frame_changes: 0,
             menu_requester: None,
+            dock_home: None,
             open_menu: None,
             open_window_menu: None,
             panel_headers: HashMap::new(),
@@ -1163,19 +1168,20 @@ impl FloatingHost {
         self.remove_from_window_record(win_id, panel_name, &floating.entry, close_window, cx);
 
         let dock_area = self.dock_area.clone();
-        let view = floating.entry.panel_view();
+        let dock_home = self.dock_home.clone();
+        let entry = floating.entry;
         let placement = floating.last_placement;
+        let dock = move |window: &mut Window, cx: &mut App| match dock_home {
+            Some(dock_home) => dock_home(&entry, window, cx),
+            None => dock_area.update(cx, |area, cx| {
+                area.add_panel_view(entry.panel_view(), placement, None, window, cx);
+            }),
+        };
         if let Some(window) = active_main_window {
-            dock_area.update(cx, |area, cx| {
-                area.add_panel_view(view, placement, None, window, cx);
-            });
+            dock(window, cx);
         } else {
             self.main_window
-                .update(cx, |_, window, cx| {
-                    dock_area.update(cx, |area, cx| {
-                        area.add_panel_view(view, placement, None, window, cx);
-                    });
-                })
+                .update(cx, |_, window, cx| dock(window, cx))
                 .map_err(|err| DockError::WindowUnavailable(err.to_string()))?;
         }
 

@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use gpui::{Axis, Bounds, Pixels, Point, Size, WindowBounds, point, px, size};
 use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DockError;
+use crate::place::PanelPlace;
 
 pub const ENVELOPE_SCHEMA_VERSION: usize = 1;
 pub const DEFAULT_MAX_PANELS: usize = 64;
@@ -296,6 +297,9 @@ pub struct WorkspaceEnvelope {
     pub floating: Vec<FloatingPanelState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub floating_windows: Vec<FloatingWindowState>,
+    /// Where each floating or closed panel was docked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, PanelPlace>,
 }
 
 /// Result of parsing and validating a serialized [`WorkspaceEnvelope`].
@@ -318,6 +322,7 @@ impl WorkspaceEnvelope {
             dock,
             floating: Vec::new(),
             floating_windows: Vec::new(),
+            places: BTreeMap::new(),
         }
     }
 

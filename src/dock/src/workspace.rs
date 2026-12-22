@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -17,7 +17,7 @@ use crate::envelope::{
     DEFAULT_MAX_PANELS, ENVELOPE_SCHEMA_VERSION, RestoreOutcome, WorkspaceEnvelope,
 };
 use crate::error::DockError;
-use crate::floating::{FloatingHost, FloatingKeyHandler, FloatingWindowConfig};
+use crate::floating::{DockHome, FloatingHost, FloatingKeyHandler, FloatingWindowConfig};
 use crate::focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, GRID_PANEL_NAME, mark_tab_focus, order_panel_cycle,
     panel_initial_focus, register_workspace,
@@ -33,6 +33,7 @@ use crate::panel::{
     PanelCatalog, PanelInfo, PanelMinimums, PanelState, find_panel_placement, panel_least_for_body,
     register_window_catalog, unregister_window_catalog,
 };
+use crate::place::PanelPlace;
 use crate::sidebars::{
     SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
     compute_sidebar_strip_layout,
@@ -60,6 +61,9 @@ pub enum DockWorkspaceEvent {
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
 pub type PanelBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<DockPanelEntry>>;
+
+/// Docks a panel that has no place to go back to.
+pub type DockAtFirstPlace = fn(&Entity<DockWorkspace>, &DockPanelEntry, &mut Window, &mut App);
 
 /// High-level per-window docking coordinator combining [`DockArea`], [`FloatingHost`],
 /// [`TabLayoutController`] (ADR 0020), [`SideBarFrameState`] (ADR 0032), and DK4 layout locking.
@@ -90,6 +94,10 @@ pub struct DockWorkspace {
     painted_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
     center_overlay: Option<CenterOverlay>,
+    places: BTreeMap<String, PanelPlace>,
+    sidebar_origins: HashMap<String, (SideBarEdge, usize)>,
+    closed_floating: HashSet<String>,
+    dock_at_first_place: Option<DockAtFirstPlace>,
 }
 
 impl EventEmitter<DockWorkspaceEvent> for DockWorkspace {}
@@ -148,7 +156,16 @@ impl DockWorkspace {
         );
         *a11y.header.menu_requester.borrow_mut() = Some(requester.clone());
         a11y.header.rtl.set(sidebars.rtl);
-        floating_host.update(cx, |host, _| host.menu_requester = Some(requester));
+        let weak = cx.entity().downgrade();
+        let dock_home: DockHome = Rc::new(move |entry, window, cx| {
+            if let Some(ws) = weak.upgrade() {
+                Self::dock_home(&ws, entry, window, cx);
+            }
+        });
+        floating_host.update(cx, |host, _| {
+            host.menu_requester = Some(requester);
+            host.dock_home = Some(dock_home);
+        });
 
         cx.subscribe_in(
             &dock_area,
@@ -206,6 +223,10 @@ impl DockWorkspace {
             painted_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
             center_overlay: None,
+            places: BTreeMap::new(),
+            sidebar_origins: HashMap::new(),
+            closed_floating: HashSet::new(),
+            dock_at_first_place: None,
         }
     }
 
@@ -549,7 +570,7 @@ impl DockWorkspace {
     }
 
     pub fn capture_envelope(ws: &Entity<Self>, cx: &mut App) -> WorkspaceEnvelope {
-        let (preset, saved_layout, dock_area, floating_host) = {
+        let (preset, saved_layout, dock_area, floating_host, places) = {
             let state = ws.read(cx);
             let active = &state.tabs.active_tab().arrangement;
             (
@@ -557,6 +578,7 @@ impl DockWorkspace {
                 active.saved_layout.clone(),
                 state.dock_area.clone(),
                 state.floating_host.clone(),
+                state.places.clone(),
             )
         };
         let locked = dock_area.read(cx).is_locked();
@@ -570,6 +592,7 @@ impl DockWorkspace {
             dock,
             floating: Vec::new(),
             floating_windows,
+            places,
         }
     }
 
@@ -612,6 +635,8 @@ impl DockWorkspace {
             return Task::ready(Err(DockError::Engine(err.to_string())));
         }
 
+        self.places = target.places.clone();
+        self.closed_floating.clear();
         self.tabs.set_active_arrangement(target.clone());
         self.refresh_constraints(window, cx);
         let floating = target.resolved_floating_windows();
@@ -634,7 +659,122 @@ impl DockWorkspace {
         cx: &mut App,
     ) -> Task<Result<AnyWindowHandle, DockError>> {
         let host = ws.read(cx).floating_host.clone();
+        let movable = !ws.read(cx).is_locked(cx)
+            && ws
+                .read(cx)
+                .panel_meta(panel_name)
+                .is_some_and(|meta| meta.floatable);
+        if movable {
+            ws.update(cx, |ws, cx| {
+                ws.closed_floating.remove(panel_name);
+                ws.remember_place(panel_name, cx);
+                ws.take_from_sidebar(panel_name, cx);
+            });
+        }
         FloatingHost::tear_out(host, panel_name, window, cx)
+    }
+
+    /// Sets where a panel docks when nothing it was next to is docked any more.
+    pub fn set_dock_at_first_place(&mut self, dock: DockAtFirstPlace) {
+        self.dock_at_first_place = Some(dock);
+    }
+
+    /// Forgets where panels were docked, for a layout that replaces the one they were in.
+    pub fn forget_places(&mut self) {
+        self.places.clear();
+        self.closed_floating.clear();
+    }
+
+    fn remember_place(&mut self, panel_name: &str, cx: &App) {
+        let docked = self.dock_area.read(cx).dump(cx);
+        if let Some(place) = PanelPlace::of(&docked, panel_name) {
+            self.places.insert(panel_name.to_owned(), place);
+        }
+    }
+
+    fn take_from_sidebar(&mut self, panel_name: &str, cx: &mut Context<Self>) {
+        let Some(edge) = self.sidebars.contains_panel(panel_name) else {
+            return;
+        };
+        let panels = &self.sidebars.slot(edge).panels;
+        let index = panels.iter().position(|p| p == panel_name).unwrap_or(0);
+        self.sidebar_origins
+            .insert(panel_name.to_owned(), (edge, index));
+        self.sidebars.remove_panel(panel_name);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        cx.notify();
+    }
+
+    fn return_to_sidebar(
+        &mut self,
+        panel_name: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((edge, index)) = self.sidebar_origins.remove(panel_name) else {
+            return false;
+        };
+        let both_fit = self.both_side_bars_fit(window, cx);
+        self.sidebars.insert_panel(panel_name, edge, index);
+        self.sidebars.keep_one_unless_both_fit(edge, both_fit);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        cx.notify();
+        true
+    }
+
+    fn dock_home(ws: &Entity<Self>, entry: &DockPanelEntry, window: &mut Window, cx: &mut App) {
+        let returned = ws.update(cx, |ws, cx| ws.return_to_sidebar(entry.name(), window, cx));
+        if !returned {
+            Self::dock_in_place(ws, entry, window, cx);
+        }
+    }
+
+    /// Docks a closed or floating panel where it was, else at its first place.
+    pub fn dock_in_place(
+        ws: &Entity<Self>,
+        entry: &DockPanelEntry,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (area, catalog, place, first) = {
+            let ws = ws.read(cx);
+            (
+                ws.dock_area.clone(),
+                ws.catalog.clone(),
+                ws.places.get(entry.name()).cloned(),
+                ws.dock_at_first_place,
+            )
+        };
+        let restored = place.is_some_and(|place| {
+            area.update(cx, |area, cx| {
+                place.restore(area, entry, &catalog, window, cx)
+            })
+        });
+        if restored {
+            return;
+        }
+        match first {
+            Some(dock) => dock(ws, entry, window, cx),
+            None => area.update(cx, |area, cx| {
+                let placement = entry.meta().preferred_placement;
+                area.add_panel_view(entry.panel_view(), placement, None, window, cx);
+            }),
+        }
+    }
+
+    /// Floats `panel_name` again if it was floating when it was closed.
+    pub fn reopen_floating(
+        ws: &Entity<Self>,
+        panel_name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let floated = ws.update(cx, |ws, _| ws.closed_floating.remove(panel_name));
+        if !floated || ws.read(cx).is_locked(cx) {
+            return false;
+        }
+        Self::tear_out_panel(ws, panel_name, window, cx).detach();
+        true
     }
 
     pub fn dock_back_panel(
@@ -676,6 +816,7 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
         let both_fit = self.both_side_bars_fit(window, cx);
+        self.remember_place(panel_name, cx);
         let result = self.sidebars.move_panel_to_sidebar(
             panel_name,
             edge,
@@ -1072,9 +1213,11 @@ impl DockWorkspace {
             self.floating_host.update(cx, |host, cx| {
                 host.close_panel_without_docking(panel_name, cx)
             });
+            self.closed_floating.insert(panel_name.to_owned());
             cx.notify();
             return Ok(true);
         }
+        self.remember_place(panel_name, cx);
         let entry = self
             .catalog
             .get(panel_name)
@@ -1124,6 +1267,7 @@ impl DockWorkspace {
             cx.notify();
             return Ok(());
         }
+        self.remember_place(panel_name, cx);
         let entry = self
             .catalog
             .get(panel_name)
@@ -1745,6 +1889,7 @@ impl DockWorkspace {
                     host.update(cx, |host, cx| {
                         host.close_panel_without_docking(&name, cx);
                     });
+                    ws.update(cx, |ws, _| ws.closed_floating.insert(name));
                 }
             }
         }

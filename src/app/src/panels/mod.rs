@@ -430,6 +430,7 @@ pub(crate) fn build_dock(
             }),
             metas,
         );
+        dock.set_dock_at_first_place(open_at_first_place);
         for (name, width, height) in ids::MINIMUM_BODIES {
             dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);
         }
@@ -621,7 +622,11 @@ pub(crate) fn show_panel(
     let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
         || dock.read(cx).floating_host().read(cx).is_floating(name);
     if !in_side_bar && !placed {
-        open_at_first_place(dock, &entry, window, cx);
+        if DockWorkspace::reopen_floating(dock, name, window, cx) {
+            schedule_save(cx);
+            return;
+        }
+        DockWorkspace::dock_in_place(dock, &entry, window, cx);
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(name, window, cx);
@@ -956,7 +961,10 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
 }
 
 fn set_center(dock: &Entity<DockWorkspace>, tree: DockLayout, window: &mut Window, cx: &mut App) {
-    let area = dock.read(cx).dock_area().clone();
+    let area = dock.update(cx, |dock, _| {
+        dock.forget_places();
+        dock.dock_area().clone()
+    });
     area.update(cx, |area, cx| {
         area.set_locked(false, window, cx);
         clear_edge_docks(area, window, cx);
@@ -1473,13 +1481,6 @@ pub(crate) fn move_panel_to_placement(
             }
             if dock.read(cx).floating_host().read(cx).is_floating(name) {
                 return true;
-            }
-            if dock.read(cx).sidebars().contains_panel(name).is_some() {
-                dock.update(cx, |d, cx| {
-                    d.sidebars_mut().remove_panel(name);
-                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
-                    cx.notify();
-                });
             }
             DockWorkspace::tear_out_panel(dock, name, window, cx).detach();
             schedule_save(cx);

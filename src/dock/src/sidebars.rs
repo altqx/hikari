@@ -427,6 +427,16 @@ impl SideBarFrameState {
         Some(edge)
     }
 
+    /// Puts `panel_name` on `edge`'s strip at `index` and shows it.
+    pub fn insert_panel(&mut self, panel_name: &str, edge: SideBarEdge, index: usize) {
+        self.remove_panel(panel_name);
+        let slot = self.slot_mut(edge);
+        slot.panels
+            .insert(index.min(slot.panels.len()), panel_name.to_owned());
+        slot.active = Some(panel_name.to_owned());
+        slot.open = true;
+    }
+
     /// Moves `panel_name` left (`-1`) or right (`+1`) in its side bar strip.
     pub fn step_panel(&mut self, panel_name: &str, delta: isize) -> bool {
         let Some(edge) = self.contains_panel(panel_name) else {
