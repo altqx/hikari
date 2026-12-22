@@ -1033,13 +1033,10 @@ impl FontPickerView {
                                 .when(!on, |el| el.hover(move |s| s.bg(rgba(c.hover))))
                                 .cursor_pointer()
                                 .on_click(cx.listener(
-                                    move |this: &mut FontPickerView,
-                                          event: &ClickEvent,
-                                          window,
-                                          cx| {
+                                    move |this: &mut FontPickerView, event: &ClickEvent, _, cx| {
                                         this.pick(picked.clone(), cx);
                                         if event.click_count() >= 2 {
-                                            this.accept(window, cx);
+                                            this.accept(cx);
                                         }
                                     },
                                 ))
