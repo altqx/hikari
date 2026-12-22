@@ -3985,6 +3985,7 @@ dependencies = [
  "hikari-settings",
  "hikari-subtitle",
  "hikari-tools",
+ "jiff 1.1.1",
  "serde_json",
  "sha2 0.11.3",
  "unicode-segmentation",

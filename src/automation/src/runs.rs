@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunTimestamp {
@@ -23,6 +24,18 @@ impl RunTimestamp {
             hour,
             minute,
             second,
+        }
+    }
+
+    pub fn now() -> Self {
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        Self {
+            year: i32::from(now.year()),
+            month: now.month() as u8,
+            day: now.day() as u8,
+            hour: now.hour() as u8,
+            minute: now.minute() as u8,
+            second: now.second() as u8,
         }
     }
 
@@ -149,11 +162,12 @@ impl AutomationRuns {
     pub const MAX_TEXT: usize = 4_000;
 
     pub fn new() -> Self {
+        let made = Instant::now();
         Self {
             runs: VecDeque::new(),
             next_id: 1,
-            clock: Box::new(|| 0),
-            wall_clock: Box::new(RunTimestamp::default),
+            clock: Box::new(move || i64::try_from(made.elapsed().as_millis()).unwrap_or(i64::MAX)),
+            wall_clock: Box::new(RunTimestamp::now),
             removed_ids: Vec::new(),
         }
     }
