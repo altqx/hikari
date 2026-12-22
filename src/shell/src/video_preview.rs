@@ -12,12 +12,12 @@ use crate::seams_adapters::{MediaSessionHandle, WorkspaceHandle};
 /// the first one here, with the visual tool's change on top of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PreviewSource {
-    VisualTool,
-    VideoAnalysis,
-    Layers,
+    VisualTool(WindowId),
+    VideoAnalysis(WindowId),
+    Layers(WindowId),
     NodeEffects(WindowId),
     TemplateEditor(WindowId),
-    Interpolate,
+    Interpolate(WindowId),
 }
 
 /// Makes the changed document from the one the video would show without the change.
@@ -47,7 +47,7 @@ impl VideoPreviews {
             self.0
                 .iter()
                 .find(move |(source, (owner, _))| {
-                    *owner == document && (**source == PreviewSource::VisualTool) == tool
+                    *owner == document && matches!(source, PreviewSource::VisualTool(_)) == tool
                 })
                 .map(|(_, (_, change))| change)
         };

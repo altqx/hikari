@@ -1,17 +1,18 @@
 use std::sync::Arc;
 
-use gpui::App;
+use gpui::{App, Entity};
 use hikari_seams::Timecodes;
+use hikari_settings::WindowId;
 use hikari_shell::{
     GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
 };
 use hikari_visual_tools::{
-    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
-    ShapesEdition, Tier, TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking,
-    check_tracking, derive_power_pin_track, parse_power_pin, tracked_frames,
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem, Tier,
+    TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking, check_tracking,
+    derive_power_pin_track, parse_power_pin, tracked_frames,
 };
 
-use crate::controller::VisualToolsHandle;
+use crate::controller::VisualToolsController;
 use crate::host::{editable_session_entity, session_supports_visual_tools};
 use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
 
@@ -38,6 +39,7 @@ pub const fn family_guide_id(family: Family) -> &'static str {
 /// Interactive state for the "Apply Power-Pin data" perspective tracking dialog.
 #[derive(Clone, Debug)]
 pub struct PerspectiveTrackingDialogState {
+    shell: WindowId,
     pub visible: bool,
     pub data: String,
     pub fit_flat: bool,
@@ -52,9 +54,10 @@ pub struct PerspectiveTrackingDialogState {
     pub lines: String,
 }
 
-impl Default for PerspectiveTrackingDialogState {
-    fn default() -> Self {
+impl PerspectiveTrackingDialogState {
+    pub fn new(shell: WindowId) -> Self {
         Self {
+            shell,
             visible: false,
             data: String::new(),
             fit_flat: true,
@@ -91,8 +94,8 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 
 impl PerspectiveTrackingDialogState {
     /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
-    pub fn availability(cx: &App) -> Result<TrackedFrames, String> {
-        if !session_supports_visual_tools(cx) {
+    pub fn availability(shell: WindowId, cx: &App) -> Result<TrackedFrames, String> {
+        if !session_supports_visual_tools(shell, cx) {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
         let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
@@ -106,7 +109,7 @@ impl PerspectiveTrackingDialogState {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
         let timebase = exact_timebase_from_timecodes(media.timeline().timecodes());
-        let Some(session_ent) = editable_session_entity(cx) else {
+        let Some(session_ent) = editable_session_entity(shell, cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
         Ok(tracked_frames(session_ent.read(cx).session(), &timebase, None).unwrap_or_default())
@@ -114,14 +117,14 @@ impl PerspectiveTrackingDialogState {
 
     /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
     pub fn open_with_clipboard_text(&mut self, clipboard_text: Option<&str>, cx: &App) -> bool {
-        let Ok(frames) = Self::availability(cx) else {
+        let Ok(frames) = Self::availability(self.shell, cx) else {
             return false;
         };
         self.visible = true;
         self.fit_flat = true;
         self.frame_count = frames.count;
         self.first_frame = frames.first;
-        self.lines = editable_session_entity(cx)
+        self.lines = editable_session_entity(self.shell, cx)
             .map(|s| crate::motion_window::lines_label(s.read(cx).session(), cx))
             .unwrap_or_default();
         if let Some(clip_text) = clipboard_text
@@ -166,7 +169,7 @@ impl PerspectiveTrackingDialogState {
             self.status_text = translate(cx, "tracking-this-isn-t-power-pin").to_string();
             return;
         };
-        let Some(session_ent) = editable_session_entity(cx) else {
+        let Some(session_ent) = editable_session_entity(self.shell, cx) else {
             self.apply_enabled = false;
             return;
         };
@@ -203,7 +206,7 @@ impl PerspectiveTrackingDialogState {
         let Some(pin) = parse_power_pin(self.data.as_bytes()) else {
             return false;
         };
-        let Some(session_ent) = editable_session_entity(cx) else {
+        let Some(session_ent) = editable_session_entity(self.shell, cx) else {
             return false;
         };
         let Some(media_handle) = cx.try_global::<MediaSessionHandle>().cloned() else {
@@ -257,83 +260,23 @@ impl PerspectiveTrackingDialogState {
     }
 }
 
-/// Interactive wrapper around [`ShapesEdition`] syncing edits back into [`VisualToolsController`].
-pub struct ShapesEditorState {
-    edition: ShapesEdition,
-}
-
-impl ShapesEditorState {
-    pub fn open(cx: &App) -> Self {
-        let presets = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).shape_presets().to_vec())
-            .unwrap_or_else(hikari_visual_tools::default_shape_presets);
-        Self {
-            edition: ShapesEdition::new(presets, 0),
-        }
-    }
-
-    pub fn title(cx: &App) -> String {
-        translate(cx, "visual-tools-edit-shapes-ecc46347").to_string()
-    }
-
-    pub fn edition(&self) -> &ShapesEdition {
-        &self.edition
-    }
-
-    pub fn edition_mut(&mut self) -> &mut ShapesEdition {
-        &mut self.edition
-    }
-
-    pub fn add_shape(&mut self, line_text: &str, tier: Tier, cx: &mut App) {
-        self.edition.add_shape(line_text, tier);
-        self.sync_to_controller(cx);
-    }
-
-    pub fn undo(&mut self, cx: &mut App) -> bool {
-        let changed = self.edition.undo();
-        if changed {
-            self.sync_to_controller(cx);
-        }
-        changed
-    }
-
-    pub fn redo(&mut self, cx: &mut App) -> bool {
-        let changed = self.edition.redo();
-        if changed {
-            self.sync_to_controller(cx);
-        }
-        changed
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.edition.can_undo()
-    }
-
-    pub fn sync_to_controller(&self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let presets = self.edition.presets().to_vec();
-            handle.0.update(cx, |ctrl, ccx| {
-                ctrl.apply_shape_edition(presets, self.edition.renamed(), ccx);
-            });
-        }
-    }
-}
-
 /// Interactive wrapper around [`AllTagsEdition`] syncing edits back into [`VisualToolsController`].
 pub struct AllTagsEditorState {
+    tools: Entity<VisualToolsController>,
     edition: AllTagsEdition,
 }
 
 impl AllTagsEditorState {
-    pub fn open(cx: &App) -> Self {
-        let settings = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).all_tags_settings().to_vec())
-            .unwrap_or_else(hikari_visual_tools::default_all_tags);
+    pub fn open(tools: Entity<VisualToolsController>, cx: &App) -> Self {
+        let settings = tools.read(cx).all_tags_settings().to_vec();
         Self {
+            tools,
             edition: AllTagsEdition::new(settings, 0),
         }
+    }
+
+    pub(crate) fn tools(&self) -> &Entity<VisualToolsController> {
+        &self.tools
     }
 
     pub fn title(cx: &App) -> String {
@@ -374,12 +317,10 @@ impl AllTagsEditorState {
     }
 
     pub fn sync_to_controller(&self, cx: &mut App) {
-        if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-            let settings = self.edition.usable();
-            handle.0.update(cx, |ctrl, ccx| {
-                ctrl.apply_tags_edition(settings, self.edition.renamed(), ccx);
-            });
-        }
+        let settings = self.edition.usable();
+        self.tools.update(cx, |tools, cx| {
+            tools.apply_tags_edition(settings, self.edition.renamed(), cx);
+        });
     }
 }
 
@@ -538,9 +479,9 @@ fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
 }
 
 /// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
-pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
+pub fn copy_power_pin_track(shell: WindowId, cx: &mut App) -> Result<String, String> {
     let open_first = || translate(cx, "tracking-open-a-video-first-tracking").to_string();
-    let Some(session_ent) = editable_session_entity(cx) else {
+    let Some(session_ent) = editable_session_entity(shell, cx) else {
         return Err(open_first());
     };
     let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {

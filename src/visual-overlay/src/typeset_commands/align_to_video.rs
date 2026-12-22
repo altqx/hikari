@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, Global, IntoElement,
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
     Rgba, SharedString, Task, Window, div, prelude::*, px,
 };
@@ -13,8 +13,8 @@ use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, MediaSessionHandle, Modality,
-    SettingsHandle, open_dialog_window,
+    DialogContent, DialogWindowSpec, I18nHandle, MediaSessionHandle, Modality, SettingsHandle,
+    open_dialog_window,
 };
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
@@ -28,6 +28,7 @@ use crate::host::editable_session_entity;
 use crate::motion_window::AnalysisDecoders;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, tip_builder};
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of};
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
@@ -142,11 +143,8 @@ fn colour_text(c: KeyColour) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
-struct OpenAlignToVideo(DialogWindowHandle);
-
-impl Global for OpenAlignToVideo {}
-
 pub struct AlignToVideoWindow {
+    shell: WindowId,
     focus: FocusHandle,
     align_focus: FocusHandle,
     handle: DialogHandle,
@@ -278,7 +276,7 @@ impl AlignToVideoWindow {
             self.stop(Problem::NoVideo, cx);
             return;
         }
-        if editable_session_entity(cx)
+        if editable_session_entity(self.shell, cx)
             .is_none_or(|e| e.read(cx).session().selection().active.is_none())
         {
             self.stop(Problem::NoLine, cx);
@@ -369,7 +367,8 @@ impl AlignToVideoWindow {
         let Some(search) = self.search.take() else {
             return;
         };
-        let (Some(timebase), Some(entity)) = (video_timebase(cx), editable_session_entity(cx))
+        let (Some(timebase), Some(entity)) =
+            (video_timebase(cx), editable_session_entity(self.shell, cx))
         else {
             let problem = if has_video(cx) {
                 Problem::NoLine
@@ -657,11 +656,10 @@ impl DialogContent for AlignToVideoWindow {
 }
 
 fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<bool, Problem> {
-    if let Some(open) = cx
-        .try_global::<OpenAlignToVideo>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    let Some(shell) = shell_of(window, cx) else {
+        return Ok(false);
+    };
+    if let Some(open) = open_dialog(shell, ToolDialog::AlignToVideo, cx) {
         open.raise(cx);
         return Ok(true);
     }
@@ -681,7 +679,8 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
         .try_global::<AnalysisDecoders>()
         .map(|d| d.0.clone())
         .ok_or(Problem::NoVideo)?;
-    if editable_session_entity(cx).is_none_or(|e| e.read(cx).session().selection().active.is_none())
+    if editable_session_entity(shell, cx)
+        .is_none_or(|e| e.read(cx).session().selection().active.is_none())
     {
         return Err(Problem::NoLine);
     }
@@ -690,6 +689,7 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
     });
     let handle: DialogHandle = Rc::default();
     let view = cx.new(|cx| AlignToVideoWindow {
+        shell,
         focus: cx.focus_handle(),
         align_focus: cx.focus_handle().tab_stop(true),
         handle: handle.clone(),
@@ -734,7 +734,7 @@ fn open_with(current: Option<i64>, window: &mut Window, cx: &mut App) -> Result<
         return Ok(false);
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenAlignToVideo(opened));
+    dialog_opened(shell, ToolDialog::AlignToVideo, opened, cx);
     view.update(cx, |this, cx| this.load_still(current, cx));
     Ok(true)
 }

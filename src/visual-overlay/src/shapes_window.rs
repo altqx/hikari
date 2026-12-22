@@ -2,87 +2,86 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FillOptions,
-    FillRule, FocusHandle, Focusable, Global, HighlightStyle, Hsla, IntoElement, KeyDownEvent,
-    Keystroke, LineJoin, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, SharedString,
-    Stateful, StrokeOptions, StyledText, Subscription, Window, WindowId, canvas, div, point,
+    FillRule, FocusHandle, Focusable, HighlightStyle, Hsla, IntoElement, KeyDownEvent, Keystroke,
+    LineJoin, PathBuilder, PathStyle, Pixels, Point, Render, Rgba, SharedString, Stateful,
+    StrokeOptions, StyledText, Subscription, Window, WindowId as GpuiWindowId, canvas, div, point,
     prelude::*, px, size,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
+use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
-    colour_to_rgba, open_dialog_window,
+    CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle, Modality, colour_to_rgba,
+    open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
 use hikari_visual_tools::{
     ShapeNameCheck, ShapesEdition, Tier, default_shape_presets, script::line_text,
 };
 
-use crate::controller::VisualToolsHandle;
 use crate::dialog_kit::{DialogHandle, push_button};
 use crate::host::editable_session_entity;
 use crate::views::{translate, translate_count};
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, icon, popup_menu, tip_builder, tool_button,
 };
+use crate::window_tools::{ToolDialog, dialog_opened, open_dialog, shell_of, visual_tools};
 
 pub(crate) fn register(reg: &mut CommandRegistry) {
     let _ = reg;
 }
 
-struct OpenShapesEditor(DialogWindowHandle);
-
-impl Global for OpenShapesEditor {}
-
-pub(crate) fn close_shapes_editor(cx: &mut App) {
-    if let Some(open) = cx
-        .try_global::<OpenShapesEditor>()
-        .map(|open| open.0.clone())
-    {
+pub(crate) fn close_shapes_editor(shell: WindowId, cx: &mut App) {
+    if let Some(open) = open_dialog(shell, ToolDialog::Shapes, cx) {
         open.reject(cx);
     }
 }
 
-fn current_edition(cx: &mut App) -> Option<ShapesEdition> {
-    let tools = cx.try_global::<VisualToolsHandle>().cloned()?;
-    Some(tools.0.update(cx, |c, cx| {
-        let row = c.shape_editor_row(cx);
-        ShapesEdition::new(c.shape_presets().to_vec(), row)
-    }))
+fn current_edition(shell: WindowId, cx: &mut App) -> ShapesEdition {
+    visual_tools(shell, cx).update(cx, |tools, cx| {
+        let row = tools.shape_editor_row(cx);
+        ShapesEdition::new(tools.shape_presets().to_vec(), row)
+    })
 }
 
 pub(crate) fn new_inspector_shapes(
+    shell: WindowId,
     window: &mut Window,
     cx: &mut App,
-) -> Option<Entity<ShapesWindow>> {
-    let edition = current_edition(cx)?;
-    Some(cx.new(|cx| {
-        ShapesWindow::new_with_host(edition, Host::Inspector, Rc::default(), Some(window), cx)
-    }))
+) -> Entity<ShapesWindow> {
+    let edition = current_edition(shell, cx);
+    cx.new(|cx| {
+        ShapesWindow::new_with_host(
+            shell,
+            edition,
+            Host::Inspector,
+            Rc::default(),
+            Some(window),
+            cx,
+        )
+    })
 }
 
 /// Opens qt-final's "Edit shapes" window for the Drawing tool's presets, or raises it when open.
 pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
-    if crate::fullscreen_typesetting::is_active(cx) {
+    let Some(shell) = shell_of(window, cx) else {
+        return false;
+    };
+    if crate::fullscreen_typesetting::is_active(shell, cx) {
         return crate::fullscreen_typesetting::open_tool(
+            shell,
             crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
             cx,
         );
     }
-    crate::fullscreen_typesetting::clear_tool(cx);
-    if let Some(open) = cx
-        .try_global::<OpenShapesEditor>()
-        .map(|open| open.0.clone())
-        && open.is_open(cx)
-    {
+    crate::fullscreen_typesetting::clear_tool(shell, cx);
+    if let Some(open) = open_dialog(shell, ToolDialog::Shapes, cx) {
         open.raise(cx);
         return true;
     }
-    let Some(edition) = current_edition(cx) else {
-        return false;
-    };
+    let edition = current_edition(shell, cx);
     let handle: DialogHandle = Rc::default();
-    let view = cx.new(|cx| ShapesWindow::new(edition, handle.clone(), cx));
+    let view = cx.new(|cx| ShapesWindow::new(shell, edition, handle.clone(), cx));
     let enter = handle.clone();
     let mut spec = DialogWindowSpec::new(
         "shapesEdition",
@@ -103,7 +102,7 @@ pub fn open_shapes_editor(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     *handle.borrow_mut() = Some(opened.clone());
-    cx.set_global(OpenShapesEditor(opened));
+    dialog_opened(shell, ToolDialog::Shapes, opened, cx);
     true
 }
 
@@ -154,8 +153,8 @@ fn format_size(cx: &App, w: f64, h: f64) -> String {
         .unwrap_or_default()
 }
 
-fn active_line_text(cx: &App) -> String {
-    let Some(entity) = editable_session_entity(cx) else {
+fn active_line_text(shell: WindowId, cx: &App) -> String {
+    let Some(entity) = editable_session_entity(shell, cx) else {
         return String::new();
     };
     let session = entity.read(cx);
@@ -703,6 +702,7 @@ enum Ask {
 
 /// qt-final `ShapesEditionDialog`: the Drawing tool's shape presets, edited live with undo.
 pub struct ShapesWindow {
+    shell: WindowId,
     host: Host,
     handle: DialogHandle,
     focus: FocusHandle,
@@ -720,7 +720,7 @@ pub struct ShapesWindow {
     more_at: Option<Point<Pixels>>,
     more_cell: BoundsCell,
     ask: Option<Ask>,
-    blur_window: Option<WindowId>,
+    blur_window: Option<GpuiWindowId>,
     _subs: Vec<Subscription>,
 }
 
@@ -731,11 +731,17 @@ impl Focusable for ShapesWindow {
 }
 
 impl ShapesWindow {
-    fn new(edition: ShapesEdition, handle: DialogHandle, cx: &mut Context<Self>) -> Self {
-        Self::new_with_host(edition, Host::Window, handle, None, cx)
+    fn new(
+        shell: WindowId,
+        edition: ShapesEdition,
+        handle: DialogHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_host(shell, edition, Host::Window, handle, None, cx)
     }
 
     fn new_with_host(
+        shell: WindowId,
         edition: ShapesEdition,
         host: Host,
         handle: DialogHandle,
@@ -756,6 +762,7 @@ impl ShapesWindow {
         };
         let published = edition.revision();
         let mut this = Self {
+            shell,
             host,
             handle,
             focus: cx.focus_handle(),
@@ -806,7 +813,7 @@ impl ShapesWindow {
                     handle.accept(cx);
                 }
             }
-            Host::Inspector => crate::fullscreen_typesetting::close_tool(window, cx),
+            Host::Inspector => crate::fullscreen_typesetting::close_tool(self.shell, window, cx),
         }
     }
 
@@ -827,11 +834,9 @@ impl ShapesWindow {
         self.published = self.edition.revision();
         let presets = self.edition.presets().to_vec();
         let renamed = self.edition.renamed().to_vec();
-        if let Some(tools) = cx.try_global::<VisualToolsHandle>().cloned() {
-            tools
-                .0
-                .update(cx, |c, cx| c.apply_shape_edition(presets, &renamed, cx));
-        }
+        visual_tools(self.shell, cx).update(cx, |tools, cx| {
+            tools.apply_shape_edition(presets, &renamed, cx);
+        });
     }
 
     fn set_name(&mut self, cx: &mut Context<Self>) -> ShapeNameCheck {
@@ -906,7 +911,7 @@ impl ShapesWindow {
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let line = active_line_text(cx);
+        let line = active_line_text(self.shell, cx);
         self.edition.add_shape(&line, Tier::Mine);
         self.kept(cx);
         self.show_fields(cx);
@@ -928,7 +933,7 @@ impl ShapesWindow {
     }
 
     fn take_from_line(&mut self, cx: &mut Context<Self>) {
-        let line = active_line_text(cx);
+        let line = active_line_text(self.shell, cx);
         if self.edition.take_from_line(&line) {
             self.kept(cx);
             self.show_fields(cx);

@@ -262,9 +262,7 @@ impl VisualSubBar {
             column = column.child(field.child(flow));
         }
 
-        let rows = Self::controller(cx)
-            .map(|c| c.read(cx).handle_rows())
-            .unwrap_or_default();
+        let rows = self.tools.read(cx).handle_rows();
         let names = handle_names(family);
         let marks = handle_marks(family);
         let shown: Vec<usize> = (0..names.len().min(marks.len()))

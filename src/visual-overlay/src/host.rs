@@ -8,8 +8,7 @@ use hikari_seams::TextMeasurePort;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, MediaSessionHandle, PreviewSource, ServiceRegistryGlobal,
-    SettingsHandle, SharedSessionHandle, VideoChange, WorkspaceHandle, active_theme,
-    hide_from_video, show_on_video,
+    SettingsHandle, VideoChange, WorkspaceHandle, active_theme, hide_from_video, show_on_video,
 };
 use hikari_subtitle::{Line, LineId, SharedLine, SubtitleFormat};
 use hikari_visual_tools::{
@@ -34,6 +33,7 @@ pub(crate) fn line_texts(texts: Vec<(LineId, Vec<u8>)>) -> VideoChange {
 }
 
 pub(crate) struct VisualHostState {
+    pub shell: WindowId,
     pub view: VideoView,
     pub gesture: Option<Gesture>,
     pub picker: BatchPicker,
@@ -61,9 +61,10 @@ pub(crate) struct VisualHostState {
     pub blocked_refusal: Option<CommandRefusal>,
 }
 
-impl Default for VisualHostState {
-    fn default() -> Self {
+impl VisualHostState {
+    pub fn new(shell: WindowId) -> Self {
         Self {
+            shell,
             view: VideoView::default(),
             gesture: None,
             picker: BatchPicker::default(),
@@ -100,14 +101,18 @@ fn colour_to_argb(c: hikari_theme::Colour) -> u32 {
         | u32::from(c.b())
 }
 
-pub(crate) fn editable_session_entity(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-    let entity = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|h| h.0.read(cx).active_session_entity())
-        .or_else(|| {
-            cx.try_global::<SharedSessionHandle>()
-                .and_then(|h| h.0.read(cx).active_session())
-        })?;
+pub(crate) fn session_entity(shell: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_session_in(shell)
+}
+
+pub(crate) fn editable_session_entity(
+    shell: WindowId,
+    cx: &App,
+) -> Option<Entity<DocumentSessionEntity>> {
+    let entity = session_entity(shell, cx)?;
     let session = entity.read(cx).session();
     if session.is_protected() || session.is_read_only() {
         return None;
@@ -115,13 +120,13 @@ pub(crate) fn editable_session_entity(cx: &App) -> Option<Entity<DocumentSession
     Some(entity)
 }
 
-pub(crate) fn session_format(cx: &App) -> Option<SubtitleFormat> {
-    let entity = editable_session_entity(cx)?;
+pub(crate) fn session_format(shell: WindowId, cx: &App) -> Option<SubtitleFormat> {
+    let entity = editable_session_entity(shell, cx)?;
     Some(entity.read(cx).document().parts().format)
 }
 
-pub(crate) fn session_supports_visual_tools(cx: &App) -> bool {
-    session_format(cx) == Some(SubtitleFormat::Ass)
+pub(crate) fn session_supports_visual_tools(shell: WindowId, cx: &App) -> bool {
+    session_format(shell, cx) == Some(SubtitleFormat::Ass)
 }
 
 impl VisualHostState {
@@ -187,7 +192,7 @@ pub(crate) struct VisualHostBridge<'a> {
 impl<'a> VisualHostBridge<'a> {
     pub fn new(state: &'a mut VisualHostState, cx: &'a mut App) -> Self {
         state.sync_from_app(cx);
-        let session_entity = editable_session_entity(cx);
+        let session_entity = editable_session_entity(state.shell, cx);
         let text_measure = cx
             .try_global::<ServiceRegistryGlobal>()
             .map(|reg| Arc::clone(reg.text_measure()))
@@ -210,6 +215,7 @@ impl<'a> VisualHostBridge<'a> {
             return;
         }
         self.state.dirty_preview = false;
+        let source = PreviewSource::VisualTool(self.state.shell);
         let gesture = self
             .state
             .gesture
@@ -222,7 +228,7 @@ impl<'a> VisualHostBridge<'a> {
             .filter(|_| gesture.is_some() || has_tool_preview);
         let Some(session) = session else {
             if std::mem::take(&mut self.state.preview_active) {
-                hide_from_video(PreviewSource::VisualTool, self.cx);
+                hide_from_video(source, self.cx);
             }
             return;
         };
@@ -241,7 +247,7 @@ impl<'a> VisualHostBridge<'a> {
             }
             shown
         });
-        show_on_video(PreviewSource::VisualTool, &session, change, self.cx);
+        show_on_video(source, &session, change, self.cx);
     }
 }
 

@@ -31,7 +31,7 @@ use hikari_shell::{
     WorkspaceHandle, install_shell_globals,
 };
 use hikari_visual_overlay::{
-    VisualToolsChanged, VisualToolsHandle, activate_family, register as register_visual,
+    VisualToolsChanged, activate_family, register as register_visual, visual_tools,
 };
 use hikari_visual_tools::{Family, PointF, named_handle_at};
 
@@ -220,10 +220,11 @@ fn build_harness(
 ) {
     cx.update(|cx| setup_globals(cx, doc));
     let mut panel_slot: Option<Entity<VideoPanelView>> = None;
-    let (root, vcx) = cx.add_window_view(|_window, cx| {
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        register_shell_window(window, cx);
         let i18n = cx.global::<I18nHandle>().0.clone();
         let panel = cx.new(|pcx| {
-            let mut view = VideoPanelView::new(i18n, pcx);
+            let mut view = VideoPanelView::new(WindowId(0), i18n, pcx);
             let dummy = view.set_dummy_video(1920, 1080, pcx);
             dummy.set_subtitle_overlay(1920, 1080, None);
             view
@@ -243,7 +244,7 @@ fn build_harness(
 
 fn find_handle(vcx: &mut VisualTestContext, vp: &VideoViewport) -> Point2D {
     let overlay = vcx.update(|_, cx| {
-        let handle = cx.global::<VisualToolsHandle>().0.clone();
+        let handle = visual_tools(WindowId(0), cx);
         handle.update(cx, |ctrl, ccx| ctrl.active_overlay(vp, ccx).clone())
     });
     let dpr = f64::from(vp.scale_factor).max(1.0);
@@ -313,7 +314,7 @@ fn bench_video_overlay_zoom_step() -> BenchmarkResult {
     let mut cx = TestAppContext::single();
     let (_root, panel, vcx) =
         build_harness(&mut cx, overlay_50k_script(), 1000.0, 562.0 + chrome_h);
-    vcx.update(|_, cx| activate_family(Family::Position, cx));
+    vcx.update(|_, cx| activate_family(WindowId(0), Family::Position, cx));
     let _ = vcx.refresh();
     vcx.run_until_parked();
 
@@ -394,7 +395,7 @@ fn bench_video_overlay_drag_resize() -> BenchmarkResult {
     let chrome_h = CHROME_HEIGHT as f32;
     let mut cx = TestAppContext::single();
     let (root, panel, vcx) = build_harness(&mut cx, overlay_50k_script(), 1000.0, 562.0 + chrome_h);
-    vcx.update(|_, cx| activate_family(Family::Position, cx));
+    vcx.update(|_, cx| activate_family(WindowId(0), Family::Position, cx));
     let _ = vcx.refresh();
     vcx.run_until_parked();
 
@@ -508,8 +509,8 @@ fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) ->
     let overlay_updates = Arc::new(AtomicUsize::new(0));
     let updates_sub = Arc::clone(&overlay_updates);
     let _subscription = vcx.update(|_, cx| {
-        activate_family(family, cx);
-        let handle = cx.global::<VisualToolsHandle>().0.clone();
+        activate_family(WindowId(0), family, cx);
+        let handle = visual_tools(WindowId(0), cx);
         cx.subscribe(&handle, move |_, _: &VisualToolsChanged, _| {
             updates_sub.fetch_add(1, Ordering::Relaxed);
         })
@@ -649,7 +650,7 @@ fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) ->
         producer.join().expect("drag producer joined");
 
         let undone = vcx.update(|_, cx| {
-            let still_dragging = cx.global::<VisualToolsHandle>().0.read(cx).gesture_active();
+            let still_dragging = visual_tools(WindowId(0), cx).read(cx).gesture_active();
             assert!(!still_dragging, "{name}: gesture remained active after Up");
             let ws = cx.global::<WorkspaceHandle>().0.clone();
             let sess = ws.read(cx).active_session_entity().expect("active session");

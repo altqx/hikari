@@ -2,14 +2,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, IntoElement, Pixels, Point, Render, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    App, Bounds, Context, Entity, IntoElement, Pixels, Point, Render, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_shell::{HotkeyWindow, I18nHandle, KeymapHandle, LocaleChanged};
 use hikari_visual_tools::{Family, family_info, rail_order};
 
-use crate::controller::{VisualToolsHandle, toggle_family};
+use crate::controller::VisualToolsController;
 use crate::views::{VisualToolRailLayout, family_tooltip_ftl, translate};
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, beside, bounds_probe, popup_menu, tip_builder, tool_button,
@@ -49,11 +49,11 @@ pub(crate) fn bound_keys(symbol: &str, cx: &App) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn observe_visual_sources<V: 'static>(cx: &mut Context<V>) -> Vec<Subscription> {
-    let mut subs = Vec::new();
-    if let Some(ctrl) = cx.try_global::<VisualToolsHandle>().map(|h| h.0.clone()) {
-        subs.push(cx.observe(&ctrl, |_, _, cx| cx.notify()));
-    }
+pub(crate) fn observe_visual_sources<V: 'static>(
+    tools: &Entity<VisualToolsController>,
+    cx: &mut Context<V>,
+) -> Vec<Subscription> {
+    let mut subs = vec![cx.observe(tools, |_, _, cx| cx.notify())];
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
     }
@@ -66,6 +66,7 @@ pub(crate) fn observe_visual_sources<V: 'static>(cx: &mut Context<V>) -> Vec<Sub
 /// Vertical icon rail of the 14 visual tool families beside the video stage, folding the
 /// tools that do not fit under a "More tools" menu.
 pub struct VisualToolRail {
+    tools: Entity<VisualToolsController>,
     subs: Option<Vec<Subscription>>,
     area: BoundsCell,
     more: BoundsCell,
@@ -73,19 +74,14 @@ pub struct VisualToolRail {
     hint: SharedHint,
 }
 
-impl Default for VisualToolRail {
-    fn default() -> Self {
-        Self::with_hint(SharedHint::default())
-    }
-}
-
 impl VisualToolRail {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(tools: Entity<VisualToolsController>) -> Self {
+        Self::with_hint(tools, SharedHint::default())
     }
 
-    pub(crate) fn with_hint(hint: SharedHint) -> Self {
+    pub(crate) fn with_hint(tools: Entity<VisualToolsController>, hint: SharedHint) -> Self {
         Self {
+            tools,
             subs: None,
             area: Rc::new(Cell::new(Bounds::default())),
             more: Rc::new(Cell::new(Bounds::default())),
@@ -114,16 +110,11 @@ impl VisualToolRail {
 impl Render for VisualToolRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subs.is_none() {
-            self.subs = Some(observe_visual_sources(cx));
+            self.subs = Some(observe_visual_sources(&self.tools, cx));
         }
         let p = Palette::of(cx);
-        let (active, enabled) = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| {
-                let ctrl = h.0.read(cx);
-                (ctrl.active_family(), ctrl.rail_enabled(cx))
-            })
-            .unwrap_or((Family::Crosshair, false));
+        let tools = self.tools.read(cx);
+        let (active, enabled) = (tools.active_family(), tools.rail_enabled(cx));
 
         let measured = f32::from(self.area.get().size.height);
         let height = if measured > 0.0 { measured } else { f32::MAX };
@@ -155,9 +146,10 @@ impl Render for VisualToolRail {
             .a11y_checkbox(name, active == family)
             .tooltip(tip_builder(self.tip_of(family, active, cx)));
             let button = if enabled {
-                button.on_click(move |_, _window, cx| {
-                    toggle_family(family, cx);
-                })
+                button.on_click(cx.listener(move |this, _, _window, cx| {
+                    this.tools
+                        .update(cx, |tools, cx| tools.toggle_family(family, cx));
+                }))
             } else {
                 button
             };
@@ -221,17 +213,16 @@ impl Render for VisualToolRail {
                     entry
                 })
                 .collect();
-            let this = cx.entity().downgrade();
-            let close_this = this.clone();
+            let close_this = cx.entity().downgrade();
+            let tools = self.tools.clone();
             rail = rail.child(popup_menu(
                 "visual-tools-more-menu",
                 at,
                 entries,
                 Rc::new(move |ix, _window, cx| {
                     if let Some(&family) = folded.get(ix) {
-                        toggle_family(family, cx);
+                        tools.update(cx, |tools, cx| tools.toggle_family(family, cx));
                     }
-                    let _ = this.update(cx, |_, cx| cx.notify());
                 }),
                 None,
                 Rc::new(move |_window, cx| {

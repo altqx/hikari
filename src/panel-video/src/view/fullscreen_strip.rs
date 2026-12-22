@@ -278,7 +278,7 @@ impl VideoPanelView {
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap();
-        match strip_line(cx) {
+        match strip_line(self.shell, cx) {
             Some((number, text)) => row
                 .child(
                     div()
@@ -491,9 +491,9 @@ fn with_tip(element: Stateful<Div>, _tip: String) -> Stateful<Div> {
     element
 }
 
-fn strip_line(cx: &App) -> Option<(usize, String)> {
+fn strip_line(shell: WindowId, cx: &App) -> Option<(usize, String)> {
     let ws = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = ws.active_session(cx)?;
+    let session = ws.active_session_in(shell)?.read(cx).session();
     let id = session.selection().active?;
     let document = session.document();
     let line = document.line(id)?;

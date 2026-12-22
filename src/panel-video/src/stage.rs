@@ -8,6 +8,7 @@ use gpui::{
     fill, point, px, relative, size,
 };
 use hikari_seams::{Point2D, Rect2D, VideoViewport};
+use hikari_settings::WindowId;
 use hikari_shell::{VideoOverlayRegistry, WorkspaceHandle};
 use hikari_video_panel_fit::Size as FitSize;
 use hikari_visual_tools::{Resolution, script_resolution};
@@ -72,12 +73,14 @@ pub fn compute_fitted_image_rect(
     Rect2D::new(x, y, width, height)
 }
 
-fn active_script_resolution(cx: &App) -> Option<Resolution> {
+fn shown_script_resolution(shell: WindowId, cx: &App) -> Option<Resolution> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    Some(script_resolution(workspace.active_session(cx)?.document()))
+    let session = workspace.active_session_in(shell)?;
+    Some(script_resolution(session.read(cx).document()))
 }
 
 pub(crate) struct StagePaintInput {
+    pub shell: WindowId,
     pub shared: Rc<RefCell<StageShared>>,
     pub matte: Rgba,
     pub meta: Option<VideoSourceMeta>,
@@ -222,14 +225,17 @@ impl Element for VideoStageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let (viewport, viewport_changed, _) =
-            self.update_viewport(bounds, window.scale_factor(), active_script_resolution(cx));
+        let (viewport, viewport_changed, _) = self.update_viewport(
+            bounds,
+            window.scale_factor(),
+            shown_script_resolution(self.input.shell, cx),
+        );
 
         let pointer = self.input.shared.borrow().last_pointer;
         let (cursor, hides_cursor) = if let Some(reg) = cx.try_global::<VideoOverlayRegistry>() {
             (
-                reg.cursor(pointer, &viewport),
-                reg.hides_cursor(pointer, &viewport),
+                reg.cursor(pointer, &viewport, window, cx),
+                reg.hides_cursor(pointer, &viewport, window, cx),
             )
         } else {
             (CursorStyle::Arrow, false)
