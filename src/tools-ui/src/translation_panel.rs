@@ -4,7 +4,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
 use hikari_dock::{
-    BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
+    BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent, PanelInfo,
+    PanelState,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -100,6 +101,7 @@ pub fn turn_off_translation_mode_of(document: DocumentId, cx: &mut App) -> bool 
 
 fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
     let done = session.update(cx, |doc, cx| {
+        doc.commit_pending_edits(cx);
         doc.update_session(cx, |s| turn_off_translation_mode(s).is_ok())
     });
     if done && active_session(cx).as_ref() == Some(session) {
@@ -254,7 +256,8 @@ impl Panel for OriginalTextPanelView {
     }
 
     fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        Some(self.tools.element(&self.i18n, None, cx))
+        let room = cx.try_global::<DockToolbarRoom>().map(|room| room.0);
+        Some(self.tools.element(&self.i18n, room, cx))
     }
 }
 

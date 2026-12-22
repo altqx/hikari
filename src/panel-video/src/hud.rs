@@ -115,6 +115,16 @@ impl JumpToFieldState {
         self.text.push_str(input);
     }
 
+    pub fn backspace(&mut self) {
+        if self.selected_text.is_empty() {
+            self.text.pop();
+        } else {
+            self.text.clear();
+            self.selected_text.clear();
+        }
+        self.error = None;
+    }
+
     pub fn cancel(&mut self) {
         self.visible = false;
         self.focused = false;

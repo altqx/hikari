@@ -194,6 +194,9 @@ video-video-time = Video time, { $arg1 }
 
 video-leave-full-screen = Leave full screen
 
+# The Escape key's name in menus and tips
+video-esc = Esc
+
 video-simple = Simple
 
 video-typesetting = Typesetting
