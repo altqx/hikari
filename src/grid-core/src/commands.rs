@@ -78,7 +78,6 @@ pub fn insert_line(
     session: &mut DocumentSession,
     where_: InsertWhere,
     video_ms: Option<i64>,
-    visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> Result<(), CommandRefusal> {
     let active = session.selection().active.ok_or(CommandRefusal::Invalid)?;
     let lines: Vec<Line> = session.document().lines().map(|l| (**l).clone()).collect();
@@ -94,14 +93,14 @@ pub fn insert_line(
         line.end.value = ms(zero_it(vms + 4_000));
     } else if where_ == InsertWhere::Before {
         line.end.value = current.start.value;
-        let prev = neighbour(&lines, index, -1, visible);
+        let prev = neighbour(&lines, index, -1, None);
         line.start.value = match prev {
             Some(p) if p.end.value > current.start.value => p.end.value,
             _ => ms(ms_of(current.start.value) - 4_000),
         };
     } else {
         line.start.value = current.end.value;
-        let next = neighbour(&lines, index, 1, visible);
+        let next = neighbour(&lines, index, 1, None);
         line.end.value = match next {
             Some(n) if n.start.value > current.end.value => n.start.value,
             _ => ms(ms_of(current.end.value) + 4_000),

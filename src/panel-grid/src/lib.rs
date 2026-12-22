@@ -38,9 +38,9 @@ pub use geometry::{
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use settings::{
     DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences, MAX_SAVED_COLUMN_WIDTH,
-    MAX_SPLIT_EVERY_COUNT, SplitEveryPreference, column_width_key, format_column_widths,
-    format_split_every, grid_tags_mode_from_i64, parse_column_tag_names, parse_column_widths,
-    parse_split_every,
+    MAX_SPLIT_EVERY_COUNT, SplitEveryPreference, column_width_key, filter_opened_file,
+    format_column_widths, format_split_every, grid_tags_mode_from_i64, parse_column_tag_names,
+    parse_column_widths, parse_split_every,
 };
 pub use tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 pub use view::{

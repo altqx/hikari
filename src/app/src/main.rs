@@ -60,6 +60,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -96,7 +97,9 @@ use hikari_os_hooks::{
     run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
-use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
+use hikari_panel_grid::{
+    GridPanelRegistration, PANEL_GRID, filter_opened_file, format_grid_panel_description,
+};
 use hikari_panel_video::{
     DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
 };
@@ -759,6 +762,10 @@ fn install_standard_globals(
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.set_global(WorkspaceHandle(workspace));
     }
+    let workspace = cx.global::<WorkspaceHandle>().0.clone();
+    workspace.update(cx, |workspace, _| {
+        workspace.set_opened_file_hook(Rc::new(filter_opened_file));
+    });
     if !cx.has_global::<SharedSessionHandle>() {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let shared = cx.new(|cx| {

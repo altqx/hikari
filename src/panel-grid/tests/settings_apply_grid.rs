@@ -1,24 +1,28 @@
 #![forbid(unsafe_code)]
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Focusable as _, TestAppContext};
 use hikari_ass::load_ass;
-use hikari_document::{Document, DocumentSession, DraftChange, Selection, SubtitleDocument};
+use hikari_document::{
+    Document, DocumentSession, DraftChange, ReloadTarget, Selection, StagedOpen, SubtitleDocument,
+};
 use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
 };
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, format_column_widths,
-    format_split_every, grid_row_height, grid_scroll_position, parse_column_tag_names,
-    parse_column_widths, parse_split_every,
+    GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, filter_opened_file,
+    format_column_widths, format_split_every, grid_row_height, grid_scroll_position,
+    parse_column_tag_names, parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, I18nEntity, LiteralMenuItem, MediaSessionEntity, MediaSessionHandle, MenuItem,
-    SettingsEntity, WorkspaceEntity, WorkspaceHandle, install_shell_globals, panel_menu_rows,
+    SettingsEntity, SettingsHandle, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+    panel_menu_rows,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
@@ -1019,6 +1023,64 @@ fn each_window_has_its_own_grid_and_commands_act_in_the_active_one(cx: &mut Test
     cx.run_until_parked();
     remove_first_line(cx);
     assert_eq!(rows(&first_grid, cx), all - 1);
+}
+
+#[gpui::test]
+fn filter_after_loading_hides_lines_of_opened_files_but_not_of_reloads(cx: &mut TestAppContext) {
+    let staged = |replaces| {
+        StagedOpen {
+        path: "signs.ass".into(),
+        loaded: load_ass(
+            b"[Script Info]\nScriptType: v4.00+\n\n\
+              [V4+ Styles]\nFormat: Name, Fontname, Fontsize\n\
+              Style: Default,Arial,20\nStyle: Sign,Arial,20\n\n\
+              [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+              Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n\
+              Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,b\n",
+        ),
+        file_bytes: Vec::new(),
+        replaces,
+    }
+    };
+    cx.update(|cx| {
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.set_global(SettingsHandle(settings.clone()));
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        workspace.update(cx, |w, _| {
+            w.set_opened_file_hook(Rc::new(filter_opened_file))
+        });
+        let open = |replaces, cx: &mut gpui::App| {
+            workspace.update(cx, |w, cx| {
+                let id = w.activate_staged(staged(replaces), cx).expect("opens");
+                let session = w.session(id, cx).expect("session");
+                let hidden: Vec<bool> = session
+                    .document()
+                    .lines()
+                    .map(|line| line.visibility == LineVisibility::Hidden)
+                    .collect();
+                let reload = ReloadTarget {
+                    document: id,
+                    expected_generation: w.generation(id),
+                    expected_revision: session.revision(),
+                };
+                (hidden, reload)
+            })
+        };
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_FILTER_BY, 1i64, cx).unwrap();
+            s.set(ids::GRID_FILTER_STYLES, vec!["Sign".to_owned()], cx)
+                .unwrap();
+        });
+        assert_eq!(open(None, cx).0, [false, false]);
+
+        settings.update(cx, |s, cx| {
+            s.set(ids::GRID_FILTER_AFTER_LOAD, true, cx).unwrap();
+        });
+        let (hidden, reload) = open(None, cx);
+        assert_eq!(hidden, [false, true]);
+        assert_eq!(open(Some(reload), cx).0, [false, false]);
+    });
 }
 
 #[gpui::test]

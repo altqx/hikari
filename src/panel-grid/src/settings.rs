@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 
+use gpui::App;
+use hikari_document::DocumentSession;
 use hikari_grid_core::{
-    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, SplitUnit, column,
+    FilterSettings, GridColumn, GridTagsMode, ReadingLimits, SplitUnit, column, filter_by,
+    filter_lines,
 };
 use hikari_settings::{WindowId, ids};
-use hikari_shell::SettingsEntity;
+use hikari_shell::{SettingsEntity, SettingsHandle};
+use hikari_subtitle::SubtitleFormat;
 use serde_json::{Value, json};
 
 use crate::geometry::{MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
@@ -271,6 +275,20 @@ impl Default for GridPreferences {
             load_sorted_subs: false,
             split_every: SplitEveryPreference::default(),
         }
+    }
+}
+
+/// Runs the Grid's filter on a newly opened file when "Filter after loading subtitles" is on.
+pub fn filter_opened_file(window: WindowId, session: &mut DocumentSession, cx: &App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>() else {
+        return;
+    };
+    let prefs = GridPreferences::from_settings(settings.0.read(cx), window);
+    if prefs.filter_after_load
+        && prefs.filter_by & !filter_by::SELECTIONS != 0
+        && session.document().parts().format == SubtitleFormat::Ass
+    {
+        let _ = filter_lines(session, &prefs.filter_settings(), None, true);
     }
 }
 

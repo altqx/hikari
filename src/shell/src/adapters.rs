@@ -1412,6 +1412,7 @@ pub struct WorkspaceEntity {
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
     project_garbage_source: Option<ProjectGarbageSource>,
+    opened_file_hook: Option<OpenedFileHook>,
     titles: HashMap<DocumentId, String>,
 }
 
@@ -1419,6 +1420,10 @@ pub struct WorkspaceEntity {
 /// the flag says whether the document is the shown tab. Runs while the workspace is being updated.
 pub type ProjectGarbageSource =
     Rc<dyn Fn(DocumentId, &Path, bool, &App) -> Vec<ProjectGarbageEdit>>;
+
+/// Prepares a file opened as a new tab in the given window, before the tab shows it.
+/// Reloads and references don't run it.
+pub type OpenedFileHook = Rc<dyn Fn(WindowId, &mut DocumentSession, &App)>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1456,6 +1461,7 @@ impl WorkspaceEntity {
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
             project_garbage_source: None,
+            opened_file_hook: None,
             titles: HashMap::new(),
         }
     }
@@ -1478,6 +1484,10 @@ impl WorkspaceEntity {
         source
             .map(|source| source(id, destination, self.active == Some(id), cx))
             .unwrap_or_default()
+    }
+
+    pub fn set_opened_file_hook(&mut self, hook: OpenedFileHook) {
+        self.opened_file_hook = Some(hook);
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1763,8 +1773,13 @@ impl WorkspaceEntity {
             return Ok(target.document);
         }
 
-        if staged.is_import() {
-            let mut session = opened_session(staged.loaded);
+        let imported = staged.is_import();
+        let mut session = opened_session(staged.loaded);
+        if let Some(hook) = self.opened_file_hook.clone() {
+            hook(window, &mut session, cx);
+        }
+
+        if imported {
             session.mark_unsaved();
             let entity = cx.new(|_| DocumentSessionEntity::new(session));
             let title = staged.path.with_extension("ass");
@@ -1778,7 +1793,7 @@ impl WorkspaceEntity {
             return Ok(id);
         }
 
-        let entity = cx.new(|_| DocumentSessionEntity::new(opened_session(staged.loaded)));
+        let entity = cx.new(|_| DocumentSessionEntity::new(session));
         Ok(self.open_tab(
             window,
             entity,

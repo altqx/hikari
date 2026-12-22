@@ -561,12 +561,12 @@ fn insert(
                 None => return Ok(json!({ "applied": false })),
             },
         };
-        edit(cx, |s, visible| match (video, frame) {
+        edit(cx, |s, _| match (video, frame) {
             (Some(true), Some((start_ms, end_ms))) => {
                 insert_with_frame_times(s, where_, FrameTimes { start_ms, end_ms })
             }
-            (Some(false), Some((start, _))) => insert_line(s, where_, Some(start), visible),
-            _ => insert_line(s, where_, None, visible),
+            (Some(false), Some((start, _))) => insert_line(s, where_, Some(start)),
+            _ => insert_line(s, where_, None),
         })
     }
 }
@@ -933,6 +933,17 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         for (id, command) in TEXT_COMMANDS {
             register(reg, id, Selection, move |cx| run_text_command(command, cx));
         }
+        reg.set_checked("GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY", |cx| {
+            let Some(session) = active_session(cx) else {
+                return false;
+            };
+            let shown = grid_action_lines(cx);
+            let visible = |id: LineId| shown.as_ref().is_none_or(|lines| lines.contains(&id));
+            text_commands::selection_wraps_at_breaks_only(
+                session.read(cx).session(),
+                Some(&visible),
+            )
+        });
         reg.register_handler("grid.reset_column_widths", move |_args, _window, cx| {
             update_active_grid(cx, |g, cx| g.reset_column_widths(cx))?;
             Ok(json!({ "reset": true }))
