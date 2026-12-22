@@ -6,7 +6,7 @@ use gpui::{
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
     anchored, canvas, deferred, div, point, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
@@ -300,6 +300,108 @@ impl RenderOnce for TextField {
             );
         }
         frame
+    }
+}
+
+/// qt-final's `TextArea`: several lines of text on a [`field_frame`], 8 px in from the sides and
+/// 6 px from the top and bottom. As tall as its state's rows unless [`Self::height`] is set.
+#[derive(IntoElement)]
+pub struct TextArea {
+    id: ElementId,
+    state: Entity<TextareaState>,
+    label: Option<SharedString>,
+    disabled: bool,
+    error: bool,
+    font: Option<(SharedString, f32)>,
+    line_height: Option<Pixels>,
+    height: Option<f32>,
+}
+
+impl TextArea {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<TextareaState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            label: None,
+            disabled: false,
+            error: false,
+            font: None,
+            line_height: None,
+            height: None,
+        }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Replaces the body font, as Qt's `font:` does.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    pub fn line_height(mut self, height: Pixels) -> Self {
+        self.line_height = Some(height);
+        self
+    }
+
+    /// The frame's height; text that doesn't fit scrolls.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl RenderOnce for TextArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let focus = self.state.read(cx).focus_handle(cx);
+        let editing = !self.disabled && focus.is_focused(window);
+        let look = FieldLook {
+            disabled: self.disabled,
+            editing,
+            keyboard_focus: editing && tab_focused(&focus, window, cx),
+            error: self.error,
+            hover_fill: None,
+        };
+        let (family, size) = match self.font {
+            Some((family, size)) => (Some(family), size),
+            None => (None, BODY_TEXT),
+        };
+        let mut input = Textarea::new(&self.state)
+            .appearance(false)
+            .bordered(false)
+            .disabled(self.disabled)
+            .px(px(8.0))
+            .py(px(6.0))
+            .text_size(px(size))
+            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+        if let Some(family) = family {
+            input = input.font_family(family);
+        }
+        if let Some(height) = self.line_height {
+            input = input.line_height(height);
+        }
+        if let Some(label) = self.label {
+            input = input.aria_label(label);
+        }
+        let frame = field_frame(look, &c).id(self.id).items_start();
+        match self.height {
+            Some(height) => frame.h(px(height)).child(input.h_full()),
+            None => frame.h_auto().child(input),
+        }
     }
 }
 
