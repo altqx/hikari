@@ -1073,7 +1073,8 @@ impl InlineAiBoxView {
             .aria_label(tr_cx(cx, "inline-ai-instruction"))
             .size_full()
             .text_size(px(BODY_TEXT))
-            .text_color(rgba(c.text));
+            .text_color(rgba(c.text))
+            .selection_colors(rgba(c.accent), rgba(c.on_accent));
         menu.attach(field_frame(look, &c), cx)
             .id("inlineAiInstruction")
             .w_full()
