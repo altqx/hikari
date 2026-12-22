@@ -1,8 +1,8 @@
 use gpui::{App, Context, Entity, EventEmitter, Render, SharedString, Window, div, prelude::*, px};
 use hikari_shell::I18nEntity;
+use hikari_shell::controls::ToolButton;
 
-use crate::tool_button::{TOOL_BUTTON_SIZE, icon_tool_button};
-
+const TOOL_BUTTON_SIZE: f32 = 24.0;
 const BUTTON_SPACING: f32 = 4.0;
 const TOGGLE_GROUP_MARGIN: f32 = 4.0;
 
@@ -114,23 +114,18 @@ impl OriginalTextTools {
         id: &'static str,
         icon_role: &'static str,
         command: OriginalTextCommand,
-        checked: Option<bool>,
+        checked: bool,
         enabled: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> ToolButton {
         let label = Self::label(command, cx, &self.i18n);
         let this = cx.entity().downgrade();
-        icon_tool_button(
-            id,
-            icon_role,
-            label,
-            checked,
-            enabled,
-            move |_, _, cx| {
+        ToolButton::new(id, icon_role, label)
+            .checked(checked)
+            .disabled(!enabled)
+            .on_click(move |_, _, cx| {
                 this.update(cx, |_, cx| cx.emit(command)).ok();
-            },
-            cx,
-        )
+            })
     }
 }
 
@@ -149,17 +144,13 @@ impl Render for OriginalTextTools {
                 .into_owned()
                 .into();
             let this = cx.entity().downgrade();
-            return div().child(icon_tool_button(
-                "originalTextMore",
-                "menu-more",
-                label,
-                None,
-                true,
-                move |_, _, cx| {
-                    this.update(cx, |_, cx| cx.emit(OpenMoreOptions)).ok();
-                },
-                cx,
-            ));
+            return div().child(
+                ToolButton::new("originalTextMore", "menu-more", label).on_click(
+                    move |_, _, cx| {
+                        this.update(cx, |_, cx| cx.emit(OpenMoreOptions)).ok();
+                    },
+                ),
+            );
         }
         div()
             .flex()
@@ -170,7 +161,7 @@ impl Render for OriginalTextTools {
                 "originalPasteAll",
                 "paste-translation",
                 OriginalTextCommand::PasteAll,
-                None,
+                false,
                 editable,
                 cx,
             ))
@@ -178,7 +169,7 @@ impl Render for OriginalTextTools {
                 "originalPasteSelection",
                 "paste-selection-translation",
                 OriginalTextCommand::PasteSelection,
-                None,
+                false,
                 editable,
                 cx,
             ))
@@ -186,7 +177,7 @@ impl Render for OriginalTextTools {
                 "originalCommentOut",
                 "comment-original",
                 OriginalTextCommand::CommentOut,
-                None,
+                false,
                 editable,
                 cx,
             ))
@@ -194,7 +185,7 @@ impl Render for OriginalTextTools {
                 "originalNotConfirmed",
                 "unconfirmed",
                 OriginalTextCommand::ToggleUnconfirmed,
-                Some(unconfirmed),
+                unconfirmed,
                 editable,
                 cx,
             )))
@@ -202,7 +193,7 @@ impl Render for OriginalTextTools {
                 "originalMovingTags",
                 "moving-tags",
                 OriginalTextCommand::SetMoveTags(!move_tags),
-                Some(move_tags),
+                move_tags,
                 true,
                 cx,
             ))

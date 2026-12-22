@@ -1,9 +1,12 @@
+mod dock_panel;
 mod panel;
 
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, WeakEntity};
 use hikari_document::Selection;
 use hikari_panel_grid::{GridView, PANEL_GRID};
-use hikari_panel_reference::{AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation};
+use hikari_panel_reference::{
+    AlsoInRow, LinkedSource, PANEL_REFERENCE, ReferenceNavigation, ReferenceToolbar,
+};
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
     DocumentSessionChanged, DocumentSessionEntity, PanelAction, WorkspaceChanged, WorkspaceEntity,
@@ -11,7 +14,8 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
-pub(crate) use panel::build_reference_panel;
+pub(crate) use dock_panel::ReferenceRegistration;
+use dock_panel::{publish_navigation, publish_title};
 
 const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 
@@ -19,6 +23,7 @@ const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 pub(super) struct ReferenceState {
     pub(super) navigation: ReferenceNavigation,
     pub(super) grid: Option<WeakEntity<GridView>>,
+    pub(super) toolbar: Option<WeakEntity<ReferenceToolbar>>,
     pub(super) occurrences: Vec<AlsoInRow>,
     editing_session_sub: Option<Subscription>,
     pub(super) reference_session_sub: Option<Subscription>,
@@ -109,6 +114,7 @@ pub(super) fn follow_and_show(force: bool, cx: &mut App) {
     if let Some(row) = step.show_row {
         show_reference_row(row, cx);
     }
+    publish_navigation(cx);
 }
 
 fn bind_editing_session(session: Option<Entity<DocumentSessionEntity>>, cx: &mut App) {
@@ -174,6 +180,7 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
         if let Some(row) = step.show_row {
             show_reference_row(row, cx);
         }
+        publish_navigation(cx);
     }
     Ok(json!({
         "shown": true,
@@ -205,6 +212,7 @@ pub(crate) fn install(cx: &mut App) {
                 WorkspaceChanged::Reference(reference) => {
                     panel::bind_reference_grid(cx);
                     follow_and_show(true, cx);
+                    publish_title(cx);
                     sync_reference_dock(reference.is_some(), cx);
                 }
                 WorkspaceChanged::Activated(_)
@@ -212,7 +220,9 @@ pub(crate) fn install(cx: &mut App) {
                 | WorkspaceChanged::Closed(_) => {
                     follow_and_show(false, cx);
                 }
-                WorkspaceChanged::Saved(_) | WorkspaceChanged::TabLabelsChanged => {}
+                WorkspaceChanged::Saved(_) | WorkspaceChanged::TabLabelsChanged => {
+                    publish_title(cx);
+                }
             },
         ));
         state

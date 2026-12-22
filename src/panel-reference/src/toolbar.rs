@@ -1,15 +1,13 @@
 use gpui::{App, Context, Entity, EventEmitter, Render, SharedString, Window, div, prelude::*, px};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{Segment, SegmentedButtons, ToolButton};
 use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
-use hikari_theme::ThemeMetrics;
 
 use crate::navigation::ReferenceNavigation;
 use crate::panel::ReferenceAction;
-use crate::tool_button::{TOOL_BUTTON_SIZE, icon_tool_button};
 
 const SPACING: f32 = 4.0;
-const SEGMENT_PADDING: f32 = 8.0;
 
 /// What the header row shows, read from [`ReferenceNavigation`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,46 +84,18 @@ impl ReferenceToolbar {
         self.i18n.read(cx).get(id).into_owned().into()
     }
 
-    fn emitter(
-        &self,
-        action: ReferenceAction,
-        cx: &Context<Self>,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static + use<> {
-        let this = cx.entity().downgrade();
-        move |_, _, cx| {
-            this.update(cx, |_, cx| cx.emit(action)).ok();
-        }
-    }
-
-    fn segment(
+    fn tool(
         &self,
         id: &'static str,
+        icon: &'static str,
         label_id: &str,
-        linked: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let selected = self.state.linked == linked;
-        let label = self.text(label_id, cx);
-        div()
-            .id(id)
-            .a11y_checkbox(label.clone(), selected)
-            .h(px(TOOL_BUTTON_SIZE))
-            .px(px(SEGMENT_PADDING))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .text_color(colour_to_rgba(if selected {
-                roles.on_accent()
-            } else {
-                roles.text()
-            }))
-            .when(selected, |s| s.bg(colour_to_rgba(roles.accent())))
-            .when(!selected, |s| {
-                s.hover(|s| s.bg(colour_to_rgba(roles.raised())))
-            })
-            .on_click(self.emitter(ReferenceAction::SetLinked(linked), cx))
-            .child(label)
+        action: ReferenceAction,
+        cx: &Context<Self>,
+    ) -> ToolButton {
+        let this = cx.entity().downgrade();
+        ToolButton::new(id, icon, self.text(label_id, cx)).on_click(move |_, _, cx| {
+            this.update(cx, |_, cx| cx.emit(action)).ok();
+        })
     }
 }
 
@@ -134,30 +104,48 @@ impl Render for ReferenceToolbar {
         let roles = active_theme(cx).roles;
         let state = self.state;
         let status = state.status(cx, &self.i18n);
-        let navigation = self.text("reference-reference-navigation", cx);
-        let segments = div()
-            .id("referenceNavigation")
-            .aria_label(navigation)
-            .flex()
-            .flex_row()
-            .flex_none()
-            .rounded(px(ThemeMetrics::RADIUS))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .overflow_hidden()
-            .child(self.segment("referenceIndependent", "reference-independent", false, cx))
-            .child(self.segment("referenceLinked", "reference-linked", true, cx));
+        let this = cx.entity().downgrade();
+        let segments = SegmentedButtons::new(
+            "referenceNavigation",
+            vec![
+                Segment::new(self.text("reference-independent", cx))
+                    .tip(self.text("reference-independent-navigation", cx)),
+                Segment::new(self.text("reference-linked", cx))
+                    .tip(self.text("reference-follow-the-editing-line", cx)),
+            ],
+            usize::from(state.linked),
+        )
+        .on_activate(move |index, _, cx| {
+            this.update(cx, |_, cx| cx.emit(ReferenceAction::SetLinked(index == 1)))
+                .ok();
+        });
         let nearest = state.has_nearest.then(|| {
-            icon_tool_button(
+            self.tool(
                 "referenceNearest",
                 "go-to-selection",
-                self.text("reference-show-nearest-line", cx),
-                None,
-                true,
-                self.emitter(ReferenceAction::ShowNearest, cx),
+                "reference-show-nearest-line",
+                ReferenceAction::ShowNearest,
                 cx,
             )
         });
+        let previous = self
+            .tool(
+                "referencePreviousMatch",
+                "match-previous",
+                "reference-previous-match",
+                ReferenceAction::StepMatch(-1),
+                cx,
+            )
+            .disabled(!state.can_step_previous());
+        let next = self
+            .tool(
+                "referenceNextMatch",
+                "match-next",
+                "reference-next-match",
+                ReferenceAction::StepMatch(1),
+                cx,
+            )
+            .disabled(!state.can_step_next());
         div()
             .id("referenceBar")
             .flex()
@@ -165,7 +153,13 @@ impl Render for ReferenceToolbar {
             .items_center()
             .gap(px(SPACING))
             .min_w_0()
-            .child(segments)
+            .child(
+                div()
+                    .id("referenceNavigationGroup")
+                    .flex_none()
+                    .aria_label(self.text("reference-reference-navigation", cx))
+                    .child(segments),
+            )
             .child(
                 div()
                     .id("referenceMatchStatus")
@@ -179,23 +173,7 @@ impl Render for ReferenceToolbar {
                     .child(status),
             )
             .children(nearest)
-            .child(icon_tool_button(
-                "referencePreviousMatch",
-                "match-previous",
-                self.text("reference-previous-match", cx),
-                None,
-                state.can_step_previous(),
-                self.emitter(ReferenceAction::StepMatch(-1), cx),
-                cx,
-            ))
-            .child(icon_tool_button(
-                "referenceNextMatch",
-                "match-next",
-                self.text("reference-next-match", cx),
-                None,
-                state.can_step_next(),
-                self.emitter(ReferenceAction::StepMatch(1), cx),
-                cx,
-            ))
+            .child(previous)
+            .child(next)
     }
 }
