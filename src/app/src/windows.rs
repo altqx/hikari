@@ -7,16 +7,15 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
-use hikari_dock::{ScreenRect, mostly_on_screens};
+use hikari_dock::{ScreenRect, mostly_on_screens, whole_on_screens};
 use hikari_i18n::FluentArgs;
-use hikari_os_hooks::{place_x11_window, x11_client_origin, x11_set_maximized};
 use hikari_panel_video::{DockVideoResizeSink, install_video_resize_sink};
 use hikari_shell::window_frame::{FrameMode, frame_mode};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ForwardedLaunchQueue, ForwardedRequest, I18nHandle,
     LocaleChanged, WindowRequest, WorkspaceChanged, WorkspaceHandle, is_app_link, shell_window_of,
 };
-use raw_window_handle::RawWindowHandle;
+use hikari_theme::ThemeMetrics;
 use serde_json::Value;
 
 use crate::ShellWindow;
@@ -87,37 +86,35 @@ pub(crate) fn placed_rect(
         return Some(rect);
     }
     let fallback = screens.first().copied().unwrap_or(rect);
-    Some(mostly_on_screens(rect, screens, fallback))
+    let placed = mostly_on_screens(rect, screens, fallback);
+    Some(if title_row_in_reach(placed, screens) {
+        placed
+    } else {
+        whole_on_screens(placed, screens, fallback)
+    })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Backend {
-    X11,
-    Wayland,
-    Other,
+/// Whether enough of the window's title row is on one screen to drag the window by.
+fn title_row_in_reach(window: ScreenRect, screens: &[ScreenRect]) -> bool {
+    const LEAST_WIDTH: i32 = 80;
+    let height = ThemeMetrics::TITLE_BAR_HEIGHT as i32;
+    let row = ScreenRect::new(window.x, window.y, window.width, height);
+    screens.iter().any(|screen| {
+        let on = screen.intersected(row);
+        on.width >= LEAST_WIDTH.min(row.width) && 2 * on.height >= height
+    })
 }
 
-/// gpui may not name its backend before it connects, so this picks it as gpui does.
-fn backend(cx: &App) -> Backend {
-    match cx.compositor_name() {
-        "X11" => Backend::X11,
-        "Wayland" => Backend::Wayland,
-        _ if cfg!(target_os = "linux") => {
-            let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-            if set("WAYLAND_DISPLAY") {
-                Backend::Wayland
-            } else if set("DISPLAY") {
-                Backend::X11
-            } else {
-                Backend::Other
-            }
-        }
-        _ => Backend::Other,
-    }
-}
-
+/// gpui may not name its backend before it connects, so this then picks it as gpui does.
 fn is_wayland(cx: &App) -> bool {
-    backend(cx) == Backend::Wayland
+    match cx.compositor_name() {
+        "Wayland" => true,
+        "X11" => false,
+        _ => {
+            cfg!(target_os = "linux")
+                && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty())
+        }
+    }
 }
 
 /// The displays primary first, as Qt's `QGuiApplication::screens()` lists them.
@@ -165,62 +162,18 @@ fn shell_window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
-fn x11_window(window: &Window) -> Result<u32, String> {
-    match raw_window_handle::HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Xcb(xcb)) => Ok(xcb.window.get()),
-        handle => Err(format!("no X11 window ({handle:?})")),
-    }
-}
-
-// MUST KILL: gpui's X11 backend (through hikari.6) sets no USPosition hint and requests window states before mapping.
-fn place_on_x11(window: &Window, bounds: Bounds<Pixels>) {
-    let x11_window = match x11_window(window) {
-        Ok(id) => id,
-        Err(err) => return eprintln!("window placement skipped: {err}"),
-    };
-    let scale = window.scale_factor();
-    let physical = |v: Pixels| (f32::from(v) * scale).round() as i32;
-    if let Err(err) = place_x11_window(
-        x11_window,
-        physical(bounds.origin.x),
-        physical(bounds.origin.y),
-        physical(bounds.size.width),
-        physical(bounds.size.height),
-    ) {
-        eprintln!("window placement skipped: {err}");
-    }
-}
-
-// MUST KILL: gpui's X11 bounds keep a stale origin across resizes and take frame-relative ones on moves.
-fn bounds_on_screen(window: &Window, cx: &App) -> Bounds<Pixels> {
-    let mut bounds = window.bounds();
-    if backend(cx) == Backend::X11
-        && let Ok((x, y)) = x11_window(window).and_then(x11_client_origin)
-    {
-        let scale = window.scale_factor();
-        bounds.origin = point(px(x as f32 / scale), px(y as f32 / scale));
-    }
-    bounds
-}
-
 /// Moves an open shell window to `place`, as Qt's `placeShellWindow` does: the saved size, the
 /// saved position except on Wayland, then maximised if it was.
 pub(crate) fn place_open(window: &mut Window, place: WindowPlace, cx: &mut App) {
     hold_place(window, place, cx);
-    if backend(cx) == Backend::X11 {
-        return place_on_x11_explicitly(window, place, cx);
-    }
-    if window.is_maximized() {
-        window.zoom_window();
+    if is_wayland(cx) && window.is_maximized() {
+        window.set_maximized(false);
         let id = window.window_handle().window_id();
-        // MUST KILL: gpui's Wayland un-maximise restores its own size on the compositor's configure, undoing an earlier or nested resize.
-        if backend(cx) != Backend::X11
-            && with_windows(cx, |windows| {
-                windows.entry(id).map(|w| w.placing = Some(place))
-            })
-            .flatten()
-            .is_some()
-        {
+        // Wayland un-maximises on the compositor's next configure, which restores the old size.
+        let waits = with_windows(cx, |windows| {
+            windows.entry(id).map(|w| w.placing = Some(place))
+        });
+        if waits.flatten().is_some() {
             return;
         }
     }
@@ -255,29 +208,41 @@ fn hold_place(window: &Window, place: WindowPlace, cx: &mut App) {
     }
 }
 
-// MUST KILL: gpui's X11 zoom toggles from a stale is_maximized, so a second placement before the WM answers cancels the first.
-fn place_on_x11_explicitly(window: &mut Window, place: WindowPlace, cx: &mut App) {
-    let set_maximized = |window: &Window, maximized: bool| {
-        if let Err(err) = x11_window(window).and_then(|id| x11_set_maximized(id, maximized)) {
-            eprintln!("window state skipped: {err}");
-        }
-    };
-    set_maximized(window, false);
-    if let Some(target) = placed_rect(&place, &screens(cx), false).map(pixel_bounds) {
-        place_on_x11(window, target);
-    }
-    if place.maximized {
-        set_maximized(window, true);
-    }
-}
-
 fn place_normal(window: &mut Window, place: WindowPlace, cx: &mut App) {
-    if let Some(target) = placed_rect(&place, &screens(cx), true).map(pixel_bounds) {
+    let wayland = is_wayland(cx);
+    if !wayland {
+        window.set_maximized(false);
+    }
+    if let Some(target) = placed_rect(&place, &screens(cx), wayland).map(pixel_bounds) {
+        if !wayland {
+            window.set_position(target.origin);
+        }
         window.resize(target.size.max(&MIN_SIZE));
     }
     if place.maximized {
-        window.zoom_window();
+        if wayland {
+            maximize_after_resize(window, cx);
+        } else {
+            window.set_maximized(true);
+        }
     }
+}
+
+// MUST KILL: gpui's Wayland resize lands a task later; one that lands on a maximised window is a protocol error that ends the app.
+fn maximize_after_resize(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    window
+        .spawn(cx, async move |cx| {
+            cx.update(|window, cx| {
+                let wanted = with_windows(cx, |windows| {
+                    windows.entry(id).is_some_and(|w| w.place.maximized)
+                });
+                if wanted == Some(true) {
+                    window.set_maximized(true);
+                }
+            })
+        })
+        .detach();
 }
 
 fn window_title(cx: &App) -> String {
@@ -357,7 +322,6 @@ fn install(cx: &mut App) {
         return;
     }
     cx.set_app_identity(APP_ID, APP_NAME);
-    cx.set_global(hikari_shell::ScreenBoundsHook(bounds_on_screen));
     cx.set_global(ShellWindows::default());
     if cfg!(debug_assertions) && std::env::var_os(MULTIPLE_WINDOWS_ENV).is_some() {
         cx.set_global(MultipleWindows);
@@ -441,25 +405,15 @@ fn open_at(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<ShellWindow> + 'static,
 ) -> Task<gpui::Result<WindowHandle<ShellWindow>>> {
-    let mut bounds = window_bounds_for(&place, cx);
-    let x11 = backend(cx) == Backend::X11;
-    if x11 {
-        bounds = WindowBounds::Windowed(bounds.get_bounds());
-    }
-    let options = shell_window_options(bounds, cx);
+    let mut options = shell_window_options(window_bounds_for(&place, cx), cx);
+    options.platform_placement = place.geometry.is_none();
     cx.open_window(options, move |window: &mut Window, cx: &mut App| {
         let shell = build(window, cx);
         track(&shell, place, window, cx);
         window.on_window_should_close(cx, |window, cx| {
             crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx)
         });
-        if x11 {
-            window.on_next_frame(move |window, cx| {
-                if backend(cx) == Backend::X11 {
-                    place_open(window, place, cx);
-                }
-            });
-        }
+        hold_place(window, place, cx);
         shell
     })
 }
@@ -479,7 +433,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
     });
     shell.update(cx, |_, cx| {
         cx.observe_window_bounds(window, move |_, window, cx| {
-            let bounds = bounds_on_screen(window, cx);
+            let bounds = window.bounds();
             let maximized = window.is_maximized();
             let full_screen = window.is_fullscreen();
             let placing = with_windows(cx, |windows| {
@@ -495,7 +449,7 @@ fn track(shell: &Entity<ShellWindow>, place: WindowPlace, window: &mut Window, c
                 entry.placing.take_if(|_| !maximized)
             });
             if let Some(place) = placing.flatten() {
-                window.on_next_frame(move |window, cx| place_normal(window, place, cx));
+                place_normal(window, place, cx);
             }
         })
         .detach();
@@ -783,6 +737,17 @@ mod tests {
             "Wayland keeps only the size, so the rect is not moved"
         );
         assert_eq!(placed_rect(&WindowPlace::default(), &screens, false), None);
+        for (y, restored) in [(-4, -4), (-28, 0), (-40, 0), (1070, 380)] {
+            let place = WindowPlace {
+                geometry: Some(ScreenRect::new(300, y, 1100, 700)),
+                maximized: false,
+            };
+            assert_eq!(
+                placed_rect(&place, &screens, false),
+                Some(ScreenRect::new(300, restored, 1100, 700)),
+                "a title row at {y} can be reached again"
+            );
+        }
 
         let full = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
         let maximized = noted(on_screen, full, true, false);

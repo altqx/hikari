@@ -173,6 +173,12 @@ pub(crate) fn try_save_document(
     cx: &mut App,
 ) -> Result<Value, SaveFailure> {
     let ws = workspace_entity(cx).map_err(SaveFailure::Refused)?;
+    let destination = save_as
+        .clone()
+        .or_else(|| ws.read(cx).destination(id).map(Path::to_path_buf));
+    if let Some(destination) = destination {
+        crate::lifecycle::convert_for_save(id, &destination, cx).map_err(SaveFailure::Refused)?;
+    }
     crate::lifecycle::before_save(id, cx);
     let plan = ws
         .update(cx, |w, cx| w.prepare_save(id, save_as, None, cx))
