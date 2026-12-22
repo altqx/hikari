@@ -28,6 +28,7 @@ mod updates_ui;
 
 pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{

@@ -231,3 +231,9 @@ session-window-has-the-wrong-type = Window { $arg1 }: “{ $arg2 }” has the wr
 session-tab-is-not-an-object = Tab { $arg1 } is not an object.
 
 session-tab-has-the-wrong-type = Tab { $arg1 }: “{ $arg2 }” has the wrong type.
+
+# Title of the notice about files HikariSub no longer tries to open
+session-files-not-opened = Files not opened
+
+# { $arg1 }: the file names
+session-closed-twice-while-opening = HikariSub closed unexpectedly twice while opening these files, so it didn’t try again: { $arg1 }

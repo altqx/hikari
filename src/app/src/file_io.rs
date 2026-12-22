@@ -447,6 +447,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         .try_global::<ForwardedLaunchQueue>()
         .is_none_or(ForwardedLaunchQueue::is_empty)
     {
+        cx.defer(crate::launch_handover::kept_files_opened);
         return;
     }
     let Some(shell) = command_window(Some(window), cx) else {
@@ -490,6 +491,7 @@ pub fn open_queued(into: Queued, window: &mut Window, cx: &mut App) {
         if drained.pick_folder {
             let _ = dispatch_in(shell, "GLOBAL_OPEN_FOLDER", &json!({}), cx);
         }
+        cx.defer(crate::launch_handover::kept_files_opened);
     });
 }
 
