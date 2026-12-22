@@ -99,7 +99,7 @@ fn shape_font(font: AudioShapeFont) -> (f32, FontWeight) {
 pub(crate) type TextWidth = Rc<dyn Fn(AudioShapeFont, &str) -> i32>;
 
 pub(crate) fn audio_text_width(window: &Window) -> TextWidth {
-    let text_system = Arc::clone(window.text_system());
+    let text_system = Rc::clone(window.text_system());
     let base = window.text_style().font();
     Rc::new(move |role, text| {
         let (size, weight) = shape_font(role);

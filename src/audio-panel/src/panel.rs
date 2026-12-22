@@ -548,7 +548,7 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
                 .await?;
             session.update_window(win, |view, window, cx| {
                 let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
-                let mut runs = |key: &str, cx: &mut App| {
+                let mut runs = |key: &'static str, cx: &mut App| {
                     let key = Keystroke::parse(key).expect("key");
                     entity.update(cx, |panel, cx| {
                         panel.handle_keystroke(HotkeyWindow::Audio, &key, Some(&mut *window), cx)
