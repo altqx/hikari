@@ -140,7 +140,7 @@ impl Render for TranslationShiftWindow {
             .bg(p.raised)
             .border_1()
             .border_color(p.line)
-            .p(px(8.0))
+            .p(px(7.0))
             .flex()
             .flex_col()
             .gap(px(4.0))

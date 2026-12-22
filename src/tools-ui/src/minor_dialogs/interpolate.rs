@@ -542,7 +542,7 @@ impl Render for InterpolateLinesWindow {
                         .child(tr(cx, "interpolate-result")),
                 )
                 .child(
-                    list_frame(cx).h(px(120.0)).p(px(1.0)).child(
+                    list_frame(cx).h(px(120.0)).child(
                         div()
                             .id("interpolateLinesResults")
                             .size_full()

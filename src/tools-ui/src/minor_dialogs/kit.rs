@@ -326,9 +326,12 @@ pub(crate) fn text_field(
     enabled: bool,
     cx: &App,
 ) -> Div {
-    sized(width)
-        .when(monospace, |d| d.font_family(UiFont::mono_family(cx)))
-        .child(TextField::new(("text-field", state.entity_id()), state).disabled(!enabled))
+    let mut field = TextField::new(("text-field", state.entity_id()), state).disabled(!enabled);
+    if monospace {
+        let font = UiFont::current(cx);
+        field = field.font(font.mono_family, f32::from(font.size));
+    }
+    sized(width).child(field)
 }
 
 pub(crate) fn new_input(

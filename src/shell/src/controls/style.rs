@@ -171,6 +171,20 @@ pub(crate) fn highlighted_outline(accent: Colour) -> Colour {
     Colour::from_rgba(r, g, b, dark.a())
 }
 
+/// Fusion's `buttonColor` for a pressed `button`, which its list rows also show while pressed.
+pub fn pressed_button_colour(button: Colour) -> Colour {
+    let [r, g, b] = [button.r(), button.g(), button.b()].map(i32::from);
+    let grey = (r * 11 + g * 16 + b * 5) / 32;
+    let lighter = 100 + ((180 - grey) / 6).max(1);
+    let lit = darker(button, 100.0 / lighter as f32);
+    let max = lit.r().max(lit.g()).max(lit.b());
+    let paler = |c: u8| max - (f32::from(max - c) * 0.75).round() as u8;
+    darker(
+        Colour::from_rgba(paler(lit.r()), paler(lit.g()), paler(lit.b()), button.a()),
+        1.1,
+    )
+}
+
 /// Fusion's `buttonOutline`.
 pub(crate) fn button_outline(colours: &ControlColours, highlighted: bool, enabled: bool) -> Colour {
     if !enabled {

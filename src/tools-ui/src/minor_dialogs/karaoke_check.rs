@@ -9,8 +9,8 @@ use hikari_audio_core::karaoke_check_controller::{
     KaraokeCheckRow, check_session_karaoke, show_karaoke_line,
 };
 use hikari_i18n::FluentValue;
-use hikari_shell::DialogContent;
-use hikari_shell::controls::Button;
+use hikari_shell::controls::{Button, pressed_button_colour};
+use hikari_shell::{DialogContent, colour_to_rgba};
 
 use super::active_session;
 use super::kit::{self, DialogBody, Palette, button, list_frame, tr, tr_args};
@@ -245,6 +245,8 @@ impl Render for KaraokeCheckDialog {
                 )
                 .child(div().flex_1().child(tr(cx, "karaoke-detail")))
         });
+        let accent = colour_to_rgba(p.roles.accent());
+        let pressed = colour_to_rgba(pressed_button_colour(p.roles.raised()));
         let rows = self.rows.iter().enumerate().map(|(i, row)| {
             let current = self.current == Some(i);
             div()
@@ -255,9 +257,8 @@ impl Render for KaraokeCheckDialog {
                 .h(px(30.0))
                 .items_center()
                 .px(px(6.0))
-                .cursor_pointer()
-                .when(current, |d| d.bg(p.select))
-                .when(!current, |d| d.hover(move |s| s.bg(p.hover)))
+                .when(current, |d| d.bg(accent))
+                .active(move |s| s.bg(pressed))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.focus.focus(window, cx);
                     this.choose(i, cx);
@@ -291,11 +292,11 @@ impl Render for KaraokeCheckDialog {
             .flex_1()
             .min_h(px(320.0))
             .relative()
-            .p(px(1.0))
             .child(
                 div()
                     .id("karaokeProblems")
-                    .size_full()
+                    .absolute()
+                    .inset_0()
                     .overflow_y_scroll()
                     .children(header)
                     .children(rows),

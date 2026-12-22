@@ -330,7 +330,7 @@ impl DialogContent for ColumnsWindow {
 impl Render for ColumnsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
-        let frame = || div().border_1().border_color(p.line).p(px(9.0));
+        let frame = || div().border_1().border_color(p.line).p(px(8.0));
         let plain: Vec<usize> = (0..self.rows.len())
             .filter(|i| self.rows[*i].1 & column::TAGS == 0)
             .collect();

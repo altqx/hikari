@@ -534,7 +534,7 @@ impl Render for LyricsImportDialog {
                 .bg(p.raised)
                 .border_1()
                 .border_color(p.line)
-                .p(px(10.0))
+                .p(px(9.0))
                 .flex()
                 .flex_row()
                 .gap(px(10.0))
