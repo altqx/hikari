@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hikari_crash_report::{CrashRecord, FREEZE_TYPE, parse_strict_crash_record};
-use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig};
+use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig, discover_pending_dumps};
 
 const HELPER_BIN: &str = env!("CARGO_BIN_EXE_hikari-os-hooks-test-helper");
 
@@ -77,6 +77,53 @@ fn crash_leads_to_report_at_next_start() {
         assert_eq!(record.version, "0.1.0-test.1");
         assert!(!record.record_type.is_empty());
         assert!(!record.frames.is_empty());
+    }
+}
+
+fn appears(path: &Path, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while !path.exists() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[test]
+fn an_app_with_a_crash_monitor_always_ends_and_its_monitor_with_it() {
+    for (how, ends_cleanly, dumps, monitor_was_running) in [
+        ("fault", false, 1, true),
+        ("fault-after-monitor-ended", false, 0, false),
+        ("exit", true, 0, true),
+    ] {
+        let dir = TempDir::new(how);
+        let status = Command::new(HELPER_BIN)
+            .arg("monitored")
+            .arg(how)
+            .arg(&dir.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run the monitored helper");
+        assert_eq!(status.success(), ends_cleanly, "{how}: {status}");
+        if monitor_was_running {
+            assert!(
+                appears(&dir.join("monitor-ended.txt"), Duration::from_secs(15)),
+                "{how}: the monitor outlived the app"
+            );
+        }
+        assert!(
+            !dir.join("child-ended.txt").exists(),
+            "{how}: ended only once another child of the app did"
+        );
+        assert_eq!(
+            discover_pending_dumps(&dir.join("dumps")).len(),
+            dumps,
+            "{how}"
+        );
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::attachments::{AttachmentKind, encode_ass_attachment};
 use crate::chunked::{ChunkSet, Chunked};
-use crate::line::{Line, LineFields, LineId, SharedLine};
+use crate::line::{Line, LineFields, LineId, SharedLine, same_line};
 use crate::parts::DocumentParts;
 use crate::records::{
     OpaqueRecord, PropertyRecord, Record, Section, SectionKind, SourceSpan, StyleRecord,
@@ -12,12 +12,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 
-/// A Line payload the Document can place. Field changes are the caller's; the Document only stamps where a new Line
-/// goes.
+/// A Line payload the Document can place. Field changes are the caller's; the Document stamps where a new Line goes
+/// and marks a changed one as edited.
 pub trait LinePayload: LineFields + Clone {
     /// This Line as newly inserted with `id` at byte `offset`: no source bytes, regenerated on save, no TLMode
     /// original span.
     fn inserted_as(&self, id: LineId, offset: usize) -> Self;
+    /// This Line marked as edited: a save writes its fields instead of copying its source bytes.
+    fn into_edited(self) -> Self;
     /// About how many heap bytes this payload holds, for the undo budget.
     fn heap_bytes(&self) -> usize;
 }
@@ -35,6 +37,13 @@ impl LinePayload for Line {
                 terminator_length: 0,
             },
             ..self.clone()
+        }
+    }
+
+    fn into_edited(self) -> Self {
+        Line {
+            edited: true,
+            ..self
         }
     }
 
@@ -70,6 +79,11 @@ impl LinePayload for Box<Line> {
         Box::new(Line::inserted_as(self, id, offset))
     }
 
+    fn into_edited(mut self) -> Self {
+        self.edited = true;
+        self
+    }
+
     fn heap_bytes(&self) -> usize {
         Line::heap_bytes(self)
     }
@@ -78,6 +92,11 @@ impl LinePayload for Box<Line> {
 impl LinePayload for Arc<Line> {
     fn inserted_as(&self, id: LineId, offset: usize) -> Self {
         Arc::new(Line::inserted_as(self, id, offset))
+    }
+
+    fn into_edited(mut self) -> Self {
+        Arc::make_mut(&mut self).edited = true;
+        self
     }
 
     fn heap_bytes(&self) -> usize {
@@ -90,8 +109,22 @@ impl LinePayload for SharedLine {
         SharedLine::new(Line::inserted_as(self, id, offset))
     }
 
+    fn into_edited(mut self) -> Self {
+        self.make_mut().edited = true;
+        self.refresh_meta();
+        self
+    }
+
     fn heap_bytes(&self) -> usize {
         Line::heap_bytes(self)
+    }
+}
+
+fn edited_since<L: LinePayload>(old: &L, new: L) -> L {
+    if new.view().edited || same_line(old, &new) {
+        new
+    } else {
+        new.into_edited()
     }
 }
 
@@ -550,8 +583,18 @@ impl<L: LinePayload> Document<L> {
         self.index().get(&id).map(|place| place.row)
     }
 
-    /// Puts `line` in the place of the Line with its id; the caller has set its fields and change marks.
+    /// Puts `line` in the place of the Line with its id, marked as edited if any saved field differs.
     pub fn replace_line(&mut self, line: L) -> bool {
+        let Some(old) = self.line(line.id()) else {
+            return false;
+        };
+        let line = edited_since(old, line);
+        self.restore_line(line)
+    }
+
+    /// Puts `line` in the place of the Line with its id, its marks as they are: for a payload that still stands for its
+    /// source bytes, such as an earlier state of the Line.
+    pub fn restore_line(&mut self, line: L) -> bool {
         let id = line.id();
         let Some((s, r)) = self.position(id) else {
             return false;
@@ -561,8 +604,13 @@ impl<L: LinePayload> Document<L> {
         true
     }
 
-    /// Calls `change` on each Line; every Line it returns a new payload for is replaced.
+    /// Calls `change` on each Line; every Line it returns a new payload for is replaced as by [`Self::replace_line`].
     pub fn update_lines(&mut self, mut change: impl FnMut(&L) -> Option<L>) -> usize {
+        self.restore_lines(|line| change(line).map(|new| edited_since(line, new)))
+    }
+
+    /// Calls `change` on each Line; every Line it returns a new payload for is put back as by [`Self::restore_line`].
+    pub fn restore_lines(&mut self, mut change: impl FnMut(&L) -> Option<L>) -> usize {
         let mut changed = 0;
         let touched = &mut self.touched.lines;
         for s in 0..self.parts.sections.len() {

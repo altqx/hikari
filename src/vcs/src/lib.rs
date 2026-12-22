@@ -11,6 +11,7 @@ pub mod error;
 pub mod history;
 pub mod hosts;
 pub mod porcelain;
+pub mod progress;
 pub mod runner;
 pub mod types;
 
@@ -34,16 +35,18 @@ pub use drivers::{
     install_gitattributes_and_drivers, install_local_drivers, run_git_diff_driver,
     run_git_merge_driver,
 };
-pub use engine::{GitEngine, discover_repositories};
+pub use engine::GitEngine;
 pub use env::{
-    MIN_GIT_VERSION, clean_untrusted_env, find_git_executable, guarded_untrusted_args,
-    parse_git_version,
+    MIN_GIT_VERSION, clean_untrusted_env, filters_off_env, find_git_executable,
+    guarded_untrusted_args, parse_git_version,
 };
 pub use error::{VcsFailure, VcsProblem};
 pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
+pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use types::{
-    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, RemoteInfo,
-    RepoLocation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile, VcsPort, VcsRef, VcsRefs,
+    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
+    RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
+    VcsPort, VcsRef, VcsRefs,
 };

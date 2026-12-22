@@ -14,8 +14,8 @@ use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::signin::{AiSignIn, HttpResponse, SignInClock, SignInEndpoints, SignInHttp};
 use hikari_ai::updater::{
     AiSidecarUpdater, CHANNEL_MANIFEST, CHANNEL_SIGNATURE, ChannelTransport, ChannelVerifier,
-    FetchOutcome, SidecarCompat, SidecarInstall, bundle_asset_name, runtime_asset_name, sha256_hex,
-    sidecar_platform,
+    FetchOutcome, SidecarCompat, SidecarDownloadError, SidecarInstall, bundle_asset_name,
+    runtime_asset_name, sha256_hex, sidecar_platform,
 };
 use hikari_ai::{AiApiHost, ApiCaller, ApiError};
 use hikari_settings::{MemoryStorage, ids as setting_ids};
@@ -253,7 +253,7 @@ impl ChannelTransport for FakeChannel {
     fn fetch(
         &self,
         asset_name: &str,
-        _etag: Option<&str>,
+        etag: Option<&str>,
         _max_bytes: u64,
     ) -> Result<FetchOutcome, String> {
         let name = asset_name.rsplit('/').next().unwrap_or(asset_name);
@@ -265,10 +265,15 @@ impl ChannelTransport for FakeChannel {
             }
         }
         let map = self.files.lock().unwrap();
-        map.get(name)
-            .cloned()
-            .map(|bytes| FetchOutcome::Body { bytes, etag: None })
-            .ok_or_else(|| format!("404 {name}"))
+        let bytes = map.get(name).ok_or_else(|| format!("404 {name}"))?.clone();
+        let fresh = sha256_hex(&bytes);
+        if etag == Some(fresh.as_str()) {
+            return Ok(FetchOutcome::NotModified);
+        }
+        Ok(FetchOutcome::Body {
+            bytes,
+            etag: Some(fresh),
+        })
     }
 }
 
@@ -664,6 +669,52 @@ fn role_models_change_only_when_applied() {
     assert!(e.ctrl.apply_roles(&pending));
     assert_eq!(e.ctrl.roles()["chat"], "or\tb");
     assert_eq!(e.ctrl.roles()["translator"], "or\ta");
+}
+
+#[test]
+fn unchanged_channel_still_offers_downloads_and_keeps_an_update() {
+    let e = Env::new("unchanged-channel", true);
+    let root = e.dir.join("unchanged");
+    let open = || {
+        AiSidecarUpdater::new(
+            &root,
+            SidecarCompat {
+                protocol: 1,
+                api_version: 1,
+            },
+            Arc::clone(&e.channel) as Arc<dyn ChannelTransport>,
+            Arc::new(HashVerifier),
+        )
+    };
+    let downloads = || e.channel.downloads.load(Ordering::SeqCst);
+
+    e.channel.publish("1.0.0");
+    let mut updater = open();
+    updater.install().unwrap();
+    e.channel.publish("1.1.0");
+    assert_eq!(updater.check(false), Ok(None));
+    assert_eq!(updater.available(), "1.1.0");
+
+    e.channel.fail_assets.store(true, Ordering::SeqCst);
+    assert_eq!(updater.check(true), Err(SidecarDownloadError::Network));
+    e.channel.fail_assets.store(false, Ordering::SeqCst);
+    assert_eq!(updater.check(true), Ok(Some("1.1.0".to_owned())));
+    let downloaded = downloads();
+    assert_eq!(updater.check(true), Ok(Some("1.1.0".to_owned())));
+    assert_eq!(downloads(), downloaded);
+
+    let state = root.join("state.json");
+    let mut qt_state: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    qt_state.as_object_mut().unwrap().remove("releases");
+    fs::write(&state, qt_state.to_string()).unwrap();
+    let mut updater = open();
+    assert_eq!(updater.current().unwrap().version, "1.0.0");
+    assert!(updater.last_check().is_some());
+    assert!(updater.switch_to_staged());
+    let running = updater.current().unwrap();
+    assert_eq!(running.version, "1.1.0");
+    assert_eq!(running.packages["bun"], "1.4.4");
+    assert_eq!(updater.available(), "");
 }
 
 #[test]

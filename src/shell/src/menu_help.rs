@@ -203,6 +203,21 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-tints-the-lines-in-the",
         "",
     ),
+    (
+        "GLOBAL_GRID_TAGS_HIDE",
+        "main-window-hides-tags-in-the-grid",
+        "",
+    ),
+    (
+        "GLOBAL_GRID_TAGS_REPLACE",
+        "main-window-shows-each-tag-block-in",
+        "",
+    ),
+    (
+        "GLOBAL_GRID_TAGS_SHOW",
+        "main-window-shows-tags-in-the-grid",
+        "",
+    ),
     ("GLOBAL_HELP", "main-window-opens-the-user-guide-in", ""),
     ("GLOBAL_HELPERS", "main-window-shows-credits", ""),
     (
@@ -482,6 +497,7 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "explorer-files-in-the-project-folder",
         "",
     ),
+    ("GLOBAL_SHOW_LOG", "main-window-shows-or-hides-the-log", ""),
     (
         "GLOBAL_SHOW_QC_NOTES",
         "main-window-notes-from-a-qc-pass",
@@ -520,6 +536,70 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "GLOBAL_SNAP_TO_SCENE",
         "main-window-sets-each-selected-line-to",
+        "",
+    ),
+    ("GLOBAL_SORT_ALL_BY_ACTOR", "main-window-sort-by-actor", ""),
+    (
+        "GLOBAL_SORT_ALL_BY_EFFECT",
+        "main-window-sort-by-effect",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_ALL_BY_END_TIMES",
+        "main-window-sort-by-end-time",
+        "",
+    ),
+    ("GLOBAL_SORT_ALL_BY_LAYER", "main-window-sort-by-layer", ""),
+    (
+        "GLOBAL_SORT_ALL_BY_START_TIMES",
+        "main-window-sort-by-start-time",
+        "",
+    ),
+    ("GLOBAL_SORT_ALL_BY_STYLE", "main-window-sort-by-styles", ""),
+    ("GLOBAL_SORT_ALL_BY_TEXT", "main-window-sort-by-text", ""),
+    (
+        "GLOBAL_SORT_ALL_BY_TEXT_WITHOUT_TAGS",
+        "main-window-sort-by-text-without-tags",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_ACTOR",
+        "main-window-sort-by-actor",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_EFFECT",
+        "main-window-sort-by-effect",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_END_TIMES",
+        "main-window-sort-by-end-time",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_LAYER",
+        "main-window-sort-by-layer",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_START_TIMES",
+        "main-window-sort-by-start-time",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_STYLE",
+        "main-window-sort-by-styles",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_TEXT",
+        "main-window-sort-by-text",
+        "",
+    ),
+    (
+        "GLOBAL_SORT_SELECTED_BY_TEXT_WITHOUT_TAGS",
+        "main-window-sort-by-text-without-tags",
         "",
     ),
     (
@@ -585,13 +665,43 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "PANEL_MENU_MOVE",
+        "main-window-moves-the-focused-panel-to",
+        "",
+    ),
+    (
+        "VIEW_RESET_SIDE_BARS",
+        "workspace-puts-the-side-bars-back",
+        "",
+    ),
+    (
+        "app.open_user_folder",
+        "main-window-opens-the-folder-that-holds",
+        "",
+    ),
+    (
+        "app.whats_new",
+        "main-window-shows-the-release-notes-of",
+        "",
+    ),
+    (
         "main-window-last-session",
         "main-window-loads-or-saves-the-open",
         "",
     ),
     (
+        "main-window-layout",
+        "main-window-switches-saves-and-locks-the",
+        "",
+    ),
+    (
         "main-window-panels",
         "main-window-shows-floats-or-closes-each",
+        "",
+    ),
+    (
+        "main-window-recently-opened-audio",
+        "main-window-lists-the-audio-files-opened",
         "",
     ),
     (
@@ -617,6 +727,21 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
     (
         "main-window-tags-in-the-grid",
         "main-window-shows-replaces-or-hides-tags",
+        "",
+    ),
+    (
+        "session.restore.0",
+        "main-window-starts-with-no-files-open",
+        "",
+    ),
+    (
+        "session.restore.1",
+        "main-window-asks-whether-to-load-the",
+        "",
+    ),
+    (
+        "session.restore.2",
+        "main-window-loads-the-last-session-at",
         "",
     ),
 ];
@@ -676,4 +801,18 @@ pub(crate) fn set_menu_help(window: WindowId, text: Option<SharedString>, cx: &m
         };
         cx.notify();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_help_row_is_found_and_has_english_text() {
+        let i18n = I18n::bundled();
+        for (key, ftl, _) in MENU_HELP {
+            let text = menu_help_text(key, &i18n).unwrap_or_else(|| panic!("{key} is not found"));
+            assert_ne!(text.as_ref(), *ftl, "{key} has no text");
+        }
+    }
 }
