@@ -1,0 +1,273 @@
+use gpui::{
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
+};
+use gpui_component::Placement;
+use hikari_dock::{
+    DockArea, DockPanelEntry, DockPlacement, DockWorkspace, InsertTarget, find_panel_placement,
+};
+use hikari_document::DocumentId;
+use hikari_editor::EDITOR_PANEL_NAME;
+use hikari_panel_grid::update_grid_original_columns;
+use hikari_shell::{
+    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba,
+};
+use hikari_tools_ui::{
+    ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
+    TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook, open_timing_assistant,
+    translation_mode_on, turn_off_translation_mode_now, turn_on_translation_mode,
+};
+use serde_json::json;
+
+use crate::panels::{close_panel, in_main_window, show_panel};
+
+const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
+
+struct AssistantHosts {
+    dialogs: WeakEntity<DialogHost>,
+    _original_sync: Entity<OriginalSync>,
+}
+
+impl Global for AssistantHosts {}
+
+/// Lets the assistant commands ask questions in the main window, and keeps the
+/// Original panel shown while the active file is in Translation mode.
+pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+    let original_sync = cx.new(OriginalSync::new);
+    cx.set_global(AssistantHosts {
+        dialogs: dialogs.downgrade(),
+        _original_sync: original_sync,
+    });
+    cx.set_global(TranslationModeHook(|change, cx| {
+        update_grid_original_columns(
+            |columns, document, show_original| match change {
+                TranslationModeChange::TurnedOn => columns.turned_on(document, show_original),
+                TranslationModeChange::TurnedOff => columns.turned_off(document),
+                TranslationModeChange::Pasted => columns.pasted(document),
+            },
+            cx,
+        );
+    }));
+}
+
+struct OriginalSync {
+    on: bool,
+    session: Option<(EntityId, Subscription)>,
+    _workspace: Option<Subscription>,
+}
+
+impl OriginalSync {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let workspace = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|h| h.0.clone())
+            .map(|ws| cx.observe(&ws, |this, _, cx| this.sync(cx)));
+        let mut sync = Self {
+            on: false,
+            session: None,
+            _workspace: workspace,
+        };
+        sync.sync(cx);
+        sync
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let session = cx
+            .try_global::<WorkspaceHandle>()
+            .and_then(|h| h.0.read(cx).active_session_entity());
+        let id = session.as_ref().map(Entity::entity_id);
+        if self.session.as_ref().map(|(watched, _)| *watched) != id {
+            self.session =
+                session.map(|s| (s.entity_id(), cx.observe(&s, |this, _, cx| this.sync(cx))));
+        }
+        let on = translation_mode_on(cx);
+        if on != self.on {
+            self.on = on;
+            arrangement_swapped(cx);
+        }
+    }
+}
+
+fn add_original_above_editor(
+    dock: &Entity<DockWorkspace>,
+    original: &DockPanelEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(editor) = dock.read(cx).catalog().get(EDITOR_PANEL_NAME) else {
+        return;
+    };
+    let (original_id, editor_id) = (original.panel_id(cx), editor.panel_id(cx));
+    let area = dock.read(cx).dock_area().clone();
+    area.update(cx, |area, cx| {
+        let editor_node = |area: &DockArea| {
+            area.layout(DockPlacement::Center)
+                .and_then(|tree| tree.find_panel_node(editor_id))
+        };
+        if editor_node(area).is_none() {
+            return;
+        }
+        area.add_panel_view(
+            original.panel_view(),
+            DockPlacement::Center,
+            None,
+            window,
+            cx,
+        );
+        let Some(node) = editor_node(area) else {
+            return;
+        };
+        area.move_panel(
+            original_id,
+            InsertTarget::Split {
+                node,
+                placement: Placement::Top,
+                size: Some(px(ORIGINAL_PANEL_HEIGHT_PX)),
+            },
+            window,
+            cx,
+        );
+    });
+}
+
+fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let on = translation_mode_on(cx);
+    let shown = dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
+    if on && !shown {
+        let Ok(original) = dock.update(cx, |dock, cx| {
+            dock.ensure_entry(ORIGINAL_PANEL_NAME, window, cx)
+        }) else {
+            return;
+        };
+        let workspace = dock.read(cx);
+        let has_place = workspace
+            .sidebars()
+            .contains_panel(ORIGINAL_PANEL_NAME)
+            .is_some()
+            || find_panel_placement(workspace.dock_area().read(cx), original.panel_id(cx))
+                .is_some();
+        if !has_place {
+            add_original_above_editor(dock, &original, window, cx);
+        }
+        show_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
+    } else if !on && shown {
+        close_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
+    }
+}
+
+/// Puts the Original panel back, or takes it away, after another arrangement replaced the panels.
+pub(crate) fn arrangement_swapped(cx: &mut App) {
+    in_main_window(cx, place_original);
+}
+
+struct TurnOffBody {
+    text: SharedString,
+    detail: SharedString,
+}
+
+impl Render for TurnOffBody {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .max_w(px(480.0))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.text.clone()),
+            )
+            .child(
+                div()
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(self.detail.clone()),
+            )
+    }
+}
+
+fn active_document(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_document()
+}
+
+fn confirm_turn_off(cx: &mut App) -> bool {
+    let Some(dialogs) = cx
+        .try_global::<AssistantHosts>()
+        .and_then(|h| h.dialogs.upgrade())
+    else {
+        return turn_off_translation_mode_now(cx);
+    };
+    let (text, detail) = cx
+        .try_global::<I18nHandle>()
+        .map(|h| {
+            let i18n = h.0.read(cx);
+            (
+                i18n.get("translation-turn-off-translation-mode")
+                    .into_owned(),
+                i18n.get("translation-each-translated-line-keeps-its")
+                    .into_owned(),
+            )
+        })
+        .unwrap_or_default();
+    let body = cx.new(|_| TurnOffBody {
+        text: text.into(),
+        detail: detail.into(),
+    });
+    let asked_for = active_document(cx);
+    let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
+        .body(body)
+        .buttons(vec![
+            DialogButton {
+                id: "keepOn".into(),
+                label_ftl: "translation-keep-it-on".into(),
+                role: DialogButtonRole::Cancel,
+            },
+            DialogButton {
+                id: "turnOff".into(),
+                label_ftl: "translation-turn-off".into(),
+                role: DialogButtonRole::Danger,
+            },
+        ])
+        .default_button("keepOn")
+        .on_close(move |button, cx| {
+            if button == Some("turnOff") && active_document(cx) == asked_for {
+                turn_off_translation_mode_now(cx);
+            }
+        });
+    dialogs.update(cx, |host, cx| host.open(spec, cx));
+    true
+}
+
+/// Registers `GLOBAL_TIMING_ASSISTANT` and the `GLOBAL_TRANSLATION_MODE` toggle, which need the
+/// main window's dock and dialog host.
+pub fn register_assistant_commands(cx: &mut App) {
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
+            in_main_window(cx, |dock, window, cx| {
+                show_panel(dock, SHIFT_TIMES_PANEL_NAME, window, cx);
+                open_timing_assistant(window, cx);
+            });
+            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME }))
+        });
+        reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
+            let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
+            if translation_mode_on(cx) {
+                if confirmed == Some(true) {
+                    let off = turn_off_translation_mode_now(cx);
+                    return Ok(json!({ "on": !off }));
+                }
+                let asked = confirm_turn_off(cx);
+                return Ok(json!({ "on": true, "asked": asked }));
+            }
+            Ok(json!({ "on": turn_on_translation_mode(cx) }))
+        });
+    });
+}
