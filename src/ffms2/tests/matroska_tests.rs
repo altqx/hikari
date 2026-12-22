@@ -421,21 +421,25 @@ fn cancel_while_the_helper_starts_sends_nothing() {
 
 #[test]
 fn helper_loss_resolves_the_request_and_the_next_starts_a_helper() {
-    let port = new_port();
+    let port = HelperMatroskaPort::new(env!("CARGO_BIN_EXE_hikari-media-helper-held"));
     let subs_path = fixture("subs");
     assert!(tracks(&port, &subs_path).is_ok());
     let host = port.helper_handle().expect("helper ready");
     let session = host.session();
 
-    let pending: Slot<Vec<MatroskaAttachment>> = Rc::new(RefCell::new(None));
+    let pending: Slot<MatroskaSubtitles> = Rc::new(RefCell::new(None));
     let p_in = Rc::clone(&pending);
-    port.attachments(
+    let is_running = Rc::new(RefCell::new(false));
+    let r_in = Rc::clone(&is_running);
+    port.subtitles(
         &subs_path,
-        AttachmentReadLimits::default(),
+        2,
+        Box::new(move |_, _| *r_in.borrow_mut() = true),
         Box::new(move |res| {
             *p_in.borrow_mut() = Some(res);
         }),
     );
+    assert!(port.wait_until(TIMEOUT, || *is_running.borrow()));
     host.stop();
     assert!(port.wait_until(TIMEOUT, || pending.borrow().is_some()));
     assert_eq!(
