@@ -30,7 +30,6 @@ use hikari_dock::{
     WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
 use hikari_i18n::I18n;
-use hikari_mkv_panel::{ChaptersPanelRegistration, MuxQueuePanelRegistration};
 use hikari_node_panel::NodePanelRegistration;
 use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
 use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
@@ -42,7 +41,6 @@ use hikari_shell::{
     PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
 };
 use hikari_theme::{BuiltinTheme, ThemeMetrics};
-use hikari_vcs_panel::{PullRequestsPanelRegistration, SourceControlPanelRegistration};
 
 use hosted::HostedRegistration;
 use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
@@ -113,10 +111,6 @@ fn register_hosted_panels(cx: &mut App) {
     }
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(NodePanelRegistration);
-        store.register(SourceControlPanelRegistration);
-        store.register(PullRequestsPanelRegistration);
-        store.register(MuxQueuePanelRegistration);
-        store.register(ChaptersPanelRegistration);
         store.register(
             HostedRegistration::new(
                 ids::EXPLORER,

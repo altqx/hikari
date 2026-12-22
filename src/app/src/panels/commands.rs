@@ -30,14 +30,11 @@ const TOGGLE_RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
 const SWAP_SIDE_BARS: &str = "GLOBAL_SWAP_SIDE_BARS";
 const NODE_EFFECTS_COMMANDS: [&str; 2] = ["GLOBAL_NODE_EFFECTS", "GLOBAL_TOGGLE_NODE_EFFECTS"];
 
-const SHOW_COMMANDS: [(&str, &str, bool); 10] = [
+const SHOW_COMMANDS: [(&str, &str, bool); 7] = [
     ("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, true),
     ("GLOBAL_SHOW_LOG", ids::LOG, true),
     ("GLOBAL_SHOW_GRID", ids::GRID, false),
     ("GLOBAL_HISTORY", ids::HISTORY, false),
-    ("GLOBAL_SHOW_SOURCE_CONTROL", ids::SOURCE_CONTROL, false),
-    ("GLOBAL_SHOW_MUX_QUEUE", ids::MUX_QUEUE, false),
-    ("GLOBAL_SHOW_CHAPTERS", ids::CHAPTERS, false),
     ("GLOBAL_SHOW_AI_AGENT", ids::AGENT, false),
     ("GLOBAL_SHOW_QC_NOTES", ids::QC_NOTES, false),
     ("audio.toggle", ids::AUDIO, true),
