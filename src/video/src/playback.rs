@@ -710,6 +710,7 @@ impl VideoSession {
     }
 
     pub fn set_renderer(&mut self, renderer: Box<dyn SubtitleRendererPort>) {
+        self.ring.clear(&mut self.pool);
         self.renderer = Some(renderer);
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
@@ -1029,7 +1030,6 @@ impl VideoSession {
             };
             let generation = renderer.prepare(snap).map_err(|e| format!("{e:?}"))?;
             self.subtitle_generation = generation;
-            self.ring.clear(&mut self.pool);
             Ok(generation)
         } else {
             self.subtitle_generation = self.subtitle_generation.wrapping_add(1);
@@ -1402,9 +1402,13 @@ impl VideoSession {
                 .ring
                 .take_for_frame(decision.target_frame, &mut self.pool)
                 && slot.frame.index == decision.target_frame
-                && slot.subtitle_generation == self.subtitle_generation
             {
-                self.install_presented(slot.frame, slot.overlay);
+                let overlay = if slot.subtitle_generation == self.subtitle_generation {
+                    slot.overlay
+                } else {
+                    self.frame_overlay(&slot.frame)
+                };
+                self.install_presented(slot.frame, overlay);
             } else {
                 let _ = self.present_frame(decision.target_frame)?;
             }
@@ -1419,18 +1423,19 @@ impl VideoSession {
         &mut self,
         frame_index: i64,
     ) -> Result<(VideoFrame, Option<OverlayFrame>), VideoDecodeError> {
-        let sub_us = self.subtitle_time_us(frame_index);
         let dec = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
         let frame = dec.decode_frame(frame_index, &mut self.pool)?;
-        let overlay = if self.subtitles_enabled
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            let size = overlay_size_for(frame.width as i32, frame.height as i32, self.screen);
-            render_overlay(renderer.as_mut(), sub_us.unwrap_or(frame.pts_us), size).ok()
-        } else {
-            None
-        };
+        let overlay = self.frame_overlay(&frame);
         Ok((frame, overlay))
+    }
+
+    fn frame_overlay(&mut self, frame: &VideoFrame) -> Option<OverlayFrame> {
+        if !self.subtitles_enabled {
+            return None;
+        }
+        let time_us = self.subtitle_time_us(frame.index).unwrap_or(frame.pts_us);
+        let size = overlay_size_for(frame.width as i32, frame.height as i32, self.screen);
+        render_overlay(self.renderer.as_mut()?.as_mut(), time_us, size).ok()
     }
 
     fn present_frame(&mut self, frame_index: i64) -> Result<&PresentedFrame, VideoDecodeError> {

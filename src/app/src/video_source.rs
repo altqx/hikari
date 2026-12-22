@@ -1413,6 +1413,7 @@ mod tests {
         timecodes: Timecodes,
         keyframes: Vec<i64>,
         use_gpu: bool,
+        decoded: Arc<Mutex<Vec<i64>>>,
     }
 
     impl FakeDecoder {
@@ -1437,6 +1438,7 @@ mod tests {
                 timecodes,
                 keyframes: vec![0, 10],
                 use_gpu,
+                decoded: Arc::default(),
             }
         }
     }
@@ -1508,6 +1510,7 @@ mod tests {
             frame: i64,
             pool: &mut FramePool,
         ) -> Result<VideoFrame, VideoDecodeError> {
+            self.decoded.lock().unwrap().push(frame);
             let w = self.meta.width as u32;
             let h = self.meta.height as u32;
             let fill = (frame.rem_euclid(200) + 20) as u8;
@@ -1725,6 +1728,29 @@ mod tests {
         assert!(after.generation > before_gen);
         assert_eq!(after.color_matrix, VideoColorMatrix::Bt2020);
         assert_eq!(after.color_range, VideoColorRange::Full);
+    }
+
+    #[test]
+    fn typing_during_playback_draws_new_subtitles_without_decoding_frames_again() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let t0 = Instant::now();
+        let decoder = FakeDecoder::new(20, false);
+        let decoded = Arc::clone(&decoder.decoded);
+        source
+            .open_decoder(Box::new(decoder), "typed.mkv", t0)
+            .expect("open");
+        for frame in 0..8 {
+            source.set_subtitles(b"[Events]\n".to_vec()).unwrap();
+            source.poll_vsync(t0 + Duration::from_millis(frame * 40 + 5), 0, true);
+        }
+        assert_eq!(source.presented_frame(), Some(7));
+        let decoded = decoded.lock().unwrap();
+        assert!(decoded.is_sorted(), "went back: {decoded:?}");
     }
 
     #[test]
