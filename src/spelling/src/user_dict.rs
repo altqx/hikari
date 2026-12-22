@@ -1,5 +1,6 @@
 use crate::scan::legacy_is_number;
 use hashbrown::HashSet;
+use hikari_settings::write_in_project;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -172,24 +173,31 @@ pub fn read_word_list(file: &Path) -> Vec<String> {
     words
 }
 
-/// Appends `word` to a project word list if not already present, creating parent directories.
+/// Appends `word` to a word list if not already present, creating parent directories.
 pub fn append_to_word_list(file: &Path, word: &str) -> bool {
+    with_word(file, word).is_none_or(|text| replace_file(file, text.as_bytes()).is_ok())
+}
+
+/// [`append_to_word_list`] for the `.hikari/dictionary.txt` of a project. Refuses a list that a link
+/// takes elsewhere, since somebody else may have made the project.
+pub fn append_to_project_words(file: &Path, word: &str) -> bool {
+    let Some(root) = file.ancestors().nth(2) else {
+        return false;
+    };
+    if fs::symlink_metadata(file).is_ok_and(|meta| !meta.is_file()) {
+        return false;
+    }
+    with_word(file, word).is_none_or(|text| write_in_project(root, file, text.as_bytes()).is_ok())
+}
+
+/// The text of the word list with `word` added; `None` when it is there already.
+fn with_word(file: &Path, word: &str) -> Option<String> {
     let mut words = read_word_list(file);
     if words.iter().any(|w| w == word) {
-        return true;
+        return None;
     }
     words.push(word.to_owned());
-    if let Some(parent) = file.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        let _ = fs::create_dir_all(parent);
-    }
-    let mut out = String::new();
-    for entry in &words {
-        out.push_str(entry);
-        out.push('\n');
-    }
-    fs::write(file, out.as_bytes()).is_ok()
+    Some(words.join("\n") + "\n")
 }
 
 #[cfg(windows)]
