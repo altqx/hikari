@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, Edges, ElementId,
-    Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Decorations, DisplayId, Edges,
+    ElementId, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ParentElement as _, Pixels, PlatformDisplay, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
@@ -1004,6 +1004,7 @@ impl FloatingHost {
 
         let options = WindowOptions {
             window_bounds: Some(bounds.to_gpui()),
+            display_id: display_holding(bounds.to_gpui().get_bounds(), cx),
             titlebar: Some(TitlebarOptions {
                 title: Some(opening_title.clone()),
                 appears_transparent: true,
@@ -1759,6 +1760,18 @@ fn reachable(
         Some((screens, fallback)) => bounds.reachable_on(&screens, fallback),
         None => bounds,
     }
+}
+
+/// The display to open a window at `bounds` on: gpui ignores bounds outside the one it is given.
+/// `None` on Wayland, where the compositor places windows.
+fn display_holding(bounds: Bounds<Pixels>, cx: &App) -> Option<DisplayId> {
+    if cx.compositor_name() == "Wayland" {
+        return None;
+    }
+    cx.displays()
+        .iter()
+        .find(|display| display.bounds().contains(&bounds.center()))
+        .map(|display| display.id())
 }
 
 /// The screens floating windows can be on and the one to bring them back to. `None` on Wayland,
