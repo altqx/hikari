@@ -10,6 +10,7 @@ mod background_open;
 mod document_commands;
 mod lifecycle;
 mod projects;
+#[cfg(windows)]
 mod system_appearance;
 mod video_source;
 mod video_wiring;
@@ -776,6 +777,7 @@ fn install_standard_globals(
     }
     cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
+        #[cfg(windows)]
         system_appearance::install(cx);
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
@@ -1185,6 +1187,7 @@ impl ShellWindow {
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
+        #[cfg(windows)]
         system_appearance::follow(window).detach();
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {

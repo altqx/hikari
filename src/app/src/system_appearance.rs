@@ -18,26 +18,31 @@ fn theme_type(appearance: WindowAppearance, high_contrast: bool) -> ThemeType {
     }
 }
 
-fn read_system_scheme(appearance: WindowAppearance, cx: &mut App) -> ThemeType {
-    let scheme = theme_type(appearance, high_contrast_on());
-    cx.set_global(SystemColorScheme(Some(scheme)));
-    scheme
+/// Sets the system's look and re-picks the theme for it. `None` is an unknown look, which keeps the
+/// chosen theme.
+pub fn publish(scheme: Option<ThemeType>, cx: &mut App) {
+    cx.set_global(SystemColorScheme(scheme));
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
+        return;
+    };
+    let (id, resolved) = resolve_theme_from_settings(settings.read(cx), scheme, WindowId(0));
+    set_active_theme(id, resolved, cx);
 }
 
 /// Publishes the system's light, dark or high-contrast look before the settings pick a theme.
 pub fn install(cx: &mut App) {
-    read_system_scheme(cx.window_appearance(), cx);
+    publish(
+        Some(theme_type(cx.window_appearance(), high_contrast_on())),
+        cx,
+    );
 }
 
-/// Re-picks the theme when the system look changes, as Qt does under `appearance.followSystem`.
+/// Publishes the system look again when it changes.
 pub fn follow(window: &Window) -> Subscription {
     window.observe_window_appearance(|window, cx| {
-        let scheme = read_system_scheme(window.appearance(), cx);
-        let Some(settings) = cx.try_global::<SettingsHandle>().map(|s| s.0.clone()) else {
-            return;
-        };
-        let (id, resolved) =
-            resolve_theme_from_settings(settings.read(cx), Some(scheme), WindowId(0));
-        set_active_theme(id, resolved, cx);
+        publish(
+            Some(theme_type(window.appearance(), high_contrast_on())),
+            cx,
+        );
     })
 }
