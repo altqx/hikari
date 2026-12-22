@@ -60,6 +60,7 @@ pub mod shell_windows;
 pub mod shown_lines;
 pub mod status_bar;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
@@ -267,6 +268,7 @@ pub use status_bar::{
     toggle_status_bar_item_visibility,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
     TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,

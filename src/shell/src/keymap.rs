@@ -598,6 +598,12 @@ impl Keymap {
         self.rebuild_dispatch();
     }
 
+    /// The shortcut `ks` has in `scope` itself.
+    pub fn own_shortcut(&self, scope: HotkeyWindow, ks: &Keystroke) -> Option<&str> {
+        let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
+        self.dispatch.get(&(scope, key)).map(String::as_str)
+    }
+
     /// Resolves a live keystroke against `scope`, falling back to [`HotkeyWindow::Global`].
     pub fn resolve_keystroke(
         &self,

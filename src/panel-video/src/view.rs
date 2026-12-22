@@ -29,6 +29,7 @@ use hikari_shell::{
     VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba, open_shortcut_gesture,
+    run_timing_key,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -2729,6 +2730,10 @@ impl VideoPanelView {
             let p = self.stage.borrow().last_pointer;
             let anchor = gpui::point(gpui::px(p.x as f32), gpui::px(p.y as f32));
             self.show_context_menu_at(anchor, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if run_timing_key(HotkeyWindow::Video, ev, window, cx) {
             cx.stop_propagation();
             return;
         }

@@ -36,8 +36,8 @@ use hikari_shell::{
 use hikari_theme::ThemeMetrics;
 
 use crate::assistant_wiring::arrangement_swapped;
-pub(crate) use layout::PRESET_EDITING;
 use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
+pub(crate) use layout::{PRESET_EDITING, PRESET_TIMING};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,

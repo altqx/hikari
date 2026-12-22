@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, EntityId, EventEmitter,
@@ -28,10 +28,10 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
-    I18nEntity, I18nHandle, KeymapChanged, KeymapEntity, KeymapHandle, LocaleChanged, MenuItem,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines,
-    WorkspaceHandle, active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
-    show_context_menu, shown_keys, shown_lines,
+    I18nEntity, I18nHandle, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem, SettingsChanged,
+    SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines, WorkspaceHandle, active_theme,
+    colour_to_rgba, context_menu_for, open_button_shortcut_gesture, show_context_menu, shown_keys,
+    shown_lines,
 };
 use hikari_theme::ThemeRole;
 
@@ -59,22 +59,7 @@ const CHROME_HEIGHT: f32 = buttons::ROW_HEIGHT + 2.0 + SCROLL_TRACK_HEIGHT + 4.0
 const SCROLL_TRACK_HEIGHT: f32 = 6.0;
 const SCROLL_HOTKEY_STEP: i64 = 50;
 
-fn is_grid_owned_audio_key(ks: &Keystroke) -> bool {
-    let m = ks.modifiers;
-    if m.alt || m.control || m.platform {
-        return false;
-    }
-    matches!(
-        ks.key.to_ascii_lowercase().as_str(),
-        "left" | "right" | "up" | "down" | "enter" | "return"
-    )
-}
-
-fn is_panel_owned_navigation_key(ks: &Keystroke) -> bool {
-    let m = ks.modifiers;
-    if m.alt || m.control || m.platform {
-        return false;
-    }
+fn moves_in_panels(ks: &Keystroke) -> bool {
     matches!(
         ks.key.to_ascii_lowercase().as_str(),
         "left"
@@ -92,29 +77,17 @@ fn is_panel_owned_navigation_key(ks: &Keystroke) -> bool {
     )
 }
 
-pub fn resolve_audio_action_with_policy(
-    keymap: &KeymapEntity,
-    scope: HotkeyWindow,
+/// Whether other panels leave `ks` to the audio panel's shortcuts.
+pub(crate) fn other_panels_pass(
     ks: &Keystroke,
+    typing: bool,
     policy: TimingKeysEverywhere,
     timing_layout_active: bool,
-    in_text_field: bool,
-) -> Option<String> {
-    let allowed = match scope {
-        HotkeyWindow::Audio => true,
-        HotkeyWindow::Grid => !is_grid_owned_audio_key(ks),
-        HotkeyWindow::Video | HotkeyWindow::Editor | HotkeyWindow::NodeGraph => {
-            let m = ks.modifiers;
-            let types_text = in_text_field && !(m.control || m.alt || m.platform);
-            policy.allows_other_panels(timing_layout_active)
-                && !is_panel_owned_navigation_key(ks)
-                && !types_text
-        }
-        HotkeyWindow::Global => false,
-    };
-    allowed
-        .then(|| keymap.action_for_window(HotkeyWindow::Audio, ks, true, 0))
-        .flatten()
+) -> bool {
+    let m = ks.modifiers;
+    policy.allows_other_panels(timing_layout_active)
+        && !moves_in_panels(ks)
+        && (!typing || m.control || m.alt || m.platform)
 }
 
 #[derive(Clone)]
@@ -301,7 +274,7 @@ pub struct AudioPanelView {
     audio_settings: AudioLiveSettings,
     applied_spectrum_curve: SpectrumCurve,
     playback_volume: f64,
-    timing_layout_active: bool,
+    last_key_action: Option<(String, Instant)>,
     previous_active_index: Option<i32>,
     karaoke: AudioKaraoke,
     karaoke_tap: KaraokeTap,
@@ -434,7 +407,7 @@ impl AudioPanelView {
             audio_settings: default_settings,
             applied_spectrum_curve: SpectrumCurve::Linear,
             playback_volume: initial_volume,
-            timing_layout_active: false,
+            last_key_action: None,
             previous_active_index: None,
             karaoke: AudioKaraoke::new(),
             karaoke_tap,
@@ -672,10 +645,6 @@ impl AudioPanelView {
         {
             cx.defer(move |cx| video.follow_ms(ms as i32, cx));
         }
-    }
-
-    pub fn set_timing_layout_active(&mut self, active: bool) {
-        self.timing_layout_active = active;
     }
 
     pub fn shared(&self) -> &AudioPanelShared {
@@ -1527,64 +1496,77 @@ impl AudioPanelView {
         );
     }
 
+    /// The panel's shortcut for `ks`, while audio is open.
+    fn key_action(&self, ks: &Keystroke, cx: &App) -> Option<String> {
+        if !self.shared.audio.lock().is_ok_and(|audio| audio.is_some()) {
+            return None;
+        }
+        cx.try_global::<KeymapHandle>()?
+            .0
+            .read(cx)
+            .action_for_window(HotkeyWindow::Audio, ks, true, 0)
+    }
+
+    /// The shortcut that `ks`, pressed in another panel, runs here.
+    pub fn timing_key_action(
+        &self,
+        ks: &Keystroke,
+        typing: bool,
+        timing_layout_active: bool,
+        cx: &App,
+    ) -> Option<String> {
+        let policy = self.audio_settings.timing_keys_everywhere;
+        other_panels_pass(ks, typing, policy, timing_layout_active)
+            .then(|| self.key_action(ks, cx))
+            .flatten()
+    }
+
     pub fn handle_keystroke(
         &mut self,
-        scope: HotkeyWindow,
         ks: &Keystroke,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.shared.audio.lock().is_ok_and(|audio| audio.is_some()) {
-            return false;
-        }
-        let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
+        let Some(action) = self.key_action(ks, cx) else {
             return false;
         };
-        let Some(action) = resolve_audio_action_with_policy(
-            keymap.read(cx),
-            scope,
-            ks,
-            self.audio_settings.timing_keys_everywhere,
-            self.timing_layout_active,
-            scope == HotkeyWindow::Editor,
-        ) else {
-            return false;
-        };
-        if !action.starts_with("AUDIO_") {
-            if let Some(window) = window {
-                window.defer(cx, move |window, cx| {
-                    let _ = CommandRegistry::dispatch_global(
-                        &action,
-                        &serde_json::Value::Null,
-                        Some(window),
-                        cx,
-                    );
-                });
-            }
-            return true;
+        self.run_key_action(&action, window, cx)
+    }
+
+    pub fn run_key_action(
+        &mut self,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if action.starts_with("AUDIO_") {
+            return self.dispatch_audio_action(action, cx);
         }
-        let handled = self.dispatch_audio_action(&action, cx);
-        if handled
-            && scope == HotkeyWindow::Grid
-            && matches!(
-                action.as_str(),
-                "AUDIO_PLAY"
-                    | "AUDIO_PLAY_ALT"
-                    | "AUDIO_PLAY_LINE"
-                    | "AUDIO_PLAY_LINE_ALT"
-                    | "AUDIO_PLAY_BEFORE_MARK"
-                    | "AUDIO_PLAY_AFTER_MARK"
-                    | "AUDIO_PLAY_500MS_BEFORE"
-                    | "AUDIO_PLAY_500MS_AFTER"
-                    | "AUDIO_PLAY_500MS_FIRST"
-                    | "AUDIO_PLAY_500MS_LAST"
-                    | "AUDIO_PLAY_TO_END"
-            )
-            && let Some(win) = window
-        {
-            win.focus(&self.focus_handle, cx);
+        let action = action.to_owned();
+        window.defer(cx, move |window, cx| {
+            let _ = CommandRegistry::dispatch_global(
+                &action,
+                &serde_json::Value::Null,
+                Some(window),
+                cx,
+            );
+        });
+        true
+    }
+
+    /// Whether `action` ran less than a tenth of a second ago, as while its key is held down.
+    pub fn repeats_too_soon(&mut self, action: &str) -> bool {
+        const LEAST: Duration = Duration::from_millis(100);
+        let now = Instant::now();
+        let too_soon = action.starts_with("AUDIO_")
+            && self
+                .last_key_action
+                .as_ref()
+                .is_some_and(|(last, at)| last == action && now.duration_since(*at) < LEAST);
+        if !too_soon {
+            self.last_key_action = Some((action.to_owned(), now));
         }
-        handled
+        too_soon
     }
 
     pub fn dispatch_audio_action(&mut self, action: &str, cx: &mut Context<Self>) -> bool {
@@ -1725,7 +1707,10 @@ impl AudioPanelView {
         if self.tap_key_down(event, cx) {
             return;
         }
-        if self.handle_keystroke(HotkeyWindow::Audio, &event.keystroke, Some(window), cx) {
+        let Some(action) = self.key_action(&event.keystroke, cx) else {
+            return;
+        };
+        if self.repeats_too_soon(&action) || self.run_key_action(&action, window, cx) {
             cx.stop_propagation();
         }
     }
