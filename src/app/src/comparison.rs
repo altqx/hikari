@@ -507,7 +507,7 @@ fn register_commands(cx: &mut App) {
     });
 }
 
-/// Installs the comparison state, its commands, and the Document close rule (closing either turns it off).
+/// Installs the comparison state, its commands, and the Document close rule (closing any Document turns it off).
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(Comparison::default());
     register_commands(cx);
