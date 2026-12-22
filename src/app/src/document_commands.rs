@@ -9,13 +9,13 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_subtitle, with_generator_comment};
 use hikari_document::{
-    Command, DocumentId, LineId, PermitId, SaveCompletion, SavePlan, SubtitleFormat, atomic_write,
-    document_with_save_extras,
+    Command, DocumentId, DocumentSession, LineId, PermitId, SaveCompletion, SavePlan,
+    SubtitleFormat, atomic_write, document_with_save_extras,
 };
 use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity, WorkspaceHandle,
-    command_window, post_notice,
+    CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
+    WorkspaceHandle, command_window, post_notice,
 };
 use serde_json::{Value, json};
 
@@ -288,6 +288,23 @@ fn undo_or_redo(is_undo: bool, cx: &mut App) -> Result<Value, CommandError> {
     }))
 }
 
+fn step_back_to_last_save(session: &DocumentSession) -> Option<usize> {
+    session
+        .saved_step()
+        .filter(|saved| *saved != session.history_cursor())
+}
+
+fn undo_to_last_save(cx: &mut App) -> Result<Value, CommandError> {
+    let session = workspace_entity(cx)?
+        .read(cx)
+        .active_session_entity()
+        .ok_or_else(|| CommandError::Execution("no active document session".into()))?;
+    let applied = session.update(cx, |s, cx| {
+        step_back_to_last_save(s.session()).is_some_and(|saved| s.go_to(saved, cx))
+    });
+    Ok(json!({ "applied": applied }))
+}
+
 fn duplicate_lines(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let session = ws
@@ -476,6 +493,18 @@ pub fn register_document_commands(cx: &mut App) {
         });
         reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
         reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
+        reg.register_handler("GLOBAL_UNDO_TO_LAST_SAVE", |_args, _window, cx| {
+            undo_to_last_save(cx)
+        });
+        reg.set_availability("GLOBAL_UNDO_TO_LAST_SAVE", |cx| {
+            let session = cx
+                .try_global::<WorkspaceHandle>()
+                .and_then(|workspace| workspace.0.read(cx).active_session(cx));
+            match session.and_then(step_back_to_last_save) {
+                Some(_) => CommandAvailability::Enabled,
+                None => CommandAvailability::Disabled(None),
+            }
+        });
         reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });
@@ -681,5 +710,61 @@ mod tests {
         assert!(refused.is_err() && !paths[1].exists());
         assert_eq!(notices.get(), 1, "the user is told nothing was saved");
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn undo_to_last_save_commits_the_draft_and_redo_brings_every_step_back(
+        cx: &mut TestAppContext,
+    ) {
+        const TO_LAST_SAVE: &str = "GLOBAL_UNDO_TO_LAST_SAVE";
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+            ws.update(cx, |w, cx| w.create_unsaved(sample_doc("first"), cx));
+            let session = ws.read(cx).active_session_entity().expect("session");
+
+            let run = |id: &str, args: Value, cx: &mut App| {
+                CommandRegistry::dispatch_global(id, &args, None, cx)
+            };
+            let append = |text: &str, commit: bool, cx: &mut App| {
+                run(
+                    "editor.type",
+                    json!({ "append": text, "commit": commit }),
+                    cx,
+                )
+                .expect("type");
+            };
+            let text = |cx: &App| {
+                let line = session.read(cx).document().lines().next().expect("line");
+                String::from_utf8(line.text.clone()).expect("utf-8")
+            };
+            let greyed = |cx: &mut App| {
+                matches!(
+                    run(TO_LAST_SAVE, Value::Null, cx),
+                    Err(CommandError::Disabled { .. })
+                )
+            };
+
+            append("1", true, cx);
+            assert!(greyed(cx), "never saved");
+            session.update(cx, |s, cx| s.mark_saved(s.session().content_id(), cx));
+            append("2", false, cx);
+            assert!(greyed(cx), "a draft alone is no step past the save");
+            append("", true, cx);
+            append("3", false, cx);
+
+            let undone = run(TO_LAST_SAVE, Value::Null, cx).expect("undo to last save");
+            assert_eq!(undone["applied"].as_bool(), Some(true));
+            assert_eq!(text(cx), "first1");
+            assert!(!session.read(cx).is_dirty());
+            assert!(greyed(cx), "already at the save");
+
+            for expected in ["first12", "first123"] {
+                run("GLOBAL_REDO", Value::Null, cx).expect("redo");
+                assert_eq!(text(cx), expected);
+            }
+        });
     }
 }
