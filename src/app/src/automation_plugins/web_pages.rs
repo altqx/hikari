@@ -17,7 +17,7 @@ use hikari_shell::{I18nHandle, LogSeverity, log_line};
 use hikari_webview_panel::{PageAnswer, PagePlugin, PagePluginHandle, follow_page_plugins};
 use serde_json::Value;
 
-use super::plugin_programs::plugin_settings;
+use super::plugin_programs::page_settings;
 
 /// Connects the pages of web view panels with their plugins.
 pub(super) fn install(cx: &mut App) {
@@ -44,7 +44,7 @@ impl PagePlugin for AppPagePlugin {
     }
 
     fn settings(&self, plugin: &str, cx: &App) -> Value {
-        plugin_settings(plugin, cx)
+        page_settings(plugin, cx)
     }
 
     fn call(&self, plugin: &str, operation: &str, params: Value, answer: PageAnswer, cx: &mut App) {
