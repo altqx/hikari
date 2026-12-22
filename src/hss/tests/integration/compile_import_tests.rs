@@ -217,7 +217,7 @@ fn compile_basic_fixture_is_byte_stable_and_matches_golden_layout() {
     )));
     assert!(ass_text.contains("[Aegisub Project Garbage]\n"));
     assert!(ass_text.contains("Video File: ep04.mkv\n"));
-    assert!(ass_text.contains("Automation Scripts: scripts/clean.lua\n"));
+    assert!(ass_text.contains("Automation Scripts: ~scripts/clean.lua\n"));
     assert!(ass_text.contains(
         "Dialogue: 0,0:01:02.35,0:01:04.80,Default,Hana; Sato,0,0,0,,Where are you going?\n"
     ));
@@ -595,7 +595,7 @@ Hikari Max Lines: 2
 Honya Project: ../honya
 Karaoke Templater: karaok
 Hikari QC 1: 1:15.5|Signs|1|Fix kerning
-Hikari srv3 1: Default|drop+soft|karaoke|#FFFFFF-#000000--
+Hikari srv3 1: Default,glow+soft,karaoke,#FFE45C,,#000000
 Extra Info Key: Preserve Me
 Last Style Storage: Default
 Active Line: 3
@@ -608,7 +608,7 @@ Keyframes File: ../raws/ep01.kf
 Timecodes File: ../raws/ep01.tc
 Video AR Mode: 4
 Video AR Value: 1.777778
-Automation Scripts: scripts/a.lua|scripts/b.lua
+Automation Scripts: ~scripts/a.lua|scripts/b.lua|$kara.lua
 Export Filters: Clean Tags|Fix Styles
 Video Zoom Percent: 0.750000
 Scroll Position: 120
@@ -642,7 +642,7 @@ Data: 1,_hikari_tm_order,e1;0123456789abcdef;2,1
 Data: 2,_aegi_perspective_ambient_plane,e0;0;1;0
 Data: 3,a-mo,e{\"uuid\"#3A\"u1\"#2C\"original\"#3A\"orig\"}
 Data: 4,_aegi_folddata,e0;1;Act 1
-Data: 5,custom_key,ecustom_val
+Data: 5,custom_key,ecustom#3Aval#2Cx
 
 [Custom Extra]
 alpha=beta
@@ -669,7 +669,10 @@ alpha=beta
     assert_eq!(h.cps, Some((20, 25)));
     assert_eq!(h.video.as_deref(), Some("../raws/ep01.mkv"));
     assert_eq!(h.video_aspect, Some(1.777778));
-    assert_eq!(h.automation, vec!["scripts/a.lua", "scripts/b.lua"]);
+    assert_eq!(
+        h.automation,
+        vec!["scripts/a.lua", "scripts/b.lua", "$kara.lua"]
+    );
     assert_eq!(h.export_steps, vec!["Clean Tags", "Fix Styles"]);
 
     let hss_bytes = encode_hss(&imported.document);
@@ -692,7 +695,7 @@ alpha=beta
     assert_eq!(styles.len(), 3);
     assert_eq!(
         styles[0].srv3.as_deref(),
-        Some("drop+soft|karaoke|#FFFFFF-#000000--")
+        Some("glow+soft karaoke #FFE45C - #000000")
     );
     assert!(styles[1].vertical);
     assert_eq!(styles[1].font_name, "Noto Serif JP");
@@ -816,7 +819,7 @@ alpha=beta
     );
     let has_custom_extradata = final_ass.document.lines().any(|l| {
         l.extra()
-            .any(|(k, v)| k == b"custom_key" && v == b"custom_val")
+            .any(|(k, v)| k == b"custom_key" && v == b"custom:val,x")
     });
     assert!(has_custom_extradata);
     assert_eq!(

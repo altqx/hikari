@@ -112,6 +112,7 @@ The karaoke tools are HA1's `karaoke.*` operations ([AI11 #439](https://github.c
   - `karaoke_check` answers the Karaoke check's problems (KA7).
   - `karaoke_template_preview` runs the templater on one Line and answers what it generates.
 - **`karaoke_apply_template`** runs the templater on every karaoke Line, or the Lines given, against a revision, and applies the result as one undo step into the review. The templater replaces what its last run generated. A templater error is `refused` with reason `templater_failed` and the templater's message.
+  - A preview or an apply of templates that hold Lua is `refused` with reason `lua_not_trusted` until the user allows the Document's Lua in the Template editor. Templates without Lua run without it. An edit by an agent, a plugin or a macro ends the trust for the Lua it changes.
   - The app's templater is shared with the template preview in the Line editor. A newer preview replaces an unfinished one without answering it, so a call that gets no answer in 2 minutes fails with `templater_failed`.
 - **`karaoke_align`** runs WhisperX (`whisperx`) or the Montreal Forced Aligner (`mfa align_one`) on the audio under the Lines, when the user installed it on their PATH. It answers each word's start and end in ms and applies nothing.
   - It asks the user on every run ([always-ask list](ai-agent.md#modes)).

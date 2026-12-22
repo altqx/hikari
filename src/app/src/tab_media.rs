@@ -114,7 +114,6 @@ pub(crate) fn tab_media(document: DocumentId, cx: &App) -> Option<&TabMedia> {
 }
 
 /// The files to show for a document; audio that comes from the video has the video's path.
-#[cfg(test)]
 pub(crate) fn tab_media_paths(document: DocumentId, cx: &App) -> TabMediaPaths {
     tab_media(document, cx)
         .map(TabMedia::paths)
