@@ -820,6 +820,10 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
                 HotkeyWindow::Global,
             ));
             reg.register_handler(SETTINGS_COMMAND_ID, |args, _window, cx| {
+                if let Some(page) = args.get("page").and_then(|v| v.as_str()) {
+                    crate::dialog::open_settings_page(page, false, cx);
+                    return Ok(json!({ "dialog": crate::dialog::SETTINGS_DIALOG_ID }));
+                }
                 let link = args
                     .get("link")
                     .and_then(|v| v.as_str())

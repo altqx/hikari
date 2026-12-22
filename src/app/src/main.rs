@@ -24,6 +24,7 @@ mod lifecycle;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
+mod media_tabs;
 mod motion_wiring;
 mod node_mode;
 mod panels;
@@ -39,6 +40,8 @@ mod tab_menu;
 mod typeset_wiring;
 mod update_transport;
 mod video_dialogs;
+mod video_follow;
+mod video_open;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -745,14 +748,19 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    let index_file = user_folder.map(|_| {
+        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        audio_wiring::index_files_in(folders.cache())
+    });
+    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
-    motion_wiring::install(cx);
+    motion_wiring::install(decoders, cx);
     typeset_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
@@ -1178,7 +1186,7 @@ impl ShellWindow {
         video_wiring::bind_fullscreen_leave(&dock, cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
-        video_wiring::drain_launch_files(&dock, window, cx);
+        video_wiring::drain_launch_files(cx);
         #[cfg(windows)]
         system_appearance::follow(window).detach();
         let dock_for_i18n = dock.clone();

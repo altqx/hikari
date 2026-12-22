@@ -4682,8 +4682,10 @@ name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-dock",
+ "hikari-grid-core",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
