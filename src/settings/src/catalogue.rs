@@ -936,12 +936,6 @@ pub const CATALOGUE_ROWS: &[CatalogueRow] = &[
         description_ftl: None,
     },
     CatalogueRow {
-        setting: "audio.outputHostApi",
-        section: "audio.output",
-        label_ftl: "options-api",
-        description_ftl: Some("options-applies-when-the-output-opens"),
-    },
-    CatalogueRow {
         setting: "audio.delay",
         section: "audio.playback",
         label_ftl: "options-audio-delay",
