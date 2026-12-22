@@ -12,7 +12,14 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use crate::adapters::{SettingsChanged, SettingsEntity};
 
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
-const RETRY_DELAYS: [Duration; 6] = [1, 2, 4, 8, 16, 32].map(Duration::from_secs);
+const RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+    Duration::from_secs(32),
+];
 
 /// Reports each time something changes `settings.toml` on disk.
 struct SettingsFileChanges {
