@@ -21,7 +21,8 @@ pub use attachments::{
     AttachmentFile, AttachmentRow, AttachmentWarning, AttachmentWindowModel, ExtractOutcome,
     LARGE_ATTACHMENT_BYTES, LARGE_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, attach_files,
     attach_loaded_files, attachment_file_path, attachment_rows, attachment_warnings,
-    attachment_warnings_for_files, can_attach, extract_attachment, remove_attachments,
+    attachment_warnings_for_files, can_attach, extract_attachment, load_attachment_files,
+    remove_attachments, safe_attachment_name,
 };
 pub use autosave::{
     AutosaveRequest, RecoveryBundle, RecoveryContent, RecoveryEntry, RecoveryStore,
@@ -55,6 +56,7 @@ pub use write_coordinator::{
 };
 
 pub use hikari_ass::{Loaded, SaveOptions};
+pub use hikari_subtitle::AttachmentKind;
 pub use hikari_subtitle::{
     Document, DocumentParts, DocumentTime, History, Line, LineId, LinesTouched, SharedLine,
     StepSelection, SubtitleFormat,
