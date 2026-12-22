@@ -13,6 +13,7 @@ use super::field::TextField;
 use super::popover::Popover;
 use super::style::{BODY_TEXT, ControlColours, rgba};
 use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
 use crate::popup_kit::CalendarDate;
 
 const MONTH_KEYS: [&str; 12] = [
@@ -419,6 +420,7 @@ impl DatePicker {
     }
 
     fn calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Popover {
+        let dir = program_direction(cx);
         let c = ControlColours::active(cx);
         let entity = cx.entity();
         let locale = self.i18n.read(cx).locale().to_owned();
@@ -435,7 +437,7 @@ impl DatePicker {
 
         let header = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .items_center()
             .gap(px(5.0))
             .child(
@@ -472,7 +474,7 @@ impl DatePicker {
 
         let weekdays = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(CELL_SPACING))
             .py(px(6.0))
             .text_size(px((BODY_TEXT * 11.0 / 13.0).round()))
@@ -491,7 +493,7 @@ impl DatePicker {
         let rows = days.chunks(7).enumerate().map(|(row, week)| {
             div()
                 .flex()
-                .flex_row()
+                .flex_row_for(dir)
                 .gap(px(CELL_SPACING))
                 .children(week.iter().enumerate().map(|(col, &day)| {
                     let chosen = day == pending;
@@ -563,7 +565,7 @@ impl DatePicker {
         });
         let picks = div()
             .flex()
-            .flex_row()
+            .flex_row_for(dir)
             .gap(px(4.0))
             .children(shortcuts.into_iter().enumerate().map(|(i, shortcut)| {
                 let entity = entity.clone();
