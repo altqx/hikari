@@ -345,6 +345,7 @@ pub struct VideoPanelView {
     fullscreen_mode: FullscreenMode,
     fullscreen_bar_awake: bool,
     fullscreen_pointer_over_bar: bool,
+    left_press_is_click: bool,
     pause_on_click: bool,
     show_progress_bar: bool,
     start_zoom_percent: i64,
@@ -528,6 +529,7 @@ impl VideoPanelView {
             fullscreen_mode: FullscreenMode::Simple,
             fullscreen_bar_awake: true,
             fullscreen_pointer_over_bar: false,
+            left_press_is_click: false,
             pause_on_click,
             show_progress_bar,
             start_zoom_percent,
@@ -2432,17 +2434,22 @@ impl VideoPanelView {
         if ev.button == MouseButton::Middle {
             self.middle_drag_anchor = Some(pos);
             self.middle_drag_moved = false;
-        } else if ev.button == MouseButton::Left
-            && ev.click_count == 2
-            && (self.fullscreen || self.has_video(cx))
-        {
-            if self.fullscreen {
-                self.leave_fullscreen_for(FullscreenLeave::DoubleClick, Some(window), cx);
-            } else {
-                self.enter_fullscreen_in_window(Some(window), cx);
+        } else if ev.button == MouseButton::Left {
+            self.left_press_is_click = true;
+            if ev.click_count == 2
+                && !ev.modifiers.modified()
+                && (self.fullscreen || self.has_video(cx))
+            {
+                self.left_press_is_click = false;
+                if self.fullscreen {
+                    self.leave_fullscreen_for(FullscreenLeave::DoubleClick, Some(window), cx);
+                } else {
+                    if self.pause_on_click {
+                        self.toggle_play_pause(window, cx);
+                    }
+                    self.enter_fullscreen_in_window(Some(window), cx);
+                }
             }
-        } else if ev.button == MouseButton::Left && self.pause_on_click && ev.click_count == 1 {
-            self.toggle_play_pause(window, cx);
         }
     }
 
@@ -2495,8 +2502,15 @@ impl VideoPanelView {
             window,
             cx,
         );
-        if ev.button == MouseButton::Right && !outcome.is_consumed() {
+        let clicked =
+            ev.button == MouseButton::Left && std::mem::take(&mut self.left_press_is_click);
+        if outcome.is_consumed() {
+            return;
+        }
+        if ev.button == MouseButton::Right {
             self.show_context_menu_at(ev.position, window, cx);
+        } else if clicked && self.pause_on_click && !ev.modifiers.control && self.has_video(cx) {
+            self.toggle_play_pause(window, cx);
         }
     }
 
@@ -2651,6 +2665,13 @@ impl VideoPanelView {
         }
         if self.fullscreen && matches!(ev.keystroke.key.as_str(), "escape" | "b" | "f") {
             self.exit_fullscreen_in_window(Some(window), cx);
+            cx.stop_propagation();
+        } else if !self.fullscreen
+            && ev.keystroke.key == "f"
+            && !ev.keystroke.modifiers.modified()
+            && self.has_video(cx)
+        {
+            self.enter_fullscreen_in_window(Some(window), cx);
             cx.stop_propagation();
         }
     }
