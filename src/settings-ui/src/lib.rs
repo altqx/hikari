@@ -34,5 +34,5 @@ pub use sidebar::{
 };
 pub use sync::{
     FontUpdateState, SystemColorScheme, apply_settings_to_app, apply_validated_settings,
-    install_settings_live_sync, resolve_theme_from_settings,
+    install_settings_live_sync, resolve_theme_from_settings, title_bar_look,
 };
