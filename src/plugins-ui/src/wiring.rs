@@ -11,7 +11,6 @@ use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
-use hikari_plugin_runtime::popups::PopupKind;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_shell::{
@@ -32,10 +31,11 @@ use crate::processes::{
     PluginCall, answer_plugin, install_plugin_processes, release_edit_turn, sync_processes,
     take_edit_turn, tell_panel_drawn, tell_plugins_changed,
 };
-use crate::quick_input::{PopupVerb, popup_operation, serve_popup};
+use crate::quick_input::{popup_operation, serve_popup};
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{self, StatusItemOutcome};
+use crate::surface::values::text;
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
@@ -442,15 +442,15 @@ fn parsed(json: &str) -> Result<Value, PluginRpcError> {
     serde_json::from_str(json).map_err(|err| PluginRpcError::invalid_params(err.to_string()))
 }
 
-fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceReply {
+fn render_panel(plugin: &str, panel: &str, tree: Value, cx: &mut App) -> ServiceReply {
     let dock = dock_id(plugin, panel);
-    let rendered = parsed(tree).and_then(|tree| {
-        let rt = cx
-            .try_global::<PluginRuntimeGlobal>()
-            .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))?;
-        rt.with_state_mut(|st, _| st.render_widget_panel(&dock, tree))
-            .map_err(PluginRpcError::invalid_params)
-    });
+    let rendered = cx
+        .try_global::<PluginRuntimeGlobal>()
+        .ok_or_else(|| PluginRpcError::refused("unavailable", "Plugin is not running."))
+        .and_then(|rt| {
+            rt.with_state_mut(|st, _| st.render_widget_panel(&dock, tree))
+                .map_err(PluginRpcError::invalid_params)
+        });
     match rendered {
         Ok(()) => {
             tell_panel_drawn(dock, cx);
@@ -460,31 +460,91 @@ fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceR
     }
 }
 
-fn dialog_call(
+/// The services a plugin reaches through `api.call`. They are no API operations, so nobody else can.
+pub const PLUGIN_SERVICES: &[&str] = &[
+    "panels.render",
+    "panels.show",
+    "dialogs.show",
+    "dialogs.ask",
+    "dialogs.close",
+    "quick_pick.ask",
+    "quick_pick.open",
+    "quick_pick.update",
+    "quick_pick.close",
+    "input_box.ask",
+    "input_box.open",
+    "input_box.update",
+    "input_box.close",
+    "net.fetch",
+];
+
+fn is_plugin_service(operation: &str) -> bool {
+    PLUGIN_SERVICES.contains(&operation)
+}
+
+/// Serves one of [`PLUGIN_SERVICES`]; `None` when the answer comes later.
+fn plugin_service(
     call: &PluginCall,
-    operation: &str,
-    dialog: &str,
+    service: &str,
+    params: Value,
+    cx: &mut App,
+) -> Option<ServiceReply> {
+    if let Some((kind, verb)) = popup_operation(service) {
+        return serve_popup(call, kind, verb, &params, cx);
+    }
+    let panel = text(&params, "panel");
+    match service {
+        "panels.render" => Some(render_panel(
+            call.plugin(),
+            panel,
+            params["tree"].clone(),
+            cx,
+        )),
+        "panels.show" => Some(show_own_panel(call.plugin(), panel, cx)),
+        "net.fetch" => {
+            let request = ServiceCall::NetCall {
+                operation: service.to_owned(),
+                params_json: params.to_string(),
+            };
+            PluginApiFallback::answer(cx, call, request)
+        }
+        _ => serve_dialog(call, service, &params, cx),
+    }
+}
+
+fn show_own_panel(plugin: &str, panel: &str, cx: &mut App) -> ServiceReply {
+    let dock = dock_id(plugin, panel);
+    let known = cx.try_global::<PluginRuntimeGlobal>().is_some_and(|rt| {
+        rt.with_state(|st| {
+            st.widget_panels.contains_key(&dock) || st.webview_panels.contains_key(&dock)
+        })
+    });
+    if !known {
+        let message = format!("“{panel}” isn't a panel in hikari-plugin.json");
+        return ServiceReply::refused(PluginRpcError::invalid_params(message));
+    }
+    if let Some(hooks) = cx.try_global::<PluginsUiHooks>().cloned() {
+        cx.defer(move |cx| (hooks.show_panel)(&dock, cx));
+    }
+    ServiceReply::done()
+}
+
+/// Serves a call of an interface function whose service takes its `spec` as JSON.
+fn spec_service(
+    call: &PluginCall,
+    service: &str,
+    dialog: Option<&str>,
     spec_json: &str,
     cx: &mut App,
 ) -> Option<ServiceReply> {
     match parsed(spec_json) {
         Ok(spec) => {
-            let params = json!({ "dialog": dialog, "spec": spec });
-            serve_dialog(call, operation, &params, cx)
+            let params = match dialog {
+                Some(dialog) => json!({ "dialog": dialog, "spec": spec }),
+                None => spec,
+            };
+            plugin_service(call, service, params, cx)
         }
-        Err(error) => Some(ServiceReply::refused(error)),
-    }
-}
-
-fn popup_call(
-    call: &PluginCall,
-    kind: PopupKind,
-    verb: PopupVerb,
-    params_json: &str,
-    cx: &mut App,
-) -> Option<ServiceReply> {
-    match parsed(params_json) {
-        Ok(params) => serve_popup(call, kind, verb, &params, cx),
         Err(error) => Some(ServiceReply::refused(error)),
     }
 }
@@ -495,19 +555,9 @@ fn api_call(
     params_json: String,
     cx: &mut App,
 ) -> Option<ServiceReply> {
-    if let Some((kind, verb)) = popup_operation(&operation) {
-        return popup_call(call, kind, verb, &params_json, cx);
-    }
-    if operation == "net.fetch" {
-        let request = ServiceCall::NetCall {
-            operation,
-            params_json,
-        };
-        return PluginApiFallback::answer(cx, call, request);
-    }
-    if operation.starts_with("dialogs.") {
+    if is_plugin_service(&operation) {
         return match parsed(&params_json) {
-            Ok(params) => serve_dialog(call, &operation, &params, cx),
+            Ok(params) => plugin_service(call, &operation, params, cx),
             Err(error) => Some(ServiceReply::refused(error)),
         };
     }
@@ -598,7 +648,10 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
         ServiceCall::PanelRender {
             panel_id,
             tree_json,
-        } => render_panel(&plugin, &panel_id, &tree_json, cx),
+        } => match parsed(&tree_json) {
+            Ok(tree) => render_panel(&plugin, &panel_id, tree, cx),
+            Err(error) => ServiceReply::refused(error),
+        },
         ServiceCall::Subscribe { event } => subscribe(&plugin, &event, cx),
         ServiceCall::EditLock => return take_edit_turn(call, cx),
         ServiceCall::EditUnlock => {
@@ -615,27 +668,31 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
         ServiceCall::DialogShow {
             dialog_id,
             spec_json,
-        } => match dialog_call(&call, "dialogs.show", &dialog_id, &spec_json, cx) {
-            Some(reply) => reply,
-            None => return,
-        },
+        } => {
+            let shown = spec_service(&call, "dialogs.show", Some(&dialog_id), &spec_json, cx);
+            match shown {
+                Some(reply) => reply,
+                None => return,
+            }
+        }
         ServiceCall::DialogAsk {
             dialog_id,
             spec_json,
-        } => match dialog_call(&call, "dialogs.ask", &dialog_id, &spec_json, cx) {
-            Some(reply) => reply,
-            None => return,
-        },
+        } => {
+            let asked = spec_service(&call, "dialogs.ask", Some(&dialog_id), &spec_json, cx);
+            match asked {
+                Some(reply) => reply,
+                None => return,
+            }
+        }
         ServiceCall::QuickPick { spec_json } => {
-            let (kind, verb) = (PopupKind::QuickPick, PopupVerb::Ask);
-            match popup_call(&call, kind, verb, &spec_json, cx) {
+            match spec_service(&call, "quick_pick.ask", None, &spec_json, cx) {
                 Some(reply) => reply,
                 None => return,
             }
         }
         ServiceCall::InputBox { spec_json } => {
-            let (kind, verb) = (PopupKind::InputBox, PopupVerb::Ask);
-            match popup_call(&call, kind, verb, &spec_json, cx) {
+            match spec_service(&call, "input_box.ask", None, &spec_json, cx) {
                 Some(reply) => reply,
                 None => return,
             }

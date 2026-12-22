@@ -59,10 +59,10 @@ pub use settings_page::{
 };
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginMarks,
-    PluginsUnsandboxed, ShowPanel, clear_plugin_marks, install_dev_folder, load_installed_plugins,
-    open_plugins_panel, plugin_marks, plugins_changed, register_plugins_wiring,
-    report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PLUGIN_SERVICES, PluginApi,
+    PluginApiFallback, PluginMarks, PluginsUnsandboxed, ShowPanel, clear_plugin_marks,
+    install_dev_folder, load_installed_plugins, open_plugins_panel, plugin_marks, plugins_changed,
+    register_plugins_wiring, report_program_refusal, report_sandbox_refusal, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)
