@@ -149,6 +149,14 @@ impl ColumnScroll {
         }
     }
 
+    /// The height this frame is drawn for: the last one, or a guess before there is one.
+    fn view_height(&self) -> Pixels {
+        match self.handle.bounds().size.height {
+            unknown if unknown == px(0.0) => px(FIRST_VIEW),
+            height => height,
+        }
+    }
+
     fn top_of(&self, anchor: &Anchor) -> Option<Pixels> {
         let index = self
             .drawn
@@ -410,7 +418,17 @@ impl SettingsPanelView {
                 el.opacity(0.0)
             })
             .children(children);
+        let drawn_for = self.column.handle.bounds().size;
+        let panel = cx.weak_entity();
         div()
+            .on_children_prepainted(move |children, window, _| {
+                if children.first().is_some_and(|rows| rows.size != drawn_for) {
+                    let panel = panel.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = panel.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            })
             .flex_1()
             .min_w_0()
             .h_full()
@@ -432,10 +450,7 @@ impl SettingsPanelView {
         if window.is_a11y_active() {
             return vec![true; items.len()];
         }
-        let view = match self.column.handle.bounds().size.height {
-            unknown if unknown == px(0.0) => px(FIRST_VIEW),
-            height => height,
-        };
+        let view = self.column.view_height();
         let end = places.last().map_or(px(0.0), |last| last.top + last.height);
         let top = top.min(end + px(CONTENT_BOTTOM) - view).max(px(0.0));
         let (from, to) = (top - px(NEAR), top + view + px(NEAR));
@@ -550,13 +565,7 @@ impl SettingsPanelView {
                 .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
             Content::Shortcuts => {
                 let shortcuts = self.shortcuts_page(window, cx);
-                let room = match self.column.handle.bounds().size.height {
-                    unknown if unknown == px(0.0) => {
-                        cx.on_next_frame(window, |_, _, cx| cx.notify());
-                        px(FIRST_VIEW)
-                    }
-                    height => height,
-                };
+                let room = self.column.view_height();
                 shortcuts.update(cx, |page, _| {
                     page.set_height(room - px(SHORTCUTS_ROOM_BELOW));
                 });
@@ -654,24 +663,85 @@ impl SettingsPanelView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext, size};
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, size};
     use hikari_settings::{Defaults, WindowId, ids};
     use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
 
     use super::*;
 
-    #[gpui::test]
-    fn page_list_and_rows_stay_together(cx: &mut TestAppContext) {
+    fn new_settings(cx: &mut TestAppContext) -> Entity<SettingsEntity> {
         cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
         });
-        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.new(|_| SettingsEntity::in_memory(Defaults::default()))
+    }
+
+    fn open(
+        settings: Entity<SettingsEntity>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let shown = settings.clone();
-        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
-        cx.simulate_resize(size(px(960.0), px(500.0)));
-        cx.run_until_parked();
+        let (panel, cx) =
+            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+        draw_all_frames(cx);
+        (panel, cx)
+    }
+
+    fn draw_all_frames(cx: &mut VisualTestContext) {
+        for _ in 0..20 {
+            cx.run_until_parked();
+            if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                return;
+            }
+        }
+        panic!("the column never stops asking for frames");
+    }
+
+    fn resize(width: f32, height: f32, cx: &mut VisualTestContext) {
+        cx.simulate_resize(size(px(width), px(height)));
+        draw_all_frames(cx);
+    }
+
+    fn assert_view_is_filled(panel: &Entity<SettingsPanelView>, cx: &VisualTestContext) {
+        panel.read_with(cx, |panel, _| {
+            let column = &panel.column;
+            let view = column.handle.bounds();
+            let (from, to) = (view.top(), view.bottom());
+            let scrolled = column.handle.offset().y;
+            let empty: Vec<_> = column
+                .drawn
+                .iter()
+                .enumerate()
+                .filter(|(_, drawn)| !drawn.whole)
+                .filter_map(|(index, drawn)| Some((drawn, column.handle.bounds_for_item(index)?)))
+                .filter(|(_, at)| at.bottom() + scrolled > from && at.top() + scrolled < to)
+                .map(|(drawn, _)| &drawn.name)
+                .collect();
+            assert!(empty.is_empty(), "{view:?}: {empty:?}");
+        });
+    }
+
+    #[gpui::test]
+    fn the_view_is_filled_when_it_is_higher_than_before(cx: &mut TestAppContext) {
+        let settings = new_settings(cx);
+        let (panel, window) = open(settings.clone(), cx);
+        resize(960.0, 1200.0, window);
+        assert_view_is_filled(&panel, window);
+        window.update(|window, _| window.remove_window());
+
+        let (panel, window) = open(settings, cx);
+        assert_view_is_filled(&panel, window);
+        resize(960.0, 500.0, window);
+        resize(960.0, 1200.0, window);
+        assert_view_is_filled(&panel, window);
+    }
+
+    #[gpui::test]
+    fn page_list_and_rows_stay_together(cx: &mut TestAppContext) {
+        let settings = new_settings(cx);
+        let (panel, cx) = open(settings.clone(), cx);
+        resize(960.0, 500.0, cx);
 
         panel.read_with(cx, |panel, _| {
             let drawn = &panel.column.drawn;
@@ -679,7 +749,7 @@ mod tests {
         });
         for section in ["audio.playback", "video.view"] {
             panel.update(cx, |panel, cx| panel.select_section(section, cx));
-            cx.run_until_parked();
+            draw_all_frames(cx);
             panel.read_with(cx, |panel, _| {
                 let at = Anchor::Section(section.to_owned());
                 let top = panel.column.top_of(&at).expect("drawn");
@@ -697,7 +767,7 @@ mod tests {
             panel.column.handle.set_offset(point(px(0.0), -top));
             cx.notify();
         });
-        cx.run_until_parked();
+        draw_all_frames(cx);
         panel.read_with(cx, |panel, cx| {
             assert_eq!(panel.active_section(), Some("audio.playback"));
             assert_eq!(panel.active_page(), "audio");
