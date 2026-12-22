@@ -348,7 +348,8 @@ fn video_fullscreen_workflow_cycles_bar_steps_frames_hides_idle_and_switches_mon
     let t0 = virtual_clock_origin();
     let mut video = VideoSession::new(t0);
     let decoder = synthetic_video_decoder("?dummy:24000/1001:48:320:240:32:64:96:");
-    let first = video.open_decoder(decoder, t0).expect("open");
+    video.open_decoder(decoder, t0).expect("open");
+    let first = video.current_presented().expect("first frame");
     let plane = first.frame.as_cpu_planes().expect("cpu planes").planes[0]
         .as_ref()
         .expect("bgra plane");

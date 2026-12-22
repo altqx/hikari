@@ -425,10 +425,7 @@ pub(crate) fn remove(shell: hikari_settings::WindowId, cx: &mut App) {
 }
 
 pub(crate) fn handle_of(shell: hikari_settings::WindowId, cx: &App) -> Option<AnyWindowHandle> {
-    let windows = cx.try_global::<ShellWindows>()?;
-    let mut open = windows.open.iter();
-    open.find(|w| shell_window_of(w.id, cx) == Some(shell))
-        .map(|w| w.handle)
+    hikari_shell::shell_window_handle(shell, cx)
 }
 
 /// The shell window used last, or the newest one.
