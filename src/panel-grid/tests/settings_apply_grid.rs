@@ -8,6 +8,7 @@ use hikari_document::{Document, DocumentSession, DraftChange, Selection, Subtitl
 use hikari_grid_core::{
     GridColumn, GridTagsMode, PasteConversion, ReadingLimits, SplitUnit, column,
 };
+use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
     DEFAULT_ROW_HEIGHT, GridPanelView, GridView, SplitEveryPreference, format_column_widths,
     format_split_every, grid_font_size_px, grid_row_height_for_font_size, grid_scroll_position,
@@ -951,4 +952,18 @@ fn keyframe_and_video_commands_use_the_open_video(cx: &mut TestAppContext) {
     run("GLOBAL_SELECT_FROM_VIDEO", cx);
     let selected = cx.read(|cx| session.read(cx).selection().active);
     assert_ne!(selected, Some(first));
+}
+
+#[test]
+fn the_filter_field_shares_the_header_and_leaves_when_it_does_not_fit() {
+    let label = 150.0;
+    for (room, beside, width) in [
+        (f32::INFINITY, 0.0, Some(240.0)),
+        (180.7, 0.0, Some(180.0)),
+        (300.0, label, Some(150.0)),
+        (200.0, label, None),
+        (0.0, 0.0, None),
+    ] {
+        assert_eq!(filter_field_width(room, beside), width, "{room} {beside}");
+    }
 }

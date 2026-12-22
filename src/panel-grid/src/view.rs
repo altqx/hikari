@@ -18,7 +18,7 @@ use hikari_a11y::{
     AnnouncementHost, AnnouncementHostHandle, TableA11yAction, VirtualTableA11yState,
     attach_virtual_table_a11y,
 };
-use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
+use hikari_dock::{BasePanel, DockPanelEntry, DockToolbarRoom, Panel, PanelEvent};
 use hikari_document::{
     ChangeState, CommandRefusal, DocumentId, DocumentSession, Selection, SubtitleDocument,
 };
@@ -64,7 +64,8 @@ use crate::folds::{
     paint_group_box, shown_text,
 };
 use crate::geometry::{
-    ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width, text_indent,
+    ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width, filter_field_width,
+    text_indent,
 };
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -80,6 +81,7 @@ pub const PANEL_GRID: &str = "grid";
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CELL_PAD_X: f32 = 4.0;
 const KEYBOARD_MENU_INSET: f32 = 12.0;
+const HEADER_TOOLS_GAP: f32 = 8.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -4084,19 +4086,32 @@ impl Panel for GridPanelView {
                 (text, color)
             })
         };
+        let tabular_digits = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+        let progress_room = progress.as_ref().map_or(0.0, |(text, color)| {
+            let ui_font = Font {
+                features: tabular_digits.clone(),
+                ..font(UiFont::current(cx).family)
+            };
+            let text_system = window.text_system();
+            let shaped = shape_one_line(text_system, text, &ui_font, *color, px(BODY_TEXT));
+            f32::from(shaped.width).ceil() + HEADER_TOOLS_GAP
+        });
+        let header_room = cx
+            .try_global::<DockToolbarRoom>()
+            .map_or(f32::INFINITY, |room| room.0);
+        let field_width = filter_field_width(header_room, progress_room)?;
         Some(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(HEADER_TOOLS_GAP))
                 .child(
                     div()
                         .id("grid-filter")
-                        .w(px(240.0))
-                        .min_w(px(120.0))
+                        .w(px(field_width))
                         .h(px(22.0))
-                        .flex_shrink_1()
+                        .flex_shrink_0()
                         .on_key_down(cx.listener(Self::on_filter_key))
                         .child(
                             TextField::new("grid-filter-field", &input)
@@ -4112,7 +4127,7 @@ impl Panel for GridPanelView {
                             .whitespace_nowrap()
                             .text_size(px(BODY_TEXT))
                             .text_color(color)
-                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                            .font_features(tabular_digits)
                             .child(text),
                     )
                 }),

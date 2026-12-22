@@ -16,6 +16,14 @@ pub const ROW_MARKS_GUTTER_EXTRA: f32 = 8.0;
 pub const BLOCK_MARK_STRIP_WIDTH: f32 = 11.0;
 pub const GROUP_INDENT: f32 = 12.0;
 pub const FOLD_INDENT: f32 = 14.0;
+pub const FILTER_FIELD_WIDTH: f32 = 240.0;
+pub const FILTER_FIELD_MIN_WIDTH: f32 = 120.0;
+
+/// Width of the header's filter field, or `None` when the header has no room for it and `beside`.
+pub fn filter_field_width(header_room: f32, beside: f32) -> Option<f32> {
+    let left = header_room.floor() - beside;
+    (left >= FILTER_FIELD_MIN_WIDTH).then(|| left.min(FILTER_FIELD_WIDTH))
+}
 
 /// Pure vertical scroll-to-row geometry matching `LineGridTest::geometryMapsScrollToRows`.
 #[derive(Debug, Clone, Copy, PartialEq)]
