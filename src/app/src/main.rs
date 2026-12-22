@@ -3,13 +3,16 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
+mod ai_updates;
 mod audio_wiring;
 mod background_open;
 mod document_commands;
 mod lifecycle;
 mod projects;
+mod update_transport;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -396,7 +399,11 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     ai_ports::sidecar_ports(user_folder, &mut ports);
+    let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    if has_ai_updater {
+        ai_updates::install(features.clone(), cx);
+    }
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
     let mcp = Arc::new(AiMcp::new(
         Arc::clone(&settings),

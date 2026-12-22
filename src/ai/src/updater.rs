@@ -6,12 +6,17 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 pub const CHANNEL_TAG: &str = "ai-channel";
 pub const CHANNEL_MANIFEST: &str = "hikari-ai-update.json";
 pub const CHANNEL_SIGNATURE: &str = "hikari-ai-update.json.minisig";
+const CACHED_MANIFEST: &str = "channel.json";
+const CACHED_SIGNATURE: &str = "channel.json.minisig";
+const BUNDLE_RELEASE: &str = "release.json";
 pub const BUNDLE_ENTRY: &str = "hikari-ai.js";
 pub const MAX_CHANNEL_MANIFEST_BYTES: u64 = 256 * 1024;
+const MAX_SIGNATURE_BYTES: u64 = 16 * 1024;
 pub const MAX_RUNTIME_ASSET_BYTES: u64 = 256 << 20;
 pub const MAX_BUNDLE_ASSET_BYTES: u64 = 64 << 20;
 const MAX_EXECUTABLE_BYTES: u64 = 512 << 20;
@@ -392,6 +397,9 @@ pub trait ChannelTransport: Send + Sync {
         etag: Option<&str>,
         max_bytes: u64,
     ) -> Result<FetchOutcome, String>;
+
+    /// Announces the next asset of a download: `before` bytes of `total` are already in.
+    fn plan_asset(&self, _before: u64, _total: u64) {}
 }
 
 /// Manifest signature verification seam wired to minisign at L4.
@@ -575,6 +583,16 @@ fn parse_zip_entries(bytes: &[u8]) -> Option<Vec<ZipEntry>> {
     Some(out)
 }
 
+fn package_versions(about: &Value) -> BTreeMap<String, String> {
+    about
+        .get("packages")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, version)| Some((name.clone(), version.as_str()?.to_owned())))
+        .collect()
+}
+
 /// Manages versioned AI sidecar installs, staged upgrades, rollbacks, and manifest verification.
 pub struct AiSidecarUpdater {
     root: PathBuf,
@@ -594,6 +612,7 @@ pub struct AiSidecarUpdater {
     agents: BTreeMap<String, AgentCompat>,
     rollback: Option<SidecarRollback>,
     etag: Option<String>,
+    last_check: Option<SystemTime>,
     release_meta: BTreeMap<String, (String, BTreeMap<String, String>)>,
 }
 
@@ -622,6 +641,7 @@ impl AiSidecarUpdater {
             agents: BTreeMap::new(),
             rollback: None,
             etag: None,
+            last_check: None,
             release_meta: BTreeMap::new(),
         };
         updater.load();
@@ -658,6 +678,11 @@ impl AiSidecarUpdater {
         self.available_bytes
     }
 
+    /// Returns when a signed manifest was last read, across runs.
+    pub fn last_check(&self) -> Option<SystemTime> {
+        self.last_check
+    }
+
     pub fn newer_needs_app(&self) -> bool {
         self.newer_needs_app
     }
@@ -676,14 +701,18 @@ impl AiSidecarUpdater {
     }
 
     pub fn describe(&mut self) -> Result<u64, SidecarDownloadError> {
-        let channel = self.fetch_verified_channel(false)?.expect("fresh manifest");
+        let channel = self.fetch_verified_channel(false)?;
         let chosen = choose_release(&channel, self.compat, &self.skipped, &self.platform)
             .ok_or(SidecarDownloadError::NoAsset)?;
-        Ok(self.download_size_for(&channel, chosen))
+        Ok(self
+            .missing_assets(&channel, chosen)
+            .iter()
+            .map(|a| a.size)
+            .sum())
     }
 
     pub fn install(&mut self) -> Result<SidecarInstall, SidecarDownloadError> {
-        let channel = self.fetch_verified_channel(false)?.expect("fresh manifest");
+        let channel = self.fetch_verified_channel(false)?;
         let chosen = choose_release(&channel, self.compat, &self.skipped, &self.platform)
             .ok_or(SidecarDownloadError::NoAsset)?
             .clone();
@@ -693,6 +722,7 @@ impl AiSidecarUpdater {
         }
         self.current = chosen.version.clone();
         self.staged.clear();
+        self.clear_available(&chosen.version);
         self.remove_legacy_layout();
         self.prune();
         self.save();
@@ -701,9 +731,7 @@ impl AiSidecarUpdater {
     }
 
     pub fn check(&mut self, download: bool) -> Result<Option<String>, SidecarDownloadError> {
-        let Some(channel) = self.fetch_verified_channel(true)? else {
-            return Ok(None);
-        };
+        let channel = self.fetch_verified_channel(true)?;
         let chosen = choose_release(&channel, self.compat, &self.skipped, &self.platform).cloned();
         let newest = &channel.releases[0];
         self.newer_needs_app = !runs(newest, self.compat);
@@ -747,6 +775,7 @@ impl AiSidecarUpdater {
             self.previous = self.current.clone();
         }
         self.current = std::mem::take(&mut self.staged);
+        self.clear_available(&self.current.clone());
         self.prune();
         self.save();
         true
@@ -762,49 +791,98 @@ impl AiSidecarUpdater {
         if self.current == version {
             self.current = std::mem::take(&mut self.previous);
         }
+        self.clear_available(version);
+        self.prune();
         self.save();
+    }
+
+    fn clear_available(&mut self, version: &str) {
+        if self.available == version {
+            self.available.clear();
+            self.available_bytes = 0;
+        }
     }
 
     fn fetch_verified_channel(
         &mut self,
         conditional: bool,
-    ) -> Result<Option<Channel>, SidecarDownloadError> {
-        let etag = if conditional {
-            self.etag.as_deref()
-        } else {
-            None
-        };
-        let (manifest_bytes, new_etag) =
-            match self
-                .transport
-                .fetch(CHANNEL_MANIFEST, etag, MAX_CHANNEL_MANIFEST_BYTES)
-            {
-                Ok(FetchOutcome::NotModified) => return Ok(None),
-                Ok(FetchOutcome::Body { bytes, etag }) => (bytes, etag),
-                Err(_) => return Err(SidecarDownloadError::Manifest),
-            };
-        let sig_bytes = match self.transport.fetch(CHANNEL_SIGNATURE, None, 16 * 1024) {
-            Ok(FetchOutcome::Body { bytes, .. }) => bytes,
-            _ => return Err(SidecarDownloadError::Signature),
-        };
-        let channel = parse_channel(&manifest_bytes).ok_or(SidecarDownloadError::Signature)?;
+    ) -> Result<Channel, SidecarDownloadError> {
+        let cached = conditional.then(|| self.cached_manifest()).flatten();
+        let etag = cached.as_ref().and(self.etag.clone());
+        match self.transport.fetch(
+            CHANNEL_MANIFEST,
+            etag.as_deref(),
+            MAX_CHANNEL_MANIFEST_BYTES,
+        ) {
+            Ok(FetchOutcome::NotModified) => {
+                let (manifest, signature) = cached.ok_or(SidecarDownloadError::Manifest)?;
+                let used = self.use_manifest(&manifest, &signature, etag);
+                if used.is_err() {
+                    self.etag = None;
+                    self.save();
+                }
+                used
+            }
+            Ok(FetchOutcome::Body { bytes, etag }) => {
+                let signature =
+                    match self
+                        .transport
+                        .fetch(CHANNEL_SIGNATURE, None, MAX_SIGNATURE_BYTES)
+                    {
+                        Ok(FetchOutcome::Body { bytes, .. }) => bytes,
+                        _ => return Err(SidecarDownloadError::Signature),
+                    };
+                self.use_manifest(&bytes, &signature, etag)
+            }
+            Err(_) => Err(SidecarDownloadError::Manifest),
+        }
+    }
+
+    fn cached_manifest(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        Some((
+            fs::read(self.root.join(CACHED_MANIFEST)).ok()?,
+            fs::read(self.root.join(CACHED_SIGNATURE)).ok()?,
+        ))
+    }
+
+    fn use_manifest(
+        &mut self,
+        manifest: &[u8],
+        signature: &[u8],
+        etag: Option<String>,
+    ) -> Result<Channel, SidecarDownloadError> {
+        let channel = parse_channel(manifest).ok_or(SidecarDownloadError::Signature)?;
         if !self.seen.is_empty()
             && compare_versions(&channel.version, &self.seen) == std::cmp::Ordering::Less
         {
             return Err(SidecarDownloadError::Signature);
         }
-        let expected_tag = channel_tag(&channel.version);
         self.verifier
-            .verify_manifest(&manifest_bytes, &sig_bytes, &expected_tag)
+            .verify_manifest(manifest, signature, &channel_tag(&channel.version))
             .map_err(|_| SidecarDownloadError::Signature)?;
 
+        let _ = fs::create_dir_all(&self.root);
+        let cached = fs::write(self.root.join(CACHED_MANIFEST), manifest)
+            .and_then(|()| fs::write(self.root.join(CACHED_SIGNATURE), signature));
         self.seen = channel.version.clone();
         self.blocked = channel.blocked.clone();
         self.agents = channel.agents.clone();
-        self.etag = new_etag;
+        self.etag = etag.filter(|_| cached.is_ok());
+        self.last_check = Some(SystemTime::now());
         self.newer_needs_app = !runs(&channel.releases[0], self.compat);
         self.save();
-        Ok(Some(channel))
+        Ok(channel)
+    }
+
+    fn missing_assets(&self, channel: &Channel, release: &SidecarRelease) -> Vec<ChannelAsset> {
+        let runtime = (!self.runtime_exe_path(&release.runtime).is_file())
+            .then(|| channel.runtime_asset(&release.runtime, &self.platform))
+            .flatten();
+        let bundle = self
+            .installation(&release.version)
+            .is_none()
+            .then_some(&release.bundle);
+        runtime.into_iter().chain(bundle).cloned().collect()
     }
 
     fn download_size_for(&self, channel: &Channel, release: &SidecarRelease) -> u64 {
@@ -822,12 +900,20 @@ impl AiSidecarUpdater {
         channel: &Channel,
         release: &SidecarRelease,
     ) -> Result<(), SidecarDownloadError> {
+        let total: u64 = self
+            .missing_assets(channel, release)
+            .iter()
+            .map(|a| a.size)
+            .sum();
+        let mut before = 0;
         let rt_exe = self.runtime_exe_path(&release.runtime);
         if !rt_exe.is_file() {
             let rt_asset = channel
                 .runtime_asset(&release.runtime, &self.platform)
                 .ok_or(SidecarDownloadError::NoAsset)?;
+            self.transport.plan_asset(before, total);
             let bytes = self.fetch_verified_asset(rt_asset)?;
+            before += rt_asset.size;
             let part = self.root.join("runtime.part");
             let _ = fs::create_dir_all(&self.root);
             if fs::write(&part, &bytes).is_err() {
@@ -853,12 +939,25 @@ impl AiSidecarUpdater {
             }
         }
 
+        if self.installation(&release.version).is_some() {
+            return Ok(());
+        }
+        self.transport.plan_asset(before, total);
         let bundle_bytes = self.fetch_verified_asset(&release.bundle)?;
         let b_tmp = self.bundle_dir(&release.version).with_extension("tmp");
         let _ = fs::remove_dir_all(&b_tmp);
         if !unzip_bundle(&bundle_bytes, &b_tmp) {
             let _ = fs::remove_dir_all(&b_tmp);
             return Err(SidecarDownloadError::Unpack);
+        }
+        let about = json!({
+            "version": release.version,
+            "runtime": release.runtime,
+            "packages": release.packages,
+        });
+        if fs::write(b_tmp.join(BUNDLE_RELEASE), about.to_string()).is_err() {
+            let _ = fs::remove_dir_all(&b_tmp);
+            return Err(SidecarDownloadError::Disk);
         }
         let b_dir = self.bundle_dir(&release.version);
         let _ = fs::remove_dir_all(&b_dir);
@@ -1000,7 +1099,26 @@ impl AiSidecarUpdater {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        self.etag = o.get("etag").and_then(Value::as_str).map(str::to_owned);
+        self.etag = o
+            .get("etag")
+            .and_then(Value::as_str)
+            .filter(|e| !e.is_empty())
+            .map(str::to_owned);
+        self.last_check = o
+            .get("checked")
+            .and_then(Value::as_str)
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+            .and_then(|t| SystemTime::try_from(t).ok());
+        self.available = o
+            .get("available")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        self.available_bytes = o.get("availableBytes").and_then(Value::as_u64).unwrap_or(0);
+        self.newer_needs_app = o
+            .get("newerNeedsApp")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         self.skipped = o
             .get("skipped")
             .and_then(Value::as_array)
@@ -1028,15 +1146,25 @@ impl AiSidecarUpdater {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                let mut pkgs = BTreeMap::new();
-                if let Some(po) = mv.get("packages").and_then(Value::as_object) {
-                    for (k, pv) in po {
-                        if let Some(s) = pv.as_str() {
-                            pkgs.insert(k.clone(), s.to_owned());
-                        }
-                    }
-                }
-                self.release_meta.insert(ver.clone(), (rt, pkgs));
+                self.release_meta
+                    .insert(ver.clone(), (rt, package_versions(mv)));
+            }
+        }
+        for version in [&self.current, &self.previous, &self.staged] {
+            if version.is_empty() || self.release_meta.contains_key(version) {
+                continue;
+            }
+            let about = fs::read(self.bundle_dir(version).join(BUNDLE_RELEASE))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            if let Some(about) = about
+                && let Some(runtime) = about.get("runtime").and_then(Value::as_str)
+                && is_runtime_id(runtime)
+            {
+                self.release_meta.insert(
+                    version.clone(),
+                    (runtime.to_owned(), package_versions(&about)),
+                );
             }
         }
         if let Some(rb) = o.get("rollback").and_then(Value::as_object) {
@@ -1080,6 +1208,15 @@ impl AiSidecarUpdater {
         if let Some(etag) = &self.etag {
             root.insert("etag".to_owned(), json!(etag));
         }
+        if let Some(checked) = self
+            .last_check
+            .and_then(|t| jiff::Timestamp::try_from(t).ok())
+        {
+            root.insert("checked".to_owned(), json!(checked.to_string()));
+        }
+        root.insert("available".to_owned(), json!(self.available));
+        root.insert("availableBytes".to_owned(), json!(self.available_bytes));
+        root.insert("newerNeedsApp".to_owned(), json!(self.newer_needs_app));
         root.insert("releases".to_owned(), Value::Object(releases));
         if let Some(rb) = &self.rollback {
             root.insert(
@@ -1128,7 +1265,7 @@ pub fn ai_auto_update_off_by_policy(env_value: Option<&str>, policy_file: &Path)
 mod tests {
     use super::*;
 
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
 
     fn temp_root(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(

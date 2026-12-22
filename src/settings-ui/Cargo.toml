@@ -18,6 +18,7 @@ hikari-i18n.workspace = true
 hikari-settings.workspace = true
 hikari-shell.workspace = true
 hikari-theme.workspace = true
+hikari-video = { path = "../video" }
 serde_json.workspace = true
 
 [dev-dependencies]
