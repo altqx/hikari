@@ -50,6 +50,7 @@ pub struct CheckBox {
     shape: Shape,
     wrap: bool,
     disabled: bool,
+    aria_label: Option<SharedString>,
     tooltip: Option<SharedString>,
     focus: Option<FocusHandle>,
     on_toggle: Option<ToggleHandler>,
@@ -66,6 +67,7 @@ impl CheckBox {
             shape: Shape::Check,
             wrap: false,
             disabled: false,
+            aria_label: None,
             tooltip: None,
             focus: None,
             on_toggle: None,
@@ -91,6 +93,12 @@ impl CheckBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// `Accessible.name`, where qt-final set one that differs from the shown text.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
         self
     }
 
@@ -210,7 +218,7 @@ impl RenderOnce for CheckBox {
             } else {
                 accesskit::Role::CheckBox
             })
-            .aria_label(self.label.clone())
+            .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
             .aria_toggled(toggled)
             .flex()
             .flex_row_for(program_direction(cx))
