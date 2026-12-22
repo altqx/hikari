@@ -186,10 +186,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/language_data.py windows-x86_64 out/language-data
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python packaging/notices.py windows-x86_64 out/rust-notices
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python packaging/windows/stage-payload.py `
             --bin-dir target/dist `
             --vsfiltermod out/vsfiltermod `
             --language-data out/language-data `
+            --rust-notices out/rust-notices `
             --out out/package/payload/HikariSub `
             --symbols-out out/symbols/HikariSub
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

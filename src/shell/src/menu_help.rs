@@ -1,7 +1,7 @@
-use std::collections::HashMap;
-
-use gpui::{App, AppContext as _, Entity, Global, SharedString, WindowId};
+use gpui::{App, Global, SharedString};
 use hikari_i18n::{FluentArgs, I18n};
+
+use crate::status_bar::set_status_text;
 
 const MENU_HELP: &[(&str, &str, &str)] = &[
     ("GLOBAL_ABOUT", "main-window-shows-program-info", ""),
@@ -760,47 +760,25 @@ pub fn menu_help_text(key: &str, i18n: &I18n) -> Option<SharedString> {
     Some(SharedString::from(text))
 }
 
-/// The `qt-final` StatusHelp: help for the menu row under the pointer, per window. The status
-/// bar observes [`menu_help`] and shows [`MenuHelp::text_for`] while it is `Some`.
+/// Help of the menu row under the pointer, `None` while the pointer is on no row.
 #[derive(Default)]
-pub struct MenuHelp {
-    shown: HashMap<WindowId, SharedString>,
-}
+struct MenuHelp(Option<SharedString>);
 
-impl MenuHelp {
-    pub fn text_for(&self, window: WindowId) -> Option<&SharedString> {
-        self.shown.get(&window)
-    }
-}
+impl Global for MenuHelp {}
 
-struct MenuHelpHandle(Entity<MenuHelp>);
-
-impl Global for MenuHelpHandle {}
-
-pub fn menu_help(cx: &mut App) -> Entity<MenuHelp> {
-    if let Some(handle) = cx.try_global::<MenuHelpHandle>() {
-        return handle.0.clone();
-    }
-    let entity = cx.new(|_| MenuHelp::default());
-    cx.set_global(MenuHelpHandle(entity.clone()));
-    entity
-}
-
-pub(crate) fn set_menu_help(window: WindowId, text: Option<SharedString>, cx: &mut App) {
-    let unchanged = cx
-        .try_global::<MenuHelpHandle>()
-        .map(|h| h.0.read(cx).shown.get(&window) == text.as_ref())
-        .unwrap_or(text.is_none());
-    if unchanged {
+/// Shows the help of the row the pointer moved to in the status bar, `None` when it left the rows.
+pub(crate) fn show_menu_help(help: Option<SharedString>, cx: &mut App) {
+    let current = cx.default_global::<MenuHelp>();
+    if current.0 == help {
         return;
     }
-    menu_help(cx).update(cx, |help, cx| {
-        match text {
-            Some(text) => help.shown.insert(window, text),
-            None => help.shown.remove(&window),
-        };
-        cx.notify();
-    });
+    current.0.clone_from(&help);
+    set_status_text(help.unwrap_or_default(), cx);
+}
+
+pub(crate) fn clear_menu_help(cx: &mut App) {
+    cx.default_global::<MenuHelp>().0 = None;
+    set_status_text(SharedString::default(), cx);
 }
 
 #[cfg(test)]

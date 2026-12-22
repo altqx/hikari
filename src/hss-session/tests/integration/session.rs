@@ -1,9 +1,9 @@
-use crate::{MemoryIncludes, fixtures, line_of, open, replace};
-use hikari_document::SubtitleDocument;
+use crate::{MemoryIncludes, encode, fixtures, line_of, open, replace};
+use hikari_document::{Command, DocumentSession, SubtitleDocument};
 use hikari_hss::{HssBlock, parse_hss};
-use hikari_hss_session::{HssSaveRefusal, LockReason, UnsupportedEdit, open_hss};
+use hikari_hss_session::{HssBinding, HssSaveRefusal, LockReason, UnsupportedEdit, open_hss};
 use hikari_subtitle::SharedLine;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 fn lf_without_bom(bytes: &[u8]) -> Vec<u8> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -25,13 +25,10 @@ fn conformance_fixtures_open_as_documents_and_save_back_byte_for_byte() {
             continue;
         }
         let bytes = std::fs::read(&path).unwrap();
-        let opened = open_hss(&bytes, None);
-        let doc = SubtitleDocument::new(opened.loaded.document);
-        match opened.binding.encode(&doc) {
+        let doc = SubtitleDocument::new(open_hss(&bytes, None).document);
+        match encode(&doc) {
             Ok(save) => {
                 assert_eq!(save.bytes, lf_without_bom(&bytes), "{}", path.display());
-                let again = save.binding.encode(&doc).unwrap();
-                assert_eq!(again.bytes, save.bytes, "{} after rebase", path.display());
                 checked += 1;
             }
             Err(HssSaveRefusal::ReadOnly(reasons)) => {
@@ -55,14 +52,12 @@ fn blocks_of(bytes: &[u8]) -> Vec<String> {
 #[test]
 fn edits_lay_out_only_the_changed_blocks_and_keep_ids() {
     let source = std::fs::read(fixtures().join("valid-all-blocks.hss")).unwrap();
-    let opened = open_hss(&source, None);
-    let mut doc = SubtitleDocument::new(opened.loaded.document);
-    let binding = opened.binding;
+    let mut doc = SubtitleDocument::new(open_hss(&source, None).document);
 
-    let mut hana = line_of(&doc, &binding, "p7d4n2ce", 0);
+    let mut hana = line_of(&doc, "p7d4n2ce", 0);
     hana.text = b"{\\an8}To the temple.".to_vec();
     replace(&mut doc, hana);
-    let saved = binding.encode(&doc).unwrap();
+    let saved = encode(&doc).unwrap();
 
     let before = blocks_of(&source);
     let after = blocks_of(&saved.bytes);
@@ -79,9 +74,8 @@ fn edits_lay_out_only_the_changed_blocks_and_keep_ids() {
     assert!(changed[0].contains("speaker: Hana Sato"));
     assert!(!changed[0].contains("origin:"), "a hand edit drops origin");
 
-    let binding = saved.binding;
-    let first = line_of(&doc, &binding, "k3m5x2qa", 0);
-    let comment = line_of(&doc, &binding, "x2b6t7mq", 0);
+    let first = line_of(&doc, "k3m5x2qa", 0);
+    let comment = line_of(&doc, "x2b6t7mq", 0);
     let mut added = first.clone();
     added.text = b"Wait!".to_vec();
     doc.insert_line_after(first.id, &SharedLine::new(added))
@@ -89,7 +83,7 @@ fn edits_lay_out_only_the_changed_blocks_and_keep_ids() {
     assert!(doc.remove_line(comment.id));
     assert!(doc.set_script_info(b"Title", b"Episode 5".to_vec()));
 
-    let saved = binding.encode(&doc).unwrap();
+    let saved = encode(&doc).unwrap();
     let reparsed = parse_hss(&saved.bytes).document;
     assert!(reparsed.read_only.is_empty());
     assert_eq!(reparsed.header.title.as_deref(), Some("Episode 5"));
@@ -110,7 +104,7 @@ fn edits_lay_out_only_the_changed_blocks_and_keep_ids() {
     assert!(order[2].starts_with("p7d4n2ce:"));
     assert_eq!(order[3], "r6m2q4za:karaoke");
 
-    assert_eq!(saved.binding.encode(&doc).unwrap().bytes, saved.bytes);
+    assert_eq!(encode(&doc).unwrap().bytes, saved.bytes);
 }
 
 const LOCKED: &str = "HikariSub Source 1
@@ -151,9 +145,9 @@ fn locked_lines_refuse_to_save_instead_of_dropping_edits() {
         ("b2b3c4d5", 0, true, LockReason::Included),
     ];
     for (id, nth, remove, lock) in cases {
-        let (mut doc, binding) = open(LOCKED, &includes);
-        assert_eq!(binding.encode(&doc).unwrap().bytes, LOCKED.as_bytes());
-        let mut line = line_of(&doc, &binding, id, nth);
+        let mut doc = open(LOCKED, &includes);
+        assert_eq!(encode(&doc).unwrap().bytes, LOCKED.as_bytes());
+        let mut line = line_of(&doc, id, nth);
         let target = line.id;
         let expected = if remove {
             assert!(doc.remove_line(target));
@@ -164,9 +158,45 @@ fn locked_lines_refuse_to_save_instead_of_dropping_edits() {
             UnsupportedEdit::LockedLineEdited { line: target, lock }
         };
         assert_eq!(
-            binding.encode(&doc).unwrap_err(),
+            encode(&doc).unwrap_err(),
             HssSaveRefusal::Unsupported(vec![expected]),
             "{id} #{nth}"
         );
     }
+}
+
+#[test]
+fn undo_after_a_save_brings_back_what_the_document_cant_show() {
+    let source = std::fs::read(fixtures().join("valid-all-blocks.hss")).unwrap();
+    let mut session = DocumentSession::from_loaded(open_hss(&source, None));
+    let opened = encode(session.document()).unwrap().bytes;
+    let hana = line_of(session.document(), "p7d4n2ce", 0);
+
+    let mut run = |edit: &dyn Fn(&mut SubtitleDocument) -> bool| {
+        let revision = session.revision();
+        let command = Command::new("Edit", revision, BTreeSet::new(), true, edit);
+        session.run(command).unwrap();
+        String::from_utf8(encode(session.document()).unwrap().bytes).unwrap()
+    };
+    let without_hana = run(&|doc| doc.remove_line(hana.id));
+    assert!(!without_hana.contains("\n@p7d4n2ce"));
+    assert!(
+        without_hana.contains("line: p7d4n2ce"),
+        "the format keeps a note that names a missing Line, and lists it in Problems"
+    );
+    let added = run(&|doc| {
+        let last = doc.lines().last().unwrap().id;
+        doc.insert_line_after(last, &SharedLine::new(hana.clone()))
+            .is_some()
+    });
+    let new_line = session.document().lines().last().unwrap().id;
+    let new_id = HssBinding::of(session.document()).unwrap().hss_id(new_line);
+
+    assert!(session.undo());
+    assert!(session.undo());
+    assert_eq!(encode(session.document()).unwrap().bytes, opened);
+    assert!(session.redo());
+    assert!(session.redo());
+    assert_eq!(encode(session.document()).unwrap().bytes, added.as_bytes());
+    assert!(new_id.is_some_and(|id| added.contains(id.as_str())));
 }
