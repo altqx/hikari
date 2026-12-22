@@ -17,9 +17,11 @@ hikari-file-port = { path = "../file-port" }
 hikari-seams = { path = "../seams" }
 hikari-subtitle.workspace = true
 hikari-tool-process.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar = { version = "=2.7.0", default-features = false }
+ureq.workspace = true
 
 [lints]
 workspace = true

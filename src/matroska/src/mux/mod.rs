@@ -1,9 +1,17 @@
 pub mod chapters;
+mod check;
+mod error;
+mod find;
 pub mod identify;
+mod input_hash;
 pub mod recipes;
 pub mod runner;
 mod tool;
 
+pub use check::verify_muxed_output;
+pub use error::{MuxError, MuxMismatch, TrackFlag, TrackMismatch};
+pub use find::{find_mkvtoolnix, mkvmerge_version};
+pub use input_hash::{VideoHashCache, compute_mux_input_hash, read_input_hashes};
 pub use tool::{is_same_file, read_chapters, read_source};
 
 use std::path::{Path, PathBuf};
@@ -11,19 +19,16 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Minimum MKVToolNix version supported by HikariSub per ADR 0037 / Q941.
-pub const MIN_MKVTOOLNIX_VERSION: MkvToolNixVersion = MkvToolNixVersion {
-    major: 54,
-    minor: 0,
-    patch: 0,
-};
-
-/// Minimum MKVToolNix version supporting legacy font MIME types (`--attachment-mime-type` behavior, Q941).
-pub const LEGACY_FONT_TYPES_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion {
-    major: 67,
-    minor: 0,
-    patch: 0,
-};
+/// The oldest MKVToolNix HikariSub muxes with (ADR 0037, Q941).
+pub const MIN_MKVTOOLNIX_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(54, 0);
+/// The first version with `--track-enabled-flag`.
+pub const ENABLED_FLAG_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(65, 0);
+/// The first version with `--enable-legacy-font-mime-types` (Q955).
+pub const LEGACY_FONT_TYPES_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(67, 0);
+/// The first version that takes `EditionDisplay` in a chapter file.
+pub const EDITION_NAMES_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(71, 0);
+/// The first version with `--stop-after-video-ends`.
+pub const STOP_AFTER_VIDEO_MIN_VERSION: MkvToolNixVersion = MkvToolNixVersion::new(76, 0);
 
 /// Parsed MKVToolNix version (`major.minor.patch`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -31,6 +36,16 @@ pub struct MkvToolNixVersion {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
+}
+
+impl MkvToolNixVersion {
+    pub const fn new(major: u32, minor: u32) -> Self {
+        Self {
+            major,
+            minor,
+            patch: 0,
+        }
+    }
 }
 
 impl std::fmt::Display for MkvToolNixVersion {
@@ -68,129 +83,10 @@ pub fn parse_mkvmerge_version(output: &str) -> Option<MkvToolNixVersion> {
 pub struct MkvToolNixTools {
     pub mkvmerge: PathBuf,
     pub mkvextract: PathBuf,
-    pub mkvpropedit: PathBuf,
-    pub version: Option<MkvToolNixVersion>,
+    pub mkvpropedit: Option<PathBuf>,
+    pub version: MkvToolNixVersion,
     pub bundled: bool,
 }
-
-/// Discovers MKVToolNix programs without ever linking them (GPL-2 / GPL-3 boundary per ADR 0037).
-///
-/// Order: explicit custom folder, then system `PATH`, then optional bundled folder.
-pub fn find_mkvtoolnix(
-    configured_dir: Option<&Path>,
-    bundled_dir: Option<&Path>,
-) -> Option<MkvToolNixTools> {
-    if let Some(dir) = configured_dir
-        && !dir.as_os_str().is_empty()
-        && let Some(tools) = tools_in_dir(dir, false)
-    {
-        return Some(tools);
-    }
-    if let Some(merge) = find_on_path("mkvmerge")
-        && let Some(dir) = merge.parent()
-        && let Some(tools) = tools_in_dir(dir, false)
-    {
-        return Some(tools);
-    }
-    if let Some(dir) = bundled_dir
-        && let Some(tools) = tools_in_dir(dir, true)
-    {
-        return Some(tools);
-    }
-    None
-}
-
-fn tools_in_dir(dir: &Path, bundled: bool) -> Option<MkvToolNixTools> {
-    let merge = find_binary_in_dir(dir, "mkvmerge")?;
-    let extract =
-        find_binary_in_dir(dir, "mkvextract").unwrap_or_else(|| dir.join(exe_name("mkvextract")));
-    let propedit =
-        find_binary_in_dir(dir, "mkvpropedit").unwrap_or_else(|| dir.join(exe_name("mkvpropedit")));
-    Some(MkvToolNixTools {
-        mkvmerge: merge,
-        mkvextract: extract,
-        mkvpropedit: propedit,
-        version: None,
-        bundled,
-    })
-}
-
-fn exe_name(base: &str) -> String {
-    if cfg!(windows) {
-        format!("{base}.exe")
-    } else {
-        base.to_owned()
-    }
-}
-
-fn find_binary_in_dir(dir: &Path, base: &str) -> Option<PathBuf> {
-    let candidates: Vec<String> = if cfg!(windows) {
-        vec![
-            format!("{base}.exe"),
-            format!("{base}.cmd"),
-            base.to_owned(),
-        ]
-    } else {
-        vec![base.to_owned()]
-    };
-    for name in candidates {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
-}
-
-fn find_on_path(base: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        if let Some(found) = find_binary_in_dir(&dir, base) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-/// Categorized muxing / MKVToolNix failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum MuxProblem {
-    MissingTool,
-    ToolTooOld,
-    OutputReplacesInput,
-    OutputExists,
-    HssForbidden,
-    UnknownNameToken,
-    UnsupportedMtxcfgVersion,
-    InvalidInput,
-    Cancelled,
-    ProcessFailed,
-    VerificationFailed,
-}
-
-/// Structured error returned by MKV mux operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MuxError {
-    pub problem: MuxProblem,
-    pub message: String,
-}
-
-impl MuxError {
-    pub fn new(problem: MuxProblem, message: impl Into<String>) -> Self {
-        Self {
-            problem,
-            message: message.into(),
-        }
-    }
-}
-
-impl std::fmt::Display for MuxError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for MuxError {}
 
 /// Matroska track media type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -227,6 +123,8 @@ pub struct SourceTrack {
     pub flags: TrackFlags,
     pub pixel_width: Option<u32>,
     pub pixel_height: Option<u32>,
+    /// The track's size, when the file says it.
+    pub bytes: Option<u64>,
     pub from_earlier_hikarisub_mux: bool,
 }
 
@@ -265,7 +163,6 @@ pub struct MuxSource {
     pub attachments: Vec<SourceAttachment>,
     pub chapter_count: usize,
     pub global_tags_count: usize,
-    pub hikarisub_mux_input_hash: Option<String>,
 }
 
 impl MuxSource {
@@ -291,6 +188,22 @@ pub enum ChapterSourceChoice {
     None,
 }
 
+impl ChapterSourceChoice {
+    /// `wanted` when the inputs have it, else the `.hss` chapters, the video's, or none (Q931).
+    pub fn first_available(wanted: Option<Self>, hss: bool, video: bool) -> Self {
+        let available = |choice: &Self| match choice {
+            Self::Hss => hss,
+            Self::Video => video,
+            Self::None => true,
+        };
+        wanted
+            .into_iter()
+            .chain([Self::Hss, Self::Video])
+            .find(available)
+            .unwrap_or(Self::None)
+    }
+}
+
 /// Planned track entry inside a [`MuxPlan`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuxTrackPlan {
@@ -310,7 +223,55 @@ pub struct MuxTrackPlan {
     pub charset: Option<String>,
     pub cues: Option<String>,
     pub compression: Option<String>,
+    pub tags_file: Option<PathBuf>,
+    /// Video and audio properties by name, each one of [`recipes::TRACK_PROPERTIES`].
+    pub properties: Vec<(String, String)>,
     pub additional_options: Vec<String>,
+    /// The track's size in its source file, when that file says it.
+    pub source_bytes: Option<u64>,
+}
+
+impl MuxTrackPlan {
+    /// A track that is kept and has nothing of its own set.
+    pub fn new(
+        source_file: impl Into<PathBuf>,
+        source_track_id: u64,
+        track_type: TrackType,
+        codec: impl Into<String>,
+    ) -> Self {
+        Self {
+            source_file: source_file.into(),
+            source_track_id,
+            track_type,
+            codec: codec.into(),
+            keep: true,
+            from_source: false,
+            name: None,
+            language: None,
+            flags: TrackFlags::default(),
+            delay_ms: None,
+            stretch_by: None,
+            default_duration: None,
+            timestamps_file: None,
+            charset: None,
+            cues: None,
+            compression: None,
+            tags_file: None,
+            properties: Vec::new(),
+            additional_options: Vec::new(),
+            source_bytes: None,
+        }
+    }
+}
+
+/// An attachment that an input file already has. One the plan doesn't list is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceAttachmentPlan {
+    pub source_file: PathBuf,
+    pub id: u64,
+    pub name: String,
+    pub size: u64,
+    pub keep: bool,
 }
 
 /// Planned attachment to add to the output MKV.
@@ -341,17 +302,49 @@ pub struct MuxPlan {
     pub title: Option<String>,
     pub deterministic_seed: Option<u64>,
     pub tracks: Vec<MuxTrackPlan>,
-    pub keep_source_attachments: bool,
+    pub source_attachments: Vec<SourceAttachmentPlan>,
     pub attachments: Vec<MuxAttachmentPlan>,
     pub chapters_choice: ChapterSourceChoice,
     pub chapters_file: Option<PathBuf>,
     pub global_tags_file: Option<PathBuf>,
+    pub segment_info_file: Option<PathBuf>,
     pub legacy_font_types: bool,
+    pub subset_fonts: bool,
     pub webm_mode: bool,
     pub stop_after_video_ends: bool,
     pub split_args: Vec<String>,
     pub additional_options: Vec<String>,
+    /// Written into the file, so a later run can tell that its inputs didn't change (Q950).
     pub input_hash: Option<String>,
+}
+
+impl MuxPlan {
+    /// The source video, wherever its tracks are in the order.
+    pub fn video_file(&self) -> Option<&Path> {
+        self.tracks
+            .iter()
+            .find(|track| track.from_source)
+            .or_else(|| {
+                self.tracks
+                    .iter()
+                    .find(|track| track.track_type == TrackType::Video)
+            })
+            .map(|track| track.source_file.as_path())
+    }
+
+    /// The files whose tracks go to mkvmerge, in its order. One without a kept track counts only
+    /// when it is the source video, for its chapters, tags and attachments.
+    pub fn track_files(&self) -> Vec<&Path> {
+        let video = self.video_file();
+        let mut files: Vec<&Path> = Vec::new();
+        for track in &self.tracks {
+            let file = track.source_file.as_path();
+            if (track.keep || Some(file) == video) && !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        files
+    }
 }
 
 /// Tokens available for output file name patterns (Q927/Q949).
@@ -366,53 +359,72 @@ pub struct OutputTokens {
     pub crc32: Option<String>,
 }
 
-/// Expands output path tokens (`{video}`, `{hss}`, `{episode}`, `{title}`, `{lang}`, `{height}`, `{crc32}`).
+/// Fills in the name parts of an output path.
 ///
-/// Leaves `{crc32}` literal when `tokens.crc32` is `None` (filled in by rename after verification).
-/// Returns [`MuxProblem::UnknownNameToken`] on any unrecognized `{token}`.
+/// `{crc32}` stays when its value isn't known yet. A value can't add a folder to the path.
 pub fn expand_output_pattern(pattern: &str, tokens: &OutputTokens) -> Result<String, MuxError> {
-    let mut out = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '{' {
-            let mut key = String::new();
-            let mut closed = false;
-            for c in chars.by_ref() {
-                if c == '}' {
-                    closed = true;
-                    break;
-                }
-                key.push(c);
-            }
-            if !closed {
-                return Err(MuxError::new(
-                    MuxProblem::UnknownNameToken,
-                    format!("Unclosed name part {{{key}"),
-                ));
-            }
-            match key.as_str() {
-                "video" => out.push_str(&tokens.video),
-                "hss" => out.push_str(&tokens.hss),
-                "episode" => out.push_str(&tokens.episode),
-                "title" => out.push_str(&tokens.title),
-                "lang" => out.push_str(&tokens.lang),
-                "height" => out.push_str(&tokens.height),
-                "crc32" => match &tokens.crc32 {
-                    Some(hex) => out.push_str(hex),
-                    None => out.push_str("{crc32}"),
-                },
-                other => {
-                    return Err(MuxError::new(
-                        MuxProblem::UnknownNameToken,
-                        format!("Unknown name part {{{other}}}"),
-                    ));
-                }
-            }
-        } else {
-            out.push(ch);
+    expand(pattern, |part| {
+        if part == "crc32" && tokens.crc32.is_none() {
+            return Some("{crc32}".to_owned());
         }
+        tokens.value(part).map(as_part_of_a_file_name)
+    })
+}
+
+/// Fills in the name parts of a title. `{crc32}` isn't one: the title is written before it is known.
+pub fn expand_title(pattern: &str, tokens: &OutputTokens) -> Result<String, MuxError> {
+    let title = expand(pattern, |part| {
+        tokens
+            .value(part)
+            .filter(|_| part != "crc32")
+            .map(str::to_owned)
+    })?;
+    Ok(title.trim().to_owned())
+}
+
+impl OutputTokens {
+    fn value(&self, part: &str) -> Option<&str> {
+        Some(match part {
+            "video" => &self.video,
+            "hss" => &self.hss,
+            "episode" => &self.episode,
+            "title" => &self.title,
+            "lang" => &self.lang,
+            "height" => &self.height,
+            "crc32" => self.crc32.as_deref()?,
+            _ => return None,
+        })
     }
+}
+
+fn expand(pattern: &str, value: impl Fn(&str) -> Option<String>) -> Result<String, MuxError> {
+    let mut out = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    while let Some((before, after)) = rest.split_once('{') {
+        let unknown = |part: &str| MuxError::UnknownNamePart {
+            part: part.to_owned(),
+        };
+        let (part, after) = after.split_once('}').ok_or_else(|| unknown(after))?;
+        out.push_str(before);
+        out.push_str(&value(part).ok_or_else(|| unknown(part))?);
+        rest = after;
+    }
+    out.push_str(rest);
     Ok(out)
+}
+
+fn as_part_of_a_file_name(value: &str) -> String {
+    if !value.is_empty() && value.chars().all(|c| c == '.') {
+        return "_".repeat(value.len());
+    }
+    value
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect()
 }
 
 /// Computes the deterministic mkvmerge seed per Q945 (first 8 bytes of SHA-256 of `seed\0episode`).
