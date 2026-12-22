@@ -228,6 +228,17 @@ jobs:
           HIKARI_MEDIA_HELPER: ${{ github.workspace }}/target/debug/hikari-media-helper
         run: '"$NEXTEST" nextest run -p hikari-media-protocol --test conformance --test goldens --frozen --no-fail-fast'
 
+      - name: Bundled dictionaries and harper-ls
+        env:
+          HIKARI_REQUIRE_BUNDLED_DICTIONARIES: '1'
+          HIKARI_REQUIRE_HARPER_LS: '1'
+        run: |
+          set -euo pipefail
+          python3 packaging/language_data.py linux-x86_64 out/language-data
+          chmod +x out/language-data/harper-ls
+          HIKARI_BUNDLED_DICTIONARIES="$GITHUB_WORKSPACE/out/language-data" HIKARI_HARPER_LS="$GITHUB_WORKSPACE/out/language-data/harper-ls" \
+            "$NEXTEST" nextest run -p hikari-hunspell -p hikari-grammar --features hikari-hunspell/vcpkg --frozen --no-fail-fast
+
       - name: VSFilterMod renderer against the pinned fork release
         run: |
           set -euo pipefail
