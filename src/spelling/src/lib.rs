@@ -2,6 +2,7 @@
 
 mod checker;
 pub mod fake;
+mod merge_folder;
 mod scan;
 mod scripts;
 mod segment;
@@ -12,6 +13,7 @@ pub use checker::{
     InvalidationHandler, PluginDictionary, SharedSpellChecker, SpellCheckStatus, SpellChecker,
     SpellStatus, SpellingBackend, SpellingBackendLoader, WordTier, editor_marks,
 };
+pub use merge_folder::merge_dictionary_folder;
 pub use scan::{
     Misspell, SpellMark, SpellMarkKind, SpellMarks, SpellScratch, check_text,
     check_text_and_brackets, check_text_and_brackets_into, find_misspells, is_all_upper_case,
