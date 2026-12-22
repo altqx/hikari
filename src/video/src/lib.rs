@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod frame;
 pub mod fullscreen;
+pub mod index_helper;
 pub mod indexed_source;
 pub mod overlay;
 pub mod playback;

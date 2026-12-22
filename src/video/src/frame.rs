@@ -1,4 +1,4 @@
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
@@ -523,6 +523,8 @@ pub enum VideoOpenStage {
     NoVideoTrack,
     Source,
     Convert,
+    HelperMissing,
+    HelperEnded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -557,6 +559,11 @@ pub trait VideoDecoder: Send {
     fn timecodes(&self) -> &Timecodes;
 
     fn keyframes(&self) -> &[i64];
+
+    /// The index the video was opened with. A decoder that wraps another passes it on.
+    fn index(&self) -> Option<&MediaIndex> {
+        None
+    }
 
     fn decode_frame(
         &mut self,

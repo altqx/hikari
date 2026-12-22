@@ -1,15 +1,16 @@
 use crate::IndexFileOf;
-use crate::index_file::{first_audio_track, read_or_index};
+use crate::index_file::{first_audio_track, read_current, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
-use hikari_seams::{Timecodes, VideoMetadata};
+use hikari_seams::{MediaIndex, Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, IndexedFrame, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
     VideoDecoderFactory, VideoFrame, VideoOpenStage,
 };
-use std::path::Path;
+use hikari_video::index_helper::IndexHelper;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +34,7 @@ pub struct Ffms2VideoDecoder {
     pts_us: Vec<i64>,
     keyframes: Vec<i64>,
     mode: OutputMode,
+    index: Option<MediaIndex>,
 }
 
 fn kind_to_pixel_format(kind: i32) -> Option<PixelFormat> {
@@ -181,6 +183,7 @@ impl Ffms2VideoDecoder {
             pts_us,
             keyframes,
             mode: OutputMode::NativePlanar,
+            index: None,
         })
     }
 
@@ -272,6 +275,10 @@ impl VideoDecoder for Ffms2VideoDecoder {
 
     fn timecodes(&self) -> &Timecodes {
         &self.timecodes
+    }
+
+    fn index(&self) -> Option<&MediaIndex> {
+        self.index.as_ref()
     }
 
     fn keyframes(&self) -> &[i64] {
@@ -399,13 +406,20 @@ impl VideoDecoder for Ffms2VideoDecoder {
 #[derive(Clone, Default)]
 pub struct Ffms2DecoderFactory {
     threads: i32,
+    media_helper: Option<PathBuf>,
     index_file: Option<IndexFileOf>,
 }
 
 impl Ffms2DecoderFactory {
-    pub fn new(threads: i32, index_file: Option<IndexFileOf>) -> Self {
+    /// Without `media_helper`, videos are indexed in this process.
+    pub fn new(
+        threads: i32,
+        media_helper: Option<PathBuf>,
+        index_file: Option<IndexFileOf>,
+    ) -> Self {
         Self {
             threads,
+            media_helper,
             index_file,
         }
     }
@@ -421,11 +435,35 @@ impl VideoDecoderFactory for Ffms2DecoderFactory {
         path: &Path,
         progress: &mut dyn FnMut(i64, i64) -> bool,
     ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        Ok(Box::new(Ffms2VideoDecoder::open_indexed(
+        let Some(helper) = &self.media_helper else {
+            return Ok(Box::new(Ffms2VideoDecoder::open_indexed(
+                path,
+                self.threads,
+                self.index_file.as_ref(),
+                progress,
+            )?));
+        };
+        init();
+        let mut current = None;
+        let kept_at = |track| self.index_file.as_ref().map(|name| name(path, track));
+        let index = IndexHelper::new(helper).index(
             path,
-            self.threads,
-            self.index_file.as_ref(),
+            &kept_at,
+            &mut |file| {
+                current = read_current(path, file);
+                current.is_some()
+            },
             progress,
-        )?))
+        )?;
+        let path_bytes = path.as_os_str().as_encoded_bytes();
+        let read = match current {
+            Some(read) => read,
+            None => Index::read(index.file().as_os_str().as_encoded_bytes())
+                .and_then(|read| read.belongs_to(path_bytes).map(|()| read))
+                .map_err(open_err(VideoOpenStage::Indexing))?,
+        };
+        let mut decoder = Ffms2VideoDecoder::open_with_index(path_bytes, &read, self.threads)?;
+        decoder.index = Some(index);
+        Ok(Box::new(decoder))
     }
 }

@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const READ_CHUNK: usize = 1 << 16;
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 type PrepareHook = Box<dyn FnOnce(&mut Command) + Send + 'static>;
 type LifecycleHook = Arc<dyn Fn(HostEvent) + Send + Sync + 'static>;
@@ -573,6 +575,8 @@ impl HelperHost {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
         if let Some(prepare) = self
             .inner
             .prepare

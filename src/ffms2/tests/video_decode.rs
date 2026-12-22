@@ -1,5 +1,5 @@
-use hikari_ffms2::Ffms2VideoDecoder;
-use hikari_video::frame::{FramePool, VideoDecoder, VideoFrame};
+use hikari_ffms2::{Ffms2DecoderFactory, Ffms2VideoDecoder};
+use hikari_video::frame::{FramePool, VideoDecoder, VideoDecoderFactory, VideoFrame};
 use hikari_video::playback::{SessionState, VideoSession};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -238,11 +238,12 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
             .and_then(|f| f.set_modified(time))
             .expect("set time");
     };
+    let helper = PathBuf::from(env!("CARGO_BIN_EXE_hikari-media-helper"));
+    let decoders = Ffms2DecoderFactory::new(1, Some(helper.clone()), Some(name));
     let times = || {
-        Ffms2VideoDecoder::open_indexed(&video, 1, Some(&name), &mut |_, _| true)
-            .expect("open")
-            .timecodes()
-            .clone()
+        let opened = decoders.open(&video).expect("open");
+        assert_eq!(opened.index().expect("its index").file(), index);
+        opened.timecodes().clone()
     };
     let written = || {
         fs::metadata(&index)
@@ -278,7 +279,15 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
 
     fs::remove_file(&index).expect("remove");
     let other = webm_fixture("vp9-vfr.webm");
-    Ffms2VideoDecoder::open_indexed(&other, 1, Some(&name), &mut |_, _| true).expect("other video");
+    decoders.open(&other).expect("other video");
     assert_eq!(times(), expected, "another video's index is not used");
+
+    let without_a_folder = Ffms2DecoderFactory::new(1, Some(helper), None);
+    let opened = without_a_folder.open(&video).expect("open");
+    assert_eq!(opened.timecodes(), &expected);
+    let temporary = opened.index().expect("its index").file().to_path_buf();
+    assert!(temporary.exists());
+    drop(opened);
+    assert!(!temporary.exists());
     fs::remove_dir_all(&folder).expect("clean up");
 }

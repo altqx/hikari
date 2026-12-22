@@ -595,6 +595,7 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
             media.update_timeline(
                 |timeline| {
                     timeline.set_video(path, meta, timecodes, keyframes);
+                    timeline.set_video_index(source.media_index());
                     timeline.set_current_frame(Some(0));
                 },
                 cx,

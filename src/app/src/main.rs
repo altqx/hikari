@@ -149,8 +149,14 @@ const PENDING_1B_SERVICES: &[(&str, &str)] = &[
 
 const AUTOMATION_INCLUDE_ENV: &str = "HIKARISUB_AUTOMATION_INCLUDE";
 
-fn lua_helper_path() -> PathBuf {
-    let name = format!("hikari-lua-helper{}", env::consts::EXE_SUFFIX);
+/// `None` in a debug build without a media helper beside it, which then indexes videos itself.
+fn media_helper_path() -> Option<PathBuf> {
+    let helper = helper_path("hikari-media-helper");
+    (!cfg!(debug_assertions) || helper.is_file()).then_some(helper)
+}
+
+fn helper_path(program: &str) -> PathBuf {
+    let name = format!("{program}{}", env::consts::EXE_SUFFIX);
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -633,7 +639,7 @@ fn build_service_registry_with_audio(
         .with_text_measure(Arc::new(font_service.text_measure_port()))
         .with_glyph_outlines(Arc::new(font_service.glyph_outline_port()))
         .with_lua_node_executor(Arc::new(LuaNodeHelper::new(LuaNodeHelperOptions::new(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
         ))))
         .with_regex_engine(Arc::new(Pcre2Engine::new()))
         .with_morph_analyzer(Arc::new(LazyMecabAnalyzer::new(unidic_dirs)));
@@ -769,7 +775,11 @@ fn install_standard_globals(
         let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
         audio_wiring::index_files_in(folders.cache())
     });
-    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    let decoders = Arc::new(Ffms2DecoderFactory::new(
+        0,
+        media_helper_path(),
+        index_file.clone(),
+    ));
     window_media::install(cx);
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
@@ -888,7 +898,7 @@ fn install_standard_globals(
     assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
-            lua_helper_path(),
+            helper_path("hikari-lua-helper"),
             automation_include_dir(),
             default_karaoke_templater(),
             cx,

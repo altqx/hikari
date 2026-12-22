@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod editor;
+pub mod media_index;
 pub mod problems;
 pub mod services;
 pub mod timeline;
@@ -9,6 +10,7 @@ pub mod viewport;
 
 pub use clock::{PlaybackClock, PlaybackRangeUs};
 pub use editor::{EditorField, EditorFocusChannel, EditorFocusRequest, TextOffsetSpace};
+pub use media_index::MediaIndex;
 pub use problems::{
     ComparisonSnapshot, LineComparisonMarks, ProblemCounts, ProblemFix, ProblemMarker,
     ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity, RowMark, RowMarkKind,

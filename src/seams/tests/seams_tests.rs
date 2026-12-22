@@ -7,8 +7,8 @@ use hikari_seams::{
     AudioMetadata, AudioPeakBuckets, AudioPeaksError, AudioPeaksPort, AudioTrackMeta,
     ChapterMarker, CombineOp, ComparisonSnapshot, CompiledRegex, CredentialStore, EditorField,
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
-    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
-    MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
+    GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaIndex,
+    MediaTimeline, MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
     NodePluginDescriptor, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
     PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
     ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
@@ -110,7 +110,10 @@ fn media_timeline_maps_cfr_vfr_and_keyframes() {
     assert_eq!(timeline.frame_bounds_ms(4), Some((200, 242)));
     assert_eq!(timeline.ms_at_frame_for(3, true), Some(200));
 
-    timeline.set_handed_over_index(Some(PathBuf::from("/tmp/ep01.ffindex")));
+    timeline.set_video_index(Some(MediaIndex::saved(
+        PathBuf::from("ep01.ffindex"),
+        Some(1),
+    )));
     timeline.set_audio_tracks(vec![AudioTrackMeta {
         track: 1,
         language: "jpn".to_owned(),

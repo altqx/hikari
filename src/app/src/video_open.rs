@@ -243,6 +243,10 @@ fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
     let reason = match error {
         VideoDecodeError::Open(VideoOpenStage::Read, _) => "video-the-file-could-not-be",
         VideoDecodeError::Open(VideoOpenStage::NoVideoTrack, _) => "video-the-file-has-no-usable",
+        VideoDecodeError::Open(VideoOpenStage::HelperEnded, _) => "video-the-media-helper-ended",
+        VideoDecodeError::Open(VideoOpenStage::HelperMissing, _) => {
+            "video-a-media-component-is-missing"
+        }
         _ => "video-the-video-could-not-be",
     };
     let text = match error {
