@@ -2954,7 +2954,13 @@ impl VideoPanelView {
                 .text_color(pal.muted)
                 .font_family("monospace")
                 .text_align_for(dir)
-                .child(margin_before(div(), 4.0, dir).px(px(4.0)).child(readout)),
+                .child(
+                    margin_before(div(), 4.0, dir)
+                        .px(px(4.0))
+                        .overflow_hidden()
+                        .text_ellipsis_start()
+                        .child(readout),
+                ),
         );
         transport = transport.children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone()));
         if has_video {

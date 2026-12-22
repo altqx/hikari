@@ -63,6 +63,7 @@ pub fn register_media_commands(cx: &mut App) {
     crate::video_follow::install_video_follow(cx);
     crate::project_garbage::install_project_garbage(cx);
     crate::media_association::install_media_association(cx);
+    recent::fill_recent_menus(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
