@@ -436,10 +436,9 @@ impl Render for AlignToVideoWindow {
             .border_color(p.line)
             .overflow_hidden()
             .cursor(gpui::CursorStyle::Crosshair)
-            .tooltip(tip_builder(translate(
-                cx,
-                "video-arrow-keys-move-the-point-bc9cd0a2",
-            )))
+            .role(gpui::accesskit::Role::Image)
+            .aria_label(translate(cx, "video-video-frame"))
+            .aria_description(translate(cx, "video-arrow-keys-move-the-point-bc9cd0a2"))
             .child(bounds_probe(self.still_cell.clone(), Some(cx.entity_id())));
         if let Some(still) = self.still.as_ref() {
             let b = self.still_cell.get();

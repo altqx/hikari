@@ -101,6 +101,7 @@ impl Render for PointPicker {
             .on_key_down(cx.listener(Self::on_key))
             .role(gpui::accesskit::Role::Image)
             .aria_label(translate(cx, "video-video-frame"))
+            .aria_description(translate(cx, "video-arrow-keys-move-the-point-5956a9e4"))
             .relative()
             .size_full()
             .bg(p.field)
