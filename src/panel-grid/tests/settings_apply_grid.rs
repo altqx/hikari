@@ -1084,6 +1084,32 @@ fn filter_after_loading_hides_lines_of_opened_files_but_not_of_reloads(cx: &mut 
 }
 
 #[gpui::test]
+fn hiding_the_selected_line_moves_on_to_the_next_one(cx: &mut TestAppContext) {
+    let (session, _panel) = cx.update(|cx| {
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(5), cx));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let panel = cx.new(|cx| GridPanelView::new(&i18n, WindowId(0), cx));
+        let session = workspace.read(cx).active_session_entity().expect("active");
+        (session, panel)
+    });
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.set_selection(Selection::single(ids[1]), cx);
+        });
+        CommandRegistry::dispatch_global("GRID_HIDE_SELECTED", &Default::default(), None, cx)
+            .expect("hide the selected line");
+    });
+    cx.run_until_parked();
+    let active = cx.read(|cx| session.read(cx).selection().active);
+    assert_eq!(active, Some(ids[2]));
+}
+
+#[gpui::test]
 fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext) {
     fn style_row(items: &[MenuItem], name: &str) -> Option<LiteralMenuItem> {
         items.iter().find_map(|item| match item {

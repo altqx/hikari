@@ -457,19 +457,6 @@ fn edit(
     Ok(json!({ "applied": result.is_ok() }))
 }
 
-fn filter(
-    cx: &mut App,
-    f: impl FnOnce(&mut DocumentSession, Option<&dyn Fn(LineId) -> bool>) -> Result<(), CommandRefusal>,
-) -> Result<Value, CommandError> {
-    let session = require_session(cx)?;
-    let kept = session.read(cx).selection().clone();
-    let out = edit(cx, f)?;
-    session.update(cx, |s, cx| {
-        s.set_selection(kept, cx);
-    });
-    Ok(out)
-}
-
 fn available(need: Need, cx: &App) -> CommandAvailability {
     let ok = active_session(cx).is_some_and(|s| match need {
         Need::Session => true,
@@ -574,7 +561,7 @@ fn insert(
 fn split_text(kind: SplitText) -> impl Fn(&mut App) -> Result<Value, CommandError> {
     move |cx| {
         let mut port = measure(cx);
-        filter(cx, |s, visible| {
+        edit(cx, |s, visible| {
             split_by_text(s, kind, &mut port, &default_word_segments, visible)
         })
     }
@@ -684,7 +671,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
                 return Ok(json!({ "applied": false }));
             };
             let tb = timebase(cx);
-            filter(cx, |s, visible| split_at_video_time(s, &tb, at, visible))
+            edit(cx, |s, visible| split_at_video_time(s, &tb, at, visible))
         });
         register(reg, "GRID_SPLIT_BY_FRAME", Video, |cx| {
             let tb = timebase(cx);
@@ -693,7 +680,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             } else {
                 FrameAnimations::Keep
             };
-            filter(cx, |s, visible| {
+            edit(cx, |s, visible| {
                 split_into_frames(s, &tb, animations, visible)
             })
         });
@@ -724,17 +711,17 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         register(reg, "GLOBAL_SPLIT_BY_KARAOKE", Selection, |cx| {
             let mut port = measure(cx);
             let keep_layout = setting_bool(ids::GRID_SPLIT_KARAOKE_KEEP_LAYOUT, cx);
-            filter(cx, |s, visible| {
+            edit(cx, |s, visible| {
                 let layout = keep_layout.then_some(&mut port as &mut dyn TextMeasurePort);
                 split_by_karaoke(s, layout, visible)
             })
         });
         register(reg, "GRID_TREE_MAKE", Selection, |cx| {
-            filter(cx, |s, visible| make_groups(s, visible))
+            edit(cx, |s, visible| make_groups(s, visible))
         });
         register(reg, "GLOBAL_CONVERT_FOLDS_TO_GROUPS", Session, |cx| {
             let mut converted = None;
-            let out = filter(cx, |s, _| {
+            let out = edit(cx, |s, _| {
                 converted = Some(convert_folds_to_groups(s)?);
                 Ok(())
             });
@@ -774,10 +761,10 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             });
         }
         register(reg, "GRID_HIDE_SELECTED", Selection, |cx| {
-            filter(cx, hide_selected_lines)
+            edit(cx, hide_selected_lines)
         });
         register(reg, "GRID_FILTER_BY_NOTHING", Session, |cx| {
-            filter(cx, |s, _| turn_off_filtering(s))
+            edit(cx, |s, _| turn_off_filtering(s))
         });
         register(reg, "GRID_FILTER", Session, |cx| {
             let settings = update_active_grid(cx, |g, _| FilterSettings {
@@ -790,7 +777,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
                 invert: g.filter_inverted(),
                 add_to_filter: g.add_to_filter(),
             })?;
-            filter(cx, |s, visible| filter_lines(s, &settings, visible, false))
+            edit(cx, |s, visible| filter_lines(s, &settings, visible, false))
         });
         register(reg, "GRID_FILTER_INVERT", Session, |cx| {
             let on = update_active_grid(cx, |g, cx| {
