@@ -94,8 +94,15 @@ impl SessionFonts {
     }
 
     /// Replaces the external directory font pool and advances `generation` if the effective set changed.
-    pub fn set_external_fonts(&mut self, fonts: Vec<FontAttachment>) -> bool {
-        self.external = memory_fonts(fonts, MemoryFontSource::ExternalDirectory);
+    /// The same fonts read again keep the bytes already held.
+    pub fn set_external_fonts(&mut self, fonts: Vec<MemoryFont>) -> bool {
+        let same = |a: &MemoryFont, b: &MemoryFont| a.sha256 == b.sha256 && a.name == b.name;
+        if self.external.len() == fonts.len()
+            && self.external.iter().zip(&fonts).all(|(a, b)| same(a, b))
+        {
+            return false;
+        }
+        self.external = fonts;
         self.rebuild()
     }
 
