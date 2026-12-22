@@ -521,6 +521,7 @@ mod tests {
 
     #[gpui::test]
     fn an_api_caller_loads_and_runs_only_scripts_the_user_let_in(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         let user = std::env::temp_dir().join(format!("hikari-api-scripts-{}", std::process::id()));
         let autoload = user.join("automation").join("Autoload");
         std::fs::create_dir_all(&autoload).unwrap();
