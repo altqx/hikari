@@ -73,6 +73,7 @@ use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
+use hikari_ai::review_controller::ReviewController;
 use hikari_ai_ui::{
     AgentPanelRegistration, AiSettingsBridge, AiSettingsBridgeHandle, AiSettingsPageRegistration,
     AiSettingsTargets, new_ai_settings_store, register_ai_commands,
@@ -469,9 +470,9 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let ai_review = ai_review::install_ai_review(features.clone(), Arc::clone(&settings), cx);
+    let review = Arc::new(ReviewController::new());
     let (agent_host, agent_urls) =
-        agent_host::AppAgentWorkspaceHost::new(api_host, ai_review.review());
+        agent_host::AppAgentWorkspaceHost::new(api_host, Arc::clone(&review));
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
@@ -480,6 +481,13 @@ fn install_ai_runtime(
     );
     agent_host::bind_agent_host(agent_host, agent_urls, cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
+    let ai_review = ai_review::install_ai_review(
+        features.clone(),
+        Arc::clone(&settings),
+        review,
+        agent_controller.clone(),
+        cx,
+    );
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),

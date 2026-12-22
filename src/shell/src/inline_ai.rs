@@ -19,6 +19,8 @@ pub trait InlineAi {
     fn review_strip(&self, cx: &mut App) -> AnyView;
     /// The bar over the Grid that shows a running action and its result.
     fn progress_bar(&self, cx: &mut App) -> AnyView;
+    /// An AI translation's progress and result, for the panel that shows the original text.
+    fn translation_run(&self, cx: &mut App) -> AnyView;
     /// Remembers the text the line editor's next AI menu works on.
     fn set_edited_text(&self, edited: EditedText, cx: &mut App);
     fn menu_rows(&self, submenu: &'static str, cx: &mut App) -> Vec<MenuItem>;

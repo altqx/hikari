@@ -18,6 +18,7 @@ use crate::commands::{CMD_REPEAT_AI_ACTION, selected_lines};
 use crate::inline_ui::{
     InlineAiBarView, InlineAiLayer, InlineBoxRequest, InlineTextField, open_ai_settings,
 };
+use crate::translation_run::TranslationRunView;
 use crate::{tr_cx, tr_fmt_cx};
 
 pub(crate) const CMD_INLINE_ACTION: &str = "ai.inline_action";
@@ -249,6 +250,11 @@ impl InlineAi for InlineAiInApp {
     fn progress_bar(&self, cx: &mut App) -> AnyView {
         let controller = self.0.read(cx).controller().clone();
         cx.new(|cx| InlineAiBarView::new(controller, cx)).into()
+    }
+
+    fn translation_run(&self, cx: &mut App) -> AnyView {
+        let controller = self.0.read(cx).controller().clone();
+        cx.new(|cx| TranslationRunView::new(controller, cx)).into()
     }
 
     fn set_edited_text(&self, edited: EditedText, cx: &mut App) {

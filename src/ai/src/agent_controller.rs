@@ -230,7 +230,6 @@ struct ControllerState {
     agent_models_revision: usize,
     current: String,
     items: Vec<Value>,
-    extra_spent_today: f64,
     busy_source_id: u64,
     callbacks: Callbacks,
 }
@@ -324,7 +323,6 @@ impl AgentController {
             agent_models_revision: 0,
             current: String::new(),
             items: Vec::new(),
-            extra_spent_today: 0.0,
             busy_source_id: 0,
             callbacks: Callbacks::default(),
         }));
@@ -1050,20 +1048,17 @@ impl AgentController {
     }
 
     pub fn spent_today(&self) -> f64 {
-        let base = self.engine().map_or(0.0, |t| t.spent_today());
-        let extra = self.state.lock().expect("agent ctrl").extra_spent_today;
-        base + extra
+        self.engine().map_or(0.0, |t| t.spent_today())
     }
 
     pub fn spend(&self, dollars: f64) {
         if dollars <= 0.0 {
             return;
         }
-        {
-            let mut st = self.state.lock().expect("agent ctrl");
-            st.extra_spent_today += dollars;
+        if let Some(threads) = self.engine() {
+            threads.spend(dollars);
+            self.emit_thread_changed();
         }
-        self.emit_thread_changed();
     }
 
     pub fn daily_cap(&self) -> f64 {

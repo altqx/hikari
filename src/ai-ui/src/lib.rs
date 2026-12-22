@@ -17,6 +17,7 @@ pub mod review_strip;
 pub mod search_suggestions;
 pub mod settings_bridge;
 pub mod settings_page;
+mod translation_run;
 mod widgets;
 
 thread_local! {

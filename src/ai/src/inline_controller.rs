@@ -25,6 +25,7 @@ use crate::requests::{EventSink, TranslateSink};
 
 const PARALLEL_LIMIT: usize = 4;
 const RECENT_KEPT: usize = 5;
+const BEFORE_KEPT: usize = 5;
 const PIPELINE_PASSES: f64 = 3.0;
 const CONFIRM_LINES_THRESHOLD: usize = 50;
 const CONFIRM_DOLLARS_THRESHOLD: f64 = 0.50;
@@ -2110,6 +2111,12 @@ impl InlineAiController {
             let weak_state_files = Arc::downgrade(&self.state);
             let tw = TranslationWiring {
                 lines: wiring,
+                document: Some(picked.document),
+                before: if translation_mode {
+                    translations_before(&doc, picked.send.first().copied())
+                } else {
+                    Vec::new()
+                },
                 translator,
                 reviewer,
                 target_language: ask.language.clone(),
@@ -2386,6 +2393,20 @@ impl InlineAiController {
             cb();
         }
     }
+}
+
+/// The last translated Lines before `first`, oldest first.
+fn translations_before(doc: &SubtitleDocument, first: Option<LineId>) -> Vec<String> {
+    let Some(row) = first.and_then(|first| doc.row(first)) else {
+        return Vec::new();
+    };
+    let translated: Vec<String> = doc
+        .lines()
+        .take(row)
+        .filter(|line| !line.comment && !line.translation.is_empty())
+        .map(|line| stripped(&utf8(&line.translation)))
+        .collect();
+    translated[translated.len().saturating_sub(BEFORE_KEPT)..].to_vec()
 }
 
 fn read_max_cps(settings: &Arc<Mutex<AiSettingsStore>>) -> i32 {

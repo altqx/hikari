@@ -22,6 +22,7 @@ use hikari_shell::{CommandRegistry, I18nHandle, LocaleChanged, active_theme, col
 use hikari_theme::ThemeMetrics;
 
 use crate::review_strip::word_diff_runs;
+use crate::translation_run::TranslationFailures;
 use crate::widgets::{
     Button, check_box, icon, icon_tool_button, primary_button, progress_bar, themed_icon,
 };
@@ -244,7 +245,6 @@ pub enum InlineAiBarEvent {
 /// The bar above the Grid: run progress, the end-of-run notice, and in Manual mode the results popup.
 pub struct InlineAiBarView {
     controller: InlineAiController,
-    translation_shown_elsewhere: bool,
     unticked: Vec<u64>,
     results_open: bool,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -264,7 +264,6 @@ impl InlineAiBarView {
         }
         Self {
             controller,
-            translation_shown_elsewhere: false,
             unticked: Vec::new(),
             results_open: false,
             bounds: Rc::new(Cell::new(None)),
@@ -272,16 +271,11 @@ impl InlineAiBarView {
         }
     }
 
-    pub fn set_translation_shown_elsewhere(&mut self, shown: bool, cx: &mut Context<Self>) {
-        self.translation_shown_elsewhere = shown;
-        cx.notify();
-    }
-
     pub fn controller(&self) -> &InlineAiController {
         &self.controller
     }
 
-    pub fn is_visible(&self) -> bool {
+    pub fn is_visible(&self, cx: &App) -> bool {
         if !self.controller.on() {
             return false;
         }
@@ -289,7 +283,9 @@ impl InlineAiBarView {
         let notice = self.controller.notice();
         let running = progress.running;
         let noticed = !running && !notice.is_empty();
-        let shown_here = !(self.translation_shown_elsewhere && progress.action == "translate");
+        let shown_elsewhere = InlineAiLayer::global(cx)
+            .is_some_and(|layer| layer.read(cx).translation_shown_elsewhere);
+        let shown_here = !(shown_elsewhere && progress.action == "translate");
         (running || noticed) && shown_here
     }
 
@@ -716,7 +712,7 @@ impl Render for InlineAiBarView {
                     .absolute()
                     .size_full(),
             );
-        if self.is_visible() {
+        if self.is_visible(cx) {
             if progress.running {
                 root = root.child(self.render_progress(&progress, window, cx));
             } else if !notice.is_empty() {
@@ -1389,6 +1385,8 @@ pub struct InlineAiLayer {
     controller: InlineAiController,
     inline_box: Entity<InlineAiBoxView>,
     edited: Option<InlineTextField>,
+    translation_shown_elsewhere: bool,
+    failures: TranslationFailures,
 }
 
 pub struct InlineAiLayerHandle(pub Entity<InlineAiLayer>);
@@ -1422,6 +1420,7 @@ impl InlineAiLayer {
                 while rx.try_recv().is_ok() {}
                 let alive = this.update(cx, |layer, cx| {
                     layer.inline_box.update(cx, |_, cx| cx.notify());
+                    layer.failures.follow(&layer.controller, cx);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -1434,11 +1433,21 @@ impl InlineAiLayer {
             controller,
             inline_box,
             edited: None,
+            translation_shown_elsewhere: false,
+            failures: TranslationFailures::default(),
         }
     }
 
     pub fn controller(&self) -> &InlineAiController {
         &self.controller
+    }
+
+    /// Set while the Original text panel shows AI translations, so the Grid's bar doesn't.
+    pub fn set_translation_shown_elsewhere(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.translation_shown_elsewhere != shown {
+            self.translation_shown_elsewhere = shown;
+            cx.notify();
+        }
     }
 
     pub fn has_last(&self) -> bool {

@@ -509,6 +509,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         let _ = dock_for_locale.update(cx, |dock, cx| dock.set_rtl(rtl, cx));
     })
     .detach();
+    crate::ai_review::follow_original_panel(dock, cx);
     cx.on_app_quit(|cx| {
         if in_node_effects(cx)
             && let Some(dock) = self::dock(cx)
