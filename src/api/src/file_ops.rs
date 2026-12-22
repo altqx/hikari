@@ -7,11 +7,12 @@ use serde_json::{Value, json};
 use crate::folder::{
     AI_EXCLUDE_DEFAULTS, excluded_path, folder_entries, path_inside, weakly_canonical,
 };
-use crate::host::{ApiHost, StagedFile};
+use crate::host::{ApiHost, FileHost, StagedFile};
 use crate::registry::{
     Api, ApiError, ApiResult, Caller, GrantedFile, GrantedFolder, PROJECT_FOLDER_HANDLE, err_with,
     errors, fail, fail_with,
 };
+use crate::settings_files::settings_file_name;
 
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -390,6 +391,21 @@ pub(crate) fn op_files_write(
             json!({ "reason": "too_large" }),
         );
     }
+    let known = host
+        .files
+        .as_deref()
+        .map(FileHost::settings_files)
+        .unwrap_or_default();
+    let settings_file = settings_file_name(Path::new(&file.path), &known);
+    if let Some(name) = &settings_file
+        && !caller.reviewed
+    {
+        return fail_with(
+            errors::REFUSED,
+            format!("\"{name}\" holds settings; only the user can change it."),
+            json!({ "file": file.handle, "reason": "user_only" }),
+        );
+    }
     let mut written = json!({ "file": file.handle, "size": bytes.len() });
     if caller.reviewed {
         if host.review.is_none() {
@@ -414,7 +430,7 @@ pub(crate) fn op_files_write(
                 caller_id: &caller.id,
                 caller_label: &caller.label,
                 path: &file.path,
-                name: &file.name,
+                name: settings_file.as_deref().unwrap_or(&file.name),
                 before,
                 after: &bytes,
             });

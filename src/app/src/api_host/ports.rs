@@ -7,15 +7,17 @@ use std::path::{Path, PathBuf};
 use gpui::App;
 use hikari_api::{
     APP_SETTINGS, DocumentHost, FileHost, ProjectHost, ProjectState, SettingInfo, SettingRefusal,
-    SettingsHost, TranslationHost, WorkspaceDocument,
+    SettingsHost, TranslationHost, WorkspaceDocument, project_settings_files,
 };
 use hikari_document::{DocumentId, DocumentSession, Selection, SubtitleDocument, atomic_write};
 use hikari_settings::{
     SETTING_DEFINITIONS, SettingDefinition, SettingDisposition, SettingType, SettingValue,
-    SettingsStorage as _, UNREAD_SETTINGS, WindowId, catalogue_label, find_setting, ids,
-    load_project_file,
+    SettingsFile, SettingsStorage as _, UNREAD_SETTINGS, WindowId, catalogue_label, find_setting,
+    ids, load_project_file,
 };
-use hikari_shell::{SettingsHandle, active_project, document_project, document_settings_window};
+use hikari_shell::{
+    ProjectsHandle, SettingsHandle, active_project, document_project, document_settings_window,
+};
 use hikari_tools::translation_project::honya_folder_for_document;
 use serde_json::{Value, json};
 
@@ -67,9 +69,9 @@ fn read_bounded(path: &str, limit: usize) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-pub(super) struct FilesPort;
+pub(super) struct FilesPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
 
-impl FileHost for FilesPort {
+impl FileHost for FilesPort<'_, '_> {
     fn read(&self, path: &str, at_most: usize) -> Option<Vec<u8>> {
         read_bounded(path, at_most)
     }
@@ -77,6 +79,22 @@ impl FileHost for FilesPort {
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool {
         let target = fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
         atomic_write(&target, bytes, None).is_ok()
+    }
+
+    fn settings_files(&self) -> Vec<PathBuf> {
+        self.0.read(|cx| {
+            let own = cx
+                .try_global::<SettingsHandle>()
+                .and_then(|settings| settings.0.read(cx).file_store())
+                .into_iter()
+                .flat_map(|store| SettingsFile::ALL.map(|file| store.files().path(file)));
+            let projects = cx
+                .try_global::<ProjectsHandle>()
+                .into_iter()
+                .flat_map(|projects| projects.0.read(cx).roots())
+                .flat_map(project_settings_files);
+            own.chain(projects).collect()
+        })
     }
 }
 

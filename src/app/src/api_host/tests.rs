@@ -1,3 +1,4 @@
+use std::fs;
 use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -203,6 +204,101 @@ fn no_caller_changes_a_setting_kept_for_the_user(cx: &mut TestAppContext) {
         }
         let kept = cx.read(|cx| settings.read(cx).hub().value(setting, WindowId::YOURS));
         assert_eq!(kept, setting.default.to_value(), "{id}");
+    }
+}
+
+#[gpui::test]
+fn plugins_cannot_write_settings_files(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("hikari-settings-files-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let kept = dir.join(".hikari");
+    let user = dir.join("user");
+    let settings_files = [kept.join("project.toml"), user.join("settings.toml")];
+    for file in &settings_files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "# kept\n").unwrap();
+    }
+    fs::hard_link(kept.join("project.toml"), dir.join("linked.txt")).unwrap();
+    let _host = cx.update(|cx| {
+        let settings = cx.new(|_| SettingsEntity::open_folder(&user, Defaults::default()));
+        cx.set_global(SettingsHandle(settings));
+        install_api_host(None, cx)
+    });
+    let plugin = Caller {
+        id: "plugin:org.example.writer".to_owned(),
+        ..Caller::default()
+    };
+    let mut write = |path: &str| {
+        cx.update(|cx| {
+            with_api_host(cx, |api, host| {
+                let folder = api.grant_folder(&plugin.id, &dir.to_string_lossy(), true);
+                api.call(
+                    host,
+                    &plugin,
+                    "files.write",
+                    &json!({ "folder": folder, "path": path, "data": "changed" }),
+                )
+            })
+        })
+    };
+
+    let mut refused = vec![
+        ".hikari/project.toml",
+        ".hikari/project.local.toml",
+        ".hikari/credentials.toml",
+        "user/settings.toml",
+        "user/hotkeys.toml",
+        ".HIKARI/Project.TOML",
+        "episode/.hikari/project.toml",
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(kept.join("project.toml"), dir.join("notes.txt")).unwrap();
+        std::os::unix::fs::symlink(&kept, dir.join("notes")).unwrap();
+        refused.extend(["notes.txt", "notes/project.toml"]);
+    }
+    for path in refused {
+        let error = write(path).expect_err(path);
+        assert_eq!(error.code, errors::REFUSED, "{path}");
+        assert_eq!(error.data["reason"], "user_only", "{path}");
+    }
+    write(".hikari/dictionary.txt").expect("other Project files stay writable");
+    write("linked.txt").expect("a hard link is replaced, not followed");
+    for file in &settings_files {
+        assert_eq!(fs::read_to_string(file).unwrap(), "# kept\n");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn no_macro_or_templater_starts_without_an_automation_host(cx: &mut TestAppContext) {
+    let _host = cx.update(|cx| install_api_host(None, cx));
+    let plugin = Caller {
+        id: "plugin:org.example.runner".to_owned(),
+        all_documents: true,
+        ..Caller::default()
+    };
+    for (operation, params, code) in [
+        (
+            "automation.run_macro",
+            json!({ "file": "kara-templater.lua", "macro": "Apply karaoke template" }),
+            errors::UNAVAILABLE,
+        ),
+        (
+            "commands.run",
+            json!({ "command": "macro:kara-templater.lua:0" }),
+            errors::NOT_FOUND,
+        ),
+        (
+            "commands.run",
+            json!({ "command": "karaoke.apply_template" }),
+            errors::NOT_FOUND,
+        ),
+    ] {
+        let refused = cx
+            .update(|cx| with_api_host(cx, |api, host| api.call(host, &plugin, operation, &params)))
+            .expect_err(operation);
+        assert_eq!(refused.code, code, "{operation}");
     }
 }
 

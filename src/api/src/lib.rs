@@ -24,6 +24,7 @@ mod program_ops;
 pub mod reference;
 pub mod registry;
 pub mod schema;
+mod settings_files;
 pub mod skill_check;
 mod skill_ops;
 mod translation_ops;
@@ -72,6 +73,7 @@ pub use schema::{
     JsonParseError, MAX_JSON_DEPTH, SchemaFailure, check_schema, json_eq, parse_strict_json,
     validate,
 };
+pub use settings_files::project_settings_files;
 pub use skill_check::{
     MAX_SKILL_DESCRIPTION, SkillCheck, SkillProblem, SkillText, check_skill, parse_skill,
 };

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use hikari_api::{
     Api, ApiHost, ApiResult, AudioInfo, AudioPeaks, AudioPeaksError, Caller, DocumentHost,
@@ -326,6 +327,10 @@ impl FileHost for FakeFiles {
         }
         self.contents.insert(path.to_owned(), bytes.to_vec());
         true
+    }
+
+    fn settings_files(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 }
 

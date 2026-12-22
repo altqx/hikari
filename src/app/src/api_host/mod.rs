@@ -184,12 +184,12 @@ pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHo
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| Arc::clone(services.regex_engine()));
     let has_settings = cx.has_global::<SettingsHandle>();
-    let mut files_port = FilesPort;
     let git = GitEngine::new();
 
     let out = {
         let cx_cell = RefCell::new(&mut *cx);
         let app = AppCell::new(&cx_cell);
+        let mut files_port = FilesPort(app);
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
         let mut commands_port = CommandsPort {

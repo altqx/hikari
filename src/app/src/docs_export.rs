@@ -552,6 +552,10 @@ fn add_setting_row(
         Value::String(setting_type_name(definition.setting_type).to_owned()),
     );
     obj.insert("default".to_owned(), default_val);
+    obj.insert(
+        "userOnly".to_owned(),
+        Value::Bool(definition.guard().is_some()),
+    );
 
     if control == "number" {
         let bound = binding.is_some_and(|b| b.control == OptionsControl::Number);

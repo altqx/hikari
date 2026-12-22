@@ -2,6 +2,7 @@ use crate::compaction::apply_compaction;
 use crate::policy::{
     AgentMode, Decision, Risk, agent_mode_from_id, agent_mode_id, agent_mode_rank, allowance_key,
     always_ask, asks_permission, decide, decide_mcp, judge_request, judge_verdict, string_at,
+    user_only_setting,
 };
 pub use crate::policy::{MCP_CALL_OPERATION, PLUGIN_TOOL_OPERATION};
 use crate::providers::{
@@ -2765,6 +2766,16 @@ impl AgentThreads {
         }
         if !asks_permission(operation) {
             self.admit_call(&thread.id, operation, params, false, admit);
+            return;
+        }
+        if let Some(setting) = user_only_setting(operation, params) {
+            admit(Err(ApiError::with_data(
+                api_errors::REFUSED,
+                format!(
+                    "Only the user can change \"{setting}\". Tell them what to change it to in Settings."
+                ),
+                json!({ "setting": setting, "reason": "user_only" }),
+            )));
             return;
         }
 

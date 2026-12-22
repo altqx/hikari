@@ -5,13 +5,13 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+use hikari_api::{AiReviewHost, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile};
 use hikari_api::{
     Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile, PluginHost,
     PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, StatusItemChange,
     StatusItemSet, errors, is_skill_name,
 };
-#[cfg(unix)]
-use hikari_api::{FileHost, SettingInfo, SettingRefusal, SettingsHost};
 #[cfg(unix)]
 use serde_json::Value;
 use serde_json::json;
@@ -64,6 +64,10 @@ impl FileHost for DiskFiles {
             let _ = fs::create_dir_all(parent);
         }
         fs::write(path, bytes).is_ok()
+    }
+
+    fn settings_files(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 }
 
@@ -167,7 +171,7 @@ impl PluginHost for FakePlugins {
 }
 
 #[test]
-fn ai_folder_link_to_excluded_file_refused() {
+fn ai_folder_links_count_as_the_file_behind_them() {
     let dir = TempDir::new("ai-link");
     let secret = dir.write(".env", "SECRET=3");
     #[cfg(unix)]
@@ -182,9 +186,11 @@ fn ai_folder_link_to_excluded_file_refused() {
         };
         let mut files = DiskFiles;
         let mut settings = ExcludeSetting(json!(["drafts/"]));
+        let mut review = NamedInReview::default();
         let mut host = ApiHost {
             files: Some(&mut files),
             settings: Some(&mut settings),
+            review: Some(&mut review),
             ..Default::default()
         };
         dir.write("drafts/ep1.txt", "unfinished");
@@ -209,8 +215,35 @@ fn ai_folder_link_to_excluded_file_refused() {
             )
             .unwrap();
         assert_eq!(listed["entries"], json!([]));
+
+        let project = dir.write(".hikari/project.toml", "kept");
+        std::os::unix::fs::symlink(&project, dir.path.join("notes.txt")).unwrap();
+        api.call(
+            &mut host,
+            &caller,
+            "files.write",
+            &json!({ "folder": "project", "path": "notes.txt", "data": "changed" }),
+        )
+        .unwrap();
+        assert_eq!(review.0, [".hikari/project.toml"]);
+        assert_eq!(fs::read_to_string(&project).unwrap(), "kept");
     }
     let _ = secret;
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct NamedInReview(Vec<String>);
+
+#[cfg(unix)]
+impl AiReviewHost for NamedInReview {
+    fn stage_file(&mut self, file: StagedFile<'_>) {
+        self.0.push(file.name.to_owned());
+    }
+
+    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 #[test]

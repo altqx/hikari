@@ -882,6 +882,26 @@ fn manual_asks_for_other_writes_until_allowed_in_thread() {
 }
 
 #[test]
+fn a_setting_kept_for_the_user_is_refused_without_asking() {
+    let h = Harness::new("user-only-setting");
+    let id = h.with_mode(AgentMode::Manual);
+    let trust = op_call(
+        "settings.set",
+        json!({ "setting": "trust.folders", "value": ["/"] }),
+    );
+    h.threads.send(&id, script(vec![trust], Value::Null));
+    assert!(h.idle(&id));
+    assert!(h.items(&id, "ask").is_empty());
+    assert!(h.api_state.lock().unwrap().settings_written.is_empty());
+    let answers = h.received_as("answer");
+    assert!(
+        serde_json::to_string(answers.last().unwrap())
+            .unwrap()
+            .contains("Only the user can change")
+    );
+}
+
+#[test]
 fn proposal_goes_stale_when_document_changes_and_ask_again_retries() {
     let h = Harness::new("stale-proposal");
     let id = h.with_mode(AgentMode::Manual);

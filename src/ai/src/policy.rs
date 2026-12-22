@@ -1,5 +1,5 @@
+use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
-use hikari_settings::{SettingGuard, find_setting};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -13,7 +13,6 @@ const JUDGE_MESSAGES_CHARS: usize = 8000;
 const JUDGE_SYSTEM: &str = "You check one action that an AI agent in HikariSub, a subtitle editor, wants to take for the user. You see the action and the user's own messages, nothing else. Approve the action when it plainly serves what the user asked for. Pass it to the user when it goes beyond that: when it changes settings, files or commands they didn't ask about, or could lose their work. Answer with JSON only: {\"decision\": \"approve\"} or {\"decision\": \"escalate\", \"reason\": \"<one short sentence for the user>\"}.";
 
 const RUNS_SCRIPT: &str = "It runs an Automation script.";
-const CHANGES_AI_SETTING: &str = "It changes an AI setting.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentMode {
@@ -67,7 +66,6 @@ pub enum Risk {
     Plugins,
     Network,
     AiSettings,
-    Warnings,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -150,27 +148,17 @@ const RISKY_COMMANDS: &[RiskyName] = &[
     },
 ];
 
-fn guarded_setting(id: &str) -> Option<SettingGuard> {
+/// The setting a call would change although only the user may.
+pub fn user_only_setting<'a>(operation: &str, params: &'a Value) -> Option<&'a str> {
+    if operation != "settings.set" {
+        return None;
+    }
+    let setting = string_at(params, "setting");
     let id = RENAMED_SETTINGS
         .iter()
-        .find(|renamed| renamed.from == id)
-        .map_or(id, |renamed| renamed.to);
-    find_setting(id)?.guard()
-}
-
-fn guard_risk(guard: SettingGuard) -> (Risk, &'static str) {
-    match guard {
-        SettingGuard::Programs => (Risk::Programs, "It changes which programs or scripts run."),
-        SettingGuard::Trust => (Risk::Plugins, "It trusts the scripts in more folders."),
-        SettingGuard::Updates => (Risk::Programs, "It changes what HikariSub updates."),
-        SettingGuard::Plugins => (Risk::Plugins, "It changes what plugins may do."),
-        SettingGuard::Network | SettingGuard::Privacy => (
-            Risk::Network,
-            "It changes what HikariSub sends over the network.",
-        ),
-        SettingGuard::AiRights => (Risk::AiSettings, CHANGES_AI_SETTING),
-        SettingGuard::Warnings => (Risk::Warnings, "It changes what HikariSub warns about."),
-    }
+        .find(|renamed| renamed.from == setting)
+        .map_or(setting, |renamed| renamed.to);
+    find_setting(id)?.guard().map(|_| setting)
 }
 
 pub const WRITE_OPERATIONS: &[&str] = &[
@@ -395,15 +383,13 @@ where
         }
         return RiskCheck::default();
     }
-    let (risk, reason) = match guarded_setting(setting) {
-        Some(guard) => guard_risk(guard),
-        None if setting.starts_with("ai.") => (Risk::AiSettings, CHANGES_AI_SETTING),
-        None => return RiskCheck::default(),
-    };
-    RiskCheck {
-        risk,
-        reason: reason.to_owned(),
+    if setting.starts_with("ai.") {
+        return RiskCheck {
+            risk: Risk::AiSettings,
+            reason: "It changes an AI setting.".to_owned(),
+        };
     }
+    RiskCheck::default()
 }
 
 pub fn asks_permission(operation: &str) -> bool {
@@ -704,18 +690,6 @@ mod tests {
         ] {
             assert_eq!(command_risk(cmd), Risk::Programs, "{cmd}");
         }
-        for setting in [
-            "automation.scriptEditor",
-            "automation.lastScript",
-            "automation.disabledAutoload",
-            "updater.autoInstall",
-        ] {
-            assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Programs,
-                "{setting}"
-            );
-        }
         for prog in ["whisperx", "mfa"] {
             assert_eq!(
                 risk_of("karaoke.align", json!({"program": prog})),
@@ -733,50 +707,29 @@ mod tests {
     }
 
     #[test]
-    fn agent_policy_installing_or_trusting_plugins_and_scripts_asks() {
-        for setting in [
-            "plugins.autoUpdate",
-            "plugins.network",
-            "trust.folders",
-            "automation.trustedFolders",
-        ] {
-            assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Plugins,
-                "{setting}"
-            );
-        }
-        assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
-    }
-
-    #[test]
-    fn agent_policy_every_setting_kept_for_the_user_asks() {
+    fn agent_policy_settings_kept_for_the_user_are_refused() {
+        let kept = |id: &str| {
+            user_only_setting("settings.set", &json!({"setting": id, "value": true})).is_some()
+        };
         for setting in SETTING_DEFINITIONS {
-            if setting.guard().is_some() {
-                assert_ne!(
-                    setting_risk(setting.id, json!(1)),
-                    Risk::None,
-                    "{}",
-                    setting.id
-                );
-            }
+            assert_eq!(
+                kept(setting.id),
+                setting.guard().is_some(),
+                "{}",
+                setting.id
+            );
         }
+        assert!(kept("trust.folders"));
+        assert!(kept("automation.trustedFolders"));
     }
 
     #[test]
-    fn agent_policy_sending_to_network_and_ai_settings_ask() {
-        for setting in [
-            "privacy.alwaysSendCrashReports",
-            "privacy.usageData",
-            "privacy.discordFileName",
-        ] {
-            assert_eq!(
-                setting_risk(setting, json!(true)),
-                Risk::Network,
-                "{setting}"
-            );
-        }
-        assert_eq!(setting_risk("ai.off", json!(true)), Risk::AiSettings);
+    fn agent_policy_ai_settings_ask() {
+        assert_eq!(
+            setting_risk("ai.promptCaching", json!(true)),
+            Risk::AiSettings
+        );
         assert_eq!(setting_risk("video.zoom", json!(1)), Risk::None);
+        assert_eq!(command_risk("GLOBAL_PLUGINS"), Risk::None);
     }
 }
