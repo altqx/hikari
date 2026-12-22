@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, Global, Keystroke, KeystrokeEvent, Modifiers,
-    Pixels, Point, Subscription, Window,
+    App, Context, Entity, EventEmitter, Global, Keystroke, KeystrokeEvent, Modifiers, Subscription,
+    Window,
 };
 use hikari_hotkeys::{
     AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
@@ -638,6 +638,13 @@ impl Keymap {
         global(key)
             .or_else(|| global(NormalizedKey::from_keystroke(&main_row_keystroke(ks)?)?))
             .map(String::as_str)
+    }
+
+    /// The command `scope` itself binds to `ks`, without falling back to
+    /// [`HotkeyWindow::Global`].
+    pub fn resolve_in_scope(&self, scope: HotkeyWindow, ks: &Keystroke) -> Option<&str> {
+        let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
+        self.dispatch.get(&(scope, key)).map(String::as_str)
     }
 
     pub fn shortcut_for(&self, action: &str, preferred: Option<HotkeyWindow>) -> Option<&str> {
@@ -1316,88 +1323,6 @@ impl KeymapEntity {
                 let _ = s.apply_hotkey_overrides(&changes, cx);
             });
         }
-    }
-}
-
-/// Routes panel shortcuts to whichever panel currently lies under the pointer, falling back to the focused panel.
-#[derive(Debug, Clone, Default)]
-pub struct HoveredPanelKeyRouter {
-    focused_panel: HotkeyWindow,
-    panel_bounds: HashMap<HotkeyWindow, Bounds<Pixels>>,
-    pointer: Option<Point<Pixels>>,
-}
-
-impl HoveredPanelKeyRouter {
-    pub fn new(focused_panel: HotkeyWindow) -> Self {
-        Self {
-            focused_panel,
-            panel_bounds: HashMap::new(),
-            pointer: None,
-        }
-    }
-
-    pub fn focused_panel(&self) -> HotkeyWindow {
-        self.focused_panel
-    }
-
-    pub fn set_focused_panel(&mut self, panel: HotkeyWindow) {
-        self.focused_panel = panel;
-    }
-
-    pub fn set_panel_bounds(&mut self, panel: HotkeyWindow, bounds: Bounds<Pixels>) {
-        self.panel_bounds.insert(panel, bounds);
-    }
-
-    pub fn remove_panel_bounds(&mut self, panel: HotkeyWindow) {
-        self.panel_bounds.remove(&panel);
-    }
-
-    pub fn set_pointer(&mut self, pointer: Option<Point<Pixels>>) {
-        self.pointer = pointer;
-    }
-
-    /// Returns the panel whose live bounds currently contain the pointer, clearing stale hover automatically.
-    pub fn hovered_panel(&self) -> Option<HotkeyWindow> {
-        let pt = self.pointer?;
-        for window in HotkeyWindow::ALL {
-            if let Some(bounds) = self.panel_bounds.get(&window)
-                && pt.x >= bounds.origin.x
-                && pt.x < bounds.origin.x + bounds.size.width
-                && pt.y >= bounds.origin.y
-                && pt.y < bounds.origin.y + bounds.size.height
-            {
-                return Some(window);
-            }
-        }
-        None
-    }
-
-    /// Resolves `ks` in the hovered panel (if any) or the focused panel, falling back to [`HotkeyWindow::Global`].
-    pub fn resolve_keystroke(
-        &self,
-        keymap: &KeymapEntity,
-        ks: &Keystroke,
-        in_text_field: bool,
-        allow_numpad_hotkeys: bool,
-        installed_tag_buttons: usize,
-    ) -> Option<(HotkeyWindow, String)> {
-        let target = self.hovered_panel().unwrap_or(self.focused_panel);
-        if let Some(symbol) =
-            keymap.action_for_window(target, ks, allow_numpad_hotkeys, installed_tag_buttons)
-        {
-            return Some((target, symbol));
-        }
-        if target != HotkeyWindow::Global
-            && let Some(symbol) = keymap.keymap().resolve_keystroke(
-                HotkeyWindow::Global,
-                ks,
-                in_text_field,
-                allow_numpad_hotkeys,
-            )
-        {
-            return Some((HotkeyWindow::Global, symbol.to_owned()));
-        }
-        None
     }
 }
 

@@ -8,7 +8,7 @@ use crate::commands::{CommandRegistry, KeyDispatchContext};
 use crate::controls::mark_focused_as_tab;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
-use crate::pointer_focus::note_used_text_field;
+use crate::pointer_focus::{note_used_text_field, run_shortcut_of_hovered_panel};
 use crate::timing_keys::run_timing_key;
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
@@ -73,7 +73,9 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
             keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         note_used_text_field(window, cx);
-        if menu_intercept(&event.keystroke, window, cx) {
+        if menu_intercept(&event.keystroke, window, cx)
+            || run_shortcut_of_hovered_panel(&event.keystroke, window, cx)
+        {
             cx.stop_propagation();
         }
     });

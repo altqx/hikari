@@ -1,7 +1,9 @@
+use std::sync::{Arc, Mutex};
+
 use gpui::{
-    App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext,
-    VisualTestContext, Window, div, point, px, size,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use gpui_component::dock::{BasePanel, Panel, PanelEvent};
 use hikari_dock::{
@@ -10,9 +12,18 @@ use hikari_dock::{
 };
 use hikari_settings::{SettingValue, ids};
 use hikari_shell::{
-    SettingsEntity, SettingsHandle, TEXT_INPUT_KEY_CONTEXT, controls::focus_as_tab,
-    install_pointer_focus, install_shell_globals, note_used_text_field,
+    CommandRegistry, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, HotkeyWindow, SettingsEntity,
+    SettingsHandle, TEXT_INPUT_KEY_CONTEXT, controls::focus_as_tab, install_pointer_focus,
+    install_shell_globals, note_used_text_field,
 };
+
+fn scope_of(panel: &str) -> Option<HotkeyWindow> {
+    match panel {
+        "grid" => Some(HotkeyWindow::Grid),
+        "Editor" => Some(HotkeyWindow::Editor),
+        _ => None,
+    }
+}
 
 struct TestPanel {
     name: &'static str,
@@ -42,7 +53,15 @@ impl Panel for TestPanel {
 
 impl Render for TestPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().children(self.field.as_ref().map(|field| {
+        let context = match scope_of(self.name) {
+            Some(HotkeyWindow::Grid) => GRID_KEY_CONTEXT,
+            _ => EDITOR_KEY_CONTEXT,
+        };
+        let panel = div()
+            .size_full()
+            .key_context(context)
+            .track_focus(&self.focus);
+        panel.children(self.field.as_ref().map(|field| {
             div()
                 .size_full()
                 .key_context(TEXT_INPUT_KEY_CONTEXT)
@@ -61,8 +80,7 @@ fn entry(name: &'static str, has_field: bool, cx: &mut App) -> DockPanelEntry {
     DockPanelEntry::new(DockPanelMeta::new(name, name), panel)
 }
 
-#[gpui::test]
-fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContext) {
+fn dock_of_two(cx: &mut TestAppContext) -> (Entity<DockWorkspace>, &mut VisualTestContext) {
     let (dock, vcx) = cx.add_window_view(|window, cx| {
         gpui_component::init(cx);
         install_shell_globals(cx);
@@ -96,9 +114,15 @@ fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContex
     vcx.simulate_resize(size(px(1200.0), px(800.0)));
     vcx.update(|window, cx| {
         window.activate_window();
-        install_pointer_focus(&dock, cx);
+        install_pointer_focus(&dock, scope_of, cx);
     });
     vcx.run_until_parked();
+    (dock, vcx)
+}
+
+#[gpui::test]
+fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContext) {
+    let (dock, vcx) = dock_of_two(cx);
 
     let grid = point(px(300.0), px(400.0));
     let editor = point(px(900.0), px(400.0));
@@ -170,4 +194,58 @@ fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContex
         });
     });
     assert_eq!(move_to(grid, None, vcx), None, "turned off");
+}
+
+#[gpui::test]
+fn shortcuts_go_to_the_panel_under_the_pointer_before_the_focused_one(cx: &mut TestAppContext) {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let commands = [
+        "GRID_DUPLICATE_LINES",
+        "GRID_MOVE_UP",
+        "EDITBOX_FIND_NEXT_DOUBTFUL",
+        "EDITBOX_INSERT_ITALIC",
+        "GLOBAL_SHOW_SHIFT_TIMES",
+    ];
+    cx.update(|cx| {
+        let mut registry = CommandRegistry::new();
+        for command in commands {
+            let ran = Arc::clone(&ran);
+            registry.register_handler(command, move |_, _, _| {
+                ran.lock().unwrap().push(command);
+                Ok(serde_json::Value::Null)
+            });
+        }
+        cx.set_global(registry);
+    });
+    let (dock, vcx) = dock_of_two(cx);
+    let mut press = |pointer_x: f32, focused: &str, in_field: bool, keys: &str| {
+        vcx.simulate_mouse_move(point(px(pointer_x), px(400.0)), None, Modifiers::default());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            let panel = dock.read(cx).catalog().get(focused).unwrap();
+            if in_field {
+                dock.update(cx, |dock, cx| dock.focus_panel(focused, window, cx));
+            } else {
+                window.focus(&panel.focus_handle(cx), cx);
+            }
+        });
+        vcx.simulate_keystrokes(keys);
+        std::mem::take(&mut *ran.lock().unwrap())
+    };
+    let (over_grid, over_editor) = (300.0, 900.0);
+
+    assert!(press(over_grid, "Editor", true, "ctrl-d").is_empty());
+    assert_eq!(
+        press(over_editor, "grid", false, "ctrl-d"),
+        ["EDITBOX_FIND_NEXT_DOUBTFUL"]
+    );
+    assert_eq!(
+        press(over_grid, "Editor", false, "ctrl-d"),
+        ["GRID_DUPLICATE_LINES"]
+    );
+    assert_eq!(
+        press(over_grid, "Editor", false, "ctrl-i"),
+        ["GLOBAL_SHOW_SHIFT_TIMES"]
+    );
+    assert!(press(over_editor, "grid", false, "alt-up").is_empty());
 }

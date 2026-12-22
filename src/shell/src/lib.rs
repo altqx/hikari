@@ -172,15 +172,14 @@ pub use key_router::{
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
-    HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
-    LegacyMacroBinding, ScriptCommandEntry, accel_of_portable, alias_of_legacy_name,
-    audio_default_hotkeys, capture_hotkey, capture_refusal_ftl, capture_refusal_text,
-    check_stored_shortcuts, display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id,
-    hotkey_id_of, hotkey_label, hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of,
-    hotkey_window_short_ftl_id, is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of,
-    main_default_hotkeys, open_button_shortcut_gesture, open_shortcut_gesture, parse_accel,
-    parse_legacy_script_hotkeys, portable_keys, retired_hotkey_notice_ftl, shown_keys,
-    text_field_owns_key,
+    HotkeyWindow, Keymap, KeymapChanged, KeymapEntity, KeymapHandle, LegacyMacroBinding,
+    ScriptCommandEntry, accel_of_portable, alias_of_legacy_name, audio_default_hotkeys,
+    capture_hotkey, capture_refusal_ftl, capture_refusal_text, check_stored_shortcuts,
+    display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
+    hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
+    is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
+    open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
+    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -235,7 +234,7 @@ pub use panel_chrome::{
 };
 pub use pending_edits::commit_pending_edits;
 pub use pointer_focus::{
-    focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
+    PanelScope, focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
 };
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,

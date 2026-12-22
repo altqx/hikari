@@ -462,7 +462,7 @@ pub(crate) fn build_dock(
     if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
         follow_projects(shell, cx);
     }
-    install_pointer_focus(&dock, cx);
+    install_pointer_focus(&dock, ids::shortcut_scope, cx);
     status::install(cx);
     subscribe(&dock, context_menu, cx);
     api::install(&dock, cx);
