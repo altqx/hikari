@@ -175,6 +175,7 @@ impl Render for VideoFullscreenRoot {
         let content = self
             .panel
             .update(cx, |panel, cx| panel.render_fullscreen_window(window, cx));
+        let name = self.panel.read(cx).t("video-full-screen-video", cx);
         let panel_move = self.panel.clone();
         let panel_hover = self.panel.clone();
         let panel_key_down = self.panel.clone();
@@ -182,6 +183,8 @@ impl Render for VideoFullscreenRoot {
         let panel_menu_key = self.panel.clone();
         div()
             .id("video-fullscreen-root")
+            .role(gpui::accesskit::Role::Pane)
+            .aria_label(name)
             .relative()
             .size_full()
             .ui_font(cx)

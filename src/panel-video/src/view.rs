@@ -1032,6 +1032,9 @@ impl VideoPanelView {
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
+            has_chapters: cx
+                .try_global::<MediaSessionHandle>()
+                .is_some_and(|media| !media.0.read(cx).timeline().chapters().is_empty()),
             is_playing: self.playing,
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
@@ -1054,7 +1057,7 @@ impl VideoPanelView {
 
     /// Copies a snapshot of the shown frame and returns its size.
     pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
-        let snapshot = self.take_snapshot(mode, cx)?;
+        let snapshot = self.capture_snapshot(mode, cx)?;
         let size = (snapshot.width, snapshot.height);
         write_picture_to_clipboard(snapshot.encode_png()?, cx);
         Ok(size)
@@ -1067,7 +1070,7 @@ impl VideoPanelView {
         mode: VideoSnapshotMode,
         cx: &mut Context<Self>,
     ) -> Result<(u32, u32), String> {
-        let snapshot = self.take_snapshot(mode, cx)?;
+        let snapshot = self.capture_snapshot(mode, cx)?;
         let size = (snapshot.width, snapshot.height);
         let png = cx.background_spawn(async move { snapshot.encode_png() });
         self.copying_snapshot = Some(cx.spawn(async move |_, cx| match png.await {
@@ -1083,7 +1086,7 @@ impl VideoPanelView {
         mode: VideoSnapshotMode,
         cx: &App,
     ) -> Result<UnsavedSnapshot, String> {
-        let snapshot = self.take_snapshot(mode, cx)?;
+        let snapshot = self.capture_snapshot(mode, cx)?;
         let path = self
             .active_source(cx)
             .and_then(|source| source.next_snapshot_path())
@@ -1091,7 +1094,12 @@ impl VideoPanelView {
         UnsavedSnapshot::create(snapshot, path)
     }
 
-    fn take_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<VideoSnapshot, String> {
+    /// The shown frame in `mode`.
+    pub fn capture_snapshot(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<VideoSnapshot, String> {
         self.active_source(cx)
             .and_then(|source| source.snapshot(mode))
             .ok_or_else(|| "no paused video frame to take".to_owned())
@@ -3135,7 +3143,7 @@ impl VideoPanelView {
             .items_center()
             .gap(px(4.0))
             .flex_shrink_0();
-        if let Some(input) = self.render_jump_to(pal, props, cx) {
+        if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
         } else {
             let time = if has_video {

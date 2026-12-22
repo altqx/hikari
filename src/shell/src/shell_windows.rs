@@ -149,6 +149,15 @@ pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
         .unwrap_or(closing)
 }
 
+/// The other open shell windows, the first window first: where a tab of `window` can move to.
+pub fn other_shell_windows(window: WindowId, cx: &App) -> Vec<WindowId> {
+    cx.try_global::<ShellWindows>()
+        .map_or_else(Vec::new, |windows| {
+            let others = windows.open.iter().copied();
+            others.filter(|&open| open != window).collect()
+        })
+}
+
 fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     let windows = cx.default_global::<ShellWindows>();
     windows.owners.remove(&closed);

@@ -1,0 +1,20 @@
+[package]
+name = "hikari-hss-mux"
+description = "Converts the chapters of a .hss file to and from the mux engine's types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.hikari]
+layer = "L0"
+
+[dependencies]
+hikari-hss.workspace = true
+hikari-matroska = { path = "../matroska" }
+hikari-subtitle.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

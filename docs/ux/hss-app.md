@@ -31,8 +31,9 @@ Three rules hold for every screen:
 - **File › Convert to .hss…**, after Export as…. In a `.hss` it is greyed, with "This file is a .hss already" under it, as other greyed items give their reason.
 - **The offer** is the last [bar](#the-bars-3), on an `.ass`: "A HikariSub Source file (.hss) keeps karaoke, effects, notes and groups as they are, and works well with Git." **Convert to .hss…** · **Not now** · ×. It shows once for each user: after any of the three it never comes back, and the command stays in the File menu.
 - **The dialog** says "This makes **ep04.hss** beside ep04.ass and opens it. The subtitles look the same." Then:
-  - **What changes:** one row for each kind the file has, with its count (karaoke, templates, QC notes, groups).
+  - **What changes:** one row for each kind the file has, with its count (QC notes, groups; later karaoke and templates). Until karaoke and templates can be edited as `.hss` data, their Lines stay ordinary Lines, here and in the first save of a new document, and the dialog has no row for them. The picture shows the later state.
   - **What isn't carried over:** remarks at the top of the file, a style whose name is already used, fonts that can't be read, and any other row the reader couldn't place, each with its text. With nothing to list, one row: "Everything is carried over."
+  - **Scripts that can load now**, only when there are any: scripts the `.ass` named without saying where they are, so HikariSub didn't find them. Each with its path, and the note "HikariSub asks before it runs one."
   - ☐ **Delete ep04.ass afterwards**, off at first.
   - In a Repository, under it and only with it ticked: ☑ **Commit both changes together: "Convert ep04.ass to ep04.hss"**. "Only these two files are committed. Everything else stays as it is."
   - **Convert** · **Cancel**.
