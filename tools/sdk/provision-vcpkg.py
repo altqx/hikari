@@ -49,6 +49,7 @@ EXPECTED_LIBS: dict[str, dict[str, tuple[str, ...]]] = {
         "swresample": ("libswresample.a",),
         "swscale": ("libswscale.a",),
         "libass": ("libass.a",),
+        "libva": ("libva.a",),
         "luajit": ("libluajit-5.1.a", "libluajit*.a"),
         "hunspell": ("libhunspell-*.a", "libhunspell.a"),
         "clipper2": ("libClipper2.a",),
