@@ -3,10 +3,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, Global, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Global, InteractiveElement,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
@@ -112,6 +113,8 @@ pub struct SpellCheckerPanel {
     language_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     pending_replacement: Option<String>,
     focus_replacement: bool,
+    action_pressed: bool,
+    focus_in: Option<(AnyWindowHandle, Subscription)>,
     _subs: Vec<Subscription>,
 }
 
@@ -155,6 +158,8 @@ impl SpellCheckerPanel {
             language_anchor: Rc::default(),
             pending_replacement: None,
             focus_replacement: false,
+            action_pressed: false,
+            focus_in: None,
             _subs: subs,
         }
     }
@@ -279,6 +284,34 @@ impl SpellCheckerPanel {
         self.checking = true;
         self.focus_replacement = true;
         self.run(WalkOp::Start, cx);
+    }
+
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown_in = window.window_handle();
+        if !matches!(&self.focus_in, Some((followed, _)) if *followed == shown_in) {
+            let focus_in = cx.on_focus_in(&self.focus_handle, window, |this, _, cx| {
+                this.check_what_changed_elsewhere(cx);
+            });
+            self.focus_in = Some((shown_in, focus_in));
+        }
+    }
+
+    /// Restarts the check if the line was edited or left meanwhile, but never under a pressed
+    /// action, which would then act on another word.
+    fn check_what_changed_elsewhere(&mut self, cx: &mut Context<Self>) {
+        if self.checking && self.mode == CheckPanelMode::Spelling && !self.action_pressed {
+            self.run(WalkOp::Activated, cx);
+        }
+    }
+
+    fn holds_actions<E: InteractiveElement>(element: E, cx: &Context<Self>) -> E {
+        element
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.action_pressed = true))
+            .capture_any_mouse_up(cx.listener(|this, _, _, _| this.action_pressed = false))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.action_pressed = false),
+            )
     }
 
     /// Where "Add to dictionary" saves; `None` without a project, which leaves only the user's.
@@ -596,7 +629,7 @@ impl SpellCheckerPanel {
             .items_center()
             .justify_center()
             .p(panel_padding_px())
-            .child(empty)
+            .child(Self::holds_actions(div(), cx).child(empty))
             .into_any_element()
     }
 
@@ -767,7 +800,7 @@ impl SpellCheckerPanel {
                     .child(text),
             );
         }
-        let suggestions = div()
+        let suggestions = Self::holds_actions(div(), cx)
             .w(px(220.0))
             .min_w(px(160.0))
             .h_full()
@@ -779,7 +812,7 @@ impl SpellCheckerPanel {
             .child(list);
         let [replace, replace_all, ignore, ignore_all] = labels;
         let action = |button: Button| div().flex_1().child(button);
-        let actions = div()
+        let actions = Self::holds_actions(div(), cx)
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -866,6 +899,7 @@ fn open_setting(setting: &str, cx: &mut App) {
 
 impl Render for SpellCheckerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_focus(window, cx);
         let c = ControlColours::active(cx);
         let dir = self.i18n.read(cx).direction();
         let found = self.checking

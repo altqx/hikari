@@ -146,6 +146,9 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_document::DocumentSession;
+    use hikari_i18n::I18n;
     use hikari_settings::{Defaults, ids};
     use hikari_shell::{
         OpenProject, ProjectsEntity, SettingsEntity, WorkspaceEntity, add_spelling_word,
@@ -155,6 +158,7 @@ mod tests {
     use hikari_task_pool::TaskPool;
 
     use super::*;
+    use crate::controller::WalkOp;
     use crate::grammar::HarperGrammarBackend;
 
     const SECOND_WINDOW: WindowId = WindowId(1);
@@ -162,9 +166,9 @@ mod tests {
     struct Folder(PathBuf);
 
     impl Folder {
-        fn new() -> Self {
+        fn new(test: &str) -> Self {
             let path =
-                std::env::temp_dir().join(format!("hk-window-spelling-{}", std::process::id()));
+                std::env::temp_dir().join(format!("hk-window-{test}-{}", std::process::id()));
             for part in ["dictionaries", "a/.hikari", "b"] {
                 std::fs::create_dir_all(path.join(part)).unwrap();
             }
@@ -232,7 +236,7 @@ mod tests {
 
     #[gpui::test]
     fn each_window_checks_with_its_own_project_and_the_shared_user_words(cx: &mut TestAppContext) {
-        let folder = Folder::new();
+        let folder = Folder::new("spelling");
         folder.write_words("Hikaru\n");
         let (a, b) = (folder.0.join("a"), folder.0.join("b"));
         cx.update(|cx| install(&folder.0, cx));
@@ -266,5 +270,28 @@ mod tests {
         set_project(FIRST_WINDOW, None, false, cx);
         assert!(!accepts(FIRST_WINDOW, "Hikaru", cx));
         assert!(accepts(FIRST_WINDOW, "Mizuki", cx));
+    }
+
+    #[gpui::test]
+    fn a_check_reads_the_line_still_being_typed(cx: &mut TestAppContext) {
+        let folder = Folder::new("typed-line");
+        cx.update(|cx| install(&folder.0, cx));
+        assert!(accepts(FIRST_WINDOW, "fine", cx));
+        let ass = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,fine\n";
+        let mut session = DocumentSession::from_loaded(load_ass(ass.as_bytes()));
+        let line = session.document().lines().next().unwrap().id;
+        let i18n = I18n::bundled();
+        let mut typed_then = |text: &str, op, cx: &mut TestAppContext| {
+            assert!(session.edit_draft_text(line, text.into()));
+            let spelling = cx.update(|cx| window_spelling_service(FIRST_WINDOW, cx));
+            spelling.update(cx, |spelling, _| {
+                let step = spelling.run_walk_op(1, &mut session, op).0.unwrap();
+                let state = spelling.walk_view_state(Some(&session), false, false, false, &i18n);
+                (step.restarted, state.current.map(|found| found.word))
+            })
+        };
+        let misspelled = Some("fyne".to_owned());
+        assert_eq!(typed_then("fyne", WalkOp::Start, cx), (false, misspelled));
+        assert_eq!(typed_then("fine", WalkOp::Activated, cx), (true, None));
     }
 }

@@ -1059,6 +1059,7 @@ impl SpellingServiceEntity {
                 self.walk_active_doc_id = Some(doc_id);
                 self.walk_started = true;
                 if live {
+                    session.commit_draft();
                     self.shared.with_lock(|c| {
                         self.walk.next(c, session, options);
                     });
@@ -1068,6 +1069,7 @@ impl SpellingServiceEntity {
             WalkOp::Activated => {
                 let other = self.walk_active_doc_id != Some(doc_id);
                 self.walk_active_doc_id = Some(doc_id);
+                session.commit_draft();
                 let restarted = live
                     && self
                         .shared
@@ -1075,7 +1077,7 @@ impl SpellingServiceEntity {
                 (
                     Ok(WalkStep {
                         restarted,
-                        unchanged: false,
+                        unchanged: !restarted,
                     }),
                     false,
                 )
