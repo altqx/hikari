@@ -7,11 +7,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, WindowHandle};
+use hikari_audio_core::kanji_timer::has_karaoke_tags;
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
 use hikari_os_hooks::OsSandbox;
+use hikari_plugin_protocol::ConditionFacts;
 use hikari_plugins_ui::{
-    PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
-    ProjectPluginSettingsGlobal, register_plugins_wiring,
+    CommandConditions, PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration,
+    PluginsUnsandboxed, ProjectPluginSettingsGlobal, register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
@@ -21,6 +23,8 @@ use hikari_shell::{
 use hikari_webview_panel::register_webview_panel;
 
 use crate::ShellWindow;
+use crate::audio_wiring::has_audio;
+use crate::video_wiring::LiveVideoHandle;
 
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
@@ -76,7 +80,28 @@ pub(crate) fn install(
     cx.set_global(ProjectPluginSettingsGlobal(Arc::new(
         project_plugin_settings::AppProjectPluginSettings,
     )));
+    cx.set_global(CommandConditions(Arc::new(window_facts)));
     plugin_programs::install(user_folder.map(Path::to_path_buf), cx);
+}
+
+fn window_facts(cx: &App) -> ConditionFacts {
+    let session = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|workspace| workspace.0.read(cx).active_session(cx));
+    let line = session.and_then(|s| s.document().line(s.selection().active?));
+    ConditionFacts {
+        document: session.is_some(),
+        selected_lines: session.map_or(0, |s| s.selection().selected.len()),
+        video: cx
+            .try_global::<LiveVideoHandle>()
+            .is_some_and(|video| video.0.has_video()),
+        audio: has_audio(cx),
+        karaoke: line.is_some_and(|line| {
+            let text = String::from_utf8_lossy(&line.text);
+            has_karaoke_tags(&text.encode_utf16().collect::<Vec<_>>())
+        }),
+        translation: session.is_some_and(|s| s.document().script_info(b"TLMode") == Some(b"Yes")),
+    }
 }
 
 /// Places each enabled plugin's web view and widget panels in the panel store.

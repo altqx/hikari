@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod commands;
 pub mod controller;
 pub mod coordination;
 pub mod events;
@@ -18,6 +19,9 @@ pub mod wiring;
 use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
 
+pub use commands::{
+    CommandConditions, PluginPaletteCommand, palette_commands, run_palette_command,
+};
 pub use controller::{
     InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
     SelectedPluginTarget,
@@ -51,7 +55,7 @@ pub use wiring::{
     AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginMarks,
     PluginsUnsandboxed, ShowPanel, clear_plugin_marks, install_dev_folder, load_installed_plugins,
     plugin_marks, plugins_changed, register_plugins_wiring, report_program_refusal,
-    report_sandbox_refusal, run_plugin_command, set_plugin_enabled,
+    report_sandbox_refusal, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

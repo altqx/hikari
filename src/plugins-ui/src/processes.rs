@@ -9,7 +9,7 @@ use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::ServiceReply;
 use hikari_plugin_runtime::process::{
     HostLaunchConfig, HostLauncher, HostMessage, HostMessageSink, Notice, PendingCall,
-    PluginProcess, ProcessState, StopReason, Via, Work,
+    PluginProcess, ProcessState, RunRefusal, StopReason, Via, Work,
 };
 use hikari_plugin_runtime::programs::ProgramEvent;
 use hikari_shell::{I18nHandle, ToastLevel};
@@ -229,6 +229,10 @@ pub fn plugin_process_state(plugin: &str, cx: &App) -> Option<ProcessState> {
     read_process(plugin, cx, PluginProcess::state)
 }
 
+pub(crate) fn plugin_load_error(plugin: &str, cx: &App) -> String {
+    read_process(plugin, cx, |process| process.load_error().to_owned()).unwrap_or_default()
+}
+
 /// Whether the plugin is answering something the user just did, and so may open a popup.
 pub fn plugin_answers_user(plugin: &str, cx: &App) -> bool {
     read_process(plugin, cx, PluginProcess::answers_user).unwrap_or(false)
@@ -242,25 +246,18 @@ pub fn queue_plugin_command(
     via: Via,
     done: Option<CommandDone>,
     cx: &mut App,
-) -> Result<(), String> {
-    let not_running = |cx: &App| tr(cx, "plugins-the-plugin-isn-t-running", &[]);
-    if !may_start(cx) {
-        return Err(not_running(cx));
+) -> Result<(), RunRefusal> {
+    if !may_start(cx) || !cx.has_global::<PluginProcesses>() {
+        return Err(RunRefusal::NotRunning);
     }
-    let ticket = cx
-        .has_global::<PluginProcesses>()
-        .then(|| {
-            let processes = cx.global_mut::<PluginProcesses>();
-            let process = processes.processes.get_mut(plugin)?;
-            let ticket = process.run(command, args, via, Instant::now())?;
-            if let Some(done) = done {
-                processes.commands.insert((plugin.to_owned(), ticket), done);
-            }
-            Some(ticket)
-        })
-        .flatten();
-    if ticket.is_none() {
-        return Err(not_running(cx));
+    let processes = cx.global_mut::<PluginProcesses>();
+    let process = processes
+        .processes
+        .get_mut(plugin)
+        .ok_or(RunRefusal::NotRunning)?;
+    let ticket = process.run(command, args, via, Instant::now())?;
+    if let Some(done) = done {
+        processes.commands.insert((plugin.to_owned(), ticket), done);
     }
     pump(cx);
     Ok(())

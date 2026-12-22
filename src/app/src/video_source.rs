@@ -1201,6 +1201,11 @@ impl LiveVideoFrameSource {
         AegisubFrameTimes::from_frame_starts(starts)
     }
 
+    pub(crate) fn has_video(&self) -> bool {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.metadata().is_some()
+    }
+
     pub fn timeline_snapshot(
         &self,
     ) -> Option<(Option<PathBuf>, VideoMetadata, Timecodes, Vec<i32>)> {

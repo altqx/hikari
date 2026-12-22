@@ -265,6 +265,16 @@ pub enum StopReason {
     Crashed,
 }
 
+/// Why a command wasn't queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunRefusal {
+    /// The user stopped a plugin that works in the background, so only the user starts it again.
+    Held,
+    /// The plugin is off, or it didn't load.
+    NotRunning,
+    QueueFull,
+}
+
 /// Names one service call that waits for its answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingCall {
@@ -418,6 +428,7 @@ pub struct PluginProcess {
     link: Option<Box<dyn HostLink>>,
     state: ProcessState,
     load_error: String,
+    held: bool,
     starts: u64,
     next_request: u64,
     next_ticket: u64,
@@ -444,6 +455,7 @@ impl PluginProcess {
             link: None,
             state: ProcessState::Idle,
             load_error: String::new(),
+            held: false,
             starts: 0,
             next_request: 1,
             next_ticket: 1,
@@ -506,6 +518,7 @@ impl PluginProcess {
         if matches!(self.state, ProcessState::Starting | ProcessState::Ready) {
             return;
         }
+        self.held = false;
         self.starts += 1;
         self.state = ProcessState::Starting;
         let link = self
@@ -516,10 +529,22 @@ impl PluginProcess {
         self.next(now);
     }
 
-    /// Queues a command and starts a stopped host. `None` when the plugin didn't load or its queue is full.
-    pub fn run(&mut self, command: &str, args: Value, via: Via, now: Instant) -> Option<u64> {
-        if self.state == ProcessState::LoadFailed || self.queue.len() >= MAX_QUEUED {
-            return None;
+    /// Queues a command and starts a stopped host.
+    pub fn run(
+        &mut self,
+        command: &str,
+        args: Value,
+        via: Via,
+        now: Instant,
+    ) -> Result<u64, RunRefusal> {
+        if self.held {
+            return Err(RunRefusal::Held);
+        }
+        if self.state == ProcessState::LoadFailed {
+            return Err(RunRefusal::NotRunning);
+        }
+        if self.queue.len() >= MAX_QUEUED {
+            return Err(RunRefusal::QueueFull);
         }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
@@ -533,7 +558,7 @@ impl PluginProcess {
             ProcessState::Idle | ProcessState::Stopped => self.start(now),
             _ => self.next(now),
         }
-        Some(ticket)
+        Ok(ticket)
     }
 
     /// Queues an event for a plugin that runs. A queued event with the same `coalesce` key takes the newer data.
@@ -591,6 +616,7 @@ impl PluginProcess {
 
     pub fn force_stop(&mut self) {
         if self.link.is_some() {
+            self.held = self.config.background;
             self.stopped(StopReason::ForceStopped, String::new());
         }
     }
@@ -1165,7 +1191,7 @@ mod tests {
     #[test]
     fn work_runs_one_unit_at_a_time_and_queued_events_take_the_newest_data() {
         let mut b = Bench::started(false);
-        b.process.run("go", json!({}), "menu", b.now);
+        b.process.run("go", json!({}), "menu", b.now).unwrap();
         for revision in 1..=3 {
             let key = Some("document.changed".to_owned());
             b.process.deliver(
@@ -1240,8 +1266,8 @@ mod tests {
     #[test]
     fn a_crash_fails_the_waiting_commands_and_the_next_command_starts_again() {
         let mut b = Bench::started(false);
-        b.process.run("one", json!({}), "menu", b.now);
-        b.process.run("two", json!({}), "menu", b.now);
+        b.process.run("one", json!({}), "menu", b.now).unwrap();
+        b.process.run("two", json!({}), "menu", b.now).unwrap();
         b.call(&ask());
         let Some(Notice::Service { call: stale, .. }) = b.notices().pop() else {
             panic!("the call is passed on");
@@ -1268,11 +1294,22 @@ mod tests {
                 .deliver("document.changed", json!({}), None, b.now)
         );
 
-        b.process.run("three", json!({}), "menu", b.now);
+        b.process.run("three", json!({}), "menu", b.now).unwrap();
         assert_eq!(b.sent_ops().last().unwrap(), "load");
         let before = b.host.sent.lock().unwrap().len();
         b.process.answer(stale, &ServiceReply::done(), b.now);
         assert_eq!(b.host.sent.lock().unwrap().len(), before);
+    }
+
+    #[test]
+    fn a_background_plugin_the_user_stopped_waits_for_them_to_start_it() {
+        let mut b = Bench::started(true);
+        b.process.force_stop();
+        let refused = b.process.run("go", json!({}), "api", b.now);
+        assert_eq!(refused, Err(RunRefusal::Held));
+        assert_eq!(b.process.state(), ProcessState::Stopped);
+        b.process.start(b.now);
+        assert!(b.process.run("go", json!({}), "api", b.now).is_ok());
     }
 
     #[test]
@@ -1283,13 +1320,13 @@ mod tests {
             repeating: true,
         };
         let mut b = Bench::started(false);
-        b.process.run("go", json!({}), "menu", b.now);
+        b.process.run("go", json!({}), "menu", b.now).unwrap();
         b.call(&every);
         assert_eq!(b.sent().1["error"]["kind"], "not_granted");
         assert_eq!(b.process.next_deadline(), Some(b.now + STILL_WORKING_AFTER));
 
         let mut b = Bench::started(true);
-        b.process.run("go", json!({}), "menu", b.now);
+        b.process.run("go", json!({}), "menu", b.now).unwrap();
         b.call(&every);
         assert_eq!(b.process.next_deadline(), Some(b.now + MIN_REPEAT));
         for _ in 0..5 {

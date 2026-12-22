@@ -35,9 +35,9 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    MenuContributions, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    ShowFocusedContextMenu, StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField, tooltip_body},
     document_settings_window, show_context_menu, shown_lines_changed, window_spell_checker,
 };
@@ -1602,7 +1602,8 @@ impl GridView {
             has_aegisub_folds: Self::active_has_aegisub_folds(cx),
         };
         let selected = self.selected_count();
-        let items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        let mut items = self.with_menu_i18n(cx, |i18n| grid_row_menu(i18n, selected, toggles));
+        items.extend(MenuContributions::rows("grid.context", cx));
         let spec = self.menu_spec(anchor, items, cx);
         show_context_menu(window, cx, spec);
     }

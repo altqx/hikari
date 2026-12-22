@@ -15,24 +15,23 @@ use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogSpec,
-    FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, MenuContributions, MenuItem,
-    OpenFolderRequest, ToastHandle, ToastLevel,
+    FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle, OpenFolderRequest,
+    ToastHandle, ToastLevel,
 };
 use serde_json::{Value, json};
 
+use crate::commands::refresh_plugin_commands;
 use crate::events::PluginEvents;
 use crate::manager::PluginManagerController;
 use crate::manifest_text::refusal_text;
 use crate::panel::PANEL_PLUGINS;
 use crate::processes::{
-    PluginCall, answer_plugin, install_plugin_processes, queue_plugin_command, release_edit_turn,
-    sync_processes, take_edit_turn, tell_plugins_changed,
+    PluginCall, answer_plugin, install_plugin_processes, release_edit_turn, sync_processes,
+    take_edit_turn, tell_plugins_changed,
 };
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
-use crate::status_items::{
-    StatusItemOutcome, StatusItemsTable, publish_status_items, refresh_status_items,
-};
+use crate::status_items::{StatusItemOutcome, StatusItemsTable, publish_status_items};
 
 pub const COMMAND_PLUGINS: &str = "GLOBAL_PLUGINS";
 pub const COMMAND_INSTALL_DEV: &str = "PLUGINS_INSTALL_DEV";
@@ -217,7 +216,7 @@ pub fn plugins_changed(cx: &mut App) {
     };
     sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
     rt.sync_own_icons_to_bridge(cx);
-    refresh_plugin_menu(cx);
+    refresh_plugin_commands(cx);
     cx.update_global::<PluginRuntimeGlobal, _>(|_, _| {});
     tell_plugins_changed(cx);
 }
@@ -278,17 +277,6 @@ fn report_not_started(plugin_id: &str, title: &str, reason: String, cx: &mut App
     }
 }
 
-fn plugin_command_id(plugin_id: &str, command: &str) -> String {
-    format!("plugin.{plugin_id}.{command}")
-}
-
-/// Queues a plugin command the user chose. A plugin that can't run it is reported as a toast.
-pub fn run_plugin_command(plugin_id: &str, command: &str, cx: &mut App) -> Result<Value, String> {
-    queue_plugin_command(plugin_id, command, json!({}), "menu", None, cx)
-        .map(|()| Value::Null)
-        .inspect_err(|reason| notice(plugin_id, ToastLevel::Error, reason, "", cx))
-}
-
 pub(crate) fn plugin_name(plugin: &str, cx: &App) -> String {
     cx.try_global::<PluginRuntimeGlobal>()
         .and_then(|rt| rt.with_state(|st| st.plugins.get(plugin).map(|p| p.name.clone())))
@@ -308,57 +296,6 @@ pub(crate) fn notice(plugin: &str, level: ToastLevel, title: &str, detail: &str,
             host.push_notice(level, name, text, cx);
         });
     }
-}
-
-/// Rebuilds the plugin commands placed in the Automation menu after `GLOBAL_PLUGINS`.
-pub fn refresh_plugin_menu(cx: &mut App) {
-    let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
-        return;
-    };
-    let commands: Vec<(String, String, String)> = rt.with_state(|st| {
-        st.plugins
-            .values()
-            .filter(|p| p.enabled)
-            .flat_map(|p| {
-                p.manifest
-                    .commands
-                    .iter()
-                    .map(|c| (p.id.clone(), c.id.clone(), c.title.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    });
-    if cx.has_global::<CommandRegistry>() {
-        cx.update_global::<CommandRegistry, _>(|registry, _| {
-            for (plugin, command, _) in &commands {
-                let id = plugin_command_id(plugin, command);
-                if registry.has_handler(&id) {
-                    continue;
-                }
-                let (plugin, command) = (plugin.clone(), command.clone());
-                registry.register_handler(&id, move |_, _, cx| {
-                    run_plugin_command(&plugin, &command, cx).map_err(CommandError::Execution)
-                });
-            }
-        });
-    }
-    let items: Vec<MenuItem> = commands
-        .into_iter()
-        .map(|(plugin, command, title)| {
-            MenuItem::literal(
-                plugin_command_id(&plugin, &command),
-                title.replace('&', "&&"),
-            )
-            .into()
-        })
-        .collect();
-    let mut placed = Vec::new();
-    if !items.is_empty() {
-        placed.push(MenuItem::Separator);
-        placed.extend(items);
-    }
-    MenuContributions::set(cx, "automation", "10-plugin-commands", placed);
-    refresh_status_items(cx);
 }
 
 fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
@@ -674,6 +611,6 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
     if cx.has_global::<PluginRuntimeGlobal>() {
         plugins_changed(cx);
     } else {
-        refresh_plugin_menu(cx);
+        refresh_plugin_commands(cx);
     }
 }
