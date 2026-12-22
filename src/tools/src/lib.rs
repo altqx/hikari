@@ -19,6 +19,7 @@ mod retime;
 pub mod script_properties;
 pub mod script_resolution;
 pub mod select_lines;
+pub mod shift_preview;
 pub mod shift_times;
 pub mod shift_times_store;
 pub mod srv3_options;
@@ -75,6 +76,7 @@ pub use select_lines::{
     add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
     styles_pattern,
 };
+pub use shift_preview::{ShiftPreview, ShiftPreviewRow, ShiftRuleCounts};
 pub use shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name,

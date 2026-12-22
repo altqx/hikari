@@ -7,6 +7,7 @@ pub mod resample_interpolate;
 pub mod script_properties_dialog;
 pub mod select_lines_dialog;
 pub mod shift_times_panel;
+mod shift_times_state;
 pub mod style_manager_panel;
 pub mod timing_assistant;
 pub mod translation_matching;
