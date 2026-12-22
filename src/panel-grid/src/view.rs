@@ -7,7 +7,7 @@ use gpui::{
     CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
+    MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
     Subscription, TextAlign, TextRun, Window, div, fill, font, outline, point, prelude::*, px,
     relative, size,
 };
@@ -70,6 +70,8 @@ pub const PANEL_GRID: &str = "grid";
 
 const CELL_PAD_X: f32 = 4.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
+// MUST KILL: a typical font's underline position, because gpui keeps the real one private
+const UNDERLINE_OFFSET_EM: f32 = 0.1;
 
 /// Click or double-click event emitted by [`GridView`] on a subtitle row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2053,6 +2055,7 @@ struct PreparedRow {
 
 struct GridPrepaint {
     palette: GridPalette,
+    underline_offset: f32,
     marks_gutter: f32,
     divider_hitboxes: Vec<Hitbox>,
     header_cells: Vec<Arc<ShapedLine>>,
@@ -2447,6 +2450,7 @@ impl Element for SubtitleGridElement {
 
             GridPrepaint {
                 palette,
+                underline_offset: font_size_px * UNDERLINE_OFFSET_EM,
                 marks_gutter: view.layout.marks_gutter(),
                 divider_hitboxes: Vec::new(),
                 header_cells: view
@@ -2594,23 +2598,27 @@ impl Element for SubtitleGridElement {
 
                         if col == GridColumn::Text && !row.spell_spans.is_empty() {
                             let wave_color = colour_to_hsla(palette.spell_wave);
-                            let wave_y = row_y + rh - 3.0;
+                            let (ascent, descent) = row
+                                .cells
+                                .get(vis_col)
+                                .map_or((rh, 0.0), |s| (f32::from(s.ascent), f32::from(s.descent)));
+                            let baseline = row_y + (rh - ascent - descent) / 2.0 + ascent;
+                            let wave_y =
+                                (baseline + prepaint.underline_offset + 2.0).min(row_y + rh - 1.0);
                             for &(x0, x1) in &row.spell_spans {
-                                let mut sx = ox + x0;
                                 let end_x = ox + x1;
-                                let mut up = false;
-                                while sx < end_x {
-                                    let seg_w = 3.0f32.min(end_x - sx);
-                                    let sy = if up { wave_y - 1.5 } else { wave_y };
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(px(sx), px(sy)),
-                                            size(px(seg_w), px(1.5)),
-                                        ),
-                                        wave_color,
-                                    ));
-                                    sx += 3.0;
+                                let mut x = ox + x0;
+                                let mut wave = PathBuilder::stroke(px(1.0));
+                                wave.move_to(point(px(x), px(wave_y)));
+                                let mut up = true;
+                                while x < end_x {
+                                    x = (x + 3.0).min(end_x);
+                                    let y = if up { wave_y - 2.5 } else { wave_y };
+                                    wave.line_to(point(px(x), px(y)));
                                     up = !up;
+                                }
+                                if let Ok(wave) = wave.build() {
+                                    window.paint_path(wave, wave_color);
                                 }
                             }
                         }
