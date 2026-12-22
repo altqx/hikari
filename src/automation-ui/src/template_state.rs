@@ -64,7 +64,7 @@ impl EventEmitter<TemplateEditorEvent> for TemplateEditor {}
 
 enum FromHelper {
     Ready,
-    Ran { run: u64, preview: PreviewRun },
+    Ran { run: u64, preview: Box<PreviewRun> },
 }
 
 type PreviewDone = Box<dyn FnOnce(PreviewRun)>;
@@ -89,7 +89,10 @@ impl KaraokeTemplaterPort for PreviewPort {
         self.runner.run(
             snapshot.clone(),
             Box::new(move |preview| {
-                let _ = results.unbounded_send(FromHelper::Ran { run, preview });
+                let _ = results.unbounded_send(FromHelper::Ran {
+                    run,
+                    preview: Box::new(preview),
+                });
             }),
         );
     }
@@ -358,7 +361,7 @@ impl TemplateEditor {
                 self.edit(cx, TemplateEditorController::refresh);
             }
             FromHelper::Ran { run, preview } => {
-                self.preview.borrow_mut().finished(run, preview);
+                self.preview.borrow_mut().finished(run, *preview);
                 self.edit(cx, |c, session| c.poll_completions(session));
             }
         }
