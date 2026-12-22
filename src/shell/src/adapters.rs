@@ -1078,6 +1078,13 @@ impl DocumentSessionEntity {
         self.session.prepare_save()
     }
 
+    /// Commits the edits that the before-history-move hooks still hold.
+    pub fn commit_pending_edits(&mut self, cx: &mut Context<Self>) {
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        self.finish_mutation(before, cx);
+    }
+
     pub fn prepare_save_with_flush(
         &mut self,
         cx: &mut Context<Self>,

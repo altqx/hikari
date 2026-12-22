@@ -11,8 +11,8 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, next_shell_window,
-    shell_window_of,
+    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, commit_pending_edits,
+    next_shell_window, shell_window_of,
 };
 use serde_json::{Value, json};
 
@@ -169,7 +169,8 @@ pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) ->
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
 
-pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
+pub(super) fn unsaved_documents(cx: &mut App) -> Vec<Unsaved> {
+    commit_pending_edits(cx);
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return Vec::new();
     };
@@ -893,6 +894,7 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
             return true;
         };
         let heir = next_shell_window(shell, cx);
+        commit_pending_edits(cx);
         match ws.update(cx, |ws, cx| ws.remove_window(shell, heir, cx)) {
             Ok(_) => return true,
             Err(unsaved) => (CloseKind::Window(shell), describe(&unsaved, cx)),
@@ -962,4 +964,83 @@ pub(crate) fn register(cx: &mut App) {
             review_close(args, cx)
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{Entity, TestAppContext};
+    use hikari_document::DocumentSession;
+    use hikari_shell::{
+        DocumentSessionEntity, I18nEntity, I18nHandle, WorkspaceEntity, install_shell_globals,
+    };
+
+    use super::*;
+
+    fn type_into_first_line(session: &mut DocumentSession, text: &[u8]) {
+        let line = session.document().lines().next().expect("a line").id;
+        assert!(session.edit_draft_text(line, text.to_vec()));
+    }
+
+    fn hold_edit(session: &Entity<DocumentSessionEntity>, cx: &mut App) {
+        let waiting = AtomicBool::new(true);
+        session.update(cx, |session, _| {
+            session.add_before_history_move_hook(Arc::new(move |session, _| {
+                if waiting.swap(false, Ordering::Relaxed) {
+                    type_into_first_line(session, b"late edit");
+                    assert!(session.commit_draft());
+                }
+            }))
+        });
+    }
+
+    #[gpui::test]
+    fn an_edit_still_on_its_way_is_asked_about_and_saved(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-late-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("saved.ass");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            let run = |command: &str, cx: &mut App| {
+                CommandRegistry::dispatch_global(command, &Value::Null, None, cx).expect(command)
+            };
+            let open = |cx: &mut App| {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                (id, ws.read(cx).session_entity(id).expect("open"))
+            };
+
+            let (saved, session) = open(cx);
+            ws.update(cx, |ws, cx| {
+                ws.set_destination(saved, Some(path.clone()), cx)
+            });
+            hold_edit(&session, cx);
+            run("GLOBAL_SAVE_SUBS", cx);
+            let written = std::fs::read_to_string(&path).expect("saved");
+            assert!(written.contains("late edit"));
+
+            let (_, session) = open(cx);
+            hold_edit(&session, cx);
+            assert_eq!(run("GLOBAL_CLOSE_PAGE", cx)["unsaved"], 1);
+            assert_eq!(ws.read(cx).open_documents().len(), 2);
+
+            let (_, session) = open(cx);
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |s| type_into_first_line(s, b"unfinished"));
+            });
+            assert_eq!(run("GLOBAL_QUIT", cx)["unsaved"], 2);
+            assert!(
+                session.read(cx).draft_line().is_some(),
+                "the line stays unfinished until the answer"
+            );
+        });
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
 }

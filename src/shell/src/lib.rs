@@ -40,6 +40,7 @@ pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
+pub mod pending_edits;
 pub mod popup_dropdown;
 pub mod popup_kit;
 pub mod popup_window;
@@ -189,6 +190,7 @@ pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
     empty_state_icon_asset_path, panel_padding_px,
 };
+pub use pending_edits::commit_pending_edits;
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,
