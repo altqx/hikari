@@ -476,10 +476,10 @@ impl SettingsPanelView {
                 let near = place.top <= to && (place.top + place.height >= from || !place.known);
                 let around_focus = focused.is_some_and(|at| index.abs_diff(at) <= 1);
                 let has_other_fields = match &item.content {
-                    Content::Page(_) | Content::Shortcuts => true,
+                    Content::Heading { .. } | Content::Text(_) => false,
                     Content::Section(_, section, _) => has_own_view(section),
                     Content::Project(_, section) => section.has_other_fields(),
-                    _ => false,
+                    _ => true,
                 };
                 let maybe_focused = focus_in_view
                     && has_other_fields
