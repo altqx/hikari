@@ -4,18 +4,22 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Font, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextRun, Window, accesskit, canvas, div, font,
-    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, Font, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, TextRun, Window,
+    accesskit, canvas, div, font, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext};
 use hikari_theme::{HikariTheme, IconBridge};
 
-use crate::chrome::DockPalette;
+use crate::ShowFocusedContextMenu;
+use crate::chrome::{DockLabels, DockPalette, focus_frame};
+use crate::focus::mark_tab_focus;
 use crate::header::{
-    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, DockToolbarRoom, HeaderMode,
-    MenuTrigger, PanelHeaderDescriptor, TabMeasurement, ToolbarSpec, compute_group_header_layout,
+    DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, DockToolbarRoom,
+    HeaderFocusDirection, HeaderFocusTarget, HeaderMode, MenuTrigger, PanelHeaderDescriptor,
+    TabMeasurement, ToolbarSpec, compute_group_header_layout, step_header_focus,
 };
 
 pub(crate) const HEADER_FONT_SIZE: f32 = 12.0;
@@ -34,6 +38,79 @@ pub(crate) struct HeaderState {
     pub(crate) rtl: Cell<bool>,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
     suffix_widths: RefCell<HashMap<(u64, String), f32>>,
+    pub(crate) stops: HeaderStops,
+    pub(crate) side_bar_stops: HeaderStops,
+    pub(crate) side_bar_strips: RefCell<HashMap<u64, Bounds<Pixels>>>,
+}
+
+/// Focus handles of the tabs and `⋯` buttons, kept across frames by the header that owns them.
+#[derive(Default)]
+pub(crate) struct HeaderStops(RefCell<HashMap<(u64, Option<String>), FocusHandle>>);
+
+impl HeaderStops {
+    /// The handle of `panel`'s tab in header `owner`, or of its `⋯` button for `None`.
+    /// Like Qt, a control that has focus stays in the Tab order.
+    pub(crate) fn handle(
+        &self,
+        owner: u64,
+        panel: Option<&str>,
+        tab_stop: bool,
+        window: &Window,
+        cx: &App,
+    ) -> FocusHandle {
+        let handle = self
+            .0
+            .borrow_mut()
+            .entry((owner, panel.map(str::to_owned)))
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let focused = handle.is_focused(window);
+        handle.tab_stop(tab_stop || focused)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused(&self, window: &Window) -> Option<Option<String>> {
+        self.0
+            .borrow()
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|((_, panel), _)| panel.clone())
+    }
+}
+
+#[derive(Clone)]
+struct HeaderFocus {
+    tabs: Rc<[FocusHandle]>,
+    menu: FocusHandle,
+}
+
+impl HeaderFocus {
+    fn current(&self, window: &Window) -> Option<HeaderFocusTarget> {
+        if self.menu.is_focused(window) {
+            return Some(HeaderFocusTarget::MenuButton);
+        }
+        self.tabs
+            .iter()
+            .position(|tab| tab.is_focused(window))
+            .map(HeaderFocusTarget::Tab)
+    }
+
+    fn focus(&self, target: HeaderFocusTarget, window: &mut Window, cx: &mut App) {
+        let handle = match target {
+            HeaderFocusTarget::Tab(ix) => self.tabs.get(ix),
+            HeaderFocusTarget::MenuButton => Some(&self.menu),
+        };
+        if let Some(handle) = handle {
+            window.focus(handle, cx);
+            mark_tab_focus(window, cx);
+        }
+    }
+}
+
+/// Whether a focused button or tab takes this key itself, before any shortcut bound to it.
+pub(crate) fn activates_control(event: &KeyDownEvent) -> bool {
+    let ks = &event.keystroke;
+    !ks.modifiers.modified() && matches!(ks.key.as_str(), "space" | "enter")
 }
 
 struct DragTitle {
@@ -94,7 +171,7 @@ pub(crate) fn render_group_header(
     group: &TabGroupContext,
     tabs: Vec<HeaderTab>,
     state: &Rc<HeaderState>,
-    more_options: SharedString,
+    labels: &DockLabels,
     open_menu: Option<String>,
     window: &mut Window,
     cx: &mut App,
@@ -137,6 +214,18 @@ pub(crate) fn render_group_header(
         descriptor.toolbar = Some(ToolbarSpec::new(active_name.clone(), measured));
     }
     let layout = compute_group_header_layout(&measurements, active_ix, &descriptor, width);
+    let titled = layout.mode == HeaderMode::Title;
+    let focus = HeaderFocus {
+        tabs: tabs
+            .iter()
+            .enumerate()
+            .map(|(ix, tab)| {
+                let stop = !titled && ix == active_ix;
+                state.stops.handle(node, Some(&tab.name), stop, window, cx)
+            })
+            .collect(),
+        menu: state.stops.handle(node, None, titled, window, cx),
+    };
     let rtl = state.rtl.get();
     let menu_x = layout.menu_button_x;
     let suffix = (layout.mode == HeaderMode::Tab)
@@ -182,25 +271,25 @@ pub(crate) fn render_group_header(
             )
         });
     let requester = state.menu_requester.borrow().clone();
+    let menu_top = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
+    let button_bounds = Bounds::new(
+        header_bounds.origin + point(px(menu_x), px(menu_top)),
+        size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
+    );
     let menu_button = {
         let requester = requester.clone();
         let name = active_name.clone();
         let expanded = open_menu.as_deref() == Some(active_name.as_str());
-        let inset = (DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0;
-        let button_bounds = Bounds::new(
-            point(
-                header_bounds.origin.x + px(menu_x),
-                header_bounds.origin.y + px(inset),
-            ),
-            size(px(DOCK_MENU_BUTTON_SIZE), px(DOCK_MENU_BUTTON_SIZE)),
-        );
+        let title = tabs.get(active_ix).map(|tab| tab.title.clone());
         div()
             .id(("hikari-dock-menu", node))
             .role(accesskit::Role::Button)
-            .aria_label(more_options)
+            .aria_label(labels.more_options.clone())
+            .when_some(title, |button, title| button.aria_description(title))
             .aria_expanded(expanded)
+            .track_focus(&focus.menu)
             .absolute()
-            .top(px((DOCK_HEADER_HEIGHT - DOCK_MENU_BUTTON_SIZE) / 2.0))
+            .top(px(menu_top))
             .left(px(menu_x))
             .size(px(DOCK_MENU_BUTTON_SIZE))
             .flex()
@@ -209,14 +298,24 @@ pub(crate) fn render_group_header(
             .rounded(palette.radius)
             .hover(|s| s.bg(palette.hover))
             .children(menu_icon)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(focus.menu.is_focused(window), |button| {
+                button.child(focus_frame(&palette))
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 if let Some(request) = requester.as_ref() {
                     let anchor = event.position();
+                    let trigger = match event {
+                        ClickEvent::Keyboard(_) => MenuTrigger::MenuButtonKey,
+                        _ => MenuTrigger::MenuButtonClick,
+                    };
                     request(
                         name.clone(),
-                        MenuTrigger::MenuButtonClick,
+                        trigger,
                         anchor,
                         Some(button_bounds),
                         window,
@@ -237,6 +336,62 @@ pub(crate) fn render_group_header(
         .overflow_hidden()
         .bg(palette.panel)
         .child(tracker);
+
+    {
+        let focus = focus.clone();
+        let group = group.clone();
+        let mode = layout.mode;
+        let tab_count = tabs.len();
+        header = header.on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let Some(current) = focus.current(window) else {
+                return;
+            };
+            if activates_control(event) {
+                cx.stop_propagation();
+                return;
+            }
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            let direction = match event.keystroke.key.as_str() {
+                "left" => HeaderFocusDirection::Left,
+                "right" => HeaderFocusDirection::Right,
+                _ => return,
+            };
+            cx.stop_propagation();
+            let next = step_header_focus(mode, tab_count, active_ix, current, direction);
+            if next.focus == current {
+                return;
+            }
+            if next.active_tab != active_ix {
+                group.select_tab(next.active_tab, window, cx);
+            }
+            focus.focus(next.focus, window, cx);
+        });
+    }
+
+    {
+        let focus = focus.clone();
+        let requester = requester.clone();
+        let names: Vec<String> = tabs.iter().map(|tab| tab.name.clone()).collect();
+        header = header.on_action(move |_: &ShowFocusedContextMenu, window, cx| {
+            let ix = match focus.current(window) {
+                Some(HeaderFocusTarget::Tab(ix)) => ix,
+                Some(HeaderFocusTarget::MenuButton) => active_ix,
+                None => return cx.propagate(),
+            };
+            if let (Some(request), Some(name)) = (requester.as_ref(), names.get(ix)) {
+                request(
+                    name.clone(),
+                    MenuTrigger::ContextMenuKey,
+                    button_bounds.origin,
+                    Some(button_bounds),
+                    window,
+                    cx,
+                );
+            }
+        });
+    }
 
     {
         let requester = requester.clone();
@@ -331,11 +486,9 @@ pub(crate) fn render_group_header(
             header = header.child(title_el);
         }
         HeaderMode::Tab => {
-            if let Some(active) = tabs.get(active_ix) {
-                header = header
-                    .role(accesskit::Role::TabList)
-                    .aria_label(active.title.clone());
-            }
+            header = header
+                .role(accesskit::Role::TabList)
+                .aria_label(labels.panels.clone());
             for (ix, tab) in layout.tabs.iter().enumerate() {
                 let selected = tab.selected;
                 let title = tab.title.clone();
@@ -354,6 +507,7 @@ pub(crate) fn render_group_header(
                     .aria_selected(selected)
                     .aria_position_in_set(ix)
                     .aria_size_of_set(tab_count)
+                    .track_focus(&focus.tabs[ix])
                     .absolute()
                     .left(px(tab.x))
                     .top_0()
@@ -414,6 +568,30 @@ pub(crate) fn render_group_header(
                             .bg(palette.accent),
                     );
                 }
+                if focus.tabs[ix].is_focused(window) {
+                    let right = if selected {
+                        DOCK_MENU_INSET + DOCK_MENU_BUTTON_SIZE + 2.0
+                    } else {
+                        1.0
+                    };
+                    tab_el = tab_el.child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .left(px(1.0))
+                            .bottom(px(1.0))
+                            .right(px(right))
+                            .border_1()
+                            .border_color(palette.focus),
+                    );
+                }
+                let panel_focus = group.active_panel().map(|panel| panel.focus_handle(cx));
+                tab_el = tab_el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    if let Some(panel) = &panel_focus {
+                        window.focus(panel, cx);
+                    }
+                });
                 let group_for_click = group.clone();
                 tab_el = tab_el.on_click(move |_, window, cx| {
                     group_for_click.select_tab(ix, window, cx);

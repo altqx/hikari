@@ -1824,17 +1824,22 @@ impl Render for DockWorkspace {
                     let both_fit = this.both_side_bars_fit(window, cx);
                     this.sidebars.click_icon(edge, &name, both_fit);
                     let _ = this.ensure_entry(&name, window, cx);
+                    if this.is_panel_shown(&name, cx) {
+                        this.focus_panel(&name, window, cx);
+                    } else if this.is_panel_shown(GRID_PANEL_NAME, cx) {
+                        this.focus_panel(GRID_PANEL_NAME, window, cx);
+                    }
                     cx.emit(DockWorkspaceEvent::SideBarsChanged);
                     cx.notify();
                 });
             }),
-            on_menu: Rc::new(move |name, anchor, _, cx| {
+            on_menu: Rc::new(move |name, anchor, button, _, cx| {
                 ws_for_menu.update(cx, |this, cx| {
                     this.request_panel_menu_at(
                         &name,
                         MenuTrigger::SideBarIconContextMenu,
                         Some(anchor),
-                        None,
+                        button,
                         cx,
                     );
                 });
@@ -1876,6 +1881,7 @@ impl Render for DockWorkspace {
             &meta_of,
             &self.catalog,
             &self.labels,
+            &self.a11y.header,
             left_toolbar,
             callbacks.clone(),
             resizing == Some(left_edge),
@@ -1890,6 +1896,7 @@ impl Render for DockWorkspace {
             &meta_of,
             &self.catalog,
             &self.labels,
+            &self.a11y.header,
             right_toolbar,
             callbacks,
             resizing == Some(right_edge),
@@ -2251,6 +2258,114 @@ mod tests {
                 .track_focus(&self.focus)
                 .child(div().size_full().track_focus(&self.field))
         }
+    }
+
+    #[gpui::test]
+    fn header_and_side_bar_keys_match_qt(cx: &mut TestAppContext) {
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            for name in ["Editor", "grid", "video", "Styles", "Search"] {
+                let panel = cx.new(|cx| FieldPanel {
+                    name,
+                    focus: cx.focus_handle(),
+                    field: cx.focus_handle(),
+                });
+                catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
+            }
+            let panels = catalog.clone();
+            DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |a, cx| {
+                        let view = |name| panels.get(name).unwrap().panel_view();
+                        let pair = crate::DockLayout::tabs()
+                            .panel_view(view("Editor"), cx)
+                            .panel_view(view("grid"), cx);
+                        let single = crate::DockLayout::tabs().panel_view(view("video"), cx);
+                        let split = crate::DockLayout::v_split()
+                            .child(pair, None)
+                            .child(single, None);
+                        a.set_center(split, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&["Styles", "Search"], &[], 2400.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        });
+        vcx.simulate_resize(gpui::size(px(1600.0), px(800.0)));
+        vcx.run_until_parked();
+        let header = ws.read_with(vcx, |ws, _| ws.a11y.header.clone());
+        let in_header = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, _| header.stops.focused(window))
+        };
+        let in_strip = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, _| header.side_bar_stops.focused(window))
+        };
+        let tab = |name: &str| Some(Some(name.to_owned()));
+        let menu_button = Some(None);
+
+        let mut header_stops = Vec::new();
+        let mut strip_stops = Vec::new();
+        for _ in 0..8 {
+            vcx.update(|window, cx| window.focus_next(cx));
+            vcx.run_until_parked();
+            header_stops.extend(in_header(vcx));
+            strip_stops.extend(in_strip(vcx));
+        }
+        header_stops.dedup();
+        strip_stops.dedup();
+        assert!(header_stops.contains(&Some("Editor".to_owned())));
+        assert!(header_stops.contains(&None));
+        assert!(!header_stops.contains(&Some("grid".to_owned())));
+        assert!(!header_stops.contains(&Some("video".to_owned())));
+        assert!(!strip_stops.contains(&Some("Search".to_owned())));
+
+        while in_header(vcx) != tab("Editor") {
+            vcx.update(|window, cx| window.focus_next(cx));
+            vcx.run_until_parked();
+        }
+        for (key, expected) in [
+            ("left", tab("Editor")),
+            ("right", menu_button.clone()),
+            ("right", tab("grid")),
+            ("right", menu_button.clone()),
+            ("right", menu_button.clone()),
+            ("left", tab("grid")),
+            ("left", tab("Editor")),
+        ] {
+            vcx.simulate_keystrokes(key);
+            vcx.run_until_parked();
+            assert_eq!(in_header(vcx), expected, "{key}");
+        }
+
+        vcx.dispatch_action(crate::ShowFocusedContextMenu);
+        let open_menu = ws.read_with(vcx, |ws, _| ws.open_menu_panel());
+        assert_eq!(open_menu.as_deref(), Some("Editor"));
+        ws.update(vcx, |ws, cx| ws.close_panel_menu(cx));
+        vcx.run_until_parked();
+        assert_eq!(in_header(vcx), tab("Editor"));
+
+        while in_strip(vcx) != tab("Styles") {
+            vcx.update(|window, cx| window.focus_next(cx));
+            vcx.run_until_parked();
+        }
+        vcx.simulate_keystrokes("left");
+        assert_eq!(in_strip(vcx), tab("Styles"));
+        vcx.simulate_keystrokes("right");
+        assert_eq!(in_strip(vcx), tab("Search"));
+        vcx.simulate_keystrokes("right");
+        assert_eq!(in_strip(vcx), tab("Search"));
+        ws.update(vcx, |ws, cx| ws.set_rtl(true, cx));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("right");
+        assert_eq!(in_strip(vcx), tab("Styles"));
     }
 
     #[gpui::test]

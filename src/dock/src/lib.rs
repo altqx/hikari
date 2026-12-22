@@ -15,8 +15,17 @@ pub mod sidebars;
 pub mod tabs;
 pub mod workspace;
 
-use gpui::App;
+use gpui::{App, actions};
 pub use gpui_component::Placement;
+
+actions!(
+    hikari_dock,
+    [
+        /// Shift+F10 or the Menu key, dispatched to the focused element: a control opens its own
+        /// menu from `on_action`. Unhandled, the key falls through to key-down listeners.
+        ShowFocusedContextMenu
+    ]
+);
 
 pub use chrome::{DockLabels, DockPalette, create_dock_area};
 pub use drag::{

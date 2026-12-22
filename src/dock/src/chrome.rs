@@ -104,6 +104,7 @@ pub struct DockLabels {
     pub more_options: SharedString,
     pub left_sidebar: SharedString,
     pub right_sidebar: SharedString,
+    pub panels: SharedString,
 }
 
 impl DockLabels {
@@ -117,6 +118,7 @@ impl DockLabels {
             more_options: SharedString::from(i18n.get("workspace-more-options").into_owned()),
             left_sidebar: SharedString::from(i18n.get("workspace-left-side-bar").into_owned()),
             right_sidebar: SharedString::from(i18n.get("workspace-right-side-bar").into_owned()),
+            panels: SharedString::from(i18n.get("workspace-panels").into_owned()),
         }
     }
 }
@@ -260,11 +262,12 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
             |panel, cx| self.a11y.panel_title(panel, cx),
             cx,
         );
+        let labels = self.a11y.labels.borrow().clone();
         let bar = render_group_header(
             group,
             tabs,
             &self.a11y.header,
-            self.a11y.labels.borrow().more_options.clone(),
+            &labels,
             self.a11y.open_menu_panel.borrow().clone(),
             window,
             cx,
@@ -317,6 +320,19 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+/// qt-final's `FocusFrame`: a 1 px ring just outside a control with rounded corners.
+pub(crate) fn focus_frame(palette: &DockPalette) -> Div {
+    div()
+        .absolute()
+        .top(px(-1.0))
+        .right(px(-1.0))
+        .bottom(px(-1.0))
+        .left(px(-1.0))
+        .rounded(palette.radius + px(1.0))
+        .border_1()
+        .border_color(palette.focus)
 }
 
 /// qt-final's `PanelFocusMark`: an accent triangle in the header's trailing top corner.

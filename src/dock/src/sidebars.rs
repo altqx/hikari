@@ -1,16 +1,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeyboardButton, MouseButton, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{h_flex, v_flex};
 use hikari_theme::{HikariTheme, IconBridge};
 use serde::{Deserialize, Serialize};
 
-use crate::chrome::{DockLabels, DockPalette, panel_focus_mark};
+use crate::ShowFocusedContextMenu;
+use crate::chrome::{DockLabels, DockPalette, focus_frame, panel_focus_mark};
 use crate::error::DockError;
+use crate::focus::mark_tab_focus;
+use crate::group_header::{HeaderState, activates_control};
 use crate::header::{DOCK_MENU_BUTTON_SIZE, ToolbarSpec};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
 
@@ -542,6 +546,7 @@ impl SideBarFrameState {
         meta_of: &dyn Fn(&str) -> Option<DockPanelMeta>,
         catalog: &PanelCatalog,
         labels: &DockLabels,
+        header: &Rc<HeaderState>,
         active_toolbar: Option<&ToolbarSpec>,
         callbacks: SideBarCallbacks,
         resizing: bool,
@@ -575,10 +580,49 @@ impl SideBarFrameState {
             on_grip_down,
         } = callbacks;
 
+        let owner = edge_ix as u64;
+        let strip_bounds = header
+            .side_bar_strips
+            .borrow()
+            .get(&owner)
+            .copied()
+            .unwrap_or_default();
+        let rtl = self.rtl;
+        let bounds_in_strip = move |from_start: bool, offset: f32, side: f32| {
+            let x = if from_start == rtl {
+                strip_bounds.right() - px(offset + side)
+            } else {
+                strip_bounds.left() + px(offset)
+            };
+            let y = strip_bounds.top() + px((SIDEBAR_STRIP_HEIGHT - side) / 2.0);
+            Bounds::new(point(x, y), size(px(side), px(side)))
+        };
+        let shown_ix = slot
+            .active
+            .as_ref()
+            .and_then(|active| slot.panels.iter().position(|name| name == active))
+            .unwrap_or(0);
+        let shown_title = slot
+            .active
+            .as_deref()
+            .and_then(|name| catalog.get(name))
+            .map(|entry| entry.title());
+        let icon_focus: Rc<[FocusHandle]> = slot
+            .panels
+            .iter()
+            .enumerate()
+            .map(|(ix, name)| {
+                let stops = &header.side_bar_stops;
+                stops.handle(owner, Some(name), ix == shown_ix, window, cx)
+            })
+            .collect();
+        let menu_focus = header.side_bar_stops.handle(owner, None, true, window, cx);
+        let by_keyboard = window.last_input_was_keyboard();
+
         let mut icons = h_flex()
             .id(("hikari-sb-tabs", edge_ix))
             .role(accesskit::Role::TabList)
-            .aria_label(sidebar_label)
+            .aria_label(shown_title.clone().unwrap_or_else(|| sidebar_label.clone()))
             .absolute()
             .top(px((SIDEBAR_STRIP_HEIGHT - SIDEBAR_ICON_SIZE) / 2.0))
             .gap(px(SIDEBAR_ICON_GAP))
@@ -613,6 +657,11 @@ impl SideBarFrameState {
             let name_for_click = name.clone();
             let name_for_menu = name.clone();
             let name_for_key = name.clone();
+            let icon_bounds = bounds_in_strip(
+                true,
+                SIDEBAR_STRIP_MARGIN + ix as f32 * (SIDEBAR_ICON_SIZE + SIDEBAR_ICON_GAP),
+                SIDEBAR_ICON_SIZE,
+            );
             let click = on_click_icon.clone();
             let menu = on_menu.clone();
             let menu_key = on_menu.clone();
@@ -624,6 +673,7 @@ impl SideBarFrameState {
                     .aria_selected(is_active)
                     .aria_position_in_set(ix)
                     .aria_size_of_set(tab_count)
+                    .track_focus(&icon_focus[ix])
                     .size(px(SIDEBAR_ICON_SIZE))
                     .flex()
                     .items_center()
@@ -635,20 +685,37 @@ impl SideBarFrameState {
                         gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
                     })
                     .children(icon_el)
-                    .on_click(move |_, window, cx| click(edge, name_for_click.clone(), window, cx))
+                    .when(by_keyboard && icon_focus[ix].is_focused(window), |icon| {
+                        icon.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(palette.radius)
+                                .border_1()
+                                .border_color(palette.focus),
+                        )
+                    })
+                    .on_click(move |event, window, cx| {
+                        let enter = matches!(
+                            event,
+                            ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter
+                        );
+                        if !enter {
+                            click(edge, name_for_click.clone(), window, cx)
+                        }
+                    })
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                         cx.stop_propagation();
-                        menu(name_for_menu.clone(), event.position, window, cx);
+                        menu(name_for_menu.clone(), event.position, None, window, cx);
                     })
-                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let shift_f10 = event.keystroke.key == "f10"
-                            && event.keystroke.modifiers.shift
-                            && !event.keystroke.modifiers.control
-                            && !event.keystroke.modifiers.alt
-                            && !event.keystroke.modifiers.platform;
-                        if shift_f10 || event.keystroke.key == "contextmenu" {
-                            menu_key(name_for_key.clone(), point(px(0.0), px(0.0)), window, cx);
-                        }
+                    .on_action(move |_: &ShowFocusedContextMenu, window, cx| {
+                        menu_key(
+                            name_for_key.clone(),
+                            icon_bounds.origin,
+                            Some(icon_bounds),
+                            window,
+                            cx,
+                        );
                     }),
             );
         }
@@ -675,7 +742,56 @@ impl SideBarFrameState {
             .w_full()
             .h(px(SIDEBAR_STRIP_HEIGHT))
             .bg(palette.panel)
-            .child(icons);
+            .child(
+                canvas(
+                    {
+                        let header = header.clone();
+                        move |bounds, window, _| {
+                            let old = header.side_bar_strips.borrow_mut().insert(owner, bounds);
+                            if old != Some(bounds) {
+                                window.refresh();
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(icons)
+            .on_key_down({
+                let icon_focus = icon_focus.clone();
+                let menu_focus = menu_focus.clone();
+                move |event: &KeyDownEvent, window, cx| {
+                    let current = icon_focus.iter().position(|icon| icon.is_focused(window));
+                    if current.is_none() && !menu_focus.is_focused(window) {
+                        return;
+                    }
+                    if activates_control(event) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    let forward = match event.keystroke.key.as_str() {
+                        "left" => rtl,
+                        "right" => !rtl,
+                        _ => return,
+                    };
+                    let Some(current) = current else { return };
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let next = if forward {
+                        current.checked_add(1)
+                    } else {
+                        current.checked_sub(1)
+                    };
+                    if let Some(icon) = next.and_then(|ix| icon_focus.get(ix)) {
+                        window.focus(icon, cx);
+                        mark_tab_focus(window, cx);
+                    }
+                }
+            });
         let focused = slot
             .active
             .as_deref()
@@ -690,7 +806,7 @@ impl SideBarFrameState {
             let strip_menu = on_menu.clone();
             let strip_target = active_name.clone();
             strip = strip.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                strip_menu(strip_target.clone(), event.position, window, cx);
+                strip_menu(strip_target.clone(), event.position, None, window, cx);
             });
             if strip_layout.menu_button_visible {
                 strip = strip.child(
@@ -698,7 +814,9 @@ impl SideBarFrameState {
                         .id(("hikari-sb-menu", edge_ix))
                         .role(accesskit::Role::Button)
                         .aria_label(labels.more_options.clone())
+                        .when_some(shown_title, |button, title| button.aria_description(title))
                         .aria_expanded(expanded)
+                        .track_focus(&menu_focus)
                         .absolute()
                         .map(|d| {
                             if self.rtl {
@@ -715,9 +833,20 @@ impl SideBarFrameState {
                         .rounded(palette.radius)
                         .hover(|s| s.bg(palette.hover))
                         .children(menu_icon)
+                        .when(by_keyboard && menu_focus.is_focused(window), |button| {
+                            button.child(focus_frame(&palette))
+                        })
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .on_click(move |event, window, cx| {
-                            menu(active_name.clone(), event.position(), window, cx)
+                            let button =
+                                bounds_in_strip(false, SIDEBAR_STRIP_MARGIN, DOCK_MENU_BUTTON_SIZE);
+                            menu(
+                                active_name.clone(),
+                                event.position(),
+                                Some(button),
+                                window,
+                                cx,
+                            )
                         }),
                 );
             }
@@ -778,6 +907,8 @@ impl SideBarFrameState {
             .child(body);
         div()
             .id(("hikari-sb-open", edge_ix))
+            .role(accesskit::Role::Group)
+            .aria_label(sidebar_label)
             .relative()
             .flex_shrink_0()
             .w(px(rendered_width.max(SIDEBAR_MIN_WIDTH)))
@@ -798,7 +929,7 @@ impl SideBarFrameState {
 }
 
 type IconClick = Rc<dyn Fn(SideBarEdge, String, &mut Window, &mut App)>;
-type MenuOpen = Rc<dyn Fn(String, Point<Pixels>, &mut Window, &mut App)>;
+type MenuOpen = Rc<dyn Fn(String, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 type GripDown = Rc<dyn Fn(SideBarEdge, Point<Pixels>, &mut Window, &mut App)>;
 
 #[derive(Clone)]

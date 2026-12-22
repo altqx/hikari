@@ -4,22 +4,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TitlebarOptions, Window, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit,
-    div, point, prelude::FluentBuilder as _, px, size,
+    AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TitlebarOptions, Window, WindowDecorations, WindowId, WindowKind,
+    WindowOptions, accesskit, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex};
 use hikari_theme::{HikariTheme, IconBridge, UiFontStyled as _};
 
-use crate::chrome::{DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible};
+use crate::chrome::{
+    DockA11yShared, DockLabels, DockPalette, create_dock_area_accessible, focus_frame,
+};
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
 use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
-use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X};
+use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control};
 use crate::header::{
     DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
 };
@@ -266,6 +268,7 @@ struct FloatingWindowView {
     shell_id: ElementId,
     header_id: ElementId,
     menu_id: ElementId,
+    menu_focus: FocusHandle,
     area: Entity<DockArea>,
     a11y: Rc<DockA11yShared>,
     host: Entity<FloatingHost>,
@@ -366,7 +369,9 @@ impl Render for FloatingWindowView {
                     .id(self.menu_id.clone())
                     .role(accesskit::Role::Button)
                     .aria_label(more_options)
+                    .aria_description(title.clone())
                     .aria_expanded(expanded)
+                    .track_focus(&self.menu_focus)
                     .absolute()
                     .top(px(inset))
                     .left(button_x)
@@ -377,7 +382,13 @@ impl Render for FloatingWindowView {
                     .rounded(palette.radius)
                     .hover(|s| s.bg(palette.hover))
                     .children(menu_icon)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(self.menu_focus.is_focused(window), |button| {
+                        button.child(focus_frame(&palette))
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
                         if let Some(request) = requester.as_ref() {
@@ -426,6 +437,11 @@ impl Render for FloatingWindowView {
                         )
                     })
                     .child(menu_button)
+                    .on_key_down(|event, _, cx| {
+                        if activates_control(event) {
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                         if event.click_count == 2
                             && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
@@ -930,6 +946,7 @@ impl FloatingHost {
                     shell_id,
                     header_id,
                     menu_id,
+                    menu_focus: cx.focus_handle().tab_stop(true),
                     area,
                     a11y,
                     host: host_for_view,
