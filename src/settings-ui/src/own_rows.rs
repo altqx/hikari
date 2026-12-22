@@ -850,6 +850,6 @@ impl SettingsPanelView {
             .children(frame.under)
             .children(below)
             .children(more);
-        self.render_row_around(frame.key, body, cx)
+        self.render_row_around(frame.key, body, window, cx)
     }
 }

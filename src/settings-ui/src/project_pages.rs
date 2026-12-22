@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_settings::{
-    CATALOGUE_PAGES, SettingValue, WindowId, catalogue_description, catalogue_label,
-    catalogue_section_title, find_setting, ids,
+    CATALOGUE_PAGES, CatalogueSearchResult, SettingValue, WindowId, catalogue_description,
+    catalogue_label, catalogue_section_title, find_setting, ids,
 };
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
@@ -27,7 +27,8 @@ use crate::catalogue_text;
 use crate::column::Anchor;
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{
-    HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame, line_of, sized_input,
+    FIELD_TEXT_INSET, HEADING_TEXT, NOTE_TEXT, RowInput, SaveTyped, body_text_px, input_frame,
+    line_of, sized_input,
 };
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
@@ -52,6 +53,14 @@ pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("timing", "script-properties-timer"),
     ("update", "script-properties-editing"),
 ];
+
+fn field_text(input: &Entity<InputState>, enabled: bool, font_px: Pixels, cx: &App) -> Input {
+    let ink = ControlColours::active(cx).disabled;
+    sized_input(input, font_px, cx)
+        .disabled(!enabled)
+        .dims_disabled(false)
+        .when(!enabled, |el| el.text_color(rgba(ink)))
+}
 
 pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
     ("", "project-not-set"),
@@ -206,7 +215,7 @@ impl SettingsPanelView {
         )
     }
 
-    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+    fn all_project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
         let effective = |id: &str| self.settings.read(cx).value(id, WINDOW);
         Some(match page {
             "lineEditor" => vec![Section {
@@ -385,6 +394,27 @@ impl SettingsPanelView {
         })
     }
 
+    fn found_in_search(&self, hits: impl Fn(&CatalogueSearchResult) -> bool) -> bool {
+        self.search_result().is_none_or(hits)
+    }
+
+    /// The sections of `page` the search leaves, each with the rows it leaves.
+    fn project_sections(&self, page: &str, cx: &App) -> Option<Vec<Section>> {
+        let mut sections = self.all_project_sections(page, cx)?;
+        sections.retain(|section| {
+            self.found_in_search(|found| found.sections.contains_key(section.key))
+        });
+        for section in &mut sections {
+            section.items.retain(|item| match item {
+                Item::Row(row) => {
+                    self.found_in_search(|found| found.settings.contains(&row.setting))
+                }
+                Item::Note(_) | Item::AiKeys => true,
+            });
+        }
+        Some(sections)
+    }
+
     /// The sections the Project tab shows for `page`, in order.
     pub(crate) fn project_section_keys(&self, page: &str, cx: &App) -> Option<Vec<&'static str>> {
         self.project_sections(page, cx)
@@ -404,6 +434,9 @@ impl SettingsPanelView {
             let Some(sections) = self.render_project_page(page, window, cx) else {
                 continue;
             };
+            if sections.is_empty() {
+                continue;
+            }
             let title = CATALOGUE_PAGES
                 .iter()
                 .find(|p| p.id == page)
@@ -416,6 +449,9 @@ impl SettingsPanelView {
             .map(|registry| registry.list_live(cx))
             .unwrap_or_default();
         for id in extra_project_pages(cx) {
+            if !self.found_in_search(|found| found.pages.contains_key(id.as_str())) {
+                continue;
+            }
             let Some(view) = self.ensure_external_view(&id, window, cx) else {
                 continue;
             };
@@ -673,7 +709,7 @@ impl SettingsPanelView {
             }
         };
         let more = self.row_menu_button(&id, &reset_ids, name, changed && enabled, window, cx);
-        self.render_row_around(id, body.child(more), cx)
+        self.render_row_around(id, body.child(more), window, cx)
     }
 
     /// Takes `setting` out of the project, so the value of the Yours tab counts again.
@@ -717,7 +753,7 @@ impl SettingsPanelView {
                 let input = self.project_input(id, &text_of(value), placeholder, true, window, cx);
                 input_frame(&input, !enabled, window, cx)
                     .flex_1()
-                    .child(sized_input(&input, font_px, cx))
+                    .child(field_text(&input, enabled, font_px, cx))
                     .into_any_element()
             }
             Control::Script => {
@@ -760,7 +796,7 @@ impl SettingsPanelView {
                     .child(
                         input_frame(&input, !enabled, window, cx)
                             .flex_1()
-                            .child(sized_input(&input, font_px, cx)),
+                            .child(field_text(&input, enabled, font_px, cx)),
                     )
                     .into_any_element()
             }
@@ -777,8 +813,8 @@ impl SettingsPanelView {
                     .child(
                         field_frame(FieldLook::default(), &c)
                             .flex_1()
-                            .px(px(6.0))
-                            .text_color(rgba(c.text))
+                            .px(px(FIELD_TEXT_INSET))
+                            .text_color(rgba(if enabled { c.text } else { c.disabled }))
                             .child(shown),
                     )
                     .child(
@@ -925,4 +961,50 @@ pub(crate) fn extra_project_pages(cx: &App) -> Vec<SettingsPageId> {
     cx.try_global::<SettingsPageRegistry>()
         .map(|registry| registry.with_project_content(cx))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_search_leaves_only_the_matching_project_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let (panel, cx) =
+            cx.add_window_view(move |_, cx| SettingsPanelView::new(settings, i18n, cx));
+
+        panel.update(cx, |panel, cx| {
+            panel.set_tab(SettingsTab::Project, cx);
+            panel.set_search_query("language", cx);
+            let left = |page: &str| -> Vec<String> {
+                panel
+                    .project_sections(page, cx)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|section| section.items)
+                    .filter_map(|item| match item {
+                        Item::Row(row) => Some(row.setting),
+                        Item::Note(_) | Item::AiKeys => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                left("lineEditor"),
+                [
+                    ids::TRANSLATION_SOURCE_LANGUAGE,
+                    ids::TRANSLATION_TARGET_LANGUAGE
+                ]
+            );
+            assert!(left("conversion").is_empty());
+        });
+    }
 }

@@ -181,19 +181,20 @@ impl SettingsPanelView {
         focus
     }
 
+    fn row_menu_open(&self, key: &str, window: &Window, cx: &App) -> bool {
+        self.open_row_menu.as_deref() == Some(key)
+            && context_menu_for(window.window_handle().window_id(), cx)
+                .is_some_and(|menu| menu.read(cx).is_open())
+    }
+
     /// Whether the row's ⋯ button is drawn.
     pub(crate) fn row_in_use(&self, key: &str, window: &Window, cx: &App) -> bool {
-        let menu_open = || {
-            self.open_row_menu.as_deref() == Some(key)
-                && context_menu_for(window.window_handle().window_id(), cx)
-                    .is_some_and(|menu| menu.read(cx).is_open())
-        };
         self.hovered_row.as_deref() == Some(key)
             || self
                 .row_focus
                 .get(key)
                 .is_some_and(|focus| focus.row.contains_focused(window, cx))
-            || menu_open()
+            || self.row_menu_open(key, window, cx)
     }
 
     /// A setting row on either tab: its light under the pointer and after a link, around `body`.
@@ -201,6 +202,7 @@ impl SettingsPanelView {
         &mut self,
         key: String,
         body: Div,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
@@ -212,7 +214,7 @@ impl SettingsPanelView {
             .map(|flash| fading_light(flash.count, &c));
         let landing = (self.column.wanted_row() == Some(key.as_str()))
             .then(|| self.column.row_bounds.clone());
-        let hovered = self.hovered_row.as_ref() == Some(&key);
+        let lit = self.hovered_row.as_ref() == Some(&key) || self.row_menu_open(&key, window, cx);
         div()
             .when_some(landing, |el, bounds| {
                 el.on_children_prepainted(move |children, _, _| {
@@ -223,7 +225,7 @@ impl SettingsPanelView {
             .relative()
             .track_focus(&focus.row)
             .on_any_mouse_down(save_on_empty_click(cx.weak_entity()))
-            .child(around_row().when(hovered, |el| el.bg(rgba(c.raised))))
+            .child(around_row().when(lit, |el| el.bg(rgba(c.raised))))
             .children(light)
             .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
                 this.set_hovered_row(hovering.then(|| key.clone()), cx);
