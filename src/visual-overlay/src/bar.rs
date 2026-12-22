@@ -198,33 +198,35 @@ impl VisualSubBar {
         }
     }
 
-    fn scrub_tracker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.scrub.as_ref()?;
+    fn scrub_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
-        Some(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    let move_this = this.clone();
-                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            let x = f32::from(ev.position.x);
-                            let shift = ev.modifiers.shift;
-                            let _ = move_this.update(cx, |bar, cx| bar.scrub_move(x, shift, cx));
-                        }
-                    });
-                    let up_this = this.clone();
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
-                        if phase == DispatchPhase::Bubble {
-                            let _ = up_this.update(cx, |bar, cx| bar.scrub_end(cx));
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size_0()
-            .into_any_element(),
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let move_this = this.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let _ = move_this.update(cx, |bar, cx| {
+                            if ev.dragging() {
+                                let x = f32::from(ev.position.x);
+                                bar.scrub_move(x, ev.modifiers.shift, cx);
+                            } else {
+                                bar.scrub_end(cx);
+                            }
+                        });
+                    }
+                });
+                let up_this = this.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let _ = up_this.update(cx, |bar, cx| bar.scrub_end(cx));
+                    }
+                });
+            },
         )
+        .absolute()
+        .size_0()
+        .into_any_element()
     }
 
     fn anchor(&mut self, key: &str) -> BoundsCell {
@@ -1676,7 +1678,7 @@ impl Render for VisualSubBar {
             .child(bounds_probe(self.area.clone(), Some(entity)))
             .child(row);
 
-        bar = bar.children(self.scrub_tracker(cx));
+        bar = bar.child(self.scrub_tracker(cx));
 
         if let Some(at) = self.more {
             let mut body = div().flex().flex_col().gap(px(6.0)).child(

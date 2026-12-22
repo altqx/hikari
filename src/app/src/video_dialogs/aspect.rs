@@ -237,7 +237,7 @@ impl Render for AspectRatioWindow {
         let f = (SLIDER_TALLER - self.slider) as f32 / (SLIDER_TALLER - SLIDER_WIDER) as f32;
         let track = self.track.clone();
         let knob = if self.dragging { HANDLE + 2.0 } else { HANDLE };
-        let mut slider = div()
+        let slider = div()
             .id("aspect-ratio-slider")
             .relative()
             .w(px(SLIDER_WIDTH))
@@ -291,34 +291,33 @@ impl Render for AspectRatioWindow {
                     this.at_x(ev.position.x, cx);
                 }),
             );
-        if self.dragging {
-            let entity = cx.entity().downgrade();
-            let up = entity.clone();
-            slider = slider.child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
-                        let entity = entity.clone();
-                        window.on_mouse_event::<MouseMoveEvent>(move |ev, _, _, cx| {
-                            if let Some(this) = entity.upgrade() {
-                                this.update(cx, |this, cx| this.at_x(ev.position.x, cx));
+        let entity = cx.entity().downgrade();
+        let slider = slider.child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let moving = entity.clone();
+                    window.on_mouse_event::<MouseMoveEvent>(move |ev, _, _, cx| {
+                        let _ = moving.update(cx, |this, cx| {
+                            if this.dragging && ev.dragging() {
+                                this.at_x(ev.position.x, cx);
+                            } else if std::mem::take(&mut this.dragging) {
+                                cx.notify();
                             }
                         });
-                        let up = up.clone();
-                        window.on_mouse_event::<MouseUpEvent>(move |_, _, _, cx| {
-                            if let Some(this) = up.upgrade() {
-                                this.update(cx, |this, cx| {
-                                    this.dragging = false;
-                                    cx.notify();
-                                });
+                    });
+                    window.on_mouse_event::<MouseUpEvent>(move |_, _, _, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            if std::mem::take(&mut this.dragging) {
+                                cx.notify();
                             }
                         });
-                    },
-                )
-                .absolute()
-                .size_full(),
-            );
-        }
+                    });
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
         let small = px(11.0);
         let body = div()
             .flex()
