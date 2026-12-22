@@ -13,8 +13,8 @@ use hikari_settings::{
     remembered_save_tier,
 };
 use hikari_shell::controls::{
-    BODY_TEXT, Button, ComboBox, ComboPopupList, ControlColours, SpinBox,
-    TextField as ShellTextField, ToolButton, rgba,
+    BODY_TEXT, Button, ComboBox, ControlColours, SpinBox, TextField as ShellTextField,
+    TierSaveMenu, ToolButton, rgba,
 };
 use hikari_shell::{
     DialogButton, DialogButtonLook, DialogButtonRole, DialogSpec, I18nEntity, SettingsHandle,
@@ -39,7 +39,6 @@ const MANAGE_LIST_HEIGHT: f32 = 200.0;
 const PLACEMENT_ROW_WIDTH: f32 = 356.0;
 const PLACEMENT_KIND_WIDTH: f32 = 130.0;
 const SPIN_WIDTH: f32 = 110.0;
-const TIER_MENU_MIN_WIDTH: f32 = 160.0;
 const BUTTON_DEFAULT_MIN_WIDTH: f32 = 80.0;
 const BUTTON_HORIZONTAL_CHROME: f32 = 26.0;
 const LAYOUTS_LIST: &str = "layouts";
@@ -337,10 +336,6 @@ impl Render for SaveLayoutBody {
             Tier::Project => label("workspace-this-project"),
             Tier::Mine => label("workspace-yours"),
         };
-        let tier_items = vec![
-            label("main-window-save-to-project"),
-            label("main-window-save-to-yours"),
-        ];
         let where_to_save = label("workspace-where-to-save");
         let has_project = saved_layout_rows(cx).1;
         let roles = HikariTheme::try_global(cx).map(|t| &t.resolved.roles);
@@ -446,31 +441,25 @@ impl Render for SaveLayoutBody {
 
         if has_project
             && self.tier_menu_open
-            && let Some(mut anchor) = self.tier_bounds
+            && let Some(anchor) = self.tier_bounds
         {
-            anchor.size.width = anchor.size.width.max(px(TIER_MENU_MIN_WIDTH));
-            let current = Some(match self.tier {
-                Tier::Project => 0,
-                Tier::Mine => 1,
-            });
             let on_pick = entity.clone();
-            let on_close = entity;
             root = root.child(
-                ComboPopupList::new("save-layout-tier-menu", anchor, tier_items, current)
-                    .on_select(move |index, _, cx| {
-                        let tier = if index == 0 {
-                            Tier::Project
-                        } else {
-                            Tier::Mine
-                        };
-                        on_pick.update(cx, |this, cx| this.set_tier(tier, cx));
-                    })
-                    .on_dismiss(move |_, cx| {
-                        on_close.update(cx, |this, cx| {
+                TierSaveMenu::new(
+                    "save-layout-tier-menu",
+                    anchor,
+                    &self.i18n,
+                    self.tier,
+                    move |_, cx| {
+                        entity.update(cx, |this, cx| {
                             this.tier_menu_open = false;
                             cx.notify();
                         });
-                    }),
+                    },
+                )
+                .on_tier_change(move |tier, _, cx| {
+                    on_pick.update(cx, |this, cx| this.set_tier(tier, cx));
+                }),
             );
         }
         root
