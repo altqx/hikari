@@ -936,9 +936,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn files_get_their_videos_and_a_replaced_tab_still_offers_the_video_beside_them(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn files_get_their_videos_and_the_video_beside_them_is_offered(cx: &mut gpui::TestAppContext) {
         let dir = TempDir::new("videos");
         let subtitles = dir.path().join("a.ass");
         fs::write(&subtitles, SAMPLE_ASS).unwrap();
@@ -1007,6 +1005,20 @@ mod tests {
             assert_eq!(workspace.read(cx).destination(shown), Some(&*second));
             assert_eq!(video, std::path::absolute("/v/b.mkv").unwrap());
         });
+
+        let lyrics = dir.path().join("song.lrc");
+        fs::write(&lyrics, "[00:01.00]la\n").unwrap();
+        fs::write(dir.path().join("song.mkv"), b"").unwrap();
+        service.update(cx, |s, cx| {
+            s.open_file(lyrics, OpenEntryPoint::FileOpen, cx)
+        });
+        pool.wait_idle();
+        service.update(cx, |s, cx| s.poll(cx));
+        let from_folder = json!({ "answer": 1 });
+        let answered = cx.update(|cx| {
+            CommandRegistry::dispatch_global("VIDEO_ANSWER_ASSOCIATION", &from_folder, None, cx)
+        });
+        assert_eq!(answered.expect("answer")["loaded"], true);
     }
 
     #[gpui::test]

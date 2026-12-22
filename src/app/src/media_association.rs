@@ -63,7 +63,7 @@ pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
     let workspace = workspace.read(cx);
     let (Some(session), Some(path)) = (
         workspace.session(document, cx),
-        workspace.destination(document),
+        workspace.source_file(document),
     ) else {
         return;
     };
