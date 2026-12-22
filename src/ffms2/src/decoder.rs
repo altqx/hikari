@@ -1,3 +1,5 @@
+use crate::IndexFileOf;
+use crate::index_file::{first_audio_track, read_or_index};
 use crate::media::{Index, Indexer, MediaError, VideoSource, init, pixel_format};
 use crate::sys;
 use crate::yuv_simd::{RawVideoFrame, video_frame_to_bgra};
@@ -5,7 +7,7 @@ use hikari_seams::{Timecodes, VideoMetadata};
 use hikari_video::frame::{
     ChromaLocation, ColorPrimaries, ColorRange, ColorSpace, ColorTransfer, CpuPlanes, FramePool,
     FrameStorage, IndexedFrame, PixelFormat, PlaneBuffer, VideoDecodeError, VideoDecoder,
-    VideoDecoderFactory, VideoFrame,
+    VideoDecoderFactory, VideoFrame, VideoOpenStage,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -62,6 +64,10 @@ fn auto_decode_threads() -> i32 {
     (cores / 2).clamp(1, 2) as i32
 }
 
+fn open_err(stage: VideoOpenStage) -> impl Fn(MediaError) -> VideoDecodeError {
+    move |err| VideoDecodeError::Open(stage, String::from_utf8_lossy(&err.0).into_owned())
+}
+
 fn media_err(err: MediaError) -> VideoDecodeError {
     VideoDecodeError::Backend(String::from_utf8_lossy(&err.0).into_owned())
 }
@@ -70,10 +76,24 @@ impl Ffms2VideoDecoder {
     /// Opens `path` using FFMS2 with `threads` decoder threads (0 = half the cores, 1 to 2, as qt-final),
     /// preferring zero-swscale planar frames.
     pub fn open(path: &Path, threads: i32) -> Result<Self, VideoDecodeError> {
+        Self::open_indexed(path, threads, None, &mut |_, _| true)
+    }
+
+    /// As [`Self::open`], reusing the file `index_file` names when it still fits the video. The
+    /// index holds the first audio track too, so opening the video's audio reads it back.
+    pub fn open_indexed(
+        path: &Path,
+        threads: i32,
+        index_file: Option<&IndexFileOf>,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Self, VideoDecodeError> {
         init();
         let path_bytes = path.as_os_str().as_encoded_bytes();
-        let indexer = Indexer::open(path_bytes).map_err(media_err)?;
-        let index = indexer.index(false, |_, _| true).map_err(media_err)?;
+        let indexer = Indexer::open(path_bytes).map_err(open_err(VideoOpenStage::Read))?;
+        let audio = index_file.and_then(|_| first_audio_track(&indexer));
+        let file = index_file.map(|name| name(path, audio.unwrap_or(-1)));
+        let index = read_or_index(path, indexer, audio, file.as_deref(), false, progress)
+            .map_err(open_err(VideoOpenStage::Indexing))?;
         Self::open_with_index(path_bytes, &index, threads)
     }
 
@@ -83,15 +103,21 @@ impl Ffms2VideoDecoder {
         index: &Index,
         threads: i32,
     ) -> Result<Self, VideoDecodeError> {
-        let track = index
-            .first_track(sys::TRACK_VIDEO)
-            .ok_or_else(|| VideoDecodeError::Backend("no video track found".to_owned()))?;
+        let track = index.first_track(sys::TRACK_VIDEO).ok_or_else(|| {
+            VideoDecodeError::Open(
+                VideoOpenStage::NoVideoTrack,
+                "no video track found".to_owned(),
+            )
+        })?;
         let threads = if threads > 0 {
             threads
         } else {
             auto_decode_threads()
         };
-        let mut video = VideoSource::open(path_bytes, track, index, threads).map_err(media_err)?;
+        let source_err = open_err(VideoOpenStage::Source);
+        let convert_err = open_err(VideoOpenStage::Convert);
+        let mut video =
+            VideoSource::open(path_bytes, track, index, threads).map_err(&source_err)?;
         let props = video.properties();
         let frame_count = props.frames.max(0);
         let mut pts_us = Vec::with_capacity(frame_count as usize);
@@ -123,11 +149,11 @@ impl Ffms2VideoDecoder {
             Timecodes::vfr(pts_ms, default_frame_ms)
         };
 
-        let mut first = video.planar_frame(0).map_err(media_err)?;
+        let mut first = video.planar_frame(0).map_err(&source_err)?;
         let (width, height) = (first.width, first.height);
         if kind_to_pixel_format(first.format_kind).is_none() {
-            video.output_planar(width, height).map_err(media_err)?;
-            first = video.planar_frame(0).map_err(media_err)?;
+            video.output_planar(width, height).map_err(&convert_err)?;
+            first = video.planar_frame(0).map_err(&convert_err)?;
         }
         let bit_depth = if first.bit_depth > 0 {
             first.bit_depth
@@ -370,19 +396,36 @@ impl VideoDecoder for Ffms2VideoDecoder {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Ffms2DecoderFactory {
-    pub threads: i32,
+    threads: i32,
+    index_file: Option<IndexFileOf>,
 }
 
 impl Ffms2DecoderFactory {
-    pub const fn new(threads: i32) -> Self {
-        Self { threads }
+    pub fn new(threads: i32, index_file: Option<IndexFileOf>) -> Self {
+        Self {
+            threads,
+            index_file,
+        }
     }
 }
 
 impl VideoDecoderFactory for Ffms2DecoderFactory {
     fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
-        Ok(Box::new(Ffms2VideoDecoder::open(path, self.threads)?))
+        self.open_with_progress(path, &mut |_, _| true)
+    }
+
+    fn open_with_progress(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        Ok(Box::new(Ffms2VideoDecoder::open_indexed(
+            path,
+            self.threads,
+            self.index_file.as_ref(),
+            progress,
+        )?))
     }
 }
