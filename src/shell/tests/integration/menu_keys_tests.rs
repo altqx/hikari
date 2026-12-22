@@ -6,11 +6,15 @@ use gpui::{
     KeyBinding, Modifiers, ParentElement, Render, Styled, TestAppContext, VisualTestContext,
     Window, actions, div, point, px, size,
 };
+use hikari_dock::{
+    DockWorkspace, FloatingWindowConfig, PanelCatalog, SideBarFrameState, WorkspaceEnvelope,
+};
 use hikari_i18n::{I18n, Pseudo};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, GRID_KEY_CONTEXT, I18nEntity, Keymap,
     LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem, RECORDS_KEYS_CONTEXT, TopMenu,
-    ensure_theme_initialized, register_submenu_provider, route_shell_keys, update_context_menu,
+    ensure_theme_initialized, install_shell_globals, register_submenu_provider, route_shell_keys,
+    update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -65,7 +69,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     let tags_hidden = Arc::new(AtomicBool::new(false));
     let (hide_cb, hide_probe) = (tags_hidden.clone(), tags_hidden.clone());
     cx.update(|cx| {
-        ensure_theme_initialized(cx);
+        install_shell_globals(cx);
         let mut reg = CommandRegistry::with_builtin_actions();
         reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
             saves_cb.fetch_add(1, Ordering::SeqCst);
@@ -121,6 +125,21 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         "the panel saw it first"
     );
 
+    let dock = vcx.update(|window, cx| {
+        cx.new(|cx| {
+            DockWorkspace::new(
+                "menu-keys-dock",
+                PanelCatalog::new(),
+                1,
+                |area, _, cx| WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx)),
+                WorkspaceEnvelope::new("Translation", Default::default()),
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            )
+        })
+    });
     let record = |on: bool, vcx: &mut VisualTestContext| {
         root.update(vcx, |root, cx| {
             root.recording = on;
@@ -129,13 +148,25 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
         vcx.run_until_parked();
     };
     record(true, vcx);
-    vcx.simulate_keystrokes("ctrl-s f10 alt-f");
+    vcx.simulate_keystrokes("ctrl-s f10 alt-f f6 shift-f6");
     assert_eq!(saves.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        panel_keys.load(Ordering::SeqCst),
+        6,
+        "a view that records keys gets every one of them"
+    );
     assert!(
         !bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()),
         "shortcuts and the menu bar stand aside while a view records keys"
     );
     record(false, vcx);
+    vcx.simulate_keystrokes("f6");
+    assert_eq!(
+        panel_keys.load(Ordering::SeqCst),
+        6,
+        "F6 is the dock's again"
+    );
+    drop(dock);
     panel_keys.store(1, Ordering::SeqCst);
 
     vcx.update(|window, cx| {

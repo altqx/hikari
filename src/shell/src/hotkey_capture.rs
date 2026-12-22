@@ -680,10 +680,12 @@ impl HotkeyCapturePopup {
     }
 
     fn conflict_answers(&self, cx: &mut Context<Self>) -> Div {
-        let answer = |answer: HotkeyAnswer, cx: &mut Context<Self>| {
-            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                this.answer(answer, cx);
-            })
+        let popup = cx.weak_entity();
+        let answer = |answer: HotkeyAnswer| {
+            let popup = popup.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                popup.update(cx, |popup, cx| popup.answer(answer, cx)).ok();
+            }
         };
         div()
             .flex()
@@ -693,15 +695,14 @@ impl HotkeyCapturePopup {
             .children(self.switch_button_label(cx).map(|label| {
                 Button::new("hotkey-capture-switch", label)
                     .primary()
-                    .on_click(answer(HotkeyAnswer::Switch, cx))
+                    .on_click(answer(HotkeyAnswer::Switch))
             }))
             .children(self.delete_button_label(cx).map(|label| {
-                Button::new("hotkey-capture-delete", label)
-                    .on_click(answer(HotkeyAnswer::Delete, cx))
+                Button::new("hotkey-capture-delete", label).on_click(answer(HotkeyAnswer::Delete))
             }))
             .children(self.set_anyway_button_label(cx).map(|label| {
                 Button::new("hotkey-capture-set-anyway", label)
-                    .on_click(answer(HotkeyAnswer::SetAnyway, cx))
+                    .on_click(answer(HotkeyAnswer::SetAnyway))
             }))
     }
 
