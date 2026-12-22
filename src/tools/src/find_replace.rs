@@ -627,13 +627,65 @@ fn without_cr_u16(line: &[u16]) -> &[u16] {
     line.strip_suffix(&[b'\r' as u16]).unwrap_or(line)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Ass,
+    Srt,
+    Other,
+    KeepsItsBytes,
+}
+
+impl FileKind {
+    fn of(path: &[u8]) -> Self {
+        match extension_lower(path).as_str() {
+            "ass" => Self::Ass,
+            "srt" => Self::Srt,
+            "txt" => Self::KeepsItsBytes,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Whether Replace in files changes only the found text of `path` and leaves every other byte as it is.
+pub fn replace_keeps_file_bytes(path: &[u8]) -> bool {
+    FileKind::of(path) == FileKind::KeepsItsBytes
+}
+
 struct FilePiece {
     blank: bool,
     token: Vec<u16>,
     raw: Vec<u16>,
+    line_end: Vec<u16>,
 }
 
-fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
+impl FilePiece {
+    fn searched_text(
+        &self,
+        dialogue: &RawDialogueFields,
+        field: FindField,
+        kind: FileKind,
+    ) -> Vec<u16> {
+        let text = raw_element(dialogue, field);
+        if kind == FileKind::KeepsItsBytes && !self.token.ends_with(&text) {
+            return self.token.clone();
+        }
+        text
+    }
+
+    fn with_text_in_place(&self, searched: &[u16], value: &[u16]) -> Vec<u16> {
+        let text_start = self.token.len() - searched.len();
+        [
+            &self.raw[..text_start],
+            value,
+            &self.raw[self.token.len()..],
+            &self.line_end,
+        ]
+        .concat()
+    }
+}
+
+fn file_pieces(text: &[u16], kind: FileKind) -> Vec<FilePiece> {
+    let srt = kind == FileKind::Srt;
     let crlf = [b'\r' as u16, b'\n' as u16];
     let mut out = Vec::new();
     if srt {
@@ -659,6 +711,7 @@ fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
                     blank: false,
                     token: trim_right_u16(std::mem::take(&mut token)),
                     raw: trim_right_u16(std::mem::take(&mut raw)),
+                    line_end: crlf.to_vec(),
                 });
             } else {
                 token.extend_from_slice(t);
@@ -676,28 +729,36 @@ fn file_pieces(text: &[u16], srt: bool) -> Vec<FilePiece> {
             .position(|&c| c == b'\n' as u16)
             .map_or(text.len(), |rel| i + rel);
         let line = &text[i..j];
-        if line.is_empty() {
-            out.push(FilePiece {
-                blank: true,
-                token: Vec::new(),
-                raw: Vec::new(),
-            });
-        } else {
-            out.push(FilePiece {
-                blank: false,
-                token: trim_right_u16(line.to_vec()),
-                raw: without_cr_u16(line).to_vec(),
-            });
-        }
-        i = j + 1;
+        let raw = without_cr_u16(line);
+        let next = (j + 1).min(text.len());
+        out.push(FilePiece {
+            blank: line.is_empty(),
+            token: trim_right_u16(line.to_vec()),
+            raw: raw.to_vec(),
+            line_end: if kind == FileKind::KeepsItsBytes {
+                text[i + raw.len()..next].to_vec()
+            } else {
+                crlf.to_vec()
+            },
+        });
+        i = next;
     }
     out
 }
 
-fn changed_piece(piece: &FilePiece, srt: bool, column: u32, value: &[u16]) -> Vec<u16> {
+fn changed_piece(
+    piece: &FilePiece,
+    kind: FileKind,
+    column: u32,
+    searched: &[u16],
+    value: &[u16],
+) -> Vec<u16> {
+    if kind == FileKind::KeepsItsBytes {
+        return piece.with_text_in_place(searched, value);
+    }
     let crlf = [b'\r' as u16, b'\n' as u16];
     let arrow = to_u16(b" --> ");
-    if srt {
+    if kind == FileKind::Srt {
         let mut lines = Vec::new();
         let mut i = 0;
         while i <= piece.raw.len() {
@@ -3040,15 +3101,15 @@ impl FindReplace {
         path: &[u8],
         find: bool,
     ) -> usize {
-        let ext = extension_lower(path);
+        let kind = FileKind::of(path);
         let Some(mut subs_text) = host.read_file(path) else {
             return 0;
         };
         let mut replaced_text = Vec::new();
         let mut tab_line_position = 0_usize;
         let mut position_id = 0_usize;
-        let is_srt = ext == "srt";
-        let is_ass = ext == "ass";
+        let is_srt = kind == FileKind::Srt;
+        let is_ass = kind == FileKind::Ass;
         let mut tl_mode_style = Vec::new();
         let mut has_tl_mode = false;
         let crlf = [b'\r' as u16, b'\n' as u16];
@@ -3071,15 +3132,16 @@ impl FindReplace {
         let mut is_first = true;
         let mut file_replacements = 0_usize;
         let column = column_of(self.field);
-        for piece in file_pieces(&subs_text, is_srt) {
+        for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
                 if !find {
-                    replaced_text.extend_from_slice(&crlf);
+                    replaced_text.extend_from_slice(&piece.line_end);
                 }
                 continue;
             }
             let dial = raw_dialogue_fields(&to_u8(&piece.token));
-            let mut dialtxt = raw_element(&dial, self.field);
+            let searched = piece.searched_text(&dial, self.field, kind);
+            let mut dialtxt = searched.clone();
             let style_u16 = to_u16(&dial.style);
             if dial.comment && self.skip_comments {
                 let not_tl_style = style_u16 != tl_mode_style;
@@ -3094,13 +3156,17 @@ impl FindReplace {
                         } else {
                             &piece.raw
                         });
-                        replaced_text.extend_from_slice(&crlf);
+                        replaced_text.extend_from_slice(&piece.line_end);
                     }
                     continue;
                 }
             }
             if find {
-                let dial_text_u16 = to_u16(&dial.text);
+                let dial_text_u16 = if kind == FileKind::KeepsItsBytes {
+                    searched
+                } else {
+                    to_u16(&dial.text)
+                };
                 self.find_in_line(
                     host,
                     &dialtxt,
@@ -3120,12 +3186,13 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 if reps > 0 {
-                    replaced_text
-                        .extend_from_slice(&changed_piece(&piece, is_srt, column, &dialtxt));
+                    replaced_text.extend_from_slice(&changed_piece(
+                        &piece, kind, column, &searched, &dialtxt,
+                    ));
                     file_replacements += reps;
                 } else {
                     replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                    replaced_text.extend_from_slice(&crlf);
+                    replaced_text.extend_from_slice(&piece.line_end);
                     if is_srt {
                         replaced_text.extend_from_slice(&crlf);
                     }
@@ -3274,13 +3341,13 @@ impl FindReplace {
             return 0;
         }
         let path = results[0].path.clone();
-        let ext = extension_lower(&path);
+        let kind = FileKind::of(&path);
         let Some(mut subs_text) = host.read_file(&path) else {
             return 0;
         };
         let mut replaced_text = Vec::new();
-        let is_srt = ext == "srt";
-        if ext == "ass" {
+        let is_srt = kind == FileKind::Srt;
+        if kind == FileKind::Ass {
             let Some(events) = ass_events_start(&subs_text) else {
                 return 0;
             };
@@ -3292,9 +3359,9 @@ impl FindReplace {
         let mut num_of_changes = 0_usize;
         let mut line_num = 0_usize;
         let column = column_of(self.field);
-        for piece in file_pieces(&subs_text, is_srt) {
+        for piece in file_pieces(&subs_text, kind) {
             if piece.blank {
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 continue;
             }
             if num_of_result >= results.len() || results[num_of_result].key_line != line_num {
@@ -3303,14 +3370,16 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 if is_srt {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 line_num += 1;
                 continue;
             }
-            let mut dialtxt = raw_element(&raw_dialogue_fields(&to_u8(&piece.token)), self.field);
+            let dial = raw_dialogue_fields(&to_u8(&piece.token));
+            let searched = piece.searched_text(&dial, self.field, kind);
+            let mut dialtxt = searched.clone();
             let mut replacement_diff = 0_isize;
             let seek = &results[num_of_result];
             if dialtxt != seek.text {
@@ -3329,7 +3398,7 @@ impl FindReplace {
                     replaced_text.extend_from_slice(&crlf);
                 }
                 replaced_text.extend_from_slice(if is_srt { &piece.token } else { &piece.raw });
-                replaced_text.extend_from_slice(&crlf);
+                replaced_text.extend_from_slice(&piece.line_end);
                 if is_srt {
                     replaced_text.extend_from_slice(&crlf);
                 }
@@ -3354,7 +3423,8 @@ impl FindReplace {
                 replaced_text.extend_from_slice(&to_u16((line_num + 1).to_string().as_bytes()));
                 replaced_text.extend_from_slice(&crlf);
             }
-            replaced_text.extend_from_slice(&changed_piece(&piece, is_srt, column, &dialtxt));
+            replaced_text
+                .extend_from_slice(&changed_piece(&piece, kind, column, &searched, &dialtxt));
             line_num += 1;
         }
         if num_of_changes == 0 {

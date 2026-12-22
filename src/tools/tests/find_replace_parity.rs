@@ -502,3 +502,32 @@ fn replace_in_files_changes_only_files_with_a_backup() {
     let replaced = host.questions.last().expect("result");
     assert_eq!(s(&replaced.argument), "2");
 }
+
+#[test]
+fn replacing_in_a_text_file_changes_only_the_found_text() {
+    let path = b"/subs/a.txt".to_vec();
+    let text = |word| {
+        format!(
+            "  {word}, {word}  \r\n\r\n{{10}}{{20}}a {word} \t\nnothing \r\n\n;{word}\nold\rmac {word}\r\nlast {word}"
+        )
+        .encode_utf16()
+        .collect::<Vec<u16>>()
+    };
+    let (mut host, mut fr, mut window) = setup_find();
+    host.files.insert(path.clone(), text("cat"));
+    host.listed.push(path.clone());
+    host.answers = VecDeque::from([FindAnswer::Yes]);
+    window.folder = b"/subs".to_vec();
+    window.find = b"cat".to_vec();
+    window.replace = b"horse".to_vec();
+    window.replace_shown = true;
+    window.include_comments = true;
+
+    fr.replace_in_files(&mut host, &window);
+    assert_eq!(host.files[&path], text("horse"));
+
+    window.find = b"horse".to_vec();
+    fr.find_in_files(&mut host, &window);
+    fr.replace_checked(&mut host, b"ox");
+    assert_eq!(host.files[&path], text("ox"));
+}

@@ -5,10 +5,14 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use hikari_document::atomic_write;
-use hikari_text_encoding::{CURRENT_LEGACY_TEXT_PLATFORM, decode_legacy_text};
+use hikari_text_encoding::{
+    LegacyTextPlatform, decode_legacy_text, encode_utf8, legacy_detect_charset,
+};
+use hikari_tools::replace_keeps_file_bytes;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+const UNICODE_ENCODINGS: [&str; 5] = ["UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE"];
 
 pub(crate) struct FindFiles {
     backup_folder: Option<PathBuf>,
@@ -24,7 +28,7 @@ impl FindFiles {
     }
 
     pub fn read(&self, path: &Path) -> Option<String> {
-        decode_legacy_text(&regular_file_bytes(path)?, CURRENT_LEGACY_TEXT_PLATFORM)
+        text_with_its_line_ends(&regular_file_bytes(path)?)
     }
 
     pub fn back_up(&mut self, path: &Path) -> bool {
@@ -41,7 +45,7 @@ impl FindFiles {
     pub fn write(&self, path: &Path, text: &str) -> bool {
         is_regular_file(path)
             && OpenOptions::new().write(true).open(path).is_ok()
-            && atomic_write(path, &[UTF8_BOM, text.as_bytes()].concat(), None).is_ok()
+            && atomic_write(path, &bytes_to_write(path, text), None).is_ok()
     }
 
     fn unused_copy_name(&mut self, name: &OsStr) -> String {
@@ -59,6 +63,35 @@ impl FindFiles {
         }
         copy
     }
+}
+
+fn text_with_its_line_ends(bytes: &[u8]) -> Option<String> {
+    decode_legacy_text(bytes, LegacyTextPlatform::Linux)
+}
+
+fn bytes_to_write(path: &Path, text: &str) -> Vec<u8> {
+    replace_keeps_file_bytes(path.to_string_lossy().as_bytes())
+        .then(|| regular_file_bytes(path))
+        .flatten()
+        .and_then(|original| in_the_encoding_of(&original, text))
+        .unwrap_or_else(|| [UTF8_BOM, text.as_bytes()].concat())
+}
+
+fn in_the_encoding_of(original: &[u8], text: &str) -> Option<Vec<u8>> {
+    if original.starts_with(UTF8_BOM) {
+        return None;
+    }
+    let original_text = text_with_its_line_ends(original)?;
+    let detected = legacy_detect_charset(original);
+    let encoding = UNICODE_ENCODINGS
+        .into_iter()
+        .chain([detected.as_str()])
+        .find(|encoding| {
+            encode_utf8(original_text.as_bytes(), encoding)
+                .is_some_and(|encoded| encoded.bytes == original)
+        })?;
+    let encoded = encode_utf8(text.as_bytes(), encoding)?;
+    encoded.unencodable.is_empty().then_some(encoded.bytes)
 }
 
 pub(crate) fn is_regular_file(path: &Path) -> bool {
@@ -117,6 +150,21 @@ mod tests {
             fs::read(root.join("one/a.ass")).expect("written"),
             "\u{FEFF}Zażółć 字幕!".as_bytes()
         );
+
+        for original in [
+            b"plain\r\n".to_vec(),
+            [UTF8_BOM, "Zażółć\n".as_bytes()].concat(),
+            utf16_with_bom("字幕\r\n"),
+            b"\x82\xB1\x82\xF1\x82\xC9\x82\xBF\x82\xCD\x90\xA2\x8A\x45\r\n".to_vec(),
+        ] {
+            let path = root.join("notes.TXT");
+            fs::write(&path, &original).expect("original");
+            let text = files.read(&path).expect("text");
+            assert!(files.write(&path, &text));
+            assert_eq!(fs::read(&path).expect("written"), original);
+            assert!(files.write(&path, &format!("{text}é字")));
+            assert_eq!(files.read(&path), Some(format!("{text}é字")));
+        }
 
         let missing = root.join("gone.ass");
         assert!(!files.back_up(&missing));
