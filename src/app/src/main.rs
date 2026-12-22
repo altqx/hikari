@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
@@ -35,6 +36,9 @@ mod projects;
 mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
+mod settings_start;
+#[cfg(windows)]
+mod system_appearance;
 mod tab_media;
 mod tab_menu;
 mod typeset_wiring;
@@ -83,7 +87,8 @@ use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, SingleInstancePayload, acquire_or_forward, app_key_store,
-    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
+    session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -708,7 +713,7 @@ fn install_standard_globals(
     }
     if !cx.has_global::<SettingsHandle>() {
         let settings = match settings_folder {
-            Some(folder) => cx.new(|_| SettingsEntity::open_folder(folder, Defaults::default())),
+            Some(folder) => cx.new(|_| settings_start::open(folder)),
             None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
         };
         cx.set_global(SettingsHandle(settings));
@@ -847,6 +852,8 @@ fn install_standard_globals(
     }
     cx.set_global(UiFontResolver(hikari_font_sys::platform_ui_family));
     if !cx.has_global::<SettingsLiveSyncGuard>() {
+        #[cfg(windows)]
+        system_appearance::install(cx);
         let sub = hikari_settings_ui::register_settings_ui(cx);
         cx.set_global(SettingsLiveSyncGuard(sub));
     }
@@ -1189,6 +1196,8 @@ impl ShellWindow {
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         file_io::open_queued(file_io::Queued::NewWindow, window, cx);
+        #[cfg(windows)]
+        system_appearance::follow(window).detach();
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1313,6 +1322,7 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let mut config = match Config::from_process() {
         AppMode::Version => {
+            print_to_callers_terminal();
             let info = detect_current_package_kind();
             println!(
                 "{}",
@@ -1321,6 +1331,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         AppMode::ExportDocs(output_dir) => {
+            print_to_callers_terminal();
             let Some(dir) = output_dir else {
                 eprintln!("usage: hikarisub --export-docs <dir>");
                 return ExitCode::from(2);

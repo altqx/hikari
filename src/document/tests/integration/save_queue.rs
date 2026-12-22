@@ -1,0 +1,196 @@
+use crate::io::TempDir;
+use hikari_document::{DocumentId, SaveJob, SaveQueue, atomic_write};
+use hikari_task_pool::TaskPool;
+use std::fs;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+const A: DocumentId = DocumentId(1);
+const B: DocumentId = DocumentId(2);
+
+type Queue = SaveQueue<bool, &'static str>;
+
+struct Gate {
+    started: Receiver<String>,
+    starts: Sender<String>,
+    open: Sender<()>,
+    opened: Arc<Mutex<Receiver<()>>>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        let (starts, started) = channel();
+        let (open, opened) = channel();
+        Self {
+            started,
+            starts,
+            open,
+            opened: Arc::new(Mutex::new(opened)),
+        }
+    }
+
+    fn ask(&self, queue: &mut Queue, document: DocumentId, path: &Path, text: &'static str) {
+        self.ask_as(queue, document, path, text, false);
+    }
+
+    fn ask_as(
+        &self,
+        queue: &mut Queue,
+        document: DocumentId,
+        path: &Path,
+        text: &'static str,
+        save_as: bool,
+    ) {
+        let (starts, opened) = (self.starts.clone(), Arc::clone(&self.opened));
+        let destination = path.to_path_buf();
+        queue.ask(SaveJob {
+            document,
+            destination: destination.clone(),
+            save_as,
+            work: Box::new(move || {
+                starts.send(text.to_owned()).unwrap();
+                opened.lock().unwrap().recv().unwrap();
+                atomic_write(&destination, text.as_bytes(), None).is_ok()
+            }),
+            waiter: text,
+        });
+    }
+
+    /// Lets the running write end and settles it.
+    fn finish_one(&self, queue: &mut Queue) -> Vec<&'static str> {
+        self.open.send(()).unwrap();
+        let ended = queue.wait_for_next().unwrap();
+        assert_eq!(ended.result, Some(true));
+        queue.settle(ended.ticket)
+    }
+}
+
+fn queue() -> Queue {
+    SaveQueue::new(Arc::new(TaskPool::new(4)), None)
+}
+
+#[test]
+fn waiting_plain_saves_collapse_into_the_newest_and_answer_everyone() {
+    let dir = TempDir::new("save-queue");
+    let path = dir.path().join("ep.ass");
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &path, "first");
+    assert_eq!(gate.started.recv().unwrap(), "first");
+    gate.ask(&mut queue, A, &path, "second");
+    gate.ask(&mut queue, A, &path, "third");
+    assert!(queue.poll().is_empty());
+
+    assert_eq!(gate.finish_one(&mut queue), ["first"]);
+    assert_eq!(gate.started.recv().unwrap(), "third");
+    assert_eq!(fs::read(&path).unwrap(), b"first");
+    assert_eq!(gate.finish_one(&mut queue), ["second", "third"]);
+    assert_eq!(fs::read(&path).unwrap(), b"third");
+    assert!(queue.is_idle());
+}
+
+#[test]
+fn a_save_as_is_always_written_and_saves_of_a_document_or_a_file_keep_their_order() {
+    let dir = TempDir::new("save-queue");
+    let [one, two] = ["one.ass", "two.ass"].map(|n| dir.path().join(n));
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &one, "a plain");
+    gate.ask_as(&mut queue, A, &two, "a as", true);
+    assert_eq!(queue.moving_to(A), Some(two.as_path()));
+    gate.ask_as(&mut queue, A, &two, "a as again", true);
+    gate.ask(&mut queue, A, &one, "a plain again");
+    gate.ask(&mut queue, B, &two, "b to the same file");
+    assert_eq!(gate.started.recv().unwrap(), "a plain");
+    gate.ask(&mut queue, B, &two, "b newest");
+
+    assert_eq!(gate.finish_one(&mut queue), ["a plain"]);
+    assert_eq!(gate.started.recv().unwrap(), "a as");
+    assert_eq!(gate.finish_one(&mut queue), ["a as"]);
+    assert_eq!(gate.started.recv().unwrap(), "a as again");
+    assert_eq!(gate.finish_one(&mut queue), ["a as again"]);
+    let mut last = [gate.finish_one(&mut queue), gate.finish_one(&mut queue)];
+    last.sort();
+    assert_eq!(
+        last,
+        [
+            vec!["a plain again"],
+            vec!["b to the same file", "b newest"]
+        ]
+    );
+    assert_eq!(fs::read(&two).unwrap(), b"b newest");
+    assert_eq!(fs::read(&one).unwrap(), b"a plain again");
+}
+
+#[test]
+fn documents_and_files_apart_are_written_at_the_same_time() {
+    let dir = TempDir::new("save-queue");
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &dir.path().join("a.ass"), "a");
+    gate.ask(&mut queue, B, &dir.path().join("b.ass"), "b");
+    let mut started = [gate.started.recv().unwrap(), gate.started.recv().unwrap()];
+    started.sort();
+    assert_eq!(started, ["a", "b"]);
+    gate.finish_one(&mut queue);
+    gate.finish_one(&mut queue);
+}
+
+#[test]
+fn a_file_counts_as_being_written_until_its_save_is_settled() {
+    let dir = TempDir::new("save-queue");
+    let path = dir.path().join("ep.ass");
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &path, "text");
+    let spelled = dir.path().join(".").join("ep.ass");
+    assert!(queue.is_writing(&spelled) && queue.is_saving(A));
+    assert!(!queue.is_writing(&dir.path().join("other.ass")));
+
+    gate.open.send(()).unwrap();
+    let ended = queue.wait_for_next().unwrap();
+    assert!(path.exists() && queue.is_writing(&path));
+    queue.settle(ended.ticket);
+    assert!(!queue.is_writing(&path) && !queue.is_saving(A));
+    assert_eq!(queue.wait_for_next(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_and_its_file_are_one_target() {
+    let dir = TempDir::new("save-queue");
+    let (path, link) = (dir.path().join("ep.ass"), dir.path().join("link.ass"));
+    fs::write(&path, b"old").unwrap();
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let (gate, mut queue) = (Gate::new(), queue());
+    gate.ask(&mut queue, A, &path, "text");
+    assert!(queue.is_writing(&link));
+    gate.finish_one(&mut queue);
+}
+
+#[test]
+fn work_that_fails_or_panics_ends_its_save_and_lets_the_next_one_run() {
+    let dir = TempDir::new("save-queue");
+    let blocked = dir.path().join("file");
+    fs::write(&blocked, b"").unwrap();
+    let unwritable = blocked.join("ep.ass");
+    let mut queue = queue();
+    let mut ask = |work: Box<dyn FnOnce() -> bool + Send>, waiter| {
+        queue.ask(SaveJob {
+            document: A,
+            destination: unwritable.clone(),
+            save_as: true,
+            work,
+            waiter,
+        })
+    };
+    let to = unwritable.clone();
+    ask(Box::new(|| panic!("encoder")), "panics");
+    ask(
+        Box::new(move || atomic_write(&to, b"text", None).is_ok()),
+        "fails",
+    );
+    for (result, waiter) in [(None, "panics"), (Some(false), "fails")] {
+        let ended = queue.wait_for_next().unwrap();
+        assert_eq!(ended.result, result);
+        assert_eq!(queue.settle(ended.ticket), [waiter]);
+    }
+    assert!(queue.is_idle());
+}
