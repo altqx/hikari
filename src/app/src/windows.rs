@@ -20,8 +20,7 @@ use serde_json::Value;
 
 use crate::ShellWindow;
 
-#[expect(dead_code, reason = "W5's full-screen video window calls it")]
-pub(crate) mod video_fullscreen;
+mod video_fullscreen;
 
 const DEFAULT_SIZE: Size<Pixels> = size(px(1280.0), px(800.0));
 const SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
@@ -326,6 +325,7 @@ fn install(cx: &mut App) {
     if cfg!(debug_assertions) && std::env::var_os(MULTIPLE_WINDOWS_ENV).is_some() {
         cx.set_global(MultipleWindows);
     }
+    video_fullscreen::install(cx);
     cx.on_window_closed(on_window_closed).detach();
     cx.on_app_quit(|cx| {
         with_windows(cx, |windows| windows.quitting = true);
