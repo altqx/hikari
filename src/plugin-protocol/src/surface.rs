@@ -6,6 +6,9 @@ pub const MAX_NODES: usize = 2_000;
 pub const MAX_DEPTH: usize = 24;
 pub const MAX_ROWS: usize = 20_000;
 pub const MAX_DRAW_OPS: usize = 10_000;
+const MAX_MENU_ROWS: usize = 30;
+const MAX_OPTIONS: usize = 200;
+const MAX_TABS: usize = 20;
 
 const MAX_LINE: usize = 500;
 const MAX_TEXT: usize = 100_000;
@@ -566,7 +569,7 @@ impl JsonSurfaceChecker {
             FieldType::Children => self.check_list(v, at, MAX_NODES, |this, child, place| {
                 this.node(child, &place, depth + 1, false)
             }),
-            FieldType::Options => self.check_list(v, at, MAX_ROWS, |this, opt, place| {
+            FieldType::Options => self.check_list(v, at, MAX_OPTIONS, |this, opt, place| {
                 if let Some(s) = opt.as_str() {
                     if s.len() > MAX_LINE {
                         return Some(format!("{place}: text exceeds {MAX_LINE} bytes"));
@@ -593,7 +596,7 @@ impl JsonSurfaceChecker {
                     this.row(row, &place, &mut row_ids, true, 1)
                 })
             }
-            FieldType::Tabs => self.check_list(v, at, MAX_NODES, |this, tab, place| {
+            FieldType::Tabs => self.check_list(v, at, MAX_TABS, |this, tab, place| {
                 this.object(
                     tab,
                     &[req("text", FieldType::Line), req("body", FieldType::Node)],
@@ -615,16 +618,17 @@ impl JsonSurfaceChecker {
             }
             FieldType::Menu => {
                 let mut menu_ids = HashSet::new();
-                self.check_list(v, at, 32, |this, item, place| {
+                self.check_list(v, at, MAX_MENU_ROWS, |this, item, place| {
                     if let Some(p) = this.object(
                         item,
                         &[
                             req("id", FieldType::Id),
                             req("text", FieldType::Line),
+                            f("checked", FieldType::Bool),
                             f("disabled", FieldType::Bool),
                         ],
                         &place,
-                        "a menu item",
+                        "a menu row",
                         depth,
                     ) {
                         return Some(p);
@@ -1074,7 +1078,7 @@ mod tests {
     #[test]
     fn every_kind_the_docs_list_is_accepted() {
         let doc = concat!(
-            r#"{"kind": "column", "menu": [{"id": "again", "text": "Check again"}],"#,
+            r#"{"kind": "column", "menu": [{"id": "again", "text": "Check again", "checked": true}],"#,
             r#""children": ["#,
             r#"{"kind": "label", "text": "Heading", "style": "heading"},"#,
             r#"{"kind": "button", "id": "apply", "text": "Apply", "style": "primary"},"#,

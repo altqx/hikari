@@ -173,10 +173,13 @@ pub fn plugin_panel_menu(dock: &str, cx: &App) -> Vec<MenuItem> {
         .iter()
         .map(|row| {
             let args = json!({ "dock": dock, "row": text(row, "id") });
-            MenuItem::literal(COMMAND_PANEL_MENU, text(row, "text").to_owned())
+            let item = MenuItem::literal(COMMAND_PANEL_MENU, text(row, "text").to_owned())
                 .args(args)
-                .enabled(!flag(row, "disabled"))
-                .into()
+                .enabled(!flag(row, "disabled"));
+            match row["checked"].as_bool() {
+                Some(checked) => item.checked(checked).into(),
+                None => item.into(),
+            }
         })
         .collect()
 }
