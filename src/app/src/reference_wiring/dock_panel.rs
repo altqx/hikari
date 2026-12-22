@@ -67,7 +67,7 @@ impl Render for ReferenceDockPanel {
     }
 }
 
-pub(super) struct ReferenceRegistration;
+pub(crate) struct ReferenceRegistration;
 
 impl PanelRegistration for ReferenceRegistration {
     fn descriptor(&self) -> PanelDescriptor {

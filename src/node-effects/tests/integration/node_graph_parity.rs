@@ -310,14 +310,14 @@ fn keeps_the_users_graphs_as_files() {
     let library = NodeGraphLibrary::new(folder.join(NODE_GRAPH_FOLDER));
     assert!(library.names().is_empty());
     assert!(library.load("fill").is_err());
-    assert!(library.save("fill", &graph_of(preset_json("01-classic-fill.ass"))));
-    assert!(library.save("bounce", &graph_of(preset_json("05-bounce.ass"))));
-    assert!(!library.save("a/b", &graph_of(preset_json("05-bounce.ass"))));
+    assert!(library.save("fill", &graph_of(preset_json("01-classic-fill.ass")), false));
+    assert!(library.save("bounce", &graph_of(preset_json("05-bounce.ass")), false));
+    assert!(!library.save("a/b", &graph_of(preset_json("05-bounce.ass")), false));
     assert_eq!(
         library.names(),
         vec!["bounce".to_owned(), "fill".to_owned()]
     );
-    assert!(library.save("fill", &graph_of(preset_json("10-palette.ass"))));
+    assert!(library.save("fill", &graph_of(preset_json("10-palette.ass")), false));
     let fill = library.load("fill").unwrap();
     assert_eq!(
         graph_json(&fill),
@@ -340,8 +340,8 @@ fn renames_and_moves_graphs_between_tiers() {
     );
     let project = NodeGraphLibrary::new(project_folder);
 
-    assert!(yours.save("fill", &graph_of(preset_json("01-classic-fill.ass"))));
-    assert!(yours.save("bounce", &graph_of(preset_json("05-bounce.ass"))));
+    assert!(yours.save("fill", &graph_of(preset_json("01-classic-fill.ass")), false));
+    assert!(yours.save("bounce", &graph_of(preset_json("05-bounce.ass")), false));
     assert!(yours.contains("fill"));
     assert!(!yours.contains("wave"));
 
@@ -354,7 +354,7 @@ fn renames_and_moves_graphs_between_tiers() {
         vec!["Romaji fill".to_owned(), "bounce".to_owned()]
     );
 
-    assert!(yours.move_to("bounce", &project));
+    assert!(yours.move_to("bounce", &project, false));
     assert_eq!(yours.names(), vec!["Romaji fill".to_owned()]);
     assert_eq!(project.names(), vec!["bounce".to_owned()]);
     let moved = project.load("bounce").unwrap();
@@ -363,8 +363,8 @@ fn renames_and_moves_graphs_between_tiers() {
         graph_json(&graph_of(preset_json("05-bounce.ass")))
     );
 
-    assert!(yours.save("bounce", &graph_of(preset_json("10-palette.ass"))));
-    assert!(!yours.move_to("bounce", &project));
+    assert!(yours.save("bounce", &graph_of(preset_json("10-palette.ass")), false));
+    assert!(!yours.move_to("bounce", &project, false));
     assert!(yours.contains("bounce"));
     let _ = fs::remove_dir_all(&root);
 }
