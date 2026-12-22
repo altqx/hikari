@@ -4932,6 +4932,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-tool-process"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "hikari-tools"
 version = "0.1.0"
 dependencies = [
@@ -4997,6 +5004,7 @@ dependencies = [
  "hikari-ass",
  "hikari-seams",
  "hikari-subtitle",
+ "hikari-tool-process",
  "serde",
  "serde_json",
 ]
