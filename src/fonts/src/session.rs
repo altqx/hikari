@@ -27,7 +27,24 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Session-scoped pool of non-system fonts (external folder, document attachments, MKV attachments).
+/// `fonts` with their digests; hashing is slow for large fonts, so call it off the UI thread.
+pub fn memory_fonts(
+    fonts: impl IntoIterator<Item = FontAttachment>,
+    source: MemoryFontSource,
+) -> Vec<MemoryFont> {
+    fonts
+        .into_iter()
+        .filter(|f| !f.bytes.is_empty())
+        .map(|f| MemoryFont {
+            sha256: sha256_bytes(&f.bytes),
+            name: f.name,
+            source,
+            bytes: f.bytes,
+        })
+        .collect()
+}
+
+/// Session-scoped pool of non-system fonts (document and MKV attachments, Project folders, external folder).
 ///
 /// Publishes immutable, SHA-256-deduplicated [`FontEnvironment`] snapshots with a monotonic
 /// `generation` key so renderers and overlay caches invalidate only when the effective font bytes
@@ -38,6 +55,7 @@ pub struct SessionFonts {
     external: Vec<MemoryFont>,
     document: Vec<MemoryFont>,
     mkv: Vec<MemoryFont>,
+    project: Arc<[MemoryFont]>,
     snapshot: Arc<FontEnvironment>,
 }
 
@@ -54,6 +72,7 @@ impl SessionFonts {
             external: Vec::new(),
             document: Vec::new(),
             mkv: Vec::new(),
+            project: Arc::from([]),
             snapshot: Arc::new(FontEnvironment {
                 generation: 0,
                 memory_fonts: Arc::from([]),
@@ -71,31 +90,22 @@ impl SessionFonts {
 
     /// Replaces the external directory font pool and advances `generation` if the effective set changed.
     pub fn set_external_fonts(&mut self, fonts: Vec<FontAttachment>) -> bool {
-        self.external = fonts
-            .into_iter()
-            .filter(|f| !f.bytes.is_empty())
-            .map(|f| MemoryFont {
-                sha256: sha256_bytes(&f.bytes),
-                name: f.name,
-                source: MemoryFontSource::ExternalDirectory,
-                bytes: f.bytes,
-            })
-            .collect();
+        self.external = memory_fonts(fonts, MemoryFontSource::ExternalDirectory);
         self.rebuild()
     }
 
     /// Replaces the ASS document attachment font pool and advances `generation` if changed.
     pub fn set_document_attachments(&mut self, fonts: Vec<FontAttachment>) -> bool {
-        self.document = fonts
-            .into_iter()
-            .filter(|f| !f.bytes.is_empty())
-            .map(|f| MemoryFont {
-                sha256: sha256_bytes(&f.bytes),
-                name: f.name,
-                source: MemoryFontSource::DocumentAttachment,
-                bytes: f.bytes,
-            })
-            .collect();
+        self.document = memory_fonts(fonts, MemoryFontSource::DocumentAttachment);
+        self.rebuild()
+    }
+
+    /// Replaces the fonts of the active window's Project and advances `generation` if changed.
+    pub fn set_project_fonts(&mut self, fonts: Arc<[MemoryFont]>) -> bool {
+        if Arc::ptr_eq(&self.project, &fonts) || (self.project.is_empty() && fonts.is_empty()) {
+            return false;
+        }
+        self.project = fonts;
         self.rebuild()
     }
 
@@ -138,7 +148,9 @@ impl SessionFonts {
             };
             match font.source {
                 MemoryFontSource::ExternalDirectory => external_fonts.push(item),
-                MemoryFontSource::DocumentAttachment | MemoryFontSource::MkvAttachment => {
+                MemoryFontSource::DocumentAttachment
+                | MemoryFontSource::MkvAttachment
+                | MemoryFontSource::ProjectFolder => {
                     attachments.push(item);
                 }
             }
@@ -154,12 +166,14 @@ impl SessionFonts {
 
     fn rebuild(&mut self) -> bool {
         let mut seen = HashSet::new();
-        let mut merged =
-            Vec::with_capacity(self.document.len() + self.mkv.len() + self.external.len());
+        let mut merged = Vec::with_capacity(
+            self.document.len() + self.mkv.len() + self.project.len() + self.external.len(),
+        );
         for font in self
             .document
             .iter()
             .chain(self.mkv.iter())
+            .chain(self.project.iter())
             .chain(self.external.iter())
         {
             if seen.insert(font.sha256) {
