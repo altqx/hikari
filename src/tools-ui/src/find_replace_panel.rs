@@ -24,7 +24,7 @@ use hikari_shell::{
     UiFontStyled as _, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, post_notice,
 };
 use hikari_tools::find_replace::{
-    FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
+    FileWrite, FindAnswer, FindCount, FindField, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindRecent, FindReplace, FindReplaceHost, FindReplaceSettings, FindResult,
     FindScope, find_replace_from_options, find_replace_options,
 };
@@ -184,7 +184,11 @@ impl FindReplaceHost for ReadOnlyFindHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -406,9 +410,13 @@ impl FindReplaceHost for WorkspaceFindHost {
         self.files.back_up(&path_of(path))
     }
 
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool {
+    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite {
         self.files
             .write(&path_of(path), &String::from_utf16_lossy(text))
+    }
+
+    fn rewriting_damages(&mut self, path: &[u8]) -> bool {
+        self.files.rewriting_damages(&path_of(path))
     }
 
     fn open_file(&mut self, _path: &[u8]) -> Option<Option<DocumentId>> {
@@ -450,6 +458,16 @@ fn log_notice(log: &FindLog, cx: &App) -> Option<LogNoticeRequest> {
             "search-line-cannot-be-replaced-because",
         ),
         FindLogKind::CannotBackUp => (LogSeverity::Warning, "search-find", "search-cannot-back-up"),
+        FindLogKind::CannotKeepBytes => (
+            LogSeverity::Error,
+            "search-replace-in-files-0680b145",
+            "search-file-has-bytes-it-would-lose",
+        ),
+        FindLogKind::SavedAsUtf8 => (
+            LogSeverity::Warning,
+            "search-replace-in-files-0680b145",
+            "search-file-saved-as-utf-8",
+        ),
         FindLogKind::CannotWrite => (
             LogSeverity::Error,
             "search-replace-in-files-0680b145",
@@ -1112,6 +1130,8 @@ impl FindReplacePanelView {
                 FindLogKind::InvalidRegex
                 | FindLogKind::MatchError
                 | FindLogKind::CannotBackUp
+                | FindLogKind::CannotKeepBytes
+                | FindLogKind::SavedAsUtf8
                 | FindLogKind::CannotWrite => self.error_log_count += 1,
                 FindLogKind::LineEdited | FindLogKind::ReplaceHidden => self.info_log_count += 1,
             }

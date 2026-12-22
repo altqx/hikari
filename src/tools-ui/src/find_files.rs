@@ -8,7 +8,7 @@ use hikari_document::atomic_write;
 use hikari_text_encoding::{
     LegacyTextPlatform, decode_legacy_text, encode_utf8, legacy_detect_charset,
 };
-use hikari_tools::replace_keeps_file_bytes;
+use hikari_tools::{FileWrite, replace_keeps_file_bytes};
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -42,10 +42,33 @@ impl FindFiles {
         atomic_write(&copy, &bytes, Some(path)).is_ok()
     }
 
-    pub fn write(&self, path: &Path, text: &str) -> bool {
-        is_regular_file(path)
-            && OpenOptions::new().write(true).open(path).is_ok()
-            && atomic_write(path, &bytes_to_write(path, text), None).is_ok()
+    pub fn rewriting_damages(&self, path: &Path) -> bool {
+        regular_file_bytes(path)
+            .is_some_and(|bytes| !bytes.is_empty() && ExactEncoding::of(&bytes).is_none())
+    }
+
+    pub fn write(&self, path: &Path, text: &str) -> FileWrite {
+        let Some(encoding) = regular_file_bytes(path)
+            .as_deref()
+            .and_then(ExactEncoding::of)
+        else {
+            return FileWrite::Failed;
+        };
+        let keeps_encoding = replace_keeps_file_bytes(path.to_string_lossy().as_bytes());
+        let (bytes, written) = match encoding {
+            ExactEncoding::Named(name) if keeps_encoding => match encoded_exactly(text, &name) {
+                Some(bytes) => (bytes, FileWrite::Written),
+                None => (utf8_with_bom(text), FileWrite::WrittenAsUtf8),
+            },
+            _ => (utf8_with_bom(text), FileWrite::Written),
+        };
+        if OpenOptions::new().write(true).open(path).is_ok()
+            && atomic_write(path, &bytes, None).is_ok()
+        {
+            written
+        } else {
+            FileWrite::Failed
+        }
     }
 
     fn unused_copy_name(&mut self, name: &OsStr) -> String {
@@ -69,29 +92,36 @@ fn text_with_its_line_ends(bytes: &[u8]) -> Option<String> {
     decode_legacy_text(bytes, LegacyTextPlatform::Linux)
 }
 
-fn bytes_to_write(path: &Path, text: &str) -> Vec<u8> {
-    replace_keeps_file_bytes(path.to_string_lossy().as_bytes())
-        .then(|| regular_file_bytes(path))
-        .flatten()
-        .and_then(|original| in_the_encoding_of(&original, text))
-        .unwrap_or_else(|| [UTF8_BOM, text.as_bytes()].concat())
+fn utf8_with_bom(text: &str) -> Vec<u8> {
+    [UTF8_BOM, text.as_bytes()].concat()
 }
 
-fn in_the_encoding_of(original: &[u8], text: &str) -> Option<Vec<u8>> {
-    if original.starts_with(UTF8_BOM) {
-        return None;
+fn encoded_exactly(text: &str, encoding: &str) -> Option<Vec<u8>> {
+    encode_utf8(text.as_bytes(), encoding)
+        .filter(|encoded| encoded.unencodable.is_empty())
+        .map(|encoded| encoded.bytes)
+}
+
+enum ExactEncoding {
+    Utf8WithBom,
+    Named(String),
+}
+
+impl ExactEncoding {
+    fn of(original: &[u8]) -> Option<Self> {
+        if let Some(text) = original.strip_prefix(UTF8_BOM) {
+            return std::str::from_utf8(text)
+                .is_ok()
+                .then_some(Self::Utf8WithBom);
+        }
+        let text = text_with_its_line_ends(original)?;
+        UNICODE_ENCODINGS
+            .into_iter()
+            .map(str::to_owned)
+            .chain([legacy_detect_charset(original)])
+            .find(|name| encoded_exactly(&text, name).as_deref() == Some(original))
+            .map(Self::Named)
     }
-    let original_text = text_with_its_line_ends(original)?;
-    let detected = legacy_detect_charset(original);
-    let encoding = UNICODE_ENCODINGS
-        .into_iter()
-        .chain([detected.as_str()])
-        .find(|encoding| {
-            encode_utf8(original_text.as_bytes(), encoding)
-                .is_some_and(|encoded| encoded.bytes == original)
-        })?;
-    let encoded = encode_utf8(text.as_bytes(), encoding)?;
-    encoded.unencodable.is_empty().then_some(encoded.bytes)
 }
 
 pub(crate) fn is_regular_file(path: &Path) -> bool {
@@ -143,7 +173,7 @@ mod tests {
             let path = root.join(path);
             let text = files.read(&path).expect("text");
             assert!(files.back_up(&path));
-            assert!(files.write(&path, &format!("{text}!")));
+            assert_eq!(files.write(&path, &format!("{text}!")), FileWrite::Written);
             assert_eq!(&fs::read(backups.join(copy)).expect("copy"), bytes);
         }
         assert_eq!(
@@ -151,25 +181,49 @@ mod tests {
             "\u{FEFF}Zażółć 字幕!".as_bytes()
         );
 
-        for original in [
-            b"plain\r\n".to_vec(),
-            [UTF8_BOM, "Zażółć\n".as_bytes()].concat(),
-            utf16_with_bom("字幕\r\n"),
-            b"\x82\xB1\x82\xF1\x82\xC9\x82\xBF\x82\xCD\x90\xA2\x8A\x45\r\n".to_vec(),
+        for (original, with_new_text) in [
+            (b"plain\r\n".to_vec(), FileWrite::Written),
+            (utf8_with_bom("Zażółć\n"), FileWrite::Written),
+            (utf16_with_bom("字幕\r\n"), FileWrite::Written),
+            (
+                b"\x82\xB1\x82\xF1\x82\xC9\x82\xBF\x82\xCD\x90\xA2\x8A\x45\r\n".to_vec(),
+                FileWrite::WrittenAsUtf8,
+            ),
         ] {
             let path = root.join("notes.TXT");
             fs::write(&path, &original).expect("original");
             let text = files.read(&path).expect("text");
-            assert!(files.write(&path, &text));
+            assert_eq!(files.write(&path, &text), FileWrite::Written);
             assert_eq!(fs::read(&path).expect("written"), original);
-            assert!(files.write(&path, &format!("{text}é字")));
-            assert_eq!(files.read(&path), Some(format!("{text}é字")));
+            assert_eq!(files.write(&path, &format!("{text}é字😀")), with_new_text);
+            assert_eq!(files.read(&path), Some(format!("{text}é字😀")));
         }
 
         let missing = root.join("gone.ass");
         assert!(!files.back_up(&missing));
-        assert!(!files.write(&missing, "text"));
+        assert_eq!(files.write(&missing, "text"), FileWrite::Failed);
         assert!(!missing.exists());
+        fs::remove_dir_all(&root).expect("clean up");
+    }
+
+    #[test]
+    fn a_file_with_bytes_that_would_change_is_left_untouched() {
+        let root = std::env::temp_dir().join(format!("hikari-find-bytes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("folder");
+        let files = FindFiles::new(None);
+        let cut_off_character = ["字幕 cat".as_bytes(), b"\xE5\xAD"].concat();
+        let odd_utf16 = [utf16_with_bom("cat"), vec![0x41]].concat();
+        let other_escape_for_latin = b"\x1B$B;zKk\x1B(J cat\x1B(B\r\n".to_vec();
+        for original in [cut_off_character, odd_utf16, other_escape_for_latin] {
+            for name in ["a.txt", "a.ass", "a.srt"] {
+                let path = root.join(name);
+                fs::write(&path, &original).expect("original");
+                assert!(files.rewriting_damages(&path));
+                assert_eq!(files.write(&path, "dog"), FileWrite::Failed);
+                assert_eq!(fs::read(&path).expect("file"), original);
+            }
+        }
         fs::remove_dir_all(&root).expect("clean up");
     }
 }

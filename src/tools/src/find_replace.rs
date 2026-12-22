@@ -254,6 +254,15 @@ pub enum FindAnswer {
     Cancel,
 }
 
+/// How [`FindReplaceHost::write_file`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWrite {
+    Written,
+    /// The file's own encoding can't hold the new text.
+    WrittenAsUtf8,
+    Failed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindLogKind {
     InvalidRegex,
@@ -261,6 +270,8 @@ pub enum FindLogKind {
     LineEdited,
     CannotBackUp,
     CannotWrite,
+    CannotKeepBytes,
+    SavedAsUtf8,
     ReplaceHidden,
 }
 
@@ -327,7 +338,10 @@ pub trait FindReplaceHost {
     fn read_file(&mut self, path: &[u8]) -> Option<Vec<u16>>;
     fn file_exists(&mut self, path: &[u8]) -> bool;
     fn backup_file(&mut self, path: &[u8]) -> bool;
-    fn write_file(&mut self, path: &[u8], text: &[u16]) -> bool;
+    fn write_file(&mut self, path: &[u8], text: &[u16]) -> FileWrite;
+
+    /// Whether `path` holds bytes that reading it as text and writing it back would change.
+    fn rewriting_damages(&mut self, path: &[u8]) -> bool;
 
     /// Opens `path` as a tab. Returning `Some(id)` completes synchronously; returning `None`
     /// leaves [`FindReplace::busy`] true until [`FindReplace::complete_open_file`] is called.
@@ -825,11 +839,28 @@ fn backed_up(host: &mut dyn FindReplaceHost, path: &[u8]) -> bool {
 }
 
 fn written(host: &mut dyn FindReplaceHost, path: &[u8], text: &[u16]) -> bool {
-    let written = host.write_file(path, text);
-    if !written {
-        log_file(host, FindLogKind::CannotWrite, "Cannot write ", path);
+    let write = host.write_file(path, text);
+    match write {
+        FileWrite::Written => {}
+        FileWrite::WrittenAsUtf8 => {
+            log_file(host, FindLogKind::SavedAsUtf8, "Saved as UTF-8 ", path);
+        }
+        FileWrite::Failed => log_file(host, FindLogKind::CannotWrite, "Cannot write ", path),
     }
-    written
+    write != FileWrite::Failed
+}
+
+fn safe_to_rewrite(host: &mut dyn FindReplaceHost, path: &[u8]) -> bool {
+    let damages = host.rewriting_damages(path);
+    if damages {
+        log_file(
+            host,
+            FindLogKind::CannotKeepBytes,
+            "Cannot keep every byte of ",
+            path,
+        );
+    }
+    !damages
 }
 
 fn lines_of(w: &FindReplaceSettings) -> FindLines {
@@ -3103,6 +3134,9 @@ impl FindReplace {
     ) -> usize {
         let kind = FileKind::of(path);
         let Some(mut subs_text) = host.read_file(path) else {
+            if !find {
+                safe_to_rewrite(host, path);
+            }
             return 0;
         };
         let mut replaced_text = Vec::new();
@@ -3204,7 +3238,7 @@ impl FindReplace {
             }
         }
         if file_replacements > 0 {
-            if !backed_up(host, path) {
+            if !safe_to_rewrite(host, path) || !backed_up(host, path) {
                 return 0;
             }
             written(host, path, &replaced_text);
@@ -3343,6 +3377,7 @@ impl FindReplace {
         let path = results[0].path.clone();
         let kind = FileKind::of(&path);
         let Some(mut subs_text) = host.read_file(&path) else {
+            safe_to_rewrite(host, &path);
             return 0;
         };
         let mut replaced_text = Vec::new();
@@ -3430,7 +3465,10 @@ impl FindReplace {
         if num_of_changes == 0 {
             return 0;
         }
-        if backed_up(host, &path) && written(host, &path, &replaced_text) {
+        if safe_to_rewrite(host, &path)
+            && backed_up(host, &path)
+            && written(host, &path, &replaced_text)
+        {
             num_of_changes
         } else {
             0
@@ -3801,8 +3839,8 @@ mod fast_path_tests {
     use regex::RegexBuilder;
 
     use super::{
-        CaseFold, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion, FindReplace,
-        FindReplaceHost, FindReplaceSettings,
+        CaseFold, FileWrite, FindAnswer, FindField, FindInText, FindMatchAt, FindQuestion,
+        FindReplace, FindReplaceHost, FindReplaceSettings,
     };
 
     struct MiniRegex;
@@ -3906,7 +3944,10 @@ mod fast_path_tests {
         fn backup_file(&mut self, _: &[u8]) -> bool {
             false
         }
-        fn write_file(&mut self, _: &[u8], _: &[u16]) -> bool {
+        fn write_file(&mut self, _: &[u8], _: &[u16]) -> FileWrite {
+            FileWrite::Failed
+        }
+        fn rewriting_damages(&mut self, _: &[u8]) -> bool {
             false
         }
         fn open_file(&mut self, _: &[u8]) -> Option<Option<DocumentId>> {

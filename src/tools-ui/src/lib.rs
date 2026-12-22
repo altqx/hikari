@@ -47,7 +47,7 @@ use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
 use hikari_tools::find_replace::{
-    FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
+    FileWrite, FindAnswer, FindField, FindInText, FindLines, FindLog, FindLogKind, FindQuestion,
     FindQuestionInfo, FindReplace, FindReplaceHost, FindReplaceSettings, FindScope,
 };
 use serde_json::{Value, json};
@@ -225,7 +225,11 @@ impl FindReplaceHost for ActiveDocReadHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 
@@ -316,7 +320,11 @@ impl FindReplaceHost for ActiveDocMutHost<'_> {
         false
     }
 
-    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> bool {
+    fn write_file(&mut self, _path: &[u8], _text: &[u16]) -> FileWrite {
+        FileWrite::Failed
+    }
+
+    fn rewriting_damages(&mut self, _path: &[u8]) -> bool {
         false
     }
 

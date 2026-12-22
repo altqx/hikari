@@ -198,4 +198,8 @@ search-cannot-open-file = Cannot open file { $arg1 }.
 
 search-cannot-write-file-it-was = Cannot write file { $arg1 }; it was left as it was.
 
+search-file-has-bytes-it-would-lose = Cannot replace in file { $arg1 }: some of its bytes can’t be read as text and written back unchanged. It was left as it was.
+
+search-file-saved-as-utf-8 = File { $arg1 } was saved as UTF-8, because its encoding can’t hold the new text.
+
 search-could-not-be-restored-its = { $arg1 } could not be restored; its backup is in { $arg2 }.
