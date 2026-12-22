@@ -86,7 +86,9 @@ pub use lsp_connection::{
     LspProcessSpec, METHOD_NOT_FOUND as LSP_METHOD_NOT_FOUND,
 };
 pub use lua_node_helper::{LuaNodeHelper, LuaNodeHelperOptions};
-pub use macro_runner::{AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector};
+pub use macro_runner::{
+    AutomationMacroExecutor, MacroRunError, MacroRunSummary, MacroSelector, build_service_handler,
+};
 pub use macro_transaction::{
     MacroApplyError, MacroApplyFailure, apply_macro_result, extradata_by_key, line_of_macro,
     macro_line_of, macro_snapshot_of, mark_generated_lines, mark_generated_lines_with,

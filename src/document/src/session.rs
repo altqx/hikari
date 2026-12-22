@@ -186,6 +186,16 @@ impl DocumentSession {
         session
     }
 
+    /// A read-only session holding this document, revision and selection, without the history.
+    pub fn read_only_copy(&self) -> Self {
+        let mut copy = Self::new(self.document().clone(), self.protected);
+        copy.revision = self.revision;
+        copy.version = self.version;
+        copy.read_only = true;
+        copy.set_selection(self.selection().clone());
+        copy
+    }
+
     pub fn with_history_budget(mut self, bytes: usize) -> Self {
         self.history = self.history.with_budget(bytes);
         self

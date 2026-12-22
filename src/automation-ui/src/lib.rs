@@ -5,27 +5,30 @@ pub mod commands;
 pub mod dialog_memory;
 pub mod document_scripts_ui;
 pub mod hotkeys_ui;
+pub mod manager_view;
 pub mod packages;
 pub mod panel;
 pub mod progress;
 pub mod repeat;
 pub mod resolution_ui;
+pub mod runtime;
 pub mod script_dialog;
 pub mod services_ui;
 pub mod template_editor;
 pub mod template_presets;
+mod widgets;
+pub mod wiring;
 
 pub use colour::{
-    ColourPopoverEvent, ColourPopoverHandle, ColourPopoverOutcome, ColourPopoverSpec, ScriptColour,
-    ScriptColourPopover, format_colour_field, format_legacy_colour, open_colour_popover,
-    parse_colour_input, parse_legacy_colour, place_colour_popover,
+    ScriptColour, format_colour_field, format_legacy_colour, parse_colour_input,
+    parse_legacy_colour,
 };
 pub use commands::{
     AutomationCommandsGlobal, COMMAND_AUTOMATION_RUN_MACRO, COMMAND_KARAOKE_APPLY_TEMPLATE,
     register_automation_commands,
 };
 pub use dialog_memory::{
-    LastDialogAnswer, MAX_KEPT_ANSWERS, NamedDialogValues, SavedDialogSize, ScriptDialogMemory,
+    LastDialogAnswer, MAX_KEPT_ANSWERS, NamedDialogValues, ScriptDialogMemory,
     accepted_dialog_value, cancel_answer, dialog_geometry_id, dialog_memory_key, dialog_value_of,
     filled_by_name, is_question, last_dialog_answer, named_dialog_values, safe_prefill,
 };
@@ -37,6 +40,7 @@ pub use hotkeys_ui::{
     AutomationHotkeysController, HotkeyConflictInfo, MacroSettingsRow, MissingMacroHotkey,
     SavedMacroHotkeyRecord,
 };
+pub use manager_view::{AutomationPanelRegistration, AutomationPanelView};
 pub use packages::{
     AutomationResetPopupController, PackageEntry, PackageFailure, PackageJob, PackageJobKind,
     PackageState, RecommendedScript, ResetReinstallRow, ScriptPackagesController,
@@ -45,9 +49,9 @@ pub use packages::{
 };
 pub use panel::{
     AUTOMATION_PANEL_MIN_WIDTH, AutomationMenuChecker, AutomationPanelController,
-    AutomationPanelEvent, AutomationPanelView, MacroCheckOutcome, MacroCheckResult, MacroMenuNode,
-    MacroRow, NarrowRowLayout, PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta,
-    build_macro_menu_tree, describe_macro_menu,
+    MacroCheckOutcome, MacroCheckResult, MacroMenuNode, MacroRow, NarrowRowLayout,
+    PANEL_AUTOMATION, ScriptRow, ScriptRowState, automation_panel_meta, build_macro_menu_tree,
+    describe_macro_menu,
 };
 pub use progress::{
     AutomationProgressController, DEFAULT_CARD_DELAY_MS, MAX_TASK_CHARS, MacroFinishKind,
@@ -61,15 +65,17 @@ pub use repeat::{
 pub use resolution_ui::{
     ResolutionCommitOutcome, ResolutionReply, ScriptResolutionPromptController,
 };
+pub use runtime::{
+    AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent, AutomationRuntimeHandle,
+    edit_script,
+};
 pub use script_dialog::{
-    AegisubButtonReturn, AegisubDialogAnswer, ButtonRect, CellRect, ControlRowSpec, ControlState,
-    DeletePresetPrompt, DialogFocusTarget, DialogKeyResult, DialogLayoutMetrics, DialogReply,
-    DialogShownOptions, GRID_MAX_CELLS, ParsedMnemonicLabel, PresetClashRow, PresetMenuEntry,
-    SavePresetPopoverState, ScriptDialogController, ScriptDialogPresenter, ScriptDialogView,
-    ScriptDialogViewEvent, ScriptDialogWindowHandle, aegisub_dialog_answer, apply_button_id_map,
-    compute_dialog_layout, compute_growing_columns, format_float_shortest, format_mnemonic_display,
-    is_button_id, is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog_window,
-    parse_mnemonic_label, tier_from_opt_text, validate_button_ids,
+    AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
+    DialogShownOptions, GRID_MAX_CELLS, MnemonicTarget, ParsedMnemonicLabel,
+    ScriptDialogController, ScriptDialogHandle, ScriptDialogView, ScriptDialogViewEvent,
+    aegisub_dialog_answer, apply_button_id_map, format_float_shortest, is_button_id,
+    is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog, parse_mnemonic_label,
+    validate_button_ids,
 };
 pub use services_ui::{
     AutomationClipboardPort, AutomationFilePickerController, FilePickerReply, FontFaceMetrics,
@@ -86,4 +92,7 @@ pub use template_presets::{
     TemplateCompletion, char_range, compute_completions, effect_in_mode, effect_parts,
     effect_with_class, effect_with_modifier, has_modifier, list_presets, load_preset_at,
     lua_message, stock_effect_of, strip_ass_tags_plain,
+};
+pub use wiring::{
+    MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id, register_automation_runtime,
 };

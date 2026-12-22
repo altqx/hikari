@@ -3826,6 +3826,7 @@ dependencies = [
  "hikari-pcre2",
  "hikari-perf",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "hikari-plugins-ui",
  "hikari-seams",
  "hikari-settings",
@@ -3859,6 +3860,7 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sys-locale",
+ "toml 1.2.3+spec-1.1.0",
  "ureq",
  "url",
 ]
@@ -3951,7 +3953,9 @@ dependencies = [
 name = "hikari-automation-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ass",
@@ -3959,6 +3963,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-lua-protocol",
@@ -3970,7 +3975,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "serde_json",
- "sha2 0.11.3",
+ "sha1_smol",
 ]
 
 [[package]]
@@ -4667,10 +4672,12 @@ dependencies = [
 name = "hikari-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-plugin-host-sys",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "serde",
  "serde_json",
  "wasmtime",
@@ -4701,6 +4708,7 @@ name = "hikari-plugin-runtime"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-minisign",
@@ -4718,7 +4726,9 @@ dependencies = [
 name = "hikari-plugins-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "hikari-base64",
  "hikari-dock",
  "hikari-hotkeys",

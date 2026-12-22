@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use gpui::{App, Global, Keystroke, Window};
+use gpui::{App, Global, Keystroke, SharedString, Window};
 use serde_json::Value;
 
 use crate::keymap::{
@@ -19,6 +19,7 @@ pub type CommandHandler =
     Arc<dyn Fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError> + Send + Sync>;
 pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
 pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
+pub type MenuRowProbe = Arc<dyn Fn(&App) -> MenuRowExtras + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -134,6 +135,19 @@ struct RegisteredCommand {
     handler: Option<CommandHandler>,
     availability: Option<AvailabilityProbe>,
     checked: Option<CheckedProbe>,
+    row: Option<MenuRowProbe>,
+}
+
+/// What a command's menu row shows besides its label and shortcut, read while its menu is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MenuRowExtras {
+    /// Under the label, such as why the command can't run now.
+    pub under: Option<SharedString>,
+    /// On the right, when the row has no shortcut.
+    pub detail: Option<SharedString>,
+    pub help: Option<SharedString>,
+    /// Makes the row checkable while set.
+    pub checked: Option<bool>,
 }
 
 /// Central command registry with a headless dispatch hook for tests and automation.
@@ -194,6 +208,7 @@ impl CommandRegistry {
                     handler: None,
                     availability: None,
                     checked: None,
+                    row: None,
                 },
             );
         }
@@ -220,6 +235,7 @@ impl CommandRegistry {
                     handler: Some(handler),
                     availability: None,
                     checked: None,
+                    row: None,
                 },
             );
         }
@@ -240,6 +256,24 @@ impl CommandRegistry {
             entry.descriptor.checkable = true;
             entry.checked = Some(Arc::new(probe));
         }
+    }
+
+    pub fn set_menu_row(
+        &mut self,
+        id: &str,
+        probe: impl Fn(&App) -> MenuRowExtras + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.row = Some(Arc::new(probe));
+        }
+    }
+
+    pub fn menu_row(&self, id: &str, cx: &App) -> MenuRowExtras {
+        self.commands
+            .get(id)
+            .and_then(|entry| entry.row.as_ref())
+            .map(|probe| probe(cx))
+            .unwrap_or_default()
     }
 
     pub fn add_observer(

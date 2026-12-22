@@ -6,6 +6,7 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod ai_ports;
 mod ai_sandbox;
 mod audio_wiring;
+mod automation_plugins;
 mod background_open;
 mod document_commands;
 mod lifecycle;
@@ -791,6 +792,12 @@ fn install_standard_globals(
             lua_helper_path(),
             automation_include_dir(),
             default_karaoke_templater(),
+            cx,
+        );
+        automation_plugins::install(
+            lua_helper_path(),
+            &automation_include_dir(),
+            user_folder,
             cx,
         );
     }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod export_dialog;
+pub mod external_problems;
 pub mod find_replace_panel;
 pub mod problems_panel;
 pub mod resample_interpolate;
@@ -61,6 +62,9 @@ pub use export_dialog::{
     format_takes_encoding, format_uses_frames, is_ttml_format, is_valid_language_tag,
     loss_description, loss_description_with, loss_kind_label, loss_kind_label_with,
     save_export_recipe_to_settings, serialize_recipe,
+};
+pub use external_problems::{
+    ExternalProblems, ExternalProblemsChanged, ExternalProblemsHandle, ExternalSet, ExternalSetKey,
 };
 pub use find_replace_panel::{
     FIND_NEXT_COMMAND_ID, FIND_PANEL_NAME, FIND_PREVIOUS_COMMAND_ID, FIND_REPLACE_COMMAND_ID,

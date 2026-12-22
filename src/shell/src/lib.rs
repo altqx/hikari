@@ -67,7 +67,7 @@ pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
-    CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
+    CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext, MenuRowExtras,
     floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
@@ -136,8 +136,9 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
-    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
+    MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
+    menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
 pub use menu_help::{MenuHelp, menu_help, menu_help_text};

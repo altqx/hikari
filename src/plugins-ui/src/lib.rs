@@ -2,11 +2,14 @@
 
 pub mod controller;
 pub mod coordination;
+pub mod events;
 pub mod manager;
 pub mod marketplace;
 pub mod panel;
 pub mod runtime;
 pub mod settings_page;
+pub mod status_items;
+pub mod wiring;
 
 use gpui::{App, BorrowAppContext as _};
 use hikari_shell::{PanelRegistrationStore, SettingsPageRegistry};
@@ -15,6 +18,7 @@ pub use controller::{
     InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
     SelectedPluginTarget,
 };
+pub use events::{PluginEvents, emit_plugin_event, fire_plugin_timers};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginWidgetPanelRegistration, PluginWidgetPanelView,
     PluginsPanelRegistration, PluginsPanelView,
@@ -25,8 +29,17 @@ pub use runtime::{
     RetiredBuiltInPlugin, StatusItemState, resolved_panel_icon_role,
 };
 pub use settings_page::{
-    PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginsSettingsPageRegistration,
-    PluginsSettingsPageView,
+    PLUGINS_SETTINGS_PAGE_ID, PLUGINS_SETTINGS_PAGE_ORDER, PluginSecretsGlobal,
+    PluginsSettingsPageRegistration, PluginsSettingsPageView, ProjectPluginSettings,
+    ProjectPluginSettingsGlobal, has_project_plugin_settings, plugin_secrets, set_plugin_setting,
+};
+pub use status_items::{
+    PluginStatusBarItem, PluginStatusItemsSink, StatusItemsSink, StatusItemsTable,
+};
+pub use wiring::{
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApiFallback, ShowPanel,
+    answer_service, install_dev_folder, load_installed_plugins, register_plugins_wiring,
+    run_plugin_command, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)

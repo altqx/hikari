@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod api_hosts;
 pub mod archive;
 pub mod installer;
 pub mod marketplace;
