@@ -273,7 +273,6 @@ fn save_selected_audio_to(path: &Path, cx: &mut App) {
     post_error_notice(title, message, cx);
 }
 
-// MUST KILL: title folded into the message until W16's titled toast lands.
 pub(super) fn post_notice(
     level: ToastLevel,
     title: SharedString,
@@ -282,7 +281,7 @@ pub(super) fn post_notice(
 ) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         toasts.update(cx, |toasts, cx| {
-            toasts.push(level, format!("{title}: {message}"), None, cx);
+            toasts.push_notice(level, title, message, cx);
         });
     }
 }
