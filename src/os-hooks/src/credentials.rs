@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -109,10 +111,85 @@ pub fn app_key_store(user_folder: Option<&Path>) -> Arc<dyn CredentialStore> {
                 .with_older_entries(Arc::new(QtCredentialStore)),
         )
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = user_folder;
+        Arc::new(MovingKeyStore::new(
+            Arc::new(OsCredentialStore::new()),
+            Arc::new(QtCredentialStore),
+        ))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = user_folder;
         Arc::new(OsCredentialStore::new())
+    }
+}
+
+/// Keeps keys in `store`. An entry in `earlier` moves there once, when its key is first read, and
+/// never after its key was saved or removed. A removed key leaves an empty entry in `store`.
+pub struct MovingKeyStore {
+    store: Arc<dyn CredentialStore>,
+    earlier: Arc<dyn CredentialStore>,
+    turn: Mutex<()>,
+}
+
+impl MovingKeyStore {
+    pub fn new(store: Arc<dyn CredentialStore>, earlier: Arc<dyn CredentialStore>) -> Self {
+        Self {
+            store,
+            earlier,
+            turn: Mutex::new(()),
+        }
+    }
+
+    fn take_turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remove_earlier_if_saved(&self, service: &str, account: &str, secret: &str) {
+        if self.store.read(service, account).ok().flatten().as_deref() == Some(secret) {
+            let _ = self.earlier.remove(service, account);
+        }
+    }
+}
+
+impl CredentialStore for MovingKeyStore {
+    fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+        let _turn = self.take_turn();
+        if let Some(secret) = self.store.read(service, account)? {
+            return Ok(Some(secret).filter(|secret| !secret.is_empty()));
+        }
+        let earlier = self.earlier.read(service, account).ok().flatten();
+        if let Some(secret) = &earlier
+            && self.store.write(service, account, secret).is_ok()
+        {
+            self.remove_earlier_if_saved(service, account, secret);
+        }
+        Ok(earlier)
+    }
+
+    fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
+        let _turn = self.take_turn();
+        self.store.write(service, account, secret)?;
+        self.remove_earlier_if_saved(service, account, secret);
+        Ok(())
+    }
+
+    fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        let _turn = self.take_turn();
+        let had = self
+            .store
+            .read(service, account)?
+            .is_some_and(|secret| !secret.is_empty());
+        let had_earlier = self.earlier.remove(service, account)?;
+        if !had && !had_earlier {
+            return Ok(false);
+        }
+        if self.store.write(service, account, "").is_err() && had {
+            self.store.remove(service, account)?;
+        }
+        Ok(true)
     }
 }
 
@@ -502,12 +579,13 @@ mod os_backend {
     }
 
     pub fn read_secret(service: &str, account: &str) -> Result<String, CredentialError> {
+        read_item(&attrs(service, account))
+    }
+
+    pub fn read_item(attrs: &HashMap<String, String>) -> Result<String, CredentialError> {
         futures_lite::future::block_on(async {
             let collection = open_collection().await?;
-            let items = collection
-                .search_items(&attrs(service, account))
-                .await
-                .map_err(map_err)?;
+            let items = collection.search_items(attrs).await.map_err(map_err)?;
             let Some(item) = items.into_iter().next() else {
                 return Err(CredentialError::NotFound);
             };
@@ -539,12 +617,13 @@ mod os_backend {
     }
 
     pub fn remove_secret(service: &str, account: &str) -> Result<(), CredentialError> {
+        remove_items(&attrs(service, account))
+    }
+
+    pub fn remove_items(attrs: &HashMap<String, String>) -> Result<(), CredentialError> {
         futures_lite::future::block_on(async {
             let collection = open_collection().await?;
-            let items = collection
-                .search_items(&attrs(service, account))
-                .await
-                .map_err(map_err)?;
+            let items = collection.search_items(attrs).await.map_err(map_err)?;
             if items.is_empty() {
                 return Err(CredentialError::NotFound);
             }
@@ -583,11 +662,11 @@ mod os_backend {
     }
 
     pub fn read_secret(service: &str, account: &str) -> Result<String, CredentialError> {
-        read_target(&target_wide(service, account))
+        read_item(&target_wide(service, account))
     }
 
     /// Reads an entry of ours, or one QtKeychain split over its attributes because of its size.
-    pub fn read_target(target: &[u16]) -> Result<String, CredentialError> {
+    pub fn read_item(target: &[u16]) -> Result<String, CredentialError> {
         let mut cred: *mut CREDENTIALW = ptr::null_mut();
         // SAFETY: `target` is NUL-terminated UTF-16; `cred` is freed via CredFree on success.
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
@@ -647,10 +726,10 @@ mod os_backend {
     }
 
     pub fn remove_secret(service: &str, account: &str) -> Result<(), CredentialError> {
-        remove_target(&target_wide(service, account))
+        remove_items(&target_wide(service, account))
     }
 
-    pub fn remove_target(target: &[u16]) -> Result<(), CredentialError> {
+    pub fn remove_items(target: &[u16]) -> Result<(), CredentialError> {
         // SAFETY: `target` is a NUL-terminated UTF-16 string.
         let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
         if ok == 0 {
@@ -660,9 +739,23 @@ mod os_backend {
     }
 }
 
-/// The entries HikariSub's Qt builds left in Credential Manager, to read and remove.
-#[cfg(windows)]
+/// The entries HikariSub's Qt builds left in Credential Manager or the Linux keyring, to read
+/// and remove.
+#[cfg(any(windows, target_os = "linux"))]
 struct QtCredentialStore;
+
+#[cfg(target_os = "linux")]
+impl QtCredentialStore {
+    // KWallet's Secret Service lists its own entries with the same two attributes.
+    fn target(service: &str, account: &str) -> Option<HashMap<String, String>> {
+        (service == APP_KEY_SERVICE).then(|| {
+            HashMap::from([
+                ("server".to_owned(), "HikariSub".to_owned()),
+                ("user".to_owned(), format!("ai-provider/{account}")),
+            ])
+        })
+    }
+}
 
 #[cfg(windows)]
 impl QtCredentialStore {
@@ -676,13 +769,13 @@ impl QtCredentialStore {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl CredentialStore for QtCredentialStore {
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
         let Some(target) = Self::target(service, account) else {
             return Ok(None);
         };
-        match os_backend::read_target(&target) {
+        match os_backend::read_item(&target) {
             Ok(secret) => Ok(Some(secret)),
             Err(CredentialError::NotFound) => Ok(None),
             Err(err) => Err(err.into()),
@@ -697,7 +790,7 @@ impl CredentialStore for QtCredentialStore {
         let Some(target) = Self::target(service, account) else {
             return Ok(false);
         };
-        match os_backend::remove_target(&target) {
+        match os_backend::remove_items(&target) {
             Ok(()) => Ok(true),
             Err(CredentialError::NotFound) => Ok(false),
             Err(err) => Err(err.into()),

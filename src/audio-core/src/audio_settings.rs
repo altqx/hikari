@@ -122,6 +122,7 @@ pub struct AudioLiveSettings {
     pub start_drag_sensitivity: i32,
     pub sync_video: bool,
     pub tap_hold: bool,
+    pub tap_latency_ms: i32,
     pub timing_keys_everywhere: TimingKeysEverywhere,
     pub vertical_zoom: i32,
     pub volume: i32,
@@ -169,6 +170,7 @@ impl Default for AudioLiveSettings {
             start_drag_sensitivity: 6,
             sync_video: true,
             tap_hold: true,
+            tap_latency_ms: 0,
             timing_keys_everywhere: TimingKeysEverywhere::InTimingLayout,
             vertical_zoom: 50,
             volume: 50,
@@ -245,6 +247,7 @@ impl AudioLiveSettings {
             start_drag_sensitivity: get_int(ids::AUDIO_START_DRAG_SENSITIVITY).clamp(1, 100) as i32,
             sync_video: get_bool(ids::AUDIO_SYNC_VIDEO),
             tap_hold: get_bool(ids::AUDIO_TAP_HOLD),
+            tap_latency_ms: get_int(ids::AUDIO_TAP_LATENCY).clamp(-200, 500) as i32,
             timing_keys_everywhere: TimingKeysEverywhere::from_setting(get_int(
                 ids::AUDIO_TIMING_KEYS_EVERYWHERE,
             )),
