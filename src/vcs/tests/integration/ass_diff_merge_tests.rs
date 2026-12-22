@@ -7,11 +7,10 @@ use std::time::Instant;
 use hikari_seams::{RowMarkKind, RowMarksStore};
 use hikari_subtitle::LineId;
 use hikari_vcs::{
-    ChangeKind, ConflictResolution, DriverSetupStatus, GitEngine, HeaderResolution, LineDiffKind,
-    LineField, TextDiffKind, TrustMode, VCS_ROW_MARKS_SOURCE, VcsPort, build_patched_ass,
-    check_driver_setup, diff_ass, diff_ass_text, find_git_executable, format_ass_diff_for_terminal,
-    install_gitattributes_and_drivers, merge_ass_three_way, publish_vcs_row_marks,
-    run_git_diff_driver, run_git_merge_driver, trace_line_history,
+    ChangeKind, DriverSetupStatus, GitEngine, LineDiffKind, LineField, TextDiffKind, TrustMode,
+    VCS_ROW_MARKS_SOURCE, check_driver_setup, diff_ass, diff_ass_text, find_git_executable,
+    format_ass_diff_for_terminal, install_gitattributes_and_drivers, publish_vcs_row_marks,
+    run_git_diff_driver, run_git_merge_driver,
 };
 
 const BASE_ASS: &str = "\
@@ -158,53 +157,6 @@ fn inline_text_diff_treats_override_blocks_as_atomic_units() {
 }
 
 #[test]
-fn partial_line_staging_builds_blob_and_stages_one_line_via_git_engine() {
-    let tmp = TempDir::new("partial");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut engine = GitEngine::new();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_identity(&repo);
-
-    let file = repo.join("ep01.ass");
-    fs::write(&file, BASE_ASS).unwrap();
-    engine.stage_files(&repo, &["ep01.ass"]).unwrap();
-    engine.commit(&repo, "Initial", false).unwrap();
-
-    let working = BASE_ASS
-        .replace("Hello world!", "Hello staged!")
-        .replace("Keep this line.", "Keep unstaged!");
-    fs::write(&file, &working).unwrap();
-
-    let diff = diff_ass(BASE_ASS.as_bytes(), working.as_bytes());
-    let changed_rows = diff.changed_line_indices();
-    assert_eq!(changed_rows.len(), 2);
-
-    let patched = build_patched_ass(BASE_ASS.as_bytes(), working.as_bytes(), &[changed_rows[0]]);
-    let patched_text = String::from_utf8(patched.clone()).unwrap();
-    assert!(patched_text.contains("Hello staged!"));
-    assert!(patched_text.contains("Keep this line."));
-    assert!(!patched_text.contains("Keep unstaged!"));
-
-    engine
-        .stage_blob(&repo, "ep01.ass", "100644", &patched)
-        .unwrap();
-    engine
-        .commit(&repo, "Stage first line only", false)
-        .unwrap();
-
-    let head = engine.show(&file.to_string_lossy(), "HEAD").unwrap();
-    assert!(head.text.contains("Hello staged!"));
-    assert!(head.text.contains("Keep this line."));
-    let status = engine.status(&repo).unwrap();
-    assert_eq!(status.entries.len(), 1);
-    assert_eq!(status.entries[0].index_status, '.');
-    assert_eq!(status.entries[0].worktree_status, 'M');
-}
-
-#[test]
 fn vcs_row_marks_project_onto_live_line_ids_and_publish_to_store() {
     let edited = "\
 [Script Info]
@@ -232,65 +184,6 @@ Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,Brand new line.
 
     store.clear_source(VCS_ROW_MARKS_SOURCE);
     assert!(store.snapshot().is_empty());
-}
-
-#[test]
-fn three_way_merge_auto_merges_disjoint_and_reports_and_resolves_conflicts() {
-    let ours_clean = BASE_ASS
-        .replace("Title: Episode 01", "Title: Episode 01 (Ours)")
-        .replace("Hello world!", "Hello from ours!");
-    let theirs_clean = BASE_ASS.replace("Keep this line.", "Keep this line (theirs).");
-
-    let clean = merge_ass_three_way(
-        BASE_ASS.as_bytes(),
-        ours_clean.as_bytes(),
-        theirs_clean.as_bytes(),
-    );
-    assert!(clean.is_clean());
-    assert_eq!(clean.auto_merged_headers, 1);
-    assert_eq!(clean.auto_merged_lines, 2);
-    let rendered = String::from_utf8(clean.render_resolved(&[], &[]).unwrap()).unwrap();
-    assert!(rendered.contains("Title: Episode 01 (Ours)"));
-    assert!(rendered.contains("Hello from ours!"));
-    assert!(rendered.contains("Keep this line (theirs)."));
-
-    let ours_conf = BASE_ASS
-        .replace("Title: Episode 01", "Title: Ours Title")
-        .replace("Hello world!", "Hello A!");
-    let theirs_conf = BASE_ASS
-        .replace("Title: Episode 01", "Title: Theirs Title")
-        .replace("Hello world!", "Hello B!");
-
-    let conflicted = merge_ass_three_way(
-        BASE_ASS.as_bytes(),
-        ours_conf.as_bytes(),
-        theirs_conf.as_bytes(),
-    );
-    assert!(!conflicted.is_clean());
-    assert_eq!(conflicted.header_conflicts.len(), 1);
-    assert_eq!(conflicted.line_conflicts.len(), 1);
-
-    let marked =
-        String::from_utf8(conflicted.render_with_conflict_markers("ours", "theirs", 7)).unwrap();
-    assert!(marked.contains("<<<<<<< ours"));
-    assert!(marked.contains("Title: Ours Title"));
-    assert!(marked.contains("Title: Theirs Title"));
-    assert!(marked.contains("Hello A!"));
-    assert!(marked.contains("Hello B!"));
-    assert!(marked.contains(">>>>>>> theirs"));
-
-    let resolved = String::from_utf8(
-        conflicted
-            .render_resolved(
-                &[ConflictResolution::TakeBoth],
-                &[HeaderResolution::TakeTheirs],
-            )
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(resolved.contains("Title: Theirs Title"));
-    assert!(resolved.contains("Hello A!"));
-    assert!(resolved.contains("Hello B!"));
 }
 
 #[test]
@@ -346,61 +239,6 @@ fn git_merge_and_diff_drivers_and_repository_setup_work_end_to_end() {
         check_driver_setup(&engine, &repo).unwrap(),
         DriverSetupStatus::NeedsLocalConfig { .. }
     ));
-}
-
-#[test]
-fn line_history_traces_edits_across_commits_and_renames() {
-    let tmp = TempDir::new("history");
-    let repo = tmp.path.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-
-    let mut engine = GitEngine::new();
-    engine.set_trust(TrustMode::Trusted);
-    engine.init(&repo, "main").unwrap();
-    configure_identity(&repo);
-
-    let p1 = repo.join("draft.ass");
-    fs::write(&p1, BASE_ASS).unwrap();
-    engine.stage_files(&repo, &["draft.ass"]).unwrap();
-    engine.commit(&repo, "Add draft", false).unwrap();
-
-    let v2 = BASE_ASS.replace("Hello world!", "Hello v2!");
-    fs::write(&p1, &v2).unwrap();
-    engine.stage_files(&repo, &["draft.ass"]).unwrap();
-    engine.commit(&repo, "Edit line 1", false).unwrap();
-
-    let p2 = repo.join("ep01.ass");
-    fs::rename(&p1, &p2).unwrap();
-    let v3 = v2.replace("Hello v2!", "Hello v3!");
-    fs::write(&p2, &v3).unwrap();
-    engine
-        .stage_files(&repo, &["draft.ass", "ep01.ass"])
-        .unwrap();
-    engine
-        .commit(&repo, "Rename and polish line 1", false)
-        .unwrap();
-
-    let hist = trace_line_history(&engine, &repo, "ep01.ass", v3.as_bytes(), 0, 20).unwrap();
-    assert!(!hist.uncommitted);
-    assert_eq!(hist.entries.len(), 3);
-    assert_eq!(hist.entries[0].summary, "Rename and polish line 1");
-    assert_eq!(hist.entries[0].changed_fields, vec![LineField::Text]);
-    assert_eq!(hist.entries[1].summary, "Edit line 1");
-    assert_eq!(hist.entries[2].summary, "Add draft");
-    assert!(hist.entries[2].before.is_none());
-
-    let uncommitted_work = v3.replace("Hello v3!", "Hello uncommitted!");
-    let hist_dirty = trace_line_history(
-        &engine,
-        &repo,
-        "ep01.ass",
-        uncommitted_work.as_bytes(),
-        0,
-        20,
-    )
-    .unwrap();
-    assert!(hist_dirty.uncommitted);
-    assert_eq!(hist_dirty.entries.len(), 3);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 mod api;
 mod commands;
-mod hosted;
+mod guide;
 mod ids;
 mod layout;
 mod layout_dialogs;
@@ -10,16 +10,18 @@ mod side_bars;
 mod status;
 mod view_menu;
 
+pub(crate) use guide::focused_guide_page;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     Along as _, AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Bounds,
-    Context, Entity, Focusable as _, Global, Pixels, Point, SharedString, Size, Task, WeakEntity,
-    Window, px, size,
+    Context, Entity, Global, Pixels, Point, SharedString, Size, Task, WeakEntity, Window, px, size,
 };
 use gpui_component::dock::{PaneNode, PaneRef};
 use hikari_dock::{
@@ -29,21 +31,17 @@ use hikari_dock::{
     Placement, RestoreOutcome, SavedWindowBounds, ScreenRect, SideBarEdge, SideBarFrameState,
     SideBarSlot, WorkspaceEnvelope, find_panel_placement, groups_by_nearness,
 };
-use hikari_i18n::I18n;
 use hikari_node_panel::NodeEffects;
-use hikari_panel_explorer::explorer::EXPLORER_MIN_WIDTH_PX;
-use hikari_panel_explorer::{ExplorerPanelController, ExplorerPanelView};
-use hikari_panel_workspace::HistoryPanelView;
-use hikari_settings::{MemoryStorage, Settings, Tier};
+use hikari_settings::Tier;
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
+    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, dispatch_floating_shortcut,
 };
-use hikari_theme::{BuiltinTheme, ThemeMetrics};
+use hikari_theme::ThemeMetrics;
 
 use crate::assistant_wiring::arrangement_swapped;
-use hosted::HostedRegistration;
-use layout::{Area, NODE_EFFECTS, PRESET_EDITING, preset_layout, preset_panels};
+pub(crate) use layout::PRESET_EDITING;
+use layout::{Area, NODE_EFFECTS, preset_layout, preset_panels};
 use saved::{
     Arrangement, LayoutNotice, QtFloat, QtNode, SavedLayoutRow, SavedLayouts,
     parse_arrangement_text,
@@ -105,49 +103,6 @@ pub(crate) struct Panels {
 }
 
 impl Global for Panels {}
-
-fn register_hosted_panels(cx: &mut App) {
-    if !cx.has_global::<PanelRegistrationStore>() {
-        return;
-    }
-    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
-        store.register(
-            HostedRegistration::new(
-                ids::EXPLORER,
-                "explorer-explorer",
-                Some("explorer"),
-                |i18n, _, cx| {
-                    let locale = i18n.read(cx).runtime().language().to_owned();
-                    let mut runtime = I18n::bundled();
-                    runtime.set_language(&locale);
-                    let controller = ExplorerPanelController::new(
-                        Settings::new(MemoryStorage::default()),
-                        runtime,
-                    );
-                    let view = cx
-                        .new(|cx| ExplorerPanelView::new(controller, BuiltinTheme::default(), cx));
-                    (view.clone().into(), view.read(cx).focus_handle(cx))
-                },
-            )
-            .minimum(EXPLORER_MIN_WIDTH_PX, 160.0),
-        );
-        store.register(
-            HostedRegistration::new(
-                ids::HISTORY,
-                "main-window-history-ad218f7e",
-                Some("history"),
-                |i18n, _, cx| {
-                    let workspace = cx.global::<WorkspaceHandle>().0.clone();
-                    let i18n = i18n.clone();
-                    let view = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
-                    (view.clone().into(), view.read(cx).focus_handle(cx))
-                },
-            )
-            .minimum(220.0, 160.0),
-        );
-        store.register(crate::reference_wiring::ReferenceRegistration);
-    });
-}
 
 fn user_folder(cx: &App) -> Option<PathBuf> {
     cx.try_global::<SettingsHandle>().and_then(|handle| {
@@ -329,7 +284,6 @@ pub(crate) fn build_dock(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockWorkspace> {
-    register_hosted_panels(cx);
     let catalog = PanelCatalog::new();
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
@@ -414,6 +368,12 @@ pub(crate) fn build_dock(
                 build_entry(name, &builder_catalog, &builder_i18n, window, cx)
             }),
             metas,
+        );
+        dock.set_floating_key_handler(
+            Some(Arc::new(|_, event, main_window, window, cx| {
+                dispatch_floating_shortcut(event, main_window, window, cx)
+            })),
+            cx,
         );
         for (name, width, height) in ids::MINIMUM_BODIES {
             dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);

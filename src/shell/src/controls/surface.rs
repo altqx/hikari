@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, RenderOnce, SharedString, Window, accesskit, div, prelude::*, px, size,
+    ParentElement, Pixels, RenderOnce, SharedString, Window, WindowControlArea, accesskit, div,
+    prelude::*, px, size,
 };
 
 use super::button::{ClickHandler, icon_element};
@@ -415,6 +416,7 @@ fn title_bar_button(
             }
         })
         .active(move |s| s.bg(rgba(pressed)))
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |event, window, cx| on_click(event, window, cx))
         .children(icon_element(icon, 16.0, c.text, inactive, window, cx));
@@ -450,6 +452,7 @@ impl RenderOnce for DialogCard {
         if self.windowed {
             let zoomable = self.zoomable;
             bar = bar
+                .window_control_area(WindowControlArea::Drag)
                 .on_mouse_down(
                     MouseButton::Left,
                     move |event: &MouseDownEvent, window, _| {

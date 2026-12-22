@@ -589,8 +589,10 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;
+    use gpui::Keystroke;
     use hikari_ass::load_ass;
     use hikari_document::Document;
+    use hikari_panel_grid::GridPanelView;
     use hikari_plugins_ui::PluginRuntimeGlobal;
     use hikari_shell::SettingsHandle;
 
@@ -655,6 +657,42 @@ mod tests {
             assert!(
                 !session.update(|cx| panel_shown(ids::SEARCH, cx)),
                 "Find and replace closes the panel that has the keys"
+            );
+
+            assert!(run("GLOBAL_SHOW_GRID")?);
+            let (send, page) = std::sync::mpsc::channel();
+            session.update_window(window, |_, window, cx| {
+                let grid = dock(cx).and_then(|dock| {
+                    let view = dock.read(cx).catalog().get(ids::GRID)?.any_view();
+                    view.downcast::<GridPanelView>().ok()
+                });
+                grid.expect("the Grid panel").update(cx, |_, cx| {
+                    crate::lifecycle::find_guide_page(Some(window), cx, move |_, id, _| {
+                        send.send(id.to_owned()).unwrap();
+                    });
+                });
+            })?;
+            assert_eq!(
+                page.try_recv().as_deref(),
+                Ok("Grid"),
+                "Help asked for by the Grid's own key handler opens the Grid page"
+            );
+
+            let float = session.update_window(window, |_, window, cx| {
+                let dock = dock(cx).expect("the window has a dock");
+                DockWorkspace::toggle_floating(&dock, ids::AUDIO, window, cx)
+            })?;
+            assert!(float.await.expect("Audio floats"));
+            session.update(|cx| {
+                let dock = dock(cx).expect("the window has a dock").read(cx);
+                let floated = dock.floating_host().read(cx).floating_window(ids::AUDIO);
+                floated.expect("a window").update(cx, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse("ctrl-h").unwrap(), cx);
+                })
+            })?;
+            assert!(
+                session.update(|cx| panel_shown(ids::SEARCH, cx)),
+                "Replace pressed in a floated panel opens in the main window"
             );
             Ok(())
         })

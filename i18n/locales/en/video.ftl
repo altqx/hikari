@@ -272,12 +272,6 @@ video-cannot-create-videosource = Cannot create VideoSource.
 
 video-cannot-convert-video-to-rgba = Cannot convert video to RGBA
 
-# Play was pressed, but the player cannot open or decode this video; frames still show while paused
-video-this-video-can-t-be = This video can’t be played on this computer. Its frames still show while paused, and seeking and stepping work.
-
-# Play was pressed, but the player cannot decode this video's codec; %1 is the codec's name, for example AV1
-video-video-can-t-be-played = { $arg1 } video can’t be played on this computer. Its frames still show while paused, and seeking and stepping work.
-
 # Title of the notice shown when Play cannot play the video
 video-play-video = Play video
 

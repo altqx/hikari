@@ -19,14 +19,15 @@ use hikari_editor_core::{
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     EditedCaret, EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle,
     LineSelection, LineSpan, LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
     SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences,
-    WindowSpelling, WorkspaceHandle, active_theme, colour_to_rgba, menu_is_open,
-    window_spell_checker,
+    TextMenuAction, TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme,
+    build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -48,10 +49,7 @@ use crate::tag_buttons::{
     visual_button_indices,
 };
 use crate::tag_popup::{TagListPopup, TagListPopupEvent};
-use crate::text_menu::{
-    EditorContextMenuState, FixSuggestionsState, TextMenuAction, TextMenuCapabilities,
-    build_text_menu_rows, check_spelling_label,
-};
+use crate::text_menu::{EditorContextMenuState, FixSuggestionsState, check_spelling_label};
 
 mod view;
 
@@ -899,10 +897,7 @@ impl EditorPanel {
                 .active_session
                 .as_ref()
                 .is_some_and(|s| s.read(cx).session().can_redo());
-        let can_paste = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .is_some_and(|t| !t.is_empty());
+        let can_paste = clipboard_has_text(cx);
 
         let (suggestions, word_range_utf16) = self.spelling_suggestions_at(role, offset_utf8, cx);
         let spelling_toggle_visible = if self.state.translation_mode() {
@@ -1602,12 +1597,15 @@ impl EditorPanel {
         let ok = session_entity.update(cx, |doc, cx| {
             doc.update_session(cx, |session| {
                 if advance {
-                    state.commit_and_advance(session)
+                    state.next_line(session, true)
                 } else {
                     state.commit(session)
                 }
             })
         });
+        if ok && advance {
+            note_line_advanced(cx);
+        }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
@@ -2838,10 +2836,7 @@ impl EditorPanel {
             EditorFocusField::Effect => !self.effect_edit_text.is_empty(),
             _ => true,
         };
-        let can_paste = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .is_some_and(|t| !t.is_empty());
+        let can_paste = clipboard_has_text(cx);
         let caps = TextMenuCapabilities {
             read_only: !self.state.editable() || !self.state.has_line(),
             can_undo: false,
@@ -2895,13 +2890,13 @@ impl EditorPanel {
         ok
     }
 
-    pub fn next_line(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+    pub fn next_line(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let Some(session_entity) = self.active_session.clone() else {
             return false;
         };
         let state = &mut self.state;
         let ok = session_entity.update(cx, |doc, cx| {
-            doc.update_session(cx, |session| state.next_line(session, delta))
+            doc.update_session(cx, |session| state.next_line(session, forward))
         });
         self.sync_inputs(cx);
         cx.notify();

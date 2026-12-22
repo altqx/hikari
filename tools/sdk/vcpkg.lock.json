@@ -43,6 +43,10 @@
    "swresample",
    "swscale",
    "zlib"
+  ],
+  "linux_features": [
+   "nvcodec",
+   "vaapi"
   ]
  }
 }
