@@ -38,7 +38,8 @@ fn utf16(text: &str) -> Vec<u8> {
 #[test]
 fn what_one_side_changed_arrives_and_every_other_byte_stays() {
     let sign = line(4, "Sign");
-    let edits: [(&str, &str); 9] = [
+    let edits: [(&str, &str); 10] = [
+        ("[Script Info]\r\n", "[Script Info]\r\n\r\n"),
         ("Title: One", "Title: Two"),
         ("; a comment", "; another comment"),
         ("PlayResX: 1920\r\n", "PlayResX: 1920\r\nPlayResY: 1080\r\n"),
@@ -70,6 +71,26 @@ fn what_one_side_changed_arrives_and_every_other_byte_stays() {
         assert_eq!(clean(BASE, &ours, &theirs), both, "{split}");
         let without_cr = theirs.replace("\r\n", "\n");
         assert_eq!(clean(BASE, &ours, &without_cr), both, "{split}");
+    }
+}
+
+#[test]
+fn a_new_order_and_new_spacing_arrive_too() {
+    let (info, rest) = BASE.split_once("[Aegisub").unwrap();
+    let (state, rest) = rest.split_once("[V4+ Styles]").unwrap();
+    let (styles, rest) = rest.split_once("[Events]").unwrap();
+    let sections_moved = format!("{info}[V4+ Styles]{styles}[Aegisub{state}[Events]{rest}");
+    let keys_moved = BASE.replace(
+        "Title: One\r\nPlayResX: 1920\r\n",
+        "PlayResX: 1920\r\nTitle: One\r\n",
+    );
+    let spaced = BASE.replace("Title: One", "Title:  One ");
+    for theirs in [sections_moved, keys_moved, spaced] {
+        assert_eq!(clean(BASE, BASE, &theirs), theirs);
+        let (ours, both) = [BASE, &theirs]
+            .map(|file| file.replace("First", "Mine"))
+            .into();
+        assert_eq!(clean(BASE, &ours, &theirs), both);
     }
 }
 

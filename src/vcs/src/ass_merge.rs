@@ -1,11 +1,14 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 
 use crate::ass_diff::{AssLineSnapshot, diff_lines_q875};
 use crate::ass_rows::{AssRow, AssSection, RowName, TextForm, read_sections};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::text_diff::TIME_FOR_SHORTEST;
 
 /// User choice for resolving one line conflict in the Merge tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,9 +51,13 @@ pub struct HeaderConflict {
 pub(crate) const VIEW_STATE: &[u8] = b"[Aegisub Project Garbage]";
 
 /// How a row is known on all three sides.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum RowId {
     Named(RowName),
+    /// A comment, a blank line or another row without a name, by its place in the base's section.
+    NamelessOfBase(usize),
+    /// One that isn't in the base: the place it was added before, and which one of its text there.
+    NamelessAdded(usize, RowName),
     LineOfBase(usize),
     LineOfOurs(usize),
     LineOfTheirs(usize),
@@ -192,6 +199,9 @@ impl RowWriter {
 /// a side has no events, such as an `.hss` file, when both changed a section whose fields they order
 /// differently, or when their encodings don't fit together: such files can only be merged as text.
 pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<AssMergeResult> {
+    if [base, ours, theirs].into_iter().any(TextForm::repeats_bom) {
+        return None;
+    }
     let form = TextForm::of(ours);
     let [base, ours, theirs] = [base, ours, theirs].map(TextForm::decode);
     if !form.can_hold(&theirs) {
@@ -201,7 +211,7 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
         Some(at) if ours[..at].ends_with(b"\r") => b"\r\n",
         _ => b"\n",
     };
-    let [base, ours, mut theirs] =
+    let [mut base, ours, mut theirs] =
         [base, ours, theirs].map(|text: Cow<'_, [u8]>| read_sections(&text));
     if ![&ours, &theirs]
         .iter()
@@ -209,13 +219,9 @@ pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<As
     {
         return None;
     }
-    for row in theirs.iter_mut().flat_map(|section| &mut section.rows) {
-        row.use_line_ends(eol);
-    }
-    for section in &mut theirs {
-        if let Some(header) = &mut section.header {
-            header.use_line_ends(eol);
-        }
+    for section in base.iter_mut().chain(&mut theirs) {
+        let rows = section.header.iter_mut().chain(&mut section.rows);
+        rows.for_each(|row| row.use_line_ends(eol));
     }
     let mut merge = Merge {
         ids: LineIds::of(&base, &ours, &theirs),
@@ -304,11 +310,44 @@ fn places_in_base(base: &[AssLineSnapshot], side: &[AssLineSnapshot]) -> Vec<Pla
     places
 }
 
-fn row_id(row: &AssRow, line_ids: &[RowId]) -> RowId {
-    match &row.line {
-        Some((line, _)) => line_ids[*line].clone(),
-        None => RowId::Named(row.name.clone()),
+/// The ids of a section's rows. Rows without a name match the base's by their order.
+fn row_ids(
+    (base, base_lines): (&[AssRow], &[RowId]),
+    (side, side_lines): (&[AssRow], &[RowId]),
+) -> Vec<RowId> {
+    let known = |rows: &[AssRow], lines: &[RowId]| {
+        let ids = rows.iter().map(|row| match &row.line {
+            Some((line, _)) => lines[*line].clone(),
+            None if row.is_nameless() => RowId::Named(RowName {
+                count: 0,
+                ..row.name.clone()
+            }),
+            None => RowId::Named(row.name.clone()),
+        });
+        ids.collect::<Vec<_>>()
+    };
+    let (base, mut ids) = (known(base, base_lines), known(side, side_lines));
+    let mut added = HashMap::new();
+    let deadline = Some(Instant::now() + TIME_FOR_SHORTEST);
+    for change in capture_diff_slices_deadline(Algorithm::Myers, &base, &ids.clone(), deadline) {
+        let is_equal = matches!(change, DiffOp::Equal { .. });
+        let (from, to) = (change.old_range(), change.new_range());
+        for (offset, at) in to.enumerate() {
+            if !side[at].is_nameless() {
+                continue;
+            }
+            ids[at] = if is_equal {
+                RowId::NamelessOfBase(from.start + offset)
+            } else {
+                let mut name = side[at].name.clone();
+                let count: &mut usize = added.entry((from.end, name.text.clone())).or_default();
+                *count += 1;
+                name.count = *count;
+                RowId::NamelessAdded(from.end, name)
+            };
+        }
     }
+    ids
 }
 
 /// What became of one of our rows, and what theirs adds after it.
@@ -322,8 +361,7 @@ struct OurPlace {
 }
 
 fn all_rows(section: &AssSection) -> Vec<Merged> {
-    let rows = section.header.iter().chain(&section.rows);
-    rows.cloned().map(Merged::Row).collect()
+    section.all_rows().cloned().map(Merged::Row).collect()
 }
 
 struct Merge {
@@ -338,36 +376,47 @@ impl Merge {
         ours: &[AssSection],
         theirs: &[AssSection],
     ) -> Option<()> {
-        let find = |sections: &[AssSection], name: &RowName| {
+        let names = |sections: &[AssSection]| {
+            let names = sections.iter().map(|section| section.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        let find = |sections: &'_ [AssSection], name: &RowName| {
             sections.iter().position(|section| section.name == *name)
         };
-        let mut merged: Vec<(RowName, Vec<Merged>)> = Vec::new();
-        for our in ours {
-            let was = find(base, &our.name).map(|at| &base[at]);
-            let rows = match find(theirs, &our.name) {
-                Some(at) => self.section(was, our, &theirs[at])?,
-                None if was.is_some_and(|was| was.is_same_as(our)) => {
-                    self.result.auto_merged_headers += 1;
-                    Vec::new()
-                }
-                None => all_rows(our),
-            };
-            merged.push((our.name.clone(), rows));
-        }
+        let (our_names, their_names) = (names(ours), names(theirs));
+        let only_they_changed_the_order = our_names == names(base);
+        let (mut order, others) = if only_they_changed_the_order {
+            (their_names, our_names)
+        } else {
+            (our_names, their_names)
+        };
         let mut after = 0;
-        for their in theirs {
-            if let Some(at) = merged.iter().position(|(name, _)| *name == their.name) {
+        for name in others {
+            if let Some(at) = order.iter().position(|known| *known == name) {
                 after = at + 1;
-                continue;
-            }
-            let was = find(base, &their.name).map(|at| &base[at]);
-            self.result.auto_merged_headers += 1;
-            if !was.is_some_and(|was| was.is_same_as(their)) {
-                merged.insert(after, (their.name.clone(), all_rows(their)));
+            } else {
+                order.insert(after, name);
                 after += 1;
             }
         }
-        self.result.rows = merged.into_iter().flat_map(|(_, rows)| rows).collect();
+        for name in order {
+            let was = find(base, &name).map(|at| &base[at]);
+            let our = find(ours, &name).map(|at| &ours[at]);
+            let their = find(theirs, &name).map(|at| &theirs[at]);
+            let rows = match (our, their) {
+                (Some(our), Some(their)) => self.section(was, our, their)?,
+                (Some(alone), None) | (None, Some(alone)) => {
+                    self.result.auto_merged_headers += 1;
+                    if was.is_some_and(|was| was.is_same_as(alone)) {
+                        Vec::new()
+                    } else {
+                        all_rows(alone)
+                    }
+                }
+                (None, None) => Vec::new(),
+            };
+            self.result.rows.extend(rows);
+        }
         Some(())
     }
 
@@ -377,28 +426,31 @@ impl Merge {
         ours: &AssSection,
         theirs: &AssSection,
     ) -> Option<Vec<Merged>> {
+        let taken_whole = match base {
+            Some(base) if base.is_exactly(theirs) => Some(ours),
+            Some(base) if base.is_exactly(ours) => Some(theirs),
+            _ => None,
+        };
         if ours.field_order() != theirs.field_order() {
-            return match base {
-                Some(base) if base.is_same_as(ours) => Some(all_rows(theirs)),
-                Some(base) if base.is_same_as(theirs) => Some(all_rows(ours)),
-                _ => None,
-            };
+            return taken_whole.map(all_rows);
         }
         let base_rows = base.map_or(&[][..], |base| &base.rows);
-        let by_id = |rows: &'_ [AssRow], ids: &[RowId]| -> HashMap<RowId, usize> {
-            let rows = rows.iter().enumerate();
-            rows.map(|(at, row)| (row_id(row, ids), at)).collect()
+        let base_side = (base_rows, &*self.ids.base);
+        let base_ids = row_ids(base_side, base_side);
+        let our_ids = row_ids(base_side, (&ours.rows, &self.ids.ours));
+        let their_ids = row_ids(base_side, (&theirs.rows, &self.ids.theirs));
+        let places_of = |ids: &[RowId]| -> HashMap<RowId, usize> {
+            let ids = ids.iter().enumerate();
+            ids.map(|(at, id)| (id.clone(), at)).collect()
         };
-        let base_at = by_id(base_rows, &self.ids.base);
-        let theirs_at = by_id(&theirs.rows, &self.ids.theirs);
-        let ours_at = by_id(&ours.rows, &self.ids.ours);
+        let (base_at, ours_at) = (places_of(&base_ids), places_of(&our_ids));
+        let theirs_at = places_of(&their_ids);
         let header = &ours.header;
 
         let mut places = vec![OurPlace::default()];
-        for row in &ours.rows {
-            let id = row_id(row, &self.ids.ours);
-            let was = base_at.get(&id).map(|&at| &base_rows[at]);
-            let their = theirs_at.get(&id).map(|&at| &theirs.rows[at]);
+        for (row, id) in ours.rows.iter().zip(&our_ids) {
+            let was = base_at.get(id).map(|&at| &base_rows[at]);
+            let their = theirs_at.get(id).map(|&at| &theirs.rows[at]);
             places.push(OurPlace {
                 merged: self.row(ours, was, Some(row), their),
                 is_ours_alone: was.is_none() && their.is_none(),
@@ -408,17 +460,19 @@ impl Merge {
             });
         }
         let mut after = 0;
-        for row in &theirs.rows {
-            let id = row_id(row, &self.ids.theirs);
-            if let Some(at) = ours_at.get(&id) {
+        for (row, id) in theirs.rows.iter().zip(&their_ids) {
+            if let Some(at) = ours_at.get(id) {
                 after = at + 1;
                 continue;
             }
-            let was = base_at.get(&id).map(|&at| &base_rows[at]);
+            let was = base_at.get(id).map(|&at| &base_rows[at]);
             if let Some(merged) = self.row(ours, was, None, Some(row)) {
                 after = place_for(row, &places, after);
                 places[after].then.push(merged);
             }
+        }
+        if let Some(section) = taken_whole {
+            return Some(all_rows(section));
         }
         let rows = places
             .into_iter()
@@ -440,33 +494,36 @@ impl Merge {
         ours: Option<&AssRow>,
         theirs: Option<&AssRow>,
     ) -> Option<Merged> {
-        let same = |a: Option<&AssRow>, b: Option<&AssRow>| match (a, b) {
-            (Some(a), Some(b)) => a.is_same_as(b),
-            (None, None) => true,
-            _ => false,
+        let both = |a: Option<&AssRow>, b: Option<&AssRow>, are: fn(&AssRow, &AssRow) -> bool| {
+            match (a, b) {
+                (Some(a), Some(b)) => are(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
         };
+        let same = |a, b| both(a, b, AssRow::is_same_as);
+        let exactly = |a, b| both(a, b, AssRow::is_exactly);
         let is_line = [base, ours, theirs]
             .into_iter()
             .flatten()
             .any(|row| row.line.is_some());
-        let we_changed_it = !same(ours, base);
-        let they_changed_it = !same(theirs, base);
-        let is_view_state = section.name.text.eq_ignore_ascii_case(VIEW_STATE);
-        if we_changed_it && they_changed_it && !same(ours, theirs) && !is_view_state {
+        let kept = if exactly(ours, base) {
+            theirs
+        } else if exactly(theirs, base) || same(ours, theirs) || same(theirs, base) {
+            ours
+        } else if same(ours, base) {
+            theirs
+        } else if section.name.text.eq_ignore_ascii_case(VIEW_STATE) {
+            ours
+        } else {
             return Some(self.conflict(section, is_line, base, ours, theirs));
-        }
-        if we_changed_it || they_changed_it {
+        };
+        if !same(ours, base) || !same(theirs, base) {
             *if is_line {
                 &mut self.result.auto_merged_lines
             } else {
                 &mut self.result.auto_merged_headers
             } += 1;
         }
-        let kept = if we_changed_it || !they_changed_it {
-            ours
-        } else {
-            theirs
-        };
         kept.cloned().map(Merged::Row)
     }
 

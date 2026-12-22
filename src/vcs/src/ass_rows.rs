@@ -47,6 +47,13 @@ impl TextForm {
         }
     }
 
+    /// Whether another BOM follows the first one, which the reader would drop.
+    pub(crate) fn repeats_bom(file: &[u8]) -> bool {
+        [UTF8_BOM, UTF16_LE_BOM, UTF16_BE_BOM]
+            .iter()
+            .any(|bom| file.starts_with(&bom.repeat(2)))
+    }
+
     pub(crate) fn can_hold(self, text: &[u8]) -> bool {
         match self {
             Self::Bytes | Self::Utf8WithBom => true,
@@ -70,7 +77,7 @@ impl TextForm {
 
 /// What a row is called in its section, such as a key, a Style or a font, and which one of that
 /// name it is. A comment or an unknown row is called by its whole text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RowName {
     pub kind: u8,
     pub text: Vec<u8>,
@@ -97,6 +104,16 @@ pub(crate) struct AssRow {
 }
 
 impl AssRow {
+    /// Whether this is a comment, a blank line or another row without a name.
+    pub(crate) fn is_nameless(&self) -> bool {
+        self.name.kind == OTHER
+    }
+
+    /// Whether the text is the same to the byte, and both or neither end their line.
+    pub(crate) fn is_exactly(&self, other: &Self) -> bool {
+        self.text == other.text && self.line_end.is_empty() == other.line_end.is_empty()
+    }
+
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
         match (&self.line, &other.line) {
             (Some((_, line)), Some((_, other))) => line.semantic_eq(other),
@@ -133,6 +150,16 @@ pub(crate) struct AssSection {
 impl AssSection {
     pub(crate) fn is_events(&self) -> bool {
         self.kind == SectionKind::Events
+    }
+
+    pub(crate) fn is_exactly(&self, other: &Self) -> bool {
+        let (rows, others) = (self.all_rows(), other.all_rows());
+        rows.clone().count() == others.clone().count()
+            && rows.zip(others).all(|(row, other)| row.is_exactly(other))
+    }
+
+    pub(crate) fn all_rows(&self) -> impl Iterator<Item = &AssRow> + Clone {
+        self.header.iter().chain(&self.rows)
     }
 
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
