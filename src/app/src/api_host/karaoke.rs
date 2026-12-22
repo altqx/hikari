@@ -5,6 +5,7 @@ use hikari_api::{AlignRequest, AlignResult, KaraokeHost};
 use hikari_audio_core::{
     DisplayAudio, Hyphenation, KaraokeCharClass, ReadingAnalyzer, ReadingWord,
 };
+use hikari_automation::SharedLuaTrust;
 use hikari_seams::MorphAnalyzer;
 
 use super::slow::{Done, SlowWork, Wanted};
@@ -14,6 +15,7 @@ type Readings = Box<dyn Fn(&[u16]) -> Vec<ReadingWord>>;
 pub(super) struct KaraokePort<'a> {
     readings: Option<Readings>,
     audio: Option<Arc<DisplayAudio>>,
+    lua_trust: SharedLuaTrust,
     slow: &'a RefCell<SlowWork>,
 }
 
@@ -21,6 +23,7 @@ impl<'a> KaraokePort<'a> {
     pub(super) fn new(
         analyzer: Option<Arc<dyn MorphAnalyzer>>,
         audio: Option<Arc<DisplayAudio>>,
+        lua_trust: SharedLuaTrust,
         slow: &'a RefCell<SlowWork>,
     ) -> Self {
         Self {
@@ -28,6 +31,7 @@ impl<'a> KaraokePort<'a> {
                 Box::new(move |text: &[u16]| words(analyzer.as_ref(), text)) as Readings
             }),
             audio,
+            lua_trust,
             slow,
         }
     }
@@ -69,6 +73,10 @@ impl KaraokeHost for KaraokePort<'_> {
             Done::Onsets(onsets) => onsets,
             _ => None,
         }
+    }
+
+    fn lua_trust(&self) -> SharedLuaTrust {
+        self.lua_trust.clone()
     }
 
     fn align(&mut self, request: &AlignRequest) -> AlignResult {

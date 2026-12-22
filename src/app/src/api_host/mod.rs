@@ -32,7 +32,7 @@ use hikari_settings::UserFolderEnv;
 use hikari_shell::{
     DocumentSessionChanged, DocumentSessionEntity, I18nHandle, MediaSessionChanged,
     MediaSessionHandle, ProjectChanged, ProjectsHandle, ServiceRegistryGlobal, SettingsHandle,
-    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, lua_trust,
 };
 use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
 use hikari_vcs::GitEngine;
@@ -232,6 +232,7 @@ fn with_slow_work<R>(
             .map(|services| Arc::clone(services.morph_analyzer()))
             .filter(|analyzer| analyzer.is_available()),
         audio.as_ref().and_then(|audio| audio.audio()),
+        lua_trust(cx),
         slow,
     );
     let effects_port = EffectsPort { services, audio };
