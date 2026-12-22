@@ -352,7 +352,7 @@ pub fn close_audio(cx: &mut App) {
     let Some(handle) = window_state_mut::<AppAudioHandle>(cx) else {
         return;
     };
-    handle.path = None;
+    let had_audio = handle.path.take().is_some();
     handle.track = None;
     handle.unload();
     crate::audio_player::silence(media_window(cx), cx);
@@ -365,6 +365,9 @@ pub fn close_audio(cx: &mut App) {
             view.stop_playback(cx);
             view.set_audio(None, cx);
         });
+    }
+    if had_audio {
+        crate::freed_memory::return_soon(cx);
     }
 }
 

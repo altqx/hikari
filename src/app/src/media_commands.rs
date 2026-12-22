@@ -667,6 +667,7 @@ fn unload_video_command(
         media.keyframes.clear();
         media.mark_dropped(MediaFile::Video, had_video);
     });
+    crate::freed_memory::return_soon(cx);
     Ok(json!({ "unloaded": true }))
 }
 
