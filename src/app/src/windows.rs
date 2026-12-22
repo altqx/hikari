@@ -395,16 +395,25 @@ fn close_window(window: Option<&mut Window>, cx: &mut App) {
     if let Some(window) = window
         && shell(window.window_handle().window_id(), cx)
     {
-        if crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx) {
+        if admit_close(window.window_handle().window_id(), cx) {
             window.remove_window();
         }
         return;
     }
     if let Some(handle) = last_used(cx)
-        && crate::lifecycle::admit_window_close(handle.window_id(), cx)
+        && admit_close(handle.window_id(), cx)
     {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// Asks whether the window may close, and saves its panel layout while it is still there.
+fn admit_close(id: WindowId, cx: &mut App) -> bool {
+    let admitted = crate::lifecycle::admit_window_close(id, cx);
+    if admitted {
+        crate::panels::save_now(cx);
+    }
+    admitted
 }
 
 /// Closes the shell window `shell` without asking.
@@ -440,7 +449,7 @@ fn open_at(
         let shell = build(window, cx);
         track(&shell, place, window, cx);
         window.on_window_should_close(cx, |window, cx| {
-            crate::lifecycle::admit_window_close(window.window_handle().window_id(), cx)
+            admit_close(window.window_handle().window_id(), cx)
         });
         hold_place(window, place, cx);
         shell
