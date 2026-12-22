@@ -771,6 +771,8 @@ fn the_pointer_takes_the_focus_only_from_a_text_field_nobody_uses(cx: &mut TestA
 
     vcx.deactivate_window();
     assert!(stays(vcx), "window in the background");
+    vcx.update(|window, _| window.activate_window());
+    assert!(stays(vcx), "back in the window");
 }
 
 struct NoticeRoot {

@@ -18,6 +18,7 @@ use crate::focus::mark_tab_focus;
 use crate::group_header::{HeaderState, activates_control, redraw_after_this_frame};
 use crate::header::{DOCK_MENU_BUTTON_SIZE, DockToolbarRoom, ToolbarSpec};
 use crate::panel::{DockArea, DockPanelMeta, DockPlacement, PANEL_BODY_MARGIN, PanelCatalog};
+use crate::pointer::pointer_tracker;
 use crate::tooltip::with_dock_tooltip;
 
 pub const SIDEBAR_DEFAULT_WIDTH: f32 = 320.0;
@@ -921,6 +922,7 @@ impl SideBarFrameState {
                 .min_h_0()
                 .p(px(PANEL_BODY_MARGIN))
                 .bg(palette.field)
+                .child(pointer_tracker(entry.name().to_owned()))
                 .child(entry.any_view())
                 .into_any_element()
         } else {

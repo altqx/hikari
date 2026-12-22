@@ -38,7 +38,8 @@ use hikari_settings::{Tier, WindowId};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, ProjectChanged, ProjectsEntity, ProjectsHandle,
-    SettingsHandle, dispatch_floating_shortcut, resize_edges, shell_window_of,
+    SettingsHandle, dispatch_floating_shortcut, install_pointer_focus, resize_edges,
+    shell_window_of,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -461,6 +462,7 @@ pub(crate) fn build_dock(
     if let Some(shell) = shell_window_of(window.window_handle().window_id(), cx) {
         follow_projects(shell, cx);
     }
+    install_pointer_focus(&dock, cx);
     status::install(cx);
     subscribe(&dock, context_menu, cx);
     api::install(&dock, cx);
@@ -528,6 +530,7 @@ fn subscribe(dock: &Entity<DockWorkspace>, context_menu: &Entity<ContextMenuHost
         ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(cx),
+        DockWorkspaceEvent::PanelHovered { .. } => {}
     })
     .detach();
     let area = dock.read(cx).dock_area().clone();

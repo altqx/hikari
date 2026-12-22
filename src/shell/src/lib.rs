@@ -234,7 +234,9 @@ pub use panel_chrome::{
     empty_state_icon_asset_path, panel_padding_px,
 };
 pub use pending_edits::commit_pending_edits;
-pub use pointer_focus::{focus_stays, note_used_text_field};
+pub use pointer_focus::{
+    focus_stays, follows_pointer, install_pointer_focus, note_used_text_field,
+};
 pub use popup_dropdown::{
     DEFAULT_FILTER_THRESHOLD, PopupDropdownCallback, PopupDropdownEvent, PopupDropdownGeometry,
     PopupDropdownHandle, PopupDropdownLayout, PopupDropdownOutcome, PopupDropdownSpec,

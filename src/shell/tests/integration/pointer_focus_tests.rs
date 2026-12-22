@@ -1,0 +1,173 @@
+use gpui::{
+    App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, size,
+};
+use gpui_component::dock::{BasePanel, Panel, PanelEvent};
+use hikari_dock::{
+    CenterOverlay, DockLayout, DockPanelEntry, DockPanelMeta, DockWorkspace, FloatingWindowConfig,
+    PanelCatalog, SideBarFrameState, WorkspaceEnvelope, set_panel_initial_focus,
+};
+use hikari_settings::{SettingValue, ids};
+use hikari_shell::{
+    SettingsEntity, SettingsHandle, TEXT_INPUT_KEY_CONTEXT, controls::focus_as_tab,
+    install_pointer_focus, install_shell_globals, note_used_text_field,
+};
+
+struct TestPanel {
+    name: &'static str,
+    focus: FocusHandle,
+    field: Option<FocusHandle>,
+}
+
+impl EventEmitter<PanelEvent> for TestPanel {}
+
+impl Focusable for TestPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for TestPanel {
+    fn panel_name(&self) -> &'static str {
+        self.name
+    }
+}
+
+impl Panel for TestPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.name
+    }
+}
+
+impl Render for TestPanel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.field.as_ref().map(|field| {
+            div()
+                .size_full()
+                .key_context(TEXT_INPUT_KEY_CONTEXT)
+                .track_focus(field)
+        }))
+    }
+}
+
+fn entry(name: &'static str, has_field: bool, cx: &mut App) -> DockPanelEntry {
+    let focus = cx.focus_handle();
+    let field = has_field.then(|| cx.focus_handle());
+    if let Some(field) = &field {
+        set_panel_initial_focus(&focus, field, cx);
+    }
+    let panel = cx.new(|_| TestPanel { name, focus, field });
+    DockPanelEntry::new(DockPanelMeta::new(name, name), panel)
+}
+
+#[gpui::test]
+fn keys_follow_the_pointer_but_never_leave_a_field_in_use(cx: &mut TestAppContext) {
+    let (dock, vcx) = cx.add_window_view(|window, cx| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+        let settings = cx.new(|_| SettingsEntity::in_memory(Default::default()));
+        cx.set_global(SettingsHandle(settings));
+        let catalog = PanelCatalog::new();
+        catalog.insert(entry("grid", false, cx));
+        catalog.insert(entry("Editor", true, cx));
+        let panels = catalog.clone();
+        DockWorkspace::new(
+            "pointer-dock",
+            catalog,
+            1,
+            move |area, window, cx| {
+                let group = |name: &str, cx: &App| {
+                    DockLayout::tabs().panel_view(panels.get(name).unwrap().panel_view(), cx)
+                };
+                let layout = DockLayout::h_split()
+                    .child(group("grid", cx), Some(px(600.0)))
+                    .child(group("Editor", cx), Some(px(600.0)));
+                area.update(cx, |area, cx| area.set_center(layout, window, cx));
+                WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+            },
+            WorkspaceEnvelope::new("Translation", Default::default()),
+            SideBarFrameState::with_defaults(&[], &[], 1200.0),
+            FloatingWindowConfig::default(),
+            window,
+            cx,
+        )
+    });
+    vcx.simulate_resize(size(px(1200.0), px(800.0)));
+    vcx.update(|window, cx| {
+        window.activate_window();
+        install_pointer_focus(&dock, cx);
+    });
+    vcx.run_until_parked();
+
+    let grid = point(px(300.0), px(400.0));
+    let editor = point(px(900.0), px(400.0));
+    let move_to = |at, button: Option<MouseButton>, vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_move(at, button, Modifiers::default());
+        vcx.run_until_parked();
+        vcx.update(|window, cx| dock.read(cx).focused_panel(window, cx))
+    };
+    let focused = |name: &str| Some(name.to_owned());
+
+    assert_eq!(move_to(grid, None, vcx), focused("grid"));
+    assert_eq!(move_to(editor, None, vcx), focused("Editor"));
+    assert_eq!(move_to(grid, None, vcx), focused("grid"), "nothing typed");
+
+    let button = Some(MouseButton::Left);
+    assert_eq!(move_to(editor, button, vcx), focused("grid"), "button held");
+    assert_eq!(move_to(grid, None, vcx), focused("grid"));
+
+    let type_a_key = |vcx: &mut VisualTestContext| vcx.simulate_keystrokes("a");
+    let type_with_input_method =
+        |vcx: &mut VisualTestContext| vcx.update(|window, cx| note_used_text_field(window, cx));
+    for type_text in [
+        &type_a_key as &dyn Fn(&mut VisualTestContext),
+        &type_with_input_method,
+    ] {
+        assert_eq!(move_to(editor, None, vcx), focused("Editor"));
+        type_text(vcx);
+        assert_eq!(move_to(grid, None, vcx), focused("Editor"), "typed text");
+        vcx.update(|window, cx| dock.update(cx, |dock, cx| dock.focus_panel("grid", window, cx)));
+    }
+
+    vcx.update(|window, cx| {
+        let grid = dock.read(cx).catalog().get("grid").unwrap();
+        focus_as_tab(&grid.focus_handle(cx), window, cx);
+    });
+    assert_eq!(
+        move_to(editor, None, vcx),
+        focused("grid"),
+        "focused by Tab"
+    );
+
+    let cover = |on: bool, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            window.blur(cx);
+            let overlay = on.then(|| {
+                let (name, focus) = ("home", cx.focus_handle());
+                let view = cx.new(|_| TestPanel {
+                    name,
+                    focus: focus.clone(),
+                    field: None,
+                });
+                let view = view.into();
+                CenterOverlay { view, focus }
+            });
+            dock.update(cx, |dock, cx| dock.set_center_overlay(overlay, window, cx));
+        });
+        vcx.run_until_parked();
+    };
+    cover(true, vcx);
+    assert_eq!(move_to(grid, None, vcx), None, "covered by Home");
+    cover(false, vcx);
+
+    vcx.update(|window, cx| {
+        window.blur(cx);
+        let settings = cx.global::<SettingsHandle>().0.clone();
+        settings.update(cx, |settings, cx| {
+            let off = SettingValue::Bool(false);
+            settings.set(ids::AUDIO_AUTO_FOCUS, off, cx).unwrap();
+        });
+    });
+    assert_eq!(move_to(grid, None, vcx), None, "turned off");
+}

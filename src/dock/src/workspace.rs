@@ -63,6 +63,12 @@ pub enum DockWorkspaceEvent {
     LayoutChangeRefused {
         panel_name: Option<String>,
     },
+    /// The pointer entered the body of `panel_name`.
+    PanelHovered {
+        panel_name: String,
+        /// A mouse button is held.
+        pressed: bool,
+    },
 }
 
 /// Builds a panel that is known by name but not yet in the catalog (lazy first open).
@@ -94,6 +100,7 @@ pub struct DockWorkspace {
     active_drag: Option<DockDragSession>,
     floating_panel_active: Option<String>,
     last_focus: HashMap<String, WeakFocusHandle>,
+    hovered_panel: Option<(WindowId, String)>,
     panel_builder: Option<PanelBuilder>,
     panel_metas: HashMap<String, DockPanelMeta>,
     sidebar_resize: Option<(SideBarEdge, f32)>,
@@ -263,6 +270,7 @@ impl DockWorkspace {
             active_drag: None,
             floating_panel_active: None,
             last_focus: HashMap::new(),
+            hovered_panel: None,
             panel_builder: None,
             panel_metas: HashMap::new(),
             sidebar_resize: None,
@@ -346,6 +354,7 @@ impl DockWorkspace {
         cx: &mut Context<Self>,
     ) {
         let removed = std::mem::replace(&mut self.center_overlay, overlay);
+        self.hovered_panel = None;
         if self.center_overlay.is_none()
             && removed.is_some_and(|old| old.focus.contains_focused(window, cx))
         {
@@ -1445,6 +1454,42 @@ impl DockWorkspace {
             }
         }
         order_panel_cycle(left, middle, right)
+    }
+
+    /// The panel whose body the pointer is over.
+    pub fn hovered_panel(&self, cx: &App) -> Option<&str> {
+        let (_, name) = self.hovered_panel.as_ref()?;
+        self.is_panel_shown(name, cx).then_some(name)
+    }
+
+    pub(crate) fn pointer_at_panel(
+        &mut self,
+        window: WindowId,
+        panel_name: &str,
+        inside: bool,
+        pressed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = inside && !self.is_covered(window, panel_name);
+        let was_inside = self
+            .hovered_panel
+            .as_ref()
+            .is_some_and(|(at, name)| *at == window && name == panel_name);
+        if inside && !was_inside {
+            self.hovered_panel = Some((window, panel_name.to_owned()));
+            cx.emit(DockWorkspaceEvent::PanelHovered {
+                panel_name: panel_name.to_owned(),
+                pressed,
+            });
+        } else if was_inside && !inside {
+            self.hovered_panel = None;
+        }
+    }
+
+    fn is_covered(&self, window: WindowId, panel_name: &str) -> bool {
+        self.center_overlay.is_some()
+            && window == self.main_window_id
+            && self.sidebars.contains_panel(panel_name).is_none()
     }
 
     /// Returns whether `window` is this workspace's main window or one of its floating panel windows.

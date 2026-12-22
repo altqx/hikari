@@ -22,6 +22,7 @@ use hikari_theme::{Colour, HikariTheme, ThemeMetrics};
 use crate::group_header::{HeaderState, header_tabs, render_group_header};
 use crate::header::DOCK_HEADER_HEIGHT;
 use crate::panel::{PANEL_BODY_MARGIN, PanelCatalog};
+use crate::pointer::pointer_tracker;
 use crate::sidebars::SIDEBAR_STRIP_HEIGHT;
 
 /// Resolved Quiet visual tokens used by HikariSub's docking chrome, floating headers, and side bars.
@@ -245,11 +246,14 @@ impl TabGroupRenderer for AccessibleTabGroupRenderer {
         _window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        let focus = group.active_panel().map(|panel| panel.focus_handle(cx));
+        let panel = group
+            .active_panel()
+            .map(|panel| (panel.focus_handle(cx), panel.panel_name(cx).to_owned()));
         div()
             .id("tab-group-content")
-            .when_some(focus, |body, focus| {
+            .when_some(panel, |body, (focus, name)| {
                 body.track_focus(&focus.tab_stop(false))
+                    .child(pointer_tracker(name))
             })
             .p(px(PANEL_BODY_MARGIN))
             .bg(DockPalette::from_app(cx).field)

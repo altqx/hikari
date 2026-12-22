@@ -12,6 +12,7 @@ mod group_header;
 pub mod header;
 pub mod panel;
 pub mod place;
+mod pointer;
 pub mod separator;
 pub mod sidebars;
 pub mod tabs;
