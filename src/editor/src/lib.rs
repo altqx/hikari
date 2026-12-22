@@ -5,6 +5,7 @@ pub mod commands;
 mod context_menu;
 pub mod fields;
 pub mod panel;
+mod problem_marks;
 pub mod remove_tags_options;
 pub mod tag_buttons;
 pub mod tag_popup;
@@ -29,6 +30,7 @@ pub use panel::{
     EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,
     WritesWhileTyping, bind_editor_dock, register_editor_panel,
 };
+pub use problem_marks::ProblemMark;
 pub use remove_tags_options::{
     MAX_REMOVE_OPTIONS_JSON_BYTES, RememberedRemoveTagsOptions, RemoveTagsLines,
     load_remove_tags_options, parse_remove_tags_options, save_remove_tags_options,

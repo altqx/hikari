@@ -26,11 +26,11 @@ use hikari_shell::{
     CommandRegistry, ContextMenuSpec, DocumentSessionChanged, DocumentSessionEntity, EditedCaret,
     EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle, LineSelection,
     LineSpan, LineText, LiteralMenuItem, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, TextMenuAction,
-    TextMenuCapabilities, WindowDocumentChanged, WindowSpelling, WorkspaceHandle, active_theme,
-    build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open, shared_session,
-    shell_window_of, show_context_menu, window_spell_checker,
+    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ProblemsChanged, ProblemsHandle,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    TextMenuAction, TextMenuCapabilities, WindowDocumentChanged, WindowSpelling, WorkspaceHandle,
+    active_theme, build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open,
+    shared_session, shell_window_of, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -43,6 +43,7 @@ use crate::fields::{
     editor_problem_text, editor_tab_order, field_base_tooltip, margin_hint_text,
     pending_field_text,
 };
+use crate::problem_marks::ProblemMark;
 use crate::remove_tags_options::{
     RememberedRemoveTagsOptions, load_remove_tags_options,
     save_remove_tags_options as persist_remove_tags_options,
@@ -560,6 +561,14 @@ impl EditorPanel {
                 cx.notify();
             });
             panel._subscriptions.push(sub_keymap);
+        }
+        if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
+            let sub_problems = cx.subscribe(&problems, |this, _, event: &ProblemsChanged, cx| {
+                if event.problems_changed {
+                    this.refresh_problem_marks(cx);
+                }
+            });
+            panel._subscriptions.push(sub_problems);
         }
 
         panel
@@ -3686,6 +3695,7 @@ impl EditorPanel {
                         self.draft_redo.clear();
                     }
                     self.refresh_spell_marks(role, cx);
+                    self.refresh_problem_marks(cx);
                     let runs = self.state.syntax_runs(role).to_vec();
                     let marks = self.spell_marks[role as usize].clone();
                     let anchor_rect = self.input_for(role).update(cx, |view, cx| {
@@ -4110,6 +4120,64 @@ impl EditorPanel {
         let _ = checker.check_text_into(text, format, true, false, &mut self.spell_marks[idx]);
     }
 
+    pub fn problem_marks(&self, role: EditorTextRole, cx: &App) -> Vec<ProblemMark> {
+        let field = match role {
+            EditorTextRole::Original => EditorField::Text,
+            EditorTextRole::Translation => EditorField::Translation,
+        };
+        let Some(session) = self.active_session.as_ref().map(|s| s.read(cx).session()) else {
+            return Vec::new();
+        };
+        let line = session
+            .selection()
+            .active
+            .and_then(|id| session.document().line(id));
+        let (Some(line), Some(problems)) = (line, cx.try_global::<ProblemsHandle>()) else {
+            return Vec::new();
+        };
+        let (against, shown) = match role {
+            EditorTextRole::Original => (line.text.as_slice(), self.state.text()),
+            EditorTextRole::Translation => {
+                (line.translation.as_slice(), self.state.translation_text())
+            }
+        };
+        let i18n = self.i18n.read(cx).runtime();
+        let marks = problems
+            .0
+            .read(cx)
+            .for_line(line.id)
+            .iter()
+            .filter(|problem| problem.field == field)
+            .filter_map(|problem| {
+                let source = problem.source_name.as_deref()?;
+                let range = problem.byte_range.as_ref()?;
+                let range = self.state.shown_range(role, against, range)?;
+                let mut args = hikari_i18n::FluentArgs::new();
+                args.set("arg1", problem.fallback_text.as_str());
+                args.set("arg2", source);
+                Some(ProblemMark {
+                    range: utf16_range_to_utf8(shown, range),
+                    severity: problem.severity,
+                    tip: i18n.format("qc-notes-text-c10c16c0", &args).into(),
+                })
+            });
+        let mut once = Vec::new();
+        for mark in marks {
+            if !once.contains(&mark) {
+                once.push(mark);
+            }
+        }
+        once
+    }
+
+    fn refresh_problem_marks(&mut self, cx: &mut Context<Self>) {
+        for role in [EditorTextRole::Original, EditorTextRole::Translation] {
+            let marks = self.problem_marks(role, cx);
+            self.input_for(role)
+                .update(cx, |input, cx| input.set_problem_marks(marks, cx));
+        }
+    }
+
     fn sync_inputs(&mut self, cx: &mut Context<Self>) {
         let read_only = !self.state.editable() || !self.state.has_line();
         let orig_text = self.state.text().to_owned();
@@ -4132,6 +4200,7 @@ impl EditorPanel {
                 input.sync_from_state(&trans_text, &trans_runs, &trans_marks, cx);
             });
         }
+        self.refresh_problem_marks(cx);
         self.sync_fields_from_state();
     }
 

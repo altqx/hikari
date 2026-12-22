@@ -14,18 +14,20 @@ use hikari_editor::{
     bind_ass_input_keys, register_editor_commands, register_editor_panel,
 };
 use hikari_editor_core::{
-    BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
-    TimeFieldRole,
+    BlockScope, CleanupOptions, CycleTagKind, EditorTextRole, TagCleanupOptions, TagFamilies,
+    TagFamily, TimeFieldRole,
 };
-use hikari_seams::{EditorField, TextOffsetSpace, Timecodes, VideoMetadata};
+use hikari_seams::{
+    EditorField, ProblemMarker, ProblemSeverity, TextOffsetSpace, Timecodes, VideoMetadata,
+};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
     CommandRegistry, EditorFocusEntity, EditorFocusHandle, HotkeyWindow, I18nEntity, I18nHandle,
     InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText, MediaSessionEntity,
-    MediaSessionHandle, SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle,
-    WorkspaceEntity, WorkspaceHandle, edited_caret, install_shell_globals, line_selection,
-    register_shell_window, select_in_line,
+    MediaSessionHandle, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
+    SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, edited_caret,
+    install_shell_globals, line_selection, register_shell_window, select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -512,6 +514,72 @@ fn a_dragged_time_is_marked_until_it_is_applied(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(end(vcx), (dragged, false));
+}
+
+#[gpui::test]
+fn problems_mark_the_shown_text_until_it_changes(cx: &mut TestAppContext) {
+    let problems = cx.new(|_| ProblemsEntity::new());
+    cx.update(|cx| cx.set_global(ProblemsHandle(problems.clone())));
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+    let line = vcx.update(|_, cx| {
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity();
+        let session = session.expect("active session");
+        session
+            .read(cx)
+            .session()
+            .selection()
+            .active
+            .expect("active line")
+    });
+    let problem = |source_name: Option<&str>| ProblemMarker {
+        line,
+        field: EditorField::Text,
+        byte_range: Some(5..7),
+        severity: ProblemSeverity::Warning,
+        code: "".into(),
+        message_ftl: "".into(),
+        fallback_text: "Too short".to_owned(),
+        source_name: source_name.map(str::to_owned),
+        fixes: Vec::new(),
+    };
+    problems.update(vcx, |store, cx| {
+        for store_source in ["problems", "api"] {
+            store.replace_source(store_source, vec![problem(Some("Checker"))], 1, cx);
+        }
+        store.replace_source("grammar", vec![problem(None)], 1, cx);
+    });
+    let marks = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| panel.read(cx).problem_marks(EditorTextRole::Original, cx))
+    };
+    let marked = |vcx: &mut VisualTestContext| {
+        let marks = marks(vcx);
+        let ranges: Vec<_> = marks
+            .iter()
+            .map(|mark| (mark.range.start, mark.range.end))
+            .collect();
+        ranges
+    };
+    assert_eq!(marked(vcx), [(5, 7)]);
+    assert_eq!(marks(vcx)[0].tip, "Too short · Checker");
+
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.set_show_tags(false, cx)));
+    assert_eq!(marked(vcx), [(0, 2)]);
+
+    vcx.update(|window, cx| {
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |input, cx| {
+            input.select_utf8(0..0, Some(window), cx);
+            input.replace_text_in_range(None, "x", window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(marked(vcx).is_empty());
 }
 
 #[gpui::test]

@@ -93,11 +93,10 @@ pub use problems_panel::{
     PROBLEMS_PANEL_NAME, ProblemEntryKind, ProblemListEntry, ProblemsPanelRegistration,
     ProblemsPanelView, QC_NOTES_COMMAND_ID, QC_UNSUPPORTED_REASON, QcAddEditorState,
     QcDeleteAllPrompt, READING_SOURCE, ReadingProblemsSettings, ReadingProblemsSource,
-    SeverityCountChip, SourceCountChip, SquiggleMark, SquiggleStrokeStyle, apply_problem_fix,
-    compute_graph_line_problems, compute_graph_line_problems_with, compute_reading_problems,
-    compute_reading_problems_with, line_editor_squiggles, problem_markers,
-    project_problems_to_entity, project_utf16_for_hidden_tags, quick_fixes_at_caret, seam_severity,
-    severity_from_id, severity_id, squiggle_at_utf16, strip_ass_tag_blocks,
+    SeverityCountChip, SourceCountChip, apply_problem_fix, compute_graph_line_problems,
+    compute_graph_line_problems_with, compute_reading_problems, compute_reading_problems_with,
+    problem_markers, project_problems_to_entity, quick_fixes_at_caret, seam_severity,
+    severity_from_id, severity_id,
 };
 pub use resample_dialog::{
     Aspect, RESAMPLE_COMMAND_ID, ResampleDialogEvent, ResampleDialogView, open_resample_window,

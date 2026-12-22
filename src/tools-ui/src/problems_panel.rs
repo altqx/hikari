@@ -26,7 +26,6 @@ use hikari_shell::{
     active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_subtitle::{Line, SubtitleFormat};
-use hikari_theme::{Colour, Roles};
 use hikari_tools::problems::{
     HeldProblem, MOST_PROBLEMS_PER_DOCUMENT, Problem, ProblemField, ProblemFix, ProblemSeverity,
     Problems, QC_SOURCE, problem_field_text,
@@ -505,7 +504,7 @@ pub fn problem_markers(
     painted_elsewhere: &BTreeSet<String>,
 ) -> Vec<ProblemMarker> {
     let mut markers: Vec<ProblemMarker> = Vec::new();
-    problems.for_each(document_id.0, |held, _| {
+    problems.for_each(document_id.0, |held, source_name| {
         if held.source == READING_SOURCE
             || held.source == QC_SOURCE
             || painted_elsewhere.contains(&held.source)
@@ -532,6 +531,7 @@ pub fn problem_markers(
             code: Cow::Owned(p.code.clone()),
             message_ftl: Cow::Borrowed(""),
             fallback_text: p.message.clone(),
+            source_name: Some(source_name.to_owned()),
             fixes: Vec::new(),
         });
     });
@@ -552,134 +552,6 @@ pub fn project_problems_to_entity(
     entity.update(cx, |store, cx| {
         store.replace_source("problems", markers, rev, cx);
     });
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SquiggleStrokeStyle {
-    Solid = 1,
-    Dotted = 2,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SquiggleMark {
-    pub problem_id: String,
-    pub from_utf16: usize,
-    pub to_utf16: usize,
-    pub severity: ProblemSeverity,
-    pub stroke_colour: Colour,
-    pub stroke_style: SquiggleStrokeStyle,
-    pub message: String,
-    pub source_name: String,
-}
-
-impl SquiggleMark {
-    pub fn hover_tooltip(&self) -> String {
-        format!("{} · {}", self.message, self.source_name)
-    }
-
-    pub const fn severity_id(&self) -> &'static str {
-        severity_id(self.severity)
-    }
-}
-
-/// Projects raw UTF-16 offset into visible UTF-16 offset when ASS `{...}` override blocks are hidden.
-pub fn project_utf16_for_hidden_tags(raw_text: &str, raw_utf16: usize) -> usize {
-    let units: Vec<u16> = raw_text.encode_utf16().collect();
-    let mut visible = 0usize;
-    let mut in_block = false;
-    for (idx, &u) in units.iter().enumerate() {
-        if idx >= raw_utf16 {
-            break;
-        }
-        if !in_block && u == b'{' as u16 {
-            in_block = true;
-        } else if in_block && u == b'}' as u16 {
-            in_block = false;
-        } else if !in_block {
-            visible += 1;
-        }
-    }
-    visible
-}
-
-/// Computes visible text with ASS `{...}` override blocks stripped (matching `showTags = false`).
-pub fn strip_ass_tag_blocks(raw_text: &str) -> String {
-    let mut out = String::with_capacity(raw_text.len());
-    let mut in_block = false;
-    for ch in raw_text.chars() {
-        if !in_block && ch == '{' {
-            in_block = true;
-        } else if in_block && ch == '}' {
-            in_block = false;
-        } else if !in_block {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-/// Computes line-editor squiggle marks for `line_id` and `current_text` (dropping stale problems
-/// whose `against` text no longer matches).
-pub fn line_editor_squiggles(
-    problems: &Problems,
-    document_id: DocumentId,
-    line_id: LineId,
-    field: ProblemField,
-    current_text: &[u8],
-    show_tags: bool,
-    roles: &Roles,
-) -> Vec<SquiggleMark> {
-    let text_str = String::from_utf8_lossy(current_text);
-    let mut out = Vec::new();
-    problems.for_each(document_id.0, |held, source_name| {
-        let p = &held.problem;
-        if p.line != line_id || p.field != field {
-            return;
-        }
-        if !p.against.is_empty() && p.against.as_slice() != current_text {
-            return;
-        }
-        let (Some(raw_from), Some(raw_to)) = (p.from, p.to) else {
-            return;
-        };
-        if raw_to <= raw_from {
-            return;
-        }
-        let (from_utf16, to_utf16) = if show_tags {
-            (raw_from, raw_to)
-        } else {
-            (
-                project_utf16_for_hidden_tags(&text_str, raw_from),
-                project_utf16_for_hidden_tags(&text_str, raw_to),
-            )
-        };
-        if to_utf16 <= from_utf16 {
-            return;
-        }
-        let (stroke_colour, stroke_style) = match p.severity {
-            ProblemSeverity::Error => (roles.danger(), SquiggleStrokeStyle::Solid),
-            ProblemSeverity::Warning => (roles.warning(), SquiggleStrokeStyle::Solid),
-            ProblemSeverity::Info => (roles.accent(), SquiggleStrokeStyle::Solid),
-            ProblemSeverity::Hint => (roles.muted(), SquiggleStrokeStyle::Dotted),
-        };
-        out.push(SquiggleMark {
-            problem_id: held.id.clone(),
-            from_utf16,
-            to_utf16,
-            severity: p.severity,
-            stroke_colour,
-            stroke_style,
-            message: p.message.clone(),
-            source_name: source_name.to_owned(),
-        });
-    });
-    out
-}
-
-pub fn squiggle_at_utf16(marks: &[SquiggleMark], caret_utf16: usize) -> Option<&SquiggleMark> {
-    marks
-        .iter()
-        .find(|m| caret_utf16 >= m.from_utf16 && caret_utf16 <= m.to_utf16)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -17,6 +17,8 @@ use hikari_shell::{active_theme, colour_to_rgba, note_used_text_field};
 use hikari_theme::{ResolvedTheme, ThemeMetrics};
 use smallvec::SmallVec;
 
+use crate::problem_marks::{MarkedRow, ProblemHover, ProblemMark};
+
 const CARET_WIDTH: Pixels = px(1.0);
 pub const ASS_TEXT_INPUT_CONTEXT: &str = "HikariAssTextInput";
 
@@ -328,6 +330,8 @@ pub struct AssTextInput {
     content: SharedString,
     syntax_runs: Vec<SyntaxRun>,
     spell_marks: Vec<SpellMark>,
+    pub(crate) problem_marks: Vec<ProblemMark>,
+    pub(crate) problem_hover: ProblemHover,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -360,6 +364,8 @@ impl AssTextInput {
             content: SharedString::default(),
             syntax_runs: Vec::new(),
             spell_marks: Vec::new(),
+            problem_marks: Vec::new(),
+            problem_hover: ProblemHover::default(),
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -983,6 +989,15 @@ impl AssTextInput {
         self.index_for_local_point(point(position.x - bounds.left(), position.y - bounds.top()))
     }
 
+    /// The character under `position`, when it is on a row of the text.
+    pub(crate) fn text_index_under(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = self.last_bounds?;
+        let index = self.index_for_mouse_position(position);
+        let row = bounds.top() + self.position_for_utf8(index)?.y;
+        let middle = row + self.last_line_height * 0.5;
+        ((position.y - middle).abs() <= self.last_line_height).then_some(index)
+    }
+
     fn move_vertical(
         &mut self,
         delta_lines: i32,
@@ -1035,6 +1050,7 @@ impl AssTextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.hover_problem(event.position, cx);
         if !self.selecting_mouse || !event.dragging() {
             return;
         }
@@ -1703,6 +1719,7 @@ struct AssTextPrepaint {
     cursor_quad: Option<PaintQuad>,
     caret_local: Point<Pixels>,
     selection_quads: Vec<PaintQuad>,
+    marked_rows: Vec<MarkedRow>,
 }
 
 impl Element for AssTextElement {
@@ -1752,7 +1769,7 @@ impl Element for AssTextElement {
         let single_row = self.input.read(cx).kind.single_row();
         let wrap_width = (!single_row).then(|| bounds.size.width.max(px(16.0)));
 
-        let (content, placeholder, selected_range, cursor_utf8, runs) = {
+        let (content, placeholder, selected_range, cursor_utf8, runs, problem_marks) = {
             let input = self.input.read(cx);
             let content = input.content.clone();
             let placeholder = input.placeholder.clone();
@@ -1787,7 +1804,8 @@ impl Element for AssTextElement {
                 }
                 with_selected_text(runs, &selected, theme.roles.on_accent().to_hsla())
             };
-            (content, placeholder, selected, cursor, runs)
+            let marks = input.problem_marks.clone();
+            (content, placeholder, selected, cursor, runs, marks)
         };
 
         let is_placeholder = content.is_empty();
@@ -1877,23 +1895,23 @@ impl Element for AssTextElement {
             ),
             colour_to_rgba(theme.roles.text()),
         ));
-        if !is_placeholder && !selected_range.is_empty() {
-            let sel_bg = theme.roles.accent().to_hsla();
+        let rows_of = |range: &Range<usize>, to_edge: bool| -> Vec<(Point<Pixels>, Pixels)> {
+            let mut out = Vec::new();
             for para in &paragraphs {
                 for (index, row) in para.rows().into_iter().enumerate() {
                     let row = para.byte_start + row.start..para.byte_start + row.end;
-                    if selected_range.start >= row.end || selected_range.end <= row.start {
+                    if range.start >= row.end || range.end <= row.start {
                         continue;
                     }
-                    let left = if selected_range.start > row.start {
-                        pos_for(selected_range.start).x
+                    let left = if range.start > row.start {
+                        pos_for(range.start).x
                     } else {
                         px(0.0)
                     };
                     let last_row = row.end == para.byte_end;
-                    let right = if selected_range.end < row.end || last_row {
-                        pos_for(selected_range.end.min(row.end)).x
-                    } else if para.line.bidi_rows().is_some() {
+                    let right = if range.end < row.end || last_row {
+                        pos_for(range.end.min(row.end)).x
+                    } else if to_edge || para.line.bidi_rows().is_some() {
                         bounds.size.width
                     } else {
                         match display[row.clone()].trim_end().len() {
@@ -1902,14 +1920,35 @@ impl Element for AssTextElement {
                         }
                     };
                     let top = para.y_offset + line_height * index as f32;
-                    selection_quads.push(fill(
-                        Bounds::from_corners(
-                            bounds.origin + point(left.min(right), top),
-                            bounds.origin + point(left.max(right), top + line_height),
-                        ),
-                        sel_bg,
+                    out.push((
+                        bounds.origin + point(left.min(right), top),
+                        (right - left).abs(),
                     ));
                 }
+            }
+            out
+        };
+        let mut marked_rows = Vec::new();
+        if !is_placeholder {
+            if !selected_range.is_empty() {
+                let colour = theme.roles.accent().to_hsla();
+                selection_quads.extend(
+                    rows_of(&selected_range, false)
+                        .into_iter()
+                        .map(|(at, width)| fill(Bounds::new(at, size(width, line_height)), colour)),
+                );
+            }
+            for mark in &problem_marks {
+                if display.get(mark.range.clone()).is_none_or(str::is_empty) {
+                    continue;
+                }
+                marked_rows.extend(rows_of(&mark.range, true).into_iter().map(
+                    |(origin, width)| MarkedRow {
+                        origin,
+                        width,
+                        severity: mark.severity,
+                    },
+                ));
             }
         }
 
@@ -1920,6 +1959,7 @@ impl Element for AssTextElement {
             cursor_quad,
             caret_local,
             selection_quads,
+            marked_rows,
         }
     }
 
@@ -1965,6 +2005,11 @@ impl Element for AssTextElement {
                     window,
                     cx,
                 );
+            }
+
+            let roles = active_theme(cx).roles;
+            for row in &prepaint.marked_rows {
+                row.paint(prepaint.line_height, &roles, window);
             }
 
             if focused && let Some(cursor) = prepaint.cursor_quad.take() {
@@ -2099,6 +2144,12 @@ impl Render for AssTextInput {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.leave_problem(cx);
+                }
+            }))
+            .children(self.problem_tip(window, cx))
             .child(AssTextElement {
                 input: cx.entity().clone(),
             });

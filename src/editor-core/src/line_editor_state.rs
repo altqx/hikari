@@ -2496,6 +2496,22 @@ impl LineEditorState {
         }
     }
 
+    /// The shown UTF-16 range of `bytes` in `role`'s text, while that text is still `against`.
+    pub fn shown_range(
+        &self,
+        role: EditorTextRole,
+        against: &[u8],
+        bytes: &Range<usize>,
+    ) -> Option<Range<usize>> {
+        let raw = &self.raw_text[role.index()];
+        if raw.as_bytes() != against {
+            return None;
+        }
+        let units = |end: usize| Some(raw.get(..end)?.encode_utf16().count() as isize);
+        let (start, end) = self.raw_to_display_span(role, units(bytes.start)?, units(bytes.end)?);
+        (start < end).then_some(start..end)
+    }
+
     fn raw_to_display_span(
         &self,
         role: EditorTextRole,
