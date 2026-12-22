@@ -32,7 +32,7 @@ use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::key_router::is_user_guide_key;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
-use crate::menu_help::set_menu_help;
+use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
@@ -2810,9 +2810,7 @@ impl ContextMenuHost {
         if self.active.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
-            if let Some(window) = self.window_id {
-                set_menu_help(window, None, cx);
-            }
+            clear_menu_help(cx);
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true
