@@ -122,7 +122,7 @@ impl HotkeyCapturePopup {
             let taken = popup
                 .update(cx, |popup, cx| {
                     popup.keys_focus.is_focused(window)
-                        && popup.handle_keystroke(&event.keystroke, cx)
+                        && popup.handle_keystroke(&event.keystroke, window, cx)
                 })
                 .unwrap_or(false);
             if taken {
@@ -407,7 +407,12 @@ impl HotkeyCapturePopup {
     }
 
     /// Handles a key press while the capture box is focused.
-    pub fn handle_keystroke(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
+    pub fn handle_keystroke(
+        &mut self,
+        ks: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.opened {
             return false;
         }
@@ -434,7 +439,7 @@ impl HotkeyCapturePopup {
         self.on_answer = None;
         self.conflict = None;
 
-        let pressed = pressed_keystroke(ks, cx);
+        let pressed = pressed_keystroke(ks, window);
         if let Some(validator) = self.custom_validator.as_ref()
             && let Some(message) = validator(&pressed, self.selected_window, self.command_id)
         {
