@@ -343,13 +343,19 @@ fn menu_state(index: Option<usize>, cx: &mut App) -> ComparisonMenuState {
 }
 
 /// qt-final `SubtitleComparisonMenu`: the "Subtitle comparison" row of `document`'s tab menu.
-pub(crate) fn comparison_submenu(document: DocumentId, cx: &mut App) -> MenuItem {
+/// The toggles rebuild that menu, so they carry its `first_visible` tab along.
+pub(crate) fn comparison_submenu(
+    document: DocumentId,
+    first_visible: Option<DocumentId>,
+    cx: &mut App,
+) -> MenuItem {
+    let first_visible = first_visible.map(|first| first.0);
     let tab = tabs(cx).iter().position(|&id| id == document);
     let state = menu_state(tab, cx);
     let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
     let toggle_bit_row = |ftl: &str, bit: i32, checked: bool, enabled: bool| {
         LiteralMenuItem::new(TOGGLE_BIT, tr(ftl))
-            .args(json!({ "bit": bit, "document": document.0 }))
+            .args(json!({ "bit": bit, "document": document.0, "first_visible": first_visible }))
             .enabled(enabled)
             .checked(checked)
             .into()
@@ -359,7 +365,9 @@ pub(crate) fn comparison_submenu(document: DocumentId, cx: &mut App) -> MenuItem
         .iter()
         .map(|(name, checked)| {
             LiteralMenuItem::new(TOGGLE_STYLE, name.clone())
-                .args(json!({ "name": name, "document": document.0 }))
+                .args(
+                    json!({ "name": name, "document": document.0, "first_visible": first_visible }),
+                )
                 .enabled(state.can_compare)
                 .checked(*checked)
                 .into()
@@ -416,12 +424,13 @@ pub(crate) fn comparison_submenu(document: DocumentId, cx: &mut App) -> MenuItem
 
 /// Checkable rows keep the tab menu open, so it takes new rows once the toggle has run.
 fn refresh_tab_menu(args: &Value, window: Option<&mut Window>, cx: &mut App) {
-    let (Some(document), Some(window)) = (args.get("document").and_then(Value::as_u64), window)
-    else {
+    let tab = |name: &str| args.get(name).and_then(Value::as_u64).map(DocumentId);
+    let (Some(document), Some(window)) = (tab("document"), window) else {
         return;
     };
+    let first_visible = tab("first_visible");
     window.defer(cx, move |window, cx| {
-        let rows = crate::tab_menu::tab_menu_items(Some(DocumentId(document)), cx);
+        let rows = crate::tab_menu::tab_menu_items(Some(document), first_visible, cx);
         update_context_menu(window, cx, rows);
     });
 }

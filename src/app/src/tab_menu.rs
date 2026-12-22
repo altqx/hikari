@@ -207,7 +207,7 @@ pub fn tab_menu_items(
     first_visible: Option<DocumentId>,
     cx: &mut App,
 ) -> Vec<MenuItem> {
-    let comparison = tab.map(|id| crate::comparison::comparison_submenu(id, cx));
+    let comparison = tab.map(|id| crate::comparison::comparison_submenu(id, first_visible, cx));
     let cx = &*cx;
     let (open_docs, dirty, destination, switch_rows) = cx
         .try_global::<WorkspaceHandle>()
