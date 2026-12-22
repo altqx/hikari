@@ -755,6 +755,7 @@ mod tests {
             fs::remove_file(&one).unwrap();
             assert!(save_document(ids[0], None, cx).is_err());
             assert!(!one.exists());
+            assert!(!crate::file_bars::changed_on_disk(ids[0], cx));
 
             let before = fs::read(&two).unwrap();
             let spelled = tmp.join(".").join("two.ass");

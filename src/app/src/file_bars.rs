@@ -293,7 +293,8 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
-/// Compares the tab's file with what the tab read or saved last, and marks a difference or a missing file.
+/// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
+/// file differs too, without the bar.
 pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
         return false;
@@ -310,8 +311,9 @@ pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
     else {
         return false;
     };
-    let differs = fs::read(path).ok().as_deref() != Some(known);
-    if differs && cx.has_global::<FileBars>() {
+    let on_disk = fs::read(path).ok();
+    let differs = on_disk.as_deref() != Some(known);
+    if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
         cx.global_mut::<FileBars>().changed.insert(id);
     }
     differs
