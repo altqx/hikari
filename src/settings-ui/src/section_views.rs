@@ -1,27 +1,46 @@
 use gpui::{AnyElement, App, Context, Window};
 use hikari_settings::{CATALOGUE_SECTIONS, section_shows_in_yours};
 
+use crate::appearance_page::{has_accents, has_icon_themes, has_user_colours};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
 
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
-const OWN_SECTIONS: &[&str] = &[];
+const OWN_SECTIONS: &[&str] = &[
+    "appearance.theme",
+    "appearance.accentColour",
+    "appearance.uiColours",
+    "appearance.font",
+    "appearance.window",
+];
 
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
     pub(crate) fn section_view(
         &mut self,
-        _section: &str,
+        section: &str,
         _rows: &[VisibleSettingRow],
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        None
+        Some(match section {
+            "appearance.theme" => self.theme_section(window, cx),
+            "appearance.accentColour" => self.accent_section(window, cx),
+            "appearance.uiColours" => self.ui_colours_section(window, cx),
+            "appearance.font" => self.font_section(window, cx),
+            "appearance.window" => self.window_section(window, cx),
+            _ => return None,
+        })
     }
 
     /// Whether the page leaves the section out, title included; the page list still shows it.
-    fn section_hidden(&self, _section: &str, _cx: &App) -> bool {
-        false
+    fn section_hidden(&self, section: &str, cx: &App) -> bool {
+        match section {
+            "appearance.accentColour" => !has_accents(self.shown_theme(cx)),
+            "appearance.uiColours" => !has_user_colours(self.shown_theme(cx)),
+            "appearance.icons" => !has_icon_themes(cx),
+            _ => false,
+        }
     }
 
     /// The sections drawn on `page_id` for the current search, each with its setting rows.

@@ -419,6 +419,17 @@ impl IconBridge {
         self.bump();
     }
 
+    /// `(id, title, plugin)` of every icon theme a plugin installed.
+    pub fn plugin_themes(&self) -> Vec<(String, String, String)> {
+        self.plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .themes
+            .iter()
+            .map(|t| (t.id.clone(), t.title.clone(), t.plugin.clone()))
+            .collect()
+    }
+
     pub fn active_icon_theme(&self) -> Option<String> {
         self.plugins
             .read()

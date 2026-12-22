@@ -42,19 +42,27 @@ impl Global for SystemColorScheme {}
 const MIN_UI_FONT_POINTS: f32 = 8.0;
 const MAX_UI_FONT_POINTS: f32 = 48.0;
 
+/// The built-in theme on screen: the chosen one, or its pair for the system's side while following.
+pub(crate) fn shown_theme(
+    settings: &SettingsEntity,
+    system_scheme: Option<ThemeType>,
+    window: WindowId,
+) -> BuiltinTheme {
+    BuiltinTheme::effective(
+        &settings.text(ids::APPEARANCE_THEME, window),
+        settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
+        system_scheme.map(ThemeType::is_dark),
+        |side| settings.text(theme_pair_setting(side), window),
+    )
+}
+
 /// Resolves the active built-in theme and user accent/colour picks from `settings`.
 pub fn resolve_theme_from_settings(
     settings: &SettingsEntity,
     system_scheme: Option<ThemeType>,
     window: WindowId,
 ) -> (String, ResolvedTheme) {
-    let builtin = BuiltinTheme::effective(
-        &settings.text(ids::APPEARANCE_THEME, window),
-        settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
-        system_scheme.map(ThemeType::is_dark),
-        |side| settings.text(theme_pair_setting(side), window),
-    );
-
+    let builtin = shown_theme(settings, system_scheme, window);
     let accents = settings.list(ids::APPEARANCE_ACCENTS, window);
     let colours = settings.list(ids::APPEARANCE_COLOURS, window);
     let picks = picks_from_settings(builtin.id(), &accents, &colours);

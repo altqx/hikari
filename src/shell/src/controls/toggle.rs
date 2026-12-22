@@ -34,6 +34,8 @@ impl From<bool> for CheckState {
     }
 }
 
+const LEFT_PADDING: f32 = 6.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Check,
@@ -48,6 +50,8 @@ pub struct CheckBox {
     label: SharedString,
     state: CheckState,
     shape: Shape,
+    left_padding: f32,
+    label_spacing: f32,
     wrap: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
@@ -64,6 +68,8 @@ impl CheckBox {
             label: label.into(),
             state: CheckState::Unchecked,
             shape: Shape::Check,
+            left_padding: LEFT_PADDING,
+            label_spacing: LABEL_SPACING,
             wrap: false,
             disabled: false,
             tooltip: None,
@@ -101,6 +107,13 @@ impl CheckBox {
 
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// The `leftPadding` and `spacing` qt-final gives a check box that heads a settings row.
+    pub fn insets(mut self, left_padding: f32, label_spacing: f32) -> Self {
+        self.left_padding = left_padding;
+        self.label_spacing = label_spacing;
         self
     }
 
@@ -216,8 +229,9 @@ impl RenderOnce for CheckBox {
             .flex_row_for(program_direction(cx))
             .items_center()
             .min_h(px(CONTROL_HEIGHT))
-            .px(px(6.0))
-            .gap(px(LABEL_SPACING))
+            .pl(px(self.left_padding))
+            .pr(px(LEFT_PADDING))
+            .gap(px(self.label_spacing))
             .text_color(rgba(label_colour))
             .child(indicator);
         if !self.label.is_empty() {

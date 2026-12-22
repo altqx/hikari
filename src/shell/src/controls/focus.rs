@@ -2,8 +2,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, Entity, FocusHandle, Global, InteractiveElement, KeyBinding,
-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, Stateful, Subscription,
-    WeakFocusHandle, Window, actions,
+    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, SharedString, Stateful,
+    StatefulInteractiveElement as _, Subscription, WeakFocusHandle, Window, accesskit, actions,
+    div,
 };
 
 actions!(hikari_controls, [FocusNext, FocusPrevious]);
@@ -146,6 +147,40 @@ pub(crate) fn space_activates(
             activate(window, cx);
             cx.stop_propagation();
         })
+}
+
+/// An unstyled radio button for the caller to draw, as qt-final's bare `AbstractButton`s are:
+/// focus, Space, click and accessibility, with whether its focus outline shows.
+pub fn drawn_radio(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    on_activate: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id = id.into();
+    let focus = control_focus(&id, None, true, window, cx);
+    let ring = tab_focused(&focus, window, cx);
+    let held = space_held(&id, window, cx);
+    let activate: Activate = Rc::new(on_activate);
+    let clicked = Rc::clone(&activate);
+    let button = div()
+        .id(id)
+        .role(accesskit::Role::RadioButton)
+        .aria_label(label.into())
+        .aria_toggled(if checked {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        })
+        .track_focus(&focus);
+    let button = space_activates(button, held, activate).on_click(move |event, window, cx| {
+        if !is_keyboard_click(event) {
+            clicked(window, cx);
+        }
+    });
+    (button, ring)
 }
 
 /// gpui's own Space click, which [`space_activates`] replaces.

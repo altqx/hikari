@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod appearance_page;
 mod control_specs;
 pub mod dialog;
 mod file_notices;

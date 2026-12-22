@@ -1,0 +1,858 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use hikari_i18n::FluentArgs;
+use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::{
+    Button, CheckBox, ComboBox, ControlColours, SpinBox, SpinBoxEvent, TextField, drawn_radio,
+    focus_outline, label_height, rgba, with_tooltip,
+};
+use hikari_shell::{
+    ColourPickerOptions, ColourPopover, ColourPopoverEvent, Desktop, FontFamilyBoxState,
+    FontFamilyBoxView, LayoutDirection, LocaleDirectionExt as _, SettingsChanged, TagColour,
+    UiFont, current_desktop, program_direction, system_title_bar_by_default, theme_pair_setting,
+    uses_system_title_bar,
+};
+use hikari_theme::{
+    AccentChoice, BuiltinTheme, Colour, IconBridge, ResolvedTheme, ThemePicks, ThemeRole,
+    accent_choice_for, builtin_file, builtin_resolved, picks_from_settings,
+    user_colours_from_setting_list, with_setting_entry, without_user_colours,
+};
+
+use crate::panel::SettingsPanelView;
+use crate::sync::{SystemColorScheme, shown_theme};
+
+const LABEL_GAP: f32 = 6.0;
+const NOTE_TEXT: f32 = 12.0;
+const NOTE_LINE: f32 = 17.0;
+const CARD_HEIGHT: f32 = 64.0;
+const CARD_MARGIN: f32 = 6.0;
+const SWATCH: f32 = 24.0;
+const HEX_WIDTH: f32 = 80.0;
+const FAMILY_WIDTH: f32 = 200.0;
+const SIZE_WIDTH: f32 = 120.0;
+const PREVIEW_WIDTH: f32 = 260.0;
+const FONT_SIZES: (i64, i64) = (1, 200);
+
+/// The controls of the Appearance page that live longer than one frame.
+pub(crate) struct AppearanceViews {
+    family: Entity<FontFamilyBoxState>,
+    family_box: Entity<FontFamilyBoxView>,
+    size: Entity<SpinBox>,
+    preview: Entity<InputState>,
+    colour_popover: Entity<ColourPopover>,
+    picking: Option<ColourPick>,
+    _subscriptions: Vec<Subscription>,
+}
+
+struct ColourPick {
+    theme: BuiltinTheme,
+    role: ThemeRole,
+    before: Vec<String>,
+}
+
+fn theme_title(theme: BuiltinTheme) -> &'static str {
+    match theme {
+        BuiltinTheme::Light => "options-light",
+        BuiltinTheme::Dark => "options-dark",
+        BuiltinTheme::HighContrastWhite => "options-high-contrast-white",
+        BuiltinTheme::HighContrastBlack => "options-high-contrast-black",
+    }
+}
+
+fn accent_title(accent: &AccentChoice) -> Option<&'static str> {
+    Some(match accent.id.as_str() {
+        "red" => "options-red",
+        "orange" => "options-orange",
+        "gold" => "options-gold",
+        "green" => "options-green",
+        "blue" => "options-blue",
+        "purple" => "options-purple",
+        "pink" => "options-pink",
+        _ => return None,
+    })
+}
+
+fn role_title(role: ThemeRole) -> Option<&'static str> {
+    Some(match role {
+        ThemeRole::Accent => "options-accent-colour",
+        ThemeRole::Text => "options-text-and-icons",
+        ThemeRole::Line => "options-border-colour",
+        ThemeRole::Background => "options-background",
+        ThemeRole::Panel => "options-panels",
+        ThemeRole::Raised => "options-buttons-and-headers",
+        ThemeRole::Field => "options-fields",
+        ThemeRole::Muted => "options-secondary-text",
+        ThemeRole::Control => "options-control-outlines",
+        ThemeRole::Disabled => "options-disabled-text",
+        ThemeRole::Select => "options-selection",
+        ThemeRole::Danger => "options-errors",
+        ThemeRole::Warning => "options-warnings",
+        ThemeRole::Success => "options-success",
+        ThemeRole::OnAccent | ThemeRole::Hover | ThemeRole::Pressed | ThemeRole::Focus => {
+            return None;
+        }
+    })
+}
+
+fn lowest_contrast(accent: Colour, plain: &ResolvedTheme) -> f64 {
+    let roles = &plain.roles;
+    [
+        roles.background(),
+        roles.panel(),
+        roles.raised(),
+        roles.field(),
+    ]
+    .into_iter()
+    .map(|surface| accent.contrast_ratio(surface))
+    .fold(21.0, f64::min)
+}
+
+fn title_bar_setting(system: bool, desktop: Desktop) -> &'static str {
+    if system == system_title_bar_by_default(desktop) {
+        "auto"
+    } else if system {
+        "system"
+    } else {
+        "custom"
+    }
+}
+
+pub(crate) fn has_accents(theme: BuiltinTheme) -> bool {
+    !builtin_file(theme).accents.is_empty()
+}
+
+pub(crate) fn has_user_colours(theme: BuiltinTheme) -> bool {
+    !builtin_file(theme).user_colours.is_empty()
+}
+
+pub(crate) fn has_icon_themes(cx: &App) -> bool {
+    IconBridge::try_global(cx).is_some_and(|bridge| !bridge.plugin_themes().is_empty())
+}
+
+fn rows() -> Div {
+    div().flex().flex_col().gap(px(8.0))
+}
+
+fn controls(cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row_for(program_direction(cx))
+        .items_center()
+        .gap(px(8.0))
+}
+
+impl SettingsPanelView {
+    pub(crate) fn shown_theme(&self, cx: &App) -> BuiltinTheme {
+        let scheme = cx.try_global::<SystemColorScheme>().and_then(|s| s.0);
+        shown_theme(self.settings.read(cx), scheme, WindowId::YOURS)
+    }
+
+    fn tr(&self, id: &str, cx: &App) -> SharedString {
+        self.i18n.read(cx).get(id).into_owned().into()
+    }
+
+    fn stored_text(&self, id: &str, cx: &App) -> String {
+        self.settings.read(cx).text(id, WindowId::YOURS)
+    }
+
+    fn stored_list(&self, id: &str, cx: &App) -> Vec<String> {
+        self.settings.read(cx).list(id, WindowId::YOURS)
+    }
+
+    fn put(&mut self, id: &str, value: SettingValue, cx: &mut Context<Self>) {
+        if self.settings.read(cx).value(id, WindowId::YOURS) != value {
+            let _ = self.set_setting(id, value, cx);
+        }
+    }
+
+    fn settings_row(
+        &self,
+        key: &'static str,
+        label: SharedString,
+        note: Option<SharedString>,
+        body: impl IntoElement,
+        window: &Window,
+        cx: &App,
+    ) -> Div {
+        let c = ControlColours::active(cx);
+        div()
+            .group(key)
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-4.0))
+                    .bottom(px(-4.0))
+                    .left(px(-8.0))
+                    .right(px(-8.0))
+                    .rounded(px(2.0))
+                    .group_hover(key, move |s| s.bg(rgba(c.raised))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .when(!label.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .line_height(px(label_height(window, cx)))
+                                .text_color(rgba(c.text))
+                                .child(label),
+                        )
+                    })
+                    .children(note.map(|note| {
+                        div()
+                            .mt(px(2.0))
+                            .text_size(px(NOTE_TEXT))
+                            .line_height(px(NOTE_LINE))
+                            .text_color(rgba(c.muted))
+                            .child(note)
+                    }))
+                    .child(div().mt(px(LABEL_GAP)).child(body)),
+            )
+    }
+
+    fn check_hint(&self, id: &str, window: &Window, cx: &App) -> Div {
+        div()
+            .mt(px(-5.0))
+            .map(|el| match program_direction(cx) {
+                LayoutDirection::Ltr => el.pl(px(24.0)),
+                LayoutDirection::Rtl => el.pr(px(24.0)),
+            })
+            .text_align_for(program_direction(cx))
+            .line_height(px(label_height(window, cx)))
+            .text_color(rgba(ControlColours::active(cx).muted))
+            .child(self.tr(id, cx))
+    }
+
+    pub(crate) fn theme_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown = self.shown_theme(cx);
+        let mut grid = div().flex().flex_col().gap(px(8.0));
+        for pair in BuiltinTheme::ALL.chunks(2) {
+            let mut line = div()
+                .flex()
+                .flex_row_for(program_direction(cx))
+                .gap(px(8.0));
+            for theme in pair {
+                line = line.child(self.theme_card(*theme, *theme == shown, window, cx));
+            }
+            grid = grid.child(line);
+        }
+        let following = self
+            .settings
+            .read(cx)
+            .boolean(ids::APPEARANCE_FOLLOW_SYSTEM, WindowId::YOURS);
+        let panel = cx.entity().downgrade();
+        let follow = CheckBox::new(
+            "appearance-follow-system",
+            self.tr("options-follow-system-theme", cx),
+        )
+        .insets(1.0, 9.0)
+        .checked(following)
+        .on_toggle(move |on, _, cx| {
+            let _ = panel.update(cx, |this, cx| {
+                this.put(ids::APPEARANCE_FOLLOW_SYSTEM, SettingValue::Bool(on), cx);
+            });
+        });
+        rows()
+            .child(self.settings_row(
+                "appearance-themes",
+                self.tr("options-interface-theme", cx),
+                None,
+                grid,
+                window,
+                cx,
+            ))
+            .child(follow)
+            .child(self.check_hint("options-light-or-dark-as-the", window, cx))
+            .into_any_element()
+    }
+
+    fn theme_card(
+        &self,
+        theme: BuiltinTheme,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let picks = picks_from_settings(
+            theme.id(),
+            &self.stored_list(ids::APPEARANCE_ACCENTS, cx),
+            &self.stored_list(ids::APPEARANCE_COLOURS, cx),
+        );
+        let roles = builtin_resolved(theme, &picks).roles;
+        let title = self.tr(theme_title(theme), cx);
+        let line = px(label_height(window, cx));
+        let panel = cx.entity().downgrade();
+        let (card, ring) = drawn_radio(
+            SharedString::from(format!("appearance-theme-{}", theme.id())),
+            title.clone(),
+            checked,
+            move |_, cx| {
+                let _ = panel.update(cx, |this, cx| this.pick_theme(theme, cx));
+            },
+            window,
+            cx,
+        );
+        let border = if checked { 2.0 } else { 1.0 };
+        let bar = |width: f32| {
+            div()
+                .w(px(width))
+                .h(px(3.0))
+                .rounded(px(1.0))
+                .bg(rgba(roles.muted()))
+        };
+        card.relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(CARD_HEIGHT))
+            .rounded(px(1.0))
+            .bg(rgba(roles.background()))
+            .border(px(border))
+            .border_color(rgba(if checked { c.accent } else { c.line }))
+            .when(ring, |el| el.child(focus_outline(1.0, border, &c)))
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(CARD_MARGIN - border))
+                    .overflow_hidden()
+                    .rounded(px(1.0))
+                    .bg(rgba(roles.panel()))
+                    .border_1()
+                    .border_color(rgba(roles.line()))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(5.0))
+                            .top(px(3.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .line_height(line)
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgba(roles.text()))
+                                    .child(title),
+                            )
+                            .child(bar(48.0))
+                            .child(bar(32.0)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(5.0))
+                            .bottom(px(5.0))
+                            .w(px(28.0))
+                            .h(px(14.0))
+                            .rounded(px(1.0))
+                            .bg(rgba(roles.accent())),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn pick_theme(&mut self, theme: BuiltinTheme, cx: &mut Context<Self>) {
+        let id = theme.id().to_owned();
+        let _ = self.settings.update(cx, |settings, cx| {
+            settings.apply_batch(
+                [
+                    (ids::APPEARANCE_THEME, SettingValue::Text(id.clone())),
+                    (
+                        theme_pair_setting(theme.theme_type()),
+                        SettingValue::Text(id),
+                    ),
+                    (ids::APPEARANCE_FOLLOW_SYSTEM, SettingValue::Bool(false)),
+                ],
+                cx,
+            )
+        });
+    }
+
+    pub(crate) fn accent_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let theme = self.shown_theme(cx);
+        let file = builtin_file(theme);
+        let plain = builtin_resolved(theme, &ThemePicks::default());
+        let chosen = accent_choice_for(
+            &self.stored_list(ids::APPEARANCE_ACCENTS, cx),
+            theme.id(),
+            &file,
+        );
+        let mut swatches = controls(cx);
+        for accent in file.accents {
+            let checked = accent.id == chosen;
+            let title = match accent_title(&accent) {
+                Some(id) => self.tr(id, cx),
+                None => accent.title.clone().into(),
+            };
+            let mut args = FluentArgs::new();
+            args.set("arg1", title.to_string());
+            args.set(
+                "arg2",
+                format!("{:.1}", lowest_contrast(accent.accent, &plain)),
+            );
+            let tip = self.i18n.read(cx).format("options-contrast-1", &args);
+            let border = if checked { 2.0 } else { 1.0 };
+            let panel = cx.entity().downgrade();
+            let key = accent.id.clone();
+            let (swatch, ring) = drawn_radio(
+                SharedString::from(format!("appearance-accent-{}", accent.id)),
+                title,
+                checked,
+                move |_, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        let list = this.stored_list(ids::APPEARANCE_ACCENTS, cx);
+                        let list = with_setting_entry(&list, theme.id(), &key);
+                        this.put(ids::APPEARANCE_ACCENTS, SettingValue::List(list), cx);
+                    });
+                },
+                window,
+                cx,
+            );
+            swatches = swatches.child(with_tooltip(
+                swatch
+                    .size(px(SWATCH))
+                    .rounded(px(SWATCH / 2.0))
+                    .bg(rgba(accent.accent))
+                    .border(px(border))
+                    .border_color(rgba(if checked { c.text } else { c.line }))
+                    .when(ring, |el| el.child(focus_outline(SWATCH / 2.0, border, &c))),
+                Some(tip.into()),
+            ));
+        }
+        self.settings_row(
+            "appearance-accent",
+            self.tr("options-accent", cx),
+            None,
+            swatches,
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    pub(crate) fn ui_colours_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = ControlColours::active(cx);
+        let theme = self.shown_theme(cx);
+        let plain = builtin_resolved(theme, &ThemePicks::default());
+        let picked = user_colours_from_setting_list(
+            &self.stored_list(ids::APPEARANCE_COLOURS, cx),
+            theme.id(),
+        );
+        let mut column = rows();
+        for role in builtin_file(theme).user_colours {
+            let title = role_title(role).map_or_else(SharedString::default, |id| self.tr(id, cx));
+            let colour = picked
+                .get(&role)
+                .copied()
+                .unwrap_or_else(|| plain.roles.get(role));
+            let mut args = FluentArgs::new();
+            args.set("arg1", title.to_string());
+            let choose_name = self.i18n.read(cx).format("options-choose-ea674c9e", &args);
+            let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+            let drawn = Rc::clone(&bounds);
+            let popover_title = title.clone();
+            let choose = Button::new(
+                SharedString::from(format!("appearance-choose-{}", role.name())),
+                self.tr("options-choose-f13a012b", cx),
+            )
+            .aria_label(choose_name)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let options = ColourPickerOptions {
+                    title: popover_title.clone(),
+                    has_alpha: false,
+                    anchor: bounds.get(),
+                    ..ColourPickerOptions::default()
+                };
+                this.choose_colour(theme, role, colour, options, window, cx);
+            }));
+            let row = controls(cx)
+                .child(
+                    div()
+                        .size(px(SWATCH))
+                        .bg(rgba(colour))
+                        .border_1()
+                        .border_color(rgba(c.line)),
+                )
+                .child(
+                    div()
+                        .w(px(HEX_WIDTH))
+                        .text_color(rgba(c.text))
+                        .child(colour.to_rgb_hex()),
+                )
+                .child(
+                    div().relative().child(choose).child(
+                        canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    ),
+                );
+            column = column.child(self.settings_row(role.name(), title, None, row, window, cx));
+        }
+        let reset = Button::new(
+            "appearance-reset-colours",
+            self.tr("options-reset-to-default", cx),
+        )
+        .icon("restore-default")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let list = this.stored_list(ids::APPEARANCE_COLOURS, cx);
+            let list = without_user_colours(&list, theme.id());
+            this.put(ids::APPEARANCE_COLOURS, SettingValue::List(list), cx);
+        }));
+        column
+            .child(self.settings_row(
+                "appearance-reset",
+                SharedString::default(),
+                None,
+                controls(cx).child(reset),
+                window,
+                cx,
+            ))
+            .children(self.appearance.as_ref().map(|v| v.colour_popover.clone()))
+            .into_any_element()
+    }
+
+    fn choose_colour(
+        &mut self,
+        theme: BuiltinTheme,
+        role: ThemeRole,
+        colour: Colour,
+        options: ColourPickerOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let popover = self.appearance_views(window, cx).colour_popover.clone();
+        if let Some(unreported) = popover.update(cx, |popover, cx| popover.accept_for_reopen(cx)) {
+            self.preview_picked_colour(unreported, cx);
+        }
+        let before = self.stored_list(ids::APPEARANCE_COLOURS, cx);
+        self.appearance_views(window, cx).picking = Some(ColourPick {
+            theme,
+            role,
+            before,
+        });
+        popover.update(cx, |popover, cx| {
+            popover.open_with(
+                TagColour::rgb(colour.r(), colour.g(), colour.b()),
+                options,
+                cx,
+            );
+        });
+        cx.notify();
+    }
+
+    fn preview_picked_colour(&mut self, colour: TagColour, cx: &mut Context<Self>) {
+        let Some(pick) = self.appearance.as_ref().and_then(|v| v.picking.as_ref()) else {
+            return;
+        };
+        let key = format!("{}/{}", pick.theme.id(), pick.role.name());
+        let value = Colour::from_rgb(colour.r, colour.g, colour.b).to_rgb_hex();
+        let list = self.stored_list(ids::APPEARANCE_COLOURS, cx);
+        let list = with_setting_entry(&list, &key, &value);
+        self.put(ids::APPEARANCE_COLOURS, SettingValue::List(list), cx);
+    }
+
+    fn end_picking(&mut self, kept: bool, cx: &mut Context<Self>) {
+        let pick = self.appearance.as_mut().and_then(|v| v.picking.take());
+        if let Some(pick) = pick.filter(|_| !kept) {
+            self.put(ids::APPEARANCE_COLOURS, SettingValue::List(pick.before), cx);
+        }
+    }
+
+    pub(crate) fn font_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let size_label = self.tr("options-font-size", cx);
+        let preview_label = self.tr("options-preview-text", cx);
+        let views = self.appearance_views(window, cx);
+        let (family_box, size, preview) = (
+            views.family_box.clone(),
+            views.size.clone(),
+            views.preview.clone(),
+        );
+        size.update(cx, |size, cx| size.set_aria_label(size_label, cx));
+        let font = UiFont::current(cx);
+        rows()
+            .child(
+                self.settings_row(
+                    "appearance-font",
+                    self.tr("options-program-font", cx),
+                    None,
+                    controls(cx)
+                        .child(family_box)
+                        .child(div().w(px(SIZE_WIDTH)).flex().flex_col().child(size)),
+                    window,
+                    cx,
+                ),
+            )
+            .child(
+                self.settings_row(
+                    "appearance-preview",
+                    preview_label.clone(),
+                    Some(self.tr("options-the-sample-text-of-the", cx)),
+                    div().w(px(PREVIEW_WIDTH)).child(
+                        TextField::new("appearance-preview-text", &preview)
+                            .aria_label(preview_label)
+                            .font(font.family, f32::from(font.size)),
+                    ),
+                    window,
+                    cx,
+                ),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn window_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let desktop = current_desktop();
+        let title_bar = self.stored_text(ids::APPEARANCE_TITLE_BAR, cx);
+        let panel = cx.entity().downgrade();
+        let system_title_bar = CheckBox::new(
+            "appearance-system-title-bar",
+            self.tr("options-use-system-title-bar", cx),
+        )
+        .insets(1.0, 9.0)
+        .disabled(desktop == Desktop::Unsupported)
+        .checked(uses_system_title_bar(&title_bar, desktop))
+        .on_toggle(move |on, _, cx| {
+            let value = title_bar_setting(on, desktop).to_owned();
+            let _ = panel.update(cx, |this, cx| {
+                this.put(ids::APPEARANCE_TITLE_BAR, SettingValue::Text(value), cx);
+            });
+        });
+
+        let edges = match program_direction(cx) {
+            LayoutDirection::Ltr => ["start", "end"],
+            LayoutDirection::Rtl => ["end", "start"],
+        };
+        let stored = self.stored_text(ids::APPEARANCE_AI_SIDE_BAR, cx);
+        let label = self.tr("options-ai-side-bar", cx);
+        let panel = cx.entity().downgrade();
+        let side = ComboBox::new(
+            "appearance-ai-side-bar",
+            vec![self.tr("options-left", cx), self.tr("options-right", cx)],
+            edges.iter().position(|edge| *edge == stored),
+        )
+        .aria_label(label.clone())
+        .on_select(move |index, _, cx| {
+            let value = edges[index].to_owned();
+            let _ = panel.update(cx, |this, cx| {
+                this.put(ids::APPEARANCE_AI_SIDE_BAR, SettingValue::Text(value), cx);
+            });
+        });
+        rows()
+            .child(system_title_bar)
+            .child(self.check_hint("options-off-by-default-on-windows", window, cx))
+            .child(self.settings_row(
+                "appearance-side-bar",
+                label,
+                Some(self.tr("options-the-other-side-bar-holds", cx)),
+                controls(cx).child(side),
+                window,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn appearance_views(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> &mut AppearanceViews {
+        if self.appearance.is_none() {
+            self.appearance = Some(self.build_appearance_views(window, cx));
+        }
+        self.appearance.as_mut().expect("the views were just built")
+    }
+
+    fn build_appearance_views(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AppearanceViews {
+        let settings = self.settings.clone();
+        let mut families = cx.text_system().all_font_names();
+        families.sort_by_key(|family| family.to_lowercase());
+        families.dedup();
+        let i18n = self.i18n.clone();
+        let stored_family = self.stored_text(ids::PROGRAM_FONT, cx);
+        let family = cx.new(|cx| {
+            let mut family = FontFamilyBoxState::new(families, Some(i18n.clone()));
+            family.set_text(stored_family, cx);
+            family
+        });
+        let family_box =
+            cx.new(|cx| FontFamilyBoxView::new(family.clone(), cx).with_width(px(FAMILY_WIDTH)));
+        let stored_size = settings
+            .read(cx)
+            .integer(ids::PROGRAM_FONT_SIZE, WindowId::YOURS);
+        let size = cx.new(|cx| SpinBox::new(stored_size, FONT_SIZES.0, FONT_SIZES.1, window, cx));
+        let stored_preview = self.stored_text(ids::STYLES_PREVIEW_TEXT, cx);
+        let preview = cx.new(|cx| InputState::new(window, cx).default_value(stored_preview));
+        let colour_popover =
+            cx.new(|cx| ColourPopover::installed(i18n, settings.clone(), WindowId::YOURS, cx));
+
+        let subscriptions = vec![
+            cx.subscribe(&family, |this, _, picked: &String, cx| {
+                this.put(ids::PROGRAM_FONT, SettingValue::Text(picked.clone()), cx);
+            }),
+            cx.subscribe(&size, |this, _, event: &SpinBoxEvent, cx| {
+                let SpinBoxEvent::Changed(points) = event;
+                this.put(ids::PROGRAM_FONT_SIZE, SettingValue::Int(*points), cx);
+            }),
+            cx.subscribe(&preview, |this, preview, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = preview.read(cx).value().to_string();
+                    this.put(ids::STYLES_PREVIEW_TEXT, SettingValue::Text(text), cx);
+                }
+            }),
+            cx.subscribe(
+                &colour_popover,
+                |this, _, event: &ColourPopoverEvent, cx| match event {
+                    ColourPopoverEvent::Preview(colour) => this.preview_picked_colour(*colour, cx),
+                    ColourPopoverEvent::Accept(_) => this.end_picking(true, cx),
+                    ColourPopoverEvent::Cancel => this.end_picking(false, cx),
+                    ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
+                },
+            ),
+            cx.subscribe_in(
+                &settings,
+                window,
+                |this, _, _: &SettingsChanged, window, cx| this.show_stored_fonts(window, cx),
+            ),
+        ];
+        AppearanceViews {
+            family,
+            family_box,
+            size,
+            preview,
+            colour_popover,
+            picking: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn show_stored_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stored_family = self.stored_text(ids::PROGRAM_FONT, cx);
+        let stored_preview = self.stored_text(ids::STYLES_PREVIEW_TEXT, cx);
+        let stored_size = self
+            .settings
+            .read(cx)
+            .integer(ids::PROGRAM_FONT_SIZE, WindowId::YOURS);
+        let Some(views) = self.appearance.as_ref() else {
+            return;
+        };
+        let (family, size, preview) = (
+            views.family.clone(),
+            views.size.clone(),
+            views.preview.clone(),
+        );
+        if !family.read(cx).popup_open() && family.read(cx).text() != stored_family {
+            family.update(cx, |family, cx| family.set_text(stored_family, cx));
+        }
+        if size.read(cx).value() != stored_size {
+            size.update(cx, |size, cx| size.set_value(stored_size, window, cx));
+        }
+        if preview.read(cx).value().as_ref() != stored_preview {
+            preview.update(cx, |preview, cx| {
+                preview.set_value(stored_preview, window, cx)
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nEntity, SettingsEntity, ensure_theme_initialized};
+
+    use super::*;
+
+    #[gpui::test]
+    fn picking_a_colour_writes_it_live_and_cancel_keeps_the_other_themes_rows(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_dock::init(cx);
+            ensure_theme_initialized(cx);
+        });
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let shown = settings.clone();
+        let (panel, cx) = cx.add_window_view(move |_, cx| SettingsPanelView::new(shown, i18n, cx));
+        let other = "highContrastBlack/text=#EEEEEE".to_owned();
+        cx.update(|window, cx| {
+            settings.update(cx, |settings, cx| {
+                settings
+                    .set(
+                        ids::APPEARANCE_COLOURS,
+                        SettingValue::List(vec![other.clone()]),
+                        cx,
+                    )
+                    .unwrap();
+            });
+            panel.update(cx, |panel, cx| {
+                panel.pick_theme(BuiltinTheme::HighContrastWhite, cx);
+                assert_eq!(panel.shown_theme(cx), BuiltinTheme::HighContrastWhite);
+                panel.choose_colour(
+                    BuiltinTheme::HighContrastWhite,
+                    ThemeRole::Accent,
+                    Colour::from_rgb(0, 0x37, 0xB3),
+                    ColourPickerOptions::default(),
+                    window,
+                    cx,
+                );
+            });
+        });
+        let stored = |cx: &App| {
+            settings
+                .read(cx)
+                .list(ids::APPEARANCE_COLOURS, WindowId::YOURS)
+        };
+        let popover = cx.update(|_, cx| {
+            let views = panel.read(cx).appearance.as_ref().expect("views");
+            views.colour_popover.clone()
+        });
+        popover.update(cx, |popover, cx| popover.set_rgb(0x12, 0x34, 0xAB, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                stored(cx),
+                [other.as_str(), "highContrastWhite/accent=#1234AB"]
+            );
+        });
+        popover.update(cx, |popover, cx| popover.cancel(cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(stored(cx), [other.as_str()]));
+    }
+}

@@ -18,6 +18,7 @@ use hikari_shell::controls::{
     paint_chevron, rgba, tab_focused,
 };
 use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
+use hikari_theme::IconBridge;
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
@@ -123,6 +124,23 @@ impl SettingsPanelView {
                 .iter()
                 .map(|name| renderer_label(name, self.i18n.read(cx).runtime()).into())
                 .collect();
+            return RowControl::Choice {
+                items,
+                values: Some(values),
+            };
+        }
+        if row.id == ids::APPEARANCE_ICON_THEME {
+            let themes = IconBridge::try_global(cx)
+                .map(|bridge| bridge.plugin_themes())
+                .unwrap_or_default();
+            let (values, items) =
+                std::iter::once(("hikarisub".to_owned(), SharedString::from("HikariSub")))
+                    .chain(
+                        themes
+                            .into_iter()
+                            .map(|(id, title, plugin)| (id, format!("{title} — {plugin}").into())),
+                    )
+                    .unzip();
             return RowControl::Choice {
                 items,
                 values: Some(values),

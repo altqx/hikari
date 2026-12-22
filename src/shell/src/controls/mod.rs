@@ -27,7 +27,8 @@ pub use field::{
 pub(crate) use focus::push_button_focused;
 pub use focus::{
     CONTROL_SCOPE_CONTEXT, ControlKeysBound, FocusNext, FocusPrevious, bind_control_keys,
-    control_focus, control_scope, focus_as_tab, mark_focused_as_tab, tab_focused, tab_key_focused,
+    control_focus, control_scope, drawn_radio, focus_as_tab, mark_focused_as_tab, tab_focused,
+    tab_key_focused,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use popover::{Popover, PopoverHandler};
