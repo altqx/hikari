@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use flate2::read::DeflateDecoder;
 use hikari_fonts::{
     CollectorAction, CollectorDocument, CollectorOutput, FolderCollectorOutput, FontCollector,
-    FontError, Note, NoteKind, UsedFaceStatus, ZipCollectorOutput, parse_tags, scan, variant_key,
+    FontError, MatroskaFont, MatroskaFontTab, MatroskaFontTabStatus, Note, NoteKind,
+    UsedFaceStatus, ZipCollectorOutput, existing_files, parse_tags, save_matroska_fonts, scan,
+    variant_key,
 };
 use hikari_subtitle::{Document, SharedLine};
 
@@ -412,6 +414,154 @@ fn a_link_is_replaced_without_writing_through_it() {
             .file_type()
             .is_symlink()
     );
+}
+
+fn names_in(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("read folder")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn a_font_that_cannot_be_written_leaves_what_was_there() {
+    let dir = TempDir::new("folder-failed-write");
+    let source = dir.path().join("source.ttf");
+    fs::write(&source, b"source").expect("write source");
+    let folder = dir.path().join("out");
+    let mut out = FolderCollectorOutput::new(&folder);
+    assert!(out.open());
+
+    let too_long_for_a_temporary_name = format!("{}.ttf", "a".repeat(250));
+    fs::write(folder.join(&too_long_for_a_temporary_name), b"old").expect("write old");
+    fs::create_dir(folder.join("taken.ttf")).expect("make folder");
+
+    assert!(!out.put(&too_long_for_a_temporary_name, b"new"));
+    assert!(!out.put("taken.ttf", b"new"));
+    assert!(!out.link("taken.ttf", &source.to_string_lossy()));
+
+    assert_eq!(
+        fs::read(folder.join(&too_long_for_a_temporary_name)).expect("read old"),
+        b"old"
+    );
+    assert_eq!(
+        names_in(&folder),
+        [too_long_for_a_temporary_name.as_str(), "taken.ttf"]
+    );
+}
+
+#[test]
+fn keeping_existing_files_writes_only_the_missing_ones() {
+    let fonts = arial_and_times();
+    let mut collector = FontCollector::new(&fonts, None);
+    let tab = OwnedTab::new(
+        0,
+        build_ass_script(&["Default,Arial,0,0", "T,Times,0,0"], &["Default,a", "T,b"]),
+    );
+    let mut review = collector
+        .prepare(
+            &[tab.as_doc()],
+            CollectorAction::CopyToFolder,
+            None,
+            Vec::new(),
+            None,
+        )
+        .expect("prepare");
+    let dir = TempDir::new("keep-existing");
+    fs::write(dir.path().join("arial.ttf"), b"mine").expect("write mine");
+
+    let existing = existing_files(dir.path(), review.files.iter().map(|f| f.name.as_str()));
+    assert_eq!(existing, ["arial.ttf"]);
+    review.files.retain(|f| !existing.contains(&f.name));
+    let mut out = FolderCollectorOutput::new(dir.path());
+    let r = collector.apply(&review, &mut out, false, None);
+
+    assert_eq!((r.found_count, r.complete), (1, true));
+    assert_eq!(names_in(dir.path()), ["arial.ttf", "times.ttf"]);
+    assert_eq!(
+        fs::read(dir.path().join("arial.ttf")).expect("read mine"),
+        b"mine"
+    );
+}
+
+#[test]
+fn an_archive_is_replaced_only_once_the_new_one_is_whole() {
+    let fonts = arial_and_times();
+    let mut collector = FontCollector::new(&fonts, None);
+    let tab = OwnedTab::new(0, build_ass_script(&["Default,Arial,0,0"], &["Default,a"]));
+    let review = collector
+        .prepare(
+            &[tab.as_doc()],
+            CollectorAction::Zip,
+            None,
+            Vec::new(),
+            None,
+        )
+        .expect("prepare");
+    let dir = TempDir::new("zip-replace");
+    let archive = dir.path().join("fonts.zip");
+    fs::write(&archive, b"old").expect("write old");
+
+    let stopped = AtomicBool::new(true);
+    let mut out = ZipCollectorOutput::new(&archive);
+    assert!(
+        collector
+            .apply(&review, &mut out, false, Some(&stopped))
+            .cancelled
+    );
+    drop(out);
+    assert_eq!(fs::read(&archive).expect("read old"), b"old");
+
+    let mut out = ZipCollectorOutput::new(&archive);
+    assert!(collector.apply(&review, &mut out, false, None).written);
+    assert!(
+        fs::read(&archive)
+            .expect("read new")
+            .starts_with(b"PK\x03\x04")
+    );
+    assert_eq!(names_in(dir.path()), ["fonts.zip"]);
+}
+
+#[test]
+fn an_archive_that_cannot_be_written_is_not_reported_as_written() {
+    let fonts = arial_and_times();
+    let mut collector = FontCollector::new(&fonts, None);
+    let tab = OwnedTab::new(0, build_ass_script(&["Default,Arial,0,0"], &["Default,a"]));
+    let review = collector
+        .prepare(
+            &[tab.as_doc()],
+            CollectorAction::Zip,
+            None,
+            Vec::new(),
+            None,
+        )
+        .expect("prepare");
+    let dir = TempDir::new("zip-unwritable");
+    let taken = dir.path().join("fonts.zip");
+    fs::create_dir(&taken).expect("make folder");
+
+    let r = collector.apply(&review, &mut ZipCollectorOutput::new(&taken), false, None);
+    assert!(!r.written && !r.complete);
+    assert_eq!((r.found_count, r.not_copied_count), (0, 1));
+    assert_eq!(
+        r.found["Arial"].warnings.last().map(|n| n.kind),
+        Some(NoteKind::CannotZip)
+    );
+
+    let mkv = MatroskaFontTab {
+        video_path: "a.mkv".to_owned(),
+        status: MatroskaFontTabStatus::Fonts,
+        fonts: vec![MatroskaFont {
+            track: 1,
+            name: "a.ttf".to_owned(),
+            data: Arc::from(b"font".as_slice()),
+        }],
+    };
+    let saved = save_matroska_fonts(&[mkv], &mut ZipCollectorOutput::new(&taken), None);
+    assert_eq!(saved[0].saved, [false]);
 }
 
 #[test]

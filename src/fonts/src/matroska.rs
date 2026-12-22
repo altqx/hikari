@@ -226,8 +226,10 @@ pub fn save_matroska_fonts(
             out[t].saved.push(ok);
         }
     }
-    if opened {
-        output.commit();
+    if opened && !output.commit() {
+        for tab in &mut out {
+            tab.saved.fill(false);
+        }
     }
     out
 }

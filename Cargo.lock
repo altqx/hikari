@@ -4148,6 +4148,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "hikari-ass",
+ "hikari-file-port",
  "hikari-matroska",
  "hikari-seams",
  "hikari-subtitle",

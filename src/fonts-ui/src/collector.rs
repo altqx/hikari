@@ -1,31 +1,39 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, EventEmitter};
 use hikari_ass::{SaveOptions, encode_ass};
-use hikari_document::{Command, DocumentId, LineId};
-use hikari_fonts::{
-    Block, BlockHeader, CollectorAction, CollectorDocument, CollectorOutput, CollectorResult,
-    CollectorReview, FolderCollectorOutput, FontCollector, FontServicePort, MatroskaFont,
-    MatroskaFontTab, MatroskaFontTabStatus, NoteKind, UsedFace, UsedFaceStatus, ZipCollectorOutput,
-    fonts_from_mkv_enabled, read_matroska_fonts, save_matroska_fonts,
+use hikari_document::{
+    AttachmentFile, Command, CommandRefusal, DocumentId, LineId, SubtitleDocument,
 };
-use hikari_i18n::{FluentArgs, I18n};
-use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader};
+use hikari_fonts::{
+    Block, CollectedFile, CollectorAction, CollectorDocument, CollectorOutput, CollectorPlace,
+    CollectorResult, CollectorReview, FileReader, FolderCollectorOutput, FontAttachment,
+    FontCollector, FontError, FontServicePort, MatroskaFont, MatroskaFontTab,
+    MatroskaFontTabStatus, MatroskaFontsSaved, NoteKind, PlaceProblem, UsedFace, UsedFaceStatus,
+    ZipCollectorOutput, existing_files, fonts_from_mkv_enabled, read_matroska_fonts,
+    save_matroska_fonts,
+};
+use hikari_i18n::I18n;
+use hikari_matroska::{AttachmentReadLimits, EbmlAttachmentReader, MatroskaError};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsEntity, WorkspaceEntity,
+    document_project,
 };
-use hikari_subtitle::{AttachmentKind, DocumentParts, SharedLine, SubtitleFormat};
+use hikari_subtitle::{AttachmentKind, SubtitleFormat, attachment_name, attachments};
+use hikari_workspace::project_file::ProjectFile;
 
-use crate::catalogs::FontCatalogsEntity;
-use crate::decode_document_font_attachments;
+use crate::catalogs::{FolderFonts, FontCatalogsEntity};
+use crate::collector_log as log;
 
 /// Built-in command ID opening the Font Collector dialog.
 pub const GLOBAL_OPEN_FONT_COLLECTOR: &str = "GLOBAL_OPEN_FONT_COLLECTOR";
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Stage of the Font Collector dialog workflow.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,22 +45,28 @@ pub enum CollectorStage {
     Done,
 }
 
-/// One structured face row displayed by the Font Collector review/results list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectorRowState {
+    Found,
+    Simulated,
+    Missing,
+    /// The file is here but the run couldn't write it; holds the reason.
+    NotWritten(String),
+}
+
+/// One used face listed by the Font Collector.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CollectorRowView {
     pub family: String,
     pub bold: i32,
     pub italic: bool,
-    pub status: String,
+    pub state: CollectorRowState,
     pub file: String,
     pub lines: usize,
     pub notes: String,
-    pub missing: bool,
     pub simulated_bold: bool,
     pub simulated_italic: bool,
-    pub window_id: usize,
-    pub document_id: Option<DocumentId>,
-    pub first_line_id: Option<LineId>,
+    pub first_use: Option<(DocumentId, LineId)>,
 }
 
 /// Events emitted by [`FontCollectorEntity`].
@@ -61,31 +75,52 @@ pub enum FontCollectorEvent {
     Opened,
     Closed,
     StageChanged(CollectorStage),
-    RowChosen {
-        window_id: usize,
-        document_id: Option<DocumentId>,
-        line_id: Option<LineId>,
+}
+
+/// Why [`FontCollectorEntity::start`] didn't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectorStop {
+    Refused { message: String, path_needed: bool },
+    ArchiveExists(PathBuf),
+}
+
+/// What [`FontCollectorEntity::apply`] would replace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CollectorConflict {
+    Archive(PathBuf),
+    /// Files of these `names` in the folder `place`.
+    Files {
+        place: String,
+        names: Vec<String>,
+    },
+    /// Fonts of these `names` attached to the subtitles `place`.
+    Attached {
+        place: String,
+        names: Vec<String>,
     },
 }
 
-/// Validation refusal returned by [`FontCollectorEntity::start`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CollectorStartRefusal {
-    pub title: String,
-    pub message: String,
+struct RunTarget {
+    action: CollectorAction,
+    destination: PathBuf,
+    subtitles: Option<DocumentId>,
+    replace_archive: bool,
 }
 
-struct StagedMkvRun {
-    fonts: Vec<MatroskaFont>,
-    destination: PathBuf,
-    started_at: Instant,
+enum Collected {
+    Subtitles(Box<CollectorReview>),
+    Matroska(MatroskaFontTab),
 }
 
-struct StagedSubtitlesRun {
-    review: CollectorReview,
-    destination: PathBuf,
-    target_session: Option<Entity<DocumentSessionEntity>>,
-    started_at: Instant,
+struct StagedRun {
+    target: RunTarget,
+    collected: Collected,
+    checked_in: Duration,
+}
+
+enum Written {
+    Subtitles(Box<CollectorReview>, CollectorResult),
+    Matroska(Vec<MatroskaFont>, MatroskaFontsSaved),
 }
 
 /// GPUI entity driving the Font Collector workflow (Check, Copy, Link, Zip, Attach, and MKV demux).
@@ -98,15 +133,17 @@ pub struct FontCollectorEntity {
     path_text: String,
     log_text: String,
     rows: Vec<CollectorRowView>,
-    summary_text: String,
+    faces_to_check: usize,
+    files_to_write: usize,
+    files_copied_instead: usize,
+    attach_warnings: Vec<String>,
+    outcome_text: String,
+    outcome_failed: bool,
     review_text: String,
-    copy_path: String,
-    video_path: Option<PathBuf>,
-    active_window: usize,
-    window_documents: BTreeMap<usize, DocumentId>,
-    staged_mkv: Option<StagedMkvRun>,
-    staged_subtitles: Option<StagedSubtitlesRun>,
-    last_result: Option<CollectorResult>,
+    output_folder: Option<PathBuf>,
+    documents: Vec<(i32, DocumentId, SubtitleDocument)>,
+    staged: Option<StagedRun>,
+    cancel: Arc<AtomicBool>,
     service: Arc<dyn FontServicePort>,
     catalogs: Entity<FontCatalogsEntity>,
     settings: Option<Entity<SettingsEntity>>,
@@ -127,65 +164,39 @@ impl FontCollectorEntity {
         media: Option<Entity<MediaSessionEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut action = CollectorAction::Check;
-        let mut from_mkv = false;
-        let mut use_subs_directory = false;
-        if let Some(ref s) = settings {
-            let store = s.read(cx);
-            action = action_from_setting(store.integer(ids::FONT_COLLECTOR_ACTION, WindowId(0)));
-            from_mkv = store.boolean(ids::FONT_COLLECTOR_FROM_MKV, WindowId(0));
-            use_subs_directory = store.boolean(ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY, WindowId(0));
-        }
-
-        Self {
+        let mut this = Self {
             visible: false,
             stage: CollectorStage::Options,
-            action,
-            from_mkv,
-            use_subs_directory,
+            action: CollectorAction::Check,
+            from_mkv: false,
+            use_subs_directory: false,
             path_text: String::new(),
             log_text: String::new(),
             rows: Vec::new(),
-            summary_text: String::new(),
+            faces_to_check: 0,
+            files_to_write: 0,
+            files_copied_instead: 0,
+            attach_warnings: Vec::new(),
+            outcome_text: String::new(),
+            outcome_failed: false,
             review_text: String::new(),
-            copy_path: String::new(),
-            video_path: None,
-            active_window: 0,
-            window_documents: BTreeMap::new(),
-            staged_mkv: None,
-            staged_subtitles: None,
-            last_result: None,
+            output_folder: None,
+            documents: Vec::new(),
+            staged: None,
+            cancel: Arc::default(),
             service,
             catalogs,
             settings,
             i18n,
             workspace,
             media,
-        }
+        };
+        this.load_options(cx);
+        this
     }
 
     pub fn set_font_service(&mut self, service: Arc<dyn FontServicePort>) {
         self.service = service;
-    }
-
-    pub fn set_video_path(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.video_path = path;
-        cx.notify();
-    }
-
-    pub fn set_active_window(&mut self, window_id: usize, doc_id: Option<DocumentId>) {
-        self.active_window = window_id;
-        if let Some(id) = doc_id {
-            self.window_documents.insert(window_id, id);
-        }
-    }
-
-    pub fn register_window_document(&mut self, window_id: usize, doc_id: DocumentId) {
-        self.window_documents.insert(window_id, doc_id);
-    }
-
-    pub fn active_window(&self) -> usize {
-        self.active_window
     }
 
     pub fn is_visible(&self) -> bool {
@@ -196,6 +207,13 @@ impl FontCollectorEntity {
         self.stage
     }
 
+    /// What the collection under review will do, whatever is picked for the next one.
+    pub fn review_action(&self) -> CollectorAction {
+        self.staged
+            .as_ref()
+            .map_or(self.action, |run| run.target.action)
+    }
+
     pub fn action(&self) -> CollectorAction {
         self.action
     }
@@ -204,10 +222,12 @@ impl FontCollectorEntity {
         self.from_mkv
     }
 
+    /// Whether the loaded video is an MKV file whose fonts this action can take.
     pub fn from_mkv_enabled(&self, cx: &App) -> bool {
-        self.resolved_video_path(cx)
-            .and_then(|p| p.to_str().map(fonts_from_mkv_enabled))
-            .unwrap_or(false)
+        self.action != CollectorAction::Attach
+            && self
+                .video_path(cx)
+                .is_some_and(|p| fonts_from_mkv_enabled(&p.to_string_lossy()))
     }
 
     pub fn use_subs_directory(&self) -> bool {
@@ -218,21 +238,6 @@ impl FontCollectorEntity {
         &self.path_text
     }
 
-    pub fn is_path_enabled(&self) -> bool {
-        matches!(
-            self.action,
-            CollectorAction::CopyToFolder | CollectorAction::LinkToFolder | CollectorAction::Zip
-        )
-    }
-
-    pub fn is_save_folder_enabled(&self) -> bool {
-        self.is_path_enabled() && !self.copy_path.is_empty()
-    }
-
-    pub fn copy_path(&self) -> &str {
-        &self.copy_path
-    }
-
     pub fn log_text(&self) -> &str {
         &self.log_text
     }
@@ -241,8 +246,32 @@ impl FontCollectorEntity {
         &self.rows
     }
 
-    pub fn summary_text(&self) -> &str {
-        &self.summary_text
+    /// How many faces the running check lists in all; 0 until the first one is checked.
+    pub fn faces_to_check(&self) -> usize {
+        self.faces_to_check
+    }
+
+    /// Number of font files the last check found to write.
+    pub fn files_to_write(&self) -> usize {
+        self.files_to_write
+    }
+
+    /// How many of [`Self::files_to_write`] a Link run copies because they have no file to link to.
+    pub fn files_copied_instead(&self) -> usize {
+        self.files_copied_instead
+    }
+
+    pub fn attach_warnings(&self) -> &[String] {
+        &self.attach_warnings
+    }
+
+    /// What the last Copy, Link, Zip or Attach run did; empty before one.
+    pub fn outcome_text(&self) -> &str {
+        &self.outcome_text
+    }
+
+    pub fn outcome_failed(&self) -> bool {
+        self.outcome_failed
     }
 
     pub fn review_text(&self) -> &str {
@@ -251,81 +280,31 @@ impl FontCollectorEntity {
 
     /// True while the staged review misses fonts, so applying it needs the user's acknowledgement.
     pub fn review_incomplete(&self) -> bool {
-        self.staged_subtitles
-            .as_ref()
-            .is_some_and(|s| !s.review.complete())
-    }
-
-    /// Number of font files the staged review writes.
-    pub fn files_to_write(&self) -> usize {
-        if let Some(mkv) = &self.staged_mkv {
-            return mkv.fonts.len();
-        }
-        self.staged_subtitles
-            .as_ref()
-            .map_or(0, |s| s.review.files.len())
+        matches!(
+            &self.staged,
+            Some(StagedRun { collected: Collected::Subtitles(review), .. }) if !review.complete()
+        )
     }
 
     /// The folder the last Copy, Link or Zip run wrote to, if any.
-    pub fn output_folder(&self) -> Option<PathBuf> {
-        let path = self.path_text.trim();
-        if path.is_empty() {
-            return None;
-        }
-        let path = PathBuf::from(path);
-        match self.action {
-            CollectorAction::Zip => path.parent().map(PathBuf::from),
-            _ => Some(path),
-        }
-    }
-
-    pub fn last_result(&self) -> Option<&CollectorResult> {
-        self.last_result.as_ref()
-    }
-
-    pub fn action_choices(&self, cx: &App) -> Vec<String> {
-        vec![
-            self.tr("fonts-check-fonts", cx),
-            self.tr("fonts-copy-to-a-folder", cx),
-            self.tr("fonts-link-to-a-folder", cx),
-            self.tr("fonts-zip-archive", cx),
-            self.tr("fonts-attach-to-subtitles", cx),
-        ]
+    pub fn output_folder(&self) -> Option<&Path> {
+        self.output_folder.as_deref()
     }
 
     pub fn action_hint(&self, cx: &App) -> String {
-        match self.action {
-            CollectorAction::Check => self.tr("fonts-lists-the-fonts-the-subtitles", cx),
-            CollectorAction::CopyToFolder => self.tr("fonts-copies-each-font-file-the", cx),
-            CollectorAction::LinkToFolder => self.tr("fonts-links-each-font-file-the", cx),
-            CollectorAction::Zip => self.tr("fonts-puts-each-font-file-the", cx),
-            CollectorAction::Attach => self.tr("fonts-adds-each-font-file-the", cx),
+        let id = match self.action {
+            CollectorAction::Check => "fonts-lists-the-fonts-the-subtitles",
+            CollectorAction::CopyToFolder => "fonts-copies-each-font-file-the",
+            CollectorAction::LinkToFolder => "fonts-links-each-font-file-the",
+            CollectorAction::Zip => "fonts-puts-each-font-file-the",
+            CollectorAction::Attach => "fonts-adds-each-font-file-the",
+        };
+        let mut hint = self.tr(id, cx);
+        if self.action == CollectorAction::LinkToFolder && self.takes_from_mkv(cx) {
+            hint.push('\n');
+            hint.push_str(&self.tr("fonts-fonts-from-the-mkv-file", cx));
         }
-    }
-
-    pub fn from_mkv_label(&self, cx: &App) -> String {
-        self.tr("fonts-take-the-fonts-from-the", cx)
-    }
-
-    pub fn apply_button_label(&self, cx: &App) -> String {
-        let incomplete = self
-            .staged_subtitles
-            .as_ref()
-            .is_some_and(|s| !s.review.complete());
-        match (self.action, incomplete) {
-            (CollectorAction::CopyToFolder, true) => {
-                self.tr("fonts-copy-it-labelled-incomplete", cx)
-            }
-            (CollectorAction::CopyToFolder, false) => self.tr("fonts-copy-fonts", cx),
-            (CollectorAction::LinkToFolder, true) => {
-                self.tr("fonts-link-it-labelled-incomplete", cx)
-            }
-            (CollectorAction::LinkToFolder, false) => self.tr("fonts-link-fonts", cx),
-            (CollectorAction::Zip, true) => self.tr("fonts-write-it-labelled-incomplete", cx),
-            (CollectorAction::Zip, false) => self.tr("fonts-write-archive", cx),
-            (CollectorAction::Attach, _) => self.tr("attachments-attach", cx),
-            (CollectorAction::Check, _) => self.tr("fonts-start", cx),
-        }
+        hint
     }
 
     /// Starts afresh, or shows a run its dialog was closed on.
@@ -333,72 +312,71 @@ impl FontCollectorEntity {
         if self.visible {
             return;
         }
-        if let Some(ref s) = self.settings {
-            let store = s.read(cx);
-            self.action =
-                action_from_setting(store.integer(ids::FONT_COLLECTOR_ACTION, WindowId(0)));
-            self.from_mkv = store.boolean(ids::FONT_COLLECTOR_FROM_MKV, WindowId(0));
-            self.use_subs_directory =
-                store.boolean(ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY, WindowId(0));
-        }
+        self.load_options(cx);
         self.stage = CollectorStage::Options;
         self.visible = true;
-        self.rows.clear();
-        self.log_text.clear();
-        self.summary_text.clear();
-        self.review_text.clear();
-        self.copy_path.clear();
-        self.last_result = None;
-        self.staged_mkv = None;
-        self.staged_subtitles = None;
+        self.clear_run();
+        self.output_folder = None;
         cx.emit(FontCollectorEvent::Opened);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        self.staged_mkv = None;
-        self.staged_subtitles = None;
+        self.staged = None;
         cx.emit(FontCollectorEvent::Closed);
         cx.notify();
     }
 
-    pub fn set_action(&mut self, action: CollectorAction, cx: &mut Context<Self>) {
-        self.action = action;
-        if let Some(ref s) = self.settings {
-            let value = SettingValue::Int(setting_from_action(action));
-            s.update(cx, |store, cx| {
-                let _ = store.set(ids::FONT_COLLECTOR_ACTION, value, cx);
+    /// Asks the running check or write to stop.
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn load_options(&mut self, cx: &App) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let store = settings.read(cx);
+        self.action = action_from_setting(store.integer(ids::FONT_COLLECTOR_ACTION, WindowId(0)));
+        self.from_mkv = store.boolean(ids::FONT_COLLECTOR_FROM_MKV, WindowId(0));
+        self.use_subs_directory =
+            store.boolean(ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY, WindowId(0));
+        self.path_text = self
+            .active_document(cx)
+            .and_then(|(id, _)| project_font_folders(id, cx).into_iter().next())
+            .map_or_else(
+                || store.text(ids::FONT_COLLECTOR_DIRECTORY, WindowId(0)),
+                |folder| folder.to_string_lossy().into_owned(),
+            );
+    }
+
+    fn store(&self, id: &str, value: SettingValue, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |store, cx| {
+                let _ = store.set(id, value, cx);
             });
         }
+    }
+
+    pub fn set_action(&mut self, action: CollectorAction, cx: &mut Context<Self>) {
+        self.action = action;
+        let value = SettingValue::Int(setting_from_action(action));
+        self.store(ids::FONT_COLLECTOR_ACTION, value, cx);
         cx.notify();
     }
 
     pub fn set_from_mkv(&mut self, from_mkv: bool, cx: &mut Context<Self>) {
         self.from_mkv = from_mkv;
-        if let Some(ref s) = self.settings {
-            s.update(cx, |store, cx| {
-                let _ = store.set(
-                    ids::FONT_COLLECTOR_FROM_MKV,
-                    SettingValue::Bool(from_mkv),
-                    cx,
-                );
-            });
-        }
+        let value = SettingValue::Bool(from_mkv);
+        self.store(ids::FONT_COLLECTOR_FROM_MKV, value, cx);
         cx.notify();
     }
 
     pub fn set_use_subs_directory(&mut self, use_subs: bool, cx: &mut Context<Self>) {
         self.use_subs_directory = use_subs;
-        if let Some(ref s) = self.settings {
-            s.update(cx, |store, cx| {
-                let _ = store.set(
-                    ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY,
-                    SettingValue::Bool(use_subs),
-                    cx,
-                );
-            });
-        }
+        let value = SettingValue::Bool(use_subs);
+        self.store(ids::FONT_COLLECTOR_USE_SUBS_DIRECTORY, value, cx);
         cx.notify();
     }
 
@@ -407,642 +385,755 @@ impl FontCollectorEntity {
         cx.notify();
     }
 
-    pub fn change_options(
-        &mut self,
-        action: CollectorAction,
-        from_mkv: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_action(action, cx);
-        self.set_from_mkv(from_mkv, cx);
+    fn takes_from_mkv(&self, cx: &App) -> bool {
+        self.from_mkv && self.from_mkv_enabled(cx)
     }
 
-    /// Starts the Font Collector review/check phase for either MKV fonts or open subtitles.
+    /// Checks the fonts of the active subtitles, of all tabs, or of the loaded MKV file.
+    /// `replace` is the archive of a [`CollectorStop::ArchiveExists`] that the user agreed to replace.
     pub fn start(
         &mut self,
-        destination_override: Option<&str>,
         all_tabs: bool,
+        replace: Option<&Path>,
         cx: &mut Context<Self>,
-    ) -> Result<(), CollectorStartRefusal> {
-        let dest_str = destination_override
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| self.path_text.trim())
-            .to_owned();
-
-        if self.from_mkv && self.action != CollectorAction::Attach {
-            return self.start_mkv(&dest_str, cx);
-        }
-
-        if self.action == CollectorAction::Attach {
-            let Some((_, session_entity)) = self.active_target_session(cx) else {
-                return Err(CollectorStartRefusal {
-                    title: self.tr("fonts-collect-fonts", cx),
-                    message: self.tr("fonts-no-subtitles-loaded-load-subtitles", cx),
-                });
-            };
-            if session_entity.read(cx).document().parts().format != SubtitleFormat::Ass {
-                return Err(CollectorStartRefusal {
-                    title: self.tr("fonts-collect-fonts", cx),
-                    message: self.tr("fonts-attachments-need-ass-subtitles", cx),
-                });
-            }
-        } else if self.is_path_enabled() && dest_str.is_empty() {
-            let msg_id = match self.action {
-                CollectorAction::LinkToFolder => "fonts-select-the-folder-where-you-d0a75107",
-                CollectorAction::Zip => "fonts-choose-a-name-for-the",
-                _ => "fonts-select-the-folder-where-you-f0945e13",
-            };
-            return Err(CollectorStartRefusal {
-                title: self.tr("fonts-collect-fonts", cx),
-                message: self.tr(msg_id, cx),
-            });
-        }
-
-        self.start_subtitles(&dest_str, all_tabs, cx)
-    }
-
-    fn start_mkv(
-        &mut self,
-        dest_str: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<(), CollectorStartRefusal> {
-        if self.is_path_enabled() && dest_str.is_empty() {
-            let msg_id = match self.action {
-                CollectorAction::LinkToFolder => "fonts-select-the-folder-where-you-d0a75107",
-                CollectorAction::Zip => "fonts-choose-a-name-for-the",
-                _ => "fonts-select-the-folder-where-you-f0945e13",
-            };
-            return Err(CollectorStartRefusal {
-                title: self.tr("fonts-collect-fonts", cx),
-                message: self.tr(msg_id, cx),
-            });
-        }
-
-        let started = Instant::now();
-        self.stage = CollectorStage::Running;
-        self.rows.clear();
-        self.summary_text.clear();
-        self.review_text.clear();
-        self.copy_path.clear();
-        self.staged_mkv = None;
-        self.staged_subtitles = None;
-
-        let Some(video_path) = self.resolved_video_path(cx) else {
-            self.log_text = self.tr("fonts-this-video-is-not-an", cx);
-            self.stage = CollectorStage::Done;
-            cx.emit(FontCollectorEvent::StageChanged(self.stage));
-            cx.notify();
-            return Ok(());
-        };
-        if !video_path.to_str().is_some_and(fonts_from_mkv_enabled) {
-            self.log_text = self.tr("fonts-this-video-is-not-an", cx);
-            self.stage = CollectorStage::Done;
-            cx.emit(FontCollectorEvent::StageChanged(self.stage));
-            cx.notify();
+    ) -> Result<(), CollectorStop> {
+        if self.stage == CollectorStage::Running {
             return Ok(());
         }
-
-        let reader = EbmlAttachmentReader;
-        let fonts = match read_matroska_fonts(&reader, &video_path, AttachmentReadLimits::default())
-        {
-            Ok(list) => list,
-            Err(_) => {
-                self.log_text = self.tr("fonts-cannot-open-mkv-file", cx);
-                self.stage = CollectorStage::Done;
-                cx.emit(FontCollectorEvent::StageChanged(self.stage));
-                cx.notify();
-                return Ok(());
-            }
+        let refuse = |this: &Self, id: &str, cx: &App| CollectorStop::Refused {
+            message: this.tr(id, cx),
+            path_needed: false,
         };
-
-        if fonts.is_empty() {
-            self.log_text = self.tr("fonts-loaded-mkv-file-does-not", cx);
-            self.stage = CollectorStage::Done;
-            cx.emit(FontCollectorEvent::StageChanged(self.stage));
-            cx.notify();
-            return Ok(());
-        }
-
-        let mut log = String::new();
-        for font in &fonts {
-            let mut args = FluentArgs::new();
-            args.set("arg1", font.name.as_str());
-            log.push_str(&self.tr_fmt("fonts-font-named", &args, cx));
-            log.push('\n');
-        }
-
-        if self.action == CollectorAction::Check {
-            log.push('\n');
-            log.push_str(&format_finished_in_with(
-                started.elapsed(),
-                self.i18n.as_ref(),
-                cx,
-            ));
-            self.log_text = log;
-            self.stage = CollectorStage::Done;
-        } else {
-            let target_display = ensure_trailing_sep(dest_str);
-            let count_phrase = self.format_font_count(fonts.len(), cx);
-            let mut args = FluentArgs::new();
-            args.set("arg1", count_phrase.as_str());
-            args.set("arg2", target_display.as_str());
-            log.push('\n');
-            log.push_str(&self.tr_fmt("fonts-ready-to-copy-to-590a50b5", &args, cx));
-            log.push('\n');
-
-            let mut rev_args = FluentArgs::new();
-            rev_args.set("arg1", target_display.as_str());
-            self.review_text = self.tr_fmt("fonts-ready-to-copy-to-a2467d8f", &rev_args, cx);
-            self.log_text = log;
-            self.staged_mkv = Some(StagedMkvRun {
-                fonts,
-                destination: PathBuf::from(dest_str),
-                started_at: started,
-            });
-            self.stage = CollectorStage::Review;
-        }
-        cx.emit(FontCollectorEvent::StageChanged(self.stage));
-        cx.notify();
-        Ok(())
-    }
-
-    fn start_subtitles(
-        &mut self,
-        dest_str: &str,
-        all_tabs: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), CollectorStartRefusal> {
-        let started = Instant::now();
-        self.stage = CollectorStage::Running;
-        self.rows.clear();
-        self.summary_text.clear();
-        self.review_text.clear();
-        self.copy_path.clear();
-        self.staged_mkv = None;
-        self.staged_subtitles = None;
-
-        let targets = self.target_sessions(all_tabs, cx);
-        if targets.is_empty() {
-            return Err(CollectorStartRefusal {
-                title: self.tr("fonts-collect-fonts", cx),
-                message: self.tr("fonts-no-subtitles-loaded-load-subtitles", cx),
-            });
-        }
-
-        let docs_owned: Vec<(
-            usize,
-            DocumentId,
-            Entity<DocumentSessionEntity>,
-            hikari_subtitle::Document<SharedLine>,
-        )> = targets
-            .into_iter()
-            .map(|(win, doc_id, sess)| {
-                let doc = sess.read(cx).document().clone();
-                (win, doc_id, sess, doc)
-            })
-            .collect();
-
-        let collector_docs: Vec<CollectorDocument<'_, SharedLine>> = docs_owned
-            .iter()
-            .enumerate()
-            .map(|(idx, (_, _, _, doc))| CollectorDocument {
-                tab: (idx + 1) as i32,
-                ass: doc.parts().format == SubtitleFormat::Ass,
-                script: encode_ass(doc.parts(), SaveOptions::default()),
-                document: Some(doc),
-            })
-            .collect();
-
-        let folder_fonts = self.catalogs.read(cx).environment().external_fonts;
-        let cancel = AtomicBool::new(false);
-        let mut collector = FontCollector::new(self.service.as_ref(), None);
-        let review = match collector.prepare(
-            &collector_docs,
-            self.action,
-            Some(&cancel),
-            folder_fonts,
-            None,
-        ) {
-            Ok(rev) => rev,
-            Err(_) => {
-                self.log_text = self.tr("fonts-path-is-not-available", cx);
-                self.stage = CollectorStage::Done;
-                cx.emit(FontCollectorEvent::StageChanged(self.stage));
-                cx.notify();
-                return Ok(());
-            }
-        };
-
-        self.rows = build_row_views(&review, &docs_owned, self.i18n.as_ref(), cx);
-        self.summary_text = build_summary_text(&review, self.i18n.as_ref(), cx);
-
-        let mut log = format_review_blocks(&review, self.i18n.as_ref(), cx);
-        if self.action == CollectorAction::Check {
-            log.push_str(&format_check_footer(
-                &review,
-                started.elapsed(),
-                self.i18n.as_ref(),
-                cx,
-            ));
-            self.log_text = log;
-            self.stage = CollectorStage::Done;
-        } else {
-            let target_display = match self.action {
-                CollectorAction::CopyToFolder | CollectorAction::LinkToFolder => {
-                    ensure_trailing_sep(dest_str)
-                }
-                _ => dest_str.to_owned(),
-            };
-            let ready_line = self.format_ready_line(review.files.len(), &target_display, cx);
-            log.push_str(&ready_line);
-            self.review_text = self.format_review_banner(&target_display, cx);
-            self.log_text = log;
-            let active_sess = docs_owned.first().map(|(_, _, s, _)| s.clone());
-            self.staged_subtitles = Some(StagedSubtitlesRun {
-                review,
-                destination: PathBuf::from(dest_str),
-                target_session: active_sess,
-                started_at: started,
-            });
-            self.stage = CollectorStage::Review;
-        }
-        cx.emit(FontCollectorEvent::StageChanged(self.stage));
-        cx.notify();
-        Ok(())
-    }
-
-    /// Executes the staged Review action (Copy, Link, Zip, Attach, or MKV demux copy).
-    pub fn apply(
-        &mut self,
-        acknowledge_incomplete: bool,
-        keep_existing: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.stage != CollectorStage::Review {
-            return false;
-        }
-
-        if let Some(staged) = self.staged_mkv.take() {
-            return self.apply_mkv(staged, cx);
-        }
-        if let Some(staged) = self.staged_subtitles.take() {
-            return self.apply_subtitles(staged, acknowledge_incomplete, keep_existing, cx);
-        }
-        false
-    }
-
-    fn apply_mkv(&mut self, staged: StagedMkvRun, cx: &mut Context<Self>) -> bool {
-        let font_names: Vec<String> = staged.fonts.iter().map(|f| f.name.clone()).collect();
-        let tab = MatroskaFontTab {
-            video_path: self
-                .video_path
+        let action = self.action;
+        let from_mkv = self.takes_from_mkv(cx);
+        let active = self.active_document(cx);
+        self.clear_run();
+        if action == CollectorAction::Attach
+            && !active
                 .as_ref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            status: MatroskaFontTabStatus::Fonts,
-            fonts: staged.fonts,
-        };
-        let mut output = FolderCollectorOutput::new(&staged.destination);
-        let saved = save_matroska_fonts(&[tab], &mut output, None);
-        let outcome = saved.first().cloned().unwrap_or_default();
-
-        let mut log = String::new();
-        let mut saved_count = 0usize;
-        let mut failed_count = 0usize;
-        for (idx, name) in font_names.iter().enumerate() {
-            let ok = outcome.saved.get(idx).copied().unwrap_or(false);
-            let mut args = FluentArgs::new();
-            args.set("arg1", name.as_str());
-            if ok {
-                saved_count += 1;
-                log.push_str(&self.tr_fmt("fonts-saved-a-font-named", &args, cx));
-            } else {
-                failed_count += 1;
-                log.push_str(&self.tr_fmt("fonts-cannot-save-font-named", &args, cx));
-            }
-            log.push_str("\n \n");
+                .is_some_and(|(_, session)| session.read(cx).parts().format == SubtitleFormat::Ass)
+        {
+            return Err(refuse(self, "fonts-attachments-need-ass-subtitles", cx));
         }
-        if failed_count == 0 && !outcome.output_failed {
-            let mut args = FluentArgs::new();
-            args.set("arg1", saved_count.to_string());
-            log.push_str(&self.tr_fmt("fonts-completed-successfully-and-copied-fonts", &args, cx));
-            log.push('\n');
-            self.copy_path = staged.destination.to_string_lossy().into_owned();
+        let destination = if writes_files(action) {
+            let path = SettingValue::Text(self.path_text.clone());
+            self.store(ids::FONT_COLLECTOR_DIRECTORY, path, cx);
+            self.destination(from_mkv, active.as_ref().map(|(id, _)| *id), cx)?
         } else {
-            let mut args = FluentArgs::new();
-            args.set("arg1", saved_count.to_string());
-            args.set("arg2", failed_count.to_string());
-            log.push_str(&self.tr_fmt("fonts-completed-copied-fonts-failed-to", &args, cx));
-            log.push('\n');
+            PathBuf::new()
+        };
+        let replace_archive = replace == Some(destination.as_path());
+        if action == CollectorAction::Zip && destination.exists() && !replace_archive {
+            return Err(CollectorStop::ArchiveExists(destination));
         }
-        log.push_str(&format_finished_in_with(
-            staged.started_at.elapsed(),
-            self.i18n.as_ref(),
+        let target = RunTarget {
+            action,
+            destination,
+            subtitles: active.as_ref().map(|(id, _)| *id),
+            replace_archive,
+        };
+        if from_mkv {
+            self.check_matroska(target, cx);
+            return Ok(());
+        }
+        self.documents = self.documents_to_check(
+            all_tabs && action != CollectorAction::Attach,
+            active.map(|(id, _)| id),
             cx,
-        ));
-        self.log_text = log;
-        self.stage = CollectorStage::Done;
-        cx.emit(FontCollectorEvent::StageChanged(self.stage));
-        cx.notify();
-        failed_count == 0 && !outcome.output_failed
+        );
+        if self.documents.is_empty() {
+            return Err(refuse(self, "fonts-no-subtitles-loaded-load-subtitles", cx));
+        }
+        self.check_subtitles(target, cx);
+        Ok(())
     }
 
-    fn apply_subtitles(
+    fn destination(
+        &self,
+        from_mkv: bool,
+        active: Option<DocumentId>,
+        cx: &App,
+    ) -> Result<PathBuf, CollectorStop> {
+        let folder_name = self.tr("fonts-fonts-67d15136", cx);
+        let source = if from_mkv {
+            self.video_path(cx)
+        } else {
+            let workspace = self.workspace.as_ref().map(|w| w.read(cx));
+            workspace
+                .zip(active)
+                .and_then(|(w, id)| w.destination(id))
+                .map(Path::to_path_buf)
+        };
+        let place = if self.use_subs_directory {
+            CollectorPlace::Beside {
+                file: source.as_deref(),
+                folder_name: &folder_name,
+            }
+        } else {
+            CollectorPlace::Typed(&self.path_text)
+        };
+        place
+            .resolve(self.action == CollectorAction::Zip)
+            .map_err(|problem| {
+                let id = match (problem, self.action) {
+                    (PlaceProblem::NoFileToWriteBeside, _) => {
+                        "fonts-no-subtitles-loaded-load-subtitles"
+                    }
+                    (PlaceProblem::NotAbsolute, _) => "fonts-the-save-path-is-not",
+                    (_, CollectorAction::LinkToFolder) => {
+                        "fonts-select-the-folder-where-you-d0a75107"
+                    }
+                    (_, CollectorAction::Zip) => "fonts-choose-a-name-for-the",
+                    _ => "fonts-select-the-folder-where-you-f0945e13",
+                };
+                CollectorStop::Refused {
+                    message: self.tr(id, cx),
+                    path_needed: problem != PlaceProblem::NoFileToWriteBeside,
+                }
+            })
+    }
+
+    fn documents_to_check(
+        &self,
+        all_tabs: bool,
+        active: Option<DocumentId>,
+        cx: &App,
+    ) -> Vec<(i32, DocumentId, SubtitleDocument)> {
+        let Some(workspace) = self.workspace.as_ref().map(|w| w.read(cx)) else {
+            return Vec::new();
+        };
+        (0..)
+            .zip(workspace.open_documents())
+            .filter(|(_, id)| all_tabs || Some(**id) == active)
+            .filter_map(|(tab, &id)| {
+                let session = workspace.session_entity(id)?;
+                Some((tab, id, session.read(cx).document().clone()))
+            })
+            .collect()
+    }
+
+    fn check_subtitles(&mut self, target: RunTarget, cx: &mut Context<Self>) {
+        let font_folders: BTreeSet<PathBuf> = self
+            .documents
+            .iter()
+            .flat_map(|(_, id, _)| project_font_folders(*id, cx))
+            .collect();
+        let job = CheckJob {
+            service: Arc::clone(&self.service),
+            action: target.action,
+            documents: self
+                .documents
+                .iter()
+                .map(|(tab, _, document)| (*tab, document.clone()))
+                .collect(),
+            font_folders: font_folders.into_iter().collect(),
+            fonts: self.catalogs.read(cx).environment().external_fonts,
+        };
+        let (faces, checked) = mpsc::channel();
+        self.run(
+            move |cancel| job.run(cancel, &faces),
+            move |this, review, took, cx| this.subtitles_checked(target, review, took, cx),
+            cx,
+        );
+        let run = Arc::clone(&self.cancel);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_INTERVAL).await;
+                let running = this.update(cx, |this, cx| this.show_progress(&run, &checked, cx));
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Lists the faces `run` checked so far; false once it has ended.
+    fn show_progress(
         &mut self,
-        staged: StagedSubtitlesRun,
-        acknowledge_incomplete: bool,
-        keep_existing: bool,
+        run: &Arc<AtomicBool>,
+        checked: &mpsc::Receiver<(UsedFace, usize)>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let collector = FontCollector::new(self.service.as_ref(), None);
-        let mut log = String::new();
-        let result = match staged.review.action {
-            CollectorAction::CopyToFolder => {
-                let mut output = FolderCollectorOutput::new(&staged.destination);
-                let res =
-                    collector.apply(&staged.review, &mut output, acknowledge_incomplete, None);
-                for file in &staged.review.files {
-                    let display = if file.name.is_empty() {
-                        file.shown.as_str()
-                    } else {
-                        file.name.as_str()
-                    };
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", display);
-                    log.push_str(&self.tr_fmt("fonts-copied-font", &args, cx));
-                    log.push('\n');
-                }
-                if !res.refused && res.written {
-                    self.copy_path = staged.destination.to_string_lossy().into_owned();
-                }
-                res
-            }
-            CollectorAction::LinkToFolder => {
-                let mut output = FolderCollectorOutput::new(&staged.destination);
-                let res =
-                    collector.apply(&staged.review, &mut output, acknowledge_incomplete, None);
-                for file in &staged.review.files {
-                    let display = if file.name.is_empty() {
-                        file.shown.as_str()
-                    } else {
-                        file.name.as_str()
-                    };
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", display);
-                    log.push_str(&self.tr_fmt("fonts-linked-font", &args, cx));
-                    log.push('\n');
-                }
-                if !res.refused && res.written {
-                    let count_phrase = self.format_font_count(res.linked_count.max(0) as usize, cx);
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", count_phrase.as_str());
-                    log.push('\n');
-                    log.push_str(&self.tr_fmt("fonts-completed-successfully-linked", &args, cx));
-                    log.push('\n');
-                    self.copy_path = staged.destination.to_string_lossy().into_owned();
-                }
-                res
-            }
-            CollectorAction::Zip => {
-                let mut output = ZipCollectorOutput::new(&staged.destination);
-                let res =
-                    collector.apply(&staged.review, &mut output, acknowledge_incomplete, None);
-                for file in &staged.review.files {
-                    let display = if file.name.is_empty() {
-                        file.shown.as_str()
-                    } else {
-                        file.name.as_str()
-                    };
-                    let mut args = FluentArgs::new();
-                    args.set("arg1", display);
-                    log.push_str(&self.tr_fmt("fonts-added-font-to-the-archive", &args, cx));
-                    log.push('\n');
-                }
-                res
-            }
-            CollectorAction::Attach => {
-                let mut output = StagedAttachOutput::default();
-                let mut res =
-                    collector.apply(&staged.review, &mut output, acknowledge_incomplete, None);
-                if !res.refused && output.committed {
-                    let attached = if let Some(ref session_entity) = staged.target_session {
-                        apply_attachments_to_session(
-                            session_entity,
-                            &output.entries,
-                            keep_existing,
-                            cx,
-                        )
-                    } else {
-                        false
-                    };
-                    if attached {
-                        for (name, _) in &output.entries {
-                            let mut args = FluentArgs::new();
-                            args.set("arg1", name.as_str());
-                            log.push_str(&self.tr_fmt("fonts-attached-font", &args, cx));
-                            log.push('\n');
-                        }
-                        if let Some(ref session_entity) = staged.target_session {
-                            let parts = session_entity.read(cx).parts().clone();
-                            self.catalogs.update(cx, |cats, cx| {
-                                cats.sync_document_attachments(Some(&parts), cx);
-                            });
-                        }
-                    } else {
-                        res.written = false;
-                    }
-                }
-                res
-            }
-            CollectorAction::Check => collector.result(&staged.review),
-        };
-
-        log.push_str(&format_finished_in_with(
-            staged.started_at.elapsed(),
-            self.i18n.as_ref(),
-            cx,
-        ));
-        self.log_text = log;
-        self.last_result = Some(result.clone());
-        self.stage = CollectorStage::Done;
-        cx.emit(FontCollectorEvent::StageChanged(self.stage));
-        cx.notify();
-        !result.refused
-    }
-
-    /// Selects a face row, activating its owning window, tab, and first referencing subtitle line.
-    pub fn choose_row(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
-        let Some(row) = self.rows.get(index).cloned() else {
+        if self.stage != CollectorStage::Running || !Arc::ptr_eq(run, &self.cancel) {
             return false;
-        };
-        self.active_window = row.window_id;
-        if let (Some(ws_entity), Some(doc_id)) = (&self.workspace, row.document_id) {
-            ws_entity.update(cx, |ws, cx| {
-                ws.set_active(doc_id, cx);
-            });
-            if let Some(line_id) = row.first_line_id
-                && let Some(session_entity) = ws_entity.read(cx).session_entity(doc_id)
-            {
-                session_entity.update(cx, |session, cx| {
-                    session.navigate_to(line_id, cx);
-                });
-            }
         }
-        cx.emit(FontCollectorEvent::RowChosen {
-            window_id: row.window_id,
-            document_id: row.document_id,
-            line_id: row.first_line_id,
-        });
-        cx.notify();
+        for (face, total) in checked.try_iter() {
+            self.faces_to_check = total;
+            let row = self.row(&face, String::new());
+            self.rows.push(row);
+            cx.notify();
+        }
         true
     }
 
-    fn resolved_video_path(&self, _cx: &App) -> Option<PathBuf> {
-        let _ = &self.media;
-        self.video_path.clone()
-    }
-
-    fn active_target_session(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
-        let ws_entity = self.workspace.as_ref()?;
-        let ws = ws_entity.read(cx);
-        if let Some(&doc_id) = self.window_documents.get(&self.active_window)
-            && let Some(sess) = ws.session_entity(doc_id)
-        {
-            return Some((doc_id, sess));
-        }
-        let doc_id = ws.active_document()?;
-        let sess = ws.session_entity(doc_id)?;
-        Some((doc_id, sess))
-    }
-
-    fn target_sessions(
-        &self,
-        all_tabs: bool,
-        cx: &Context<Self>,
-    ) -> Vec<(usize, DocumentId, Entity<DocumentSessionEntity>)> {
-        let Some(ref ws_entity) = self.workspace else {
-            return Vec::new();
+    fn check_matroska(&mut self, target: RunTarget, cx: &mut Context<Self>) {
+        let Some(video) = self.video_path(cx) else {
+            return;
         };
-        let ws = ws_entity.read(cx);
-        if all_tabs {
-            ws.open_documents()
+        let path = video.clone();
+        self.run(
+            move |cancel| {
+                let fonts = read_matroska_fonts(
+                    &EbmlAttachmentReader,
+                    &path,
+                    AttachmentReadLimits::default(),
+                );
+                (fonts, cancel.load(Ordering::Relaxed))
+            },
+            move |this, (fonts, stopped), took, cx| {
+                this.matroska_checked(target, &video, fonts, stopped, took, cx);
+            },
+            cx,
+        );
+    }
+
+    fn run<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&AtomicBool) -> T + Send + 'static,
+        done: impl FnOnce(&mut Self, T, Duration, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Arc::clone(&cancel);
+        self.set_stage(CollectorStage::Running, cx);
+        let started = Instant::now();
+        let work = cx.background_executor().spawn(async move { work(&cancel) });
+        cx.spawn(async move |this, cx| {
+            let out = work.await;
+            let _ = this.update(cx, |this, cx| done(this, out, started.elapsed(), cx));
+        })
+        .detach();
+    }
+
+    fn subtitles_checked(
+        &mut self,
+        target: RunTarget,
+        review: Result<CollectorReview, FontError>,
+        took: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let review = match review {
+            Ok(review) if !review.retrieve_failed => review,
+            stopped => {
+                let id = match stopped {
+                    Ok(_) => "fonts-cannot-retrieve-the-font-file",
+                    Err(FontError::Cancelled) => "fonts-cancelled-nothing-was-written",
+                    Err(_) => "fonts-the-subtitle-renderer-is-not",
+                };
+                self.nothing_written(id, took, cx);
+                return;
+            }
+        };
+        self.faces_to_check = review.faces.len();
+        self.files_to_write = review.files.len();
+        if target.action == CollectorAction::LinkToFolder {
+            let no_file = |file: &&CollectedFile| file.path.is_empty();
+            self.files_copied_instead = review.files.iter().filter(no_file).count();
+        }
+        if target.action == CollectorAction::Attach {
+            self.attach_warnings = self.warnings_for(&review.files, cx);
+        }
+        let (rows, log_text) = self.with_text(cx, |text| {
+            let rows = review
+                .faces
                 .iter()
-                .filter_map(|&doc_id| {
-                    let sess = ws.session_entity(doc_id)?;
-                    let win = self
-                        .window_documents
-                        .iter()
-                        .find_map(|(&w, &d)| (d == doc_id).then_some(w))
-                        .unwrap_or(self.active_window);
-                    Some((win, doc_id, sess))
+                .map(|face| {
+                    let block = family_block(&review.found, &review.not_found, &face.family);
+                    self.row(
+                        face,
+                        block.map_or_else(String::new, |b| log::family_notes(text, b)),
+                    )
                 })
-                .collect()
-        } else if let Some((doc_id, sess)) = self.active_target_session(cx) {
-            vec![(self.active_window, doc_id, sess)]
+                .collect();
+            let mut out = log::retrieved(text, &review);
+            out.push_str(&log::families(text, &review.found, &review.not_found));
+            out.push_str(&log::renderer_check(text, &review));
+            if target.action == CollectorAction::Check {
+                let result = FontCollector::new(self.service.as_ref(), None).result(&review);
+                out.push_str(&log::outcome(text, &review, &result, ""));
+                out.push_str(&log::finished_in(text, took));
+            }
+            (rows, out)
+        });
+        self.rows = rows;
+        self.log_text = log_text;
+        if target.action == CollectorAction::Check {
+            self.set_stage(CollectorStage::Done, cx);
         } else {
-            Vec::new()
+            self.stage_run(target, Collected::Subtitles(Box::new(review)), took, cx);
         }
     }
 
-    fn format_font_count(&self, count: usize, cx: &Context<Self>) -> String {
-        let mut args = FluentArgs::new();
-        args.set("arg1", count.to_string());
-        if count == 1 {
-            self.tr_fmt("fonts-font-a8db6470", &args, cx)
-        } else {
-            self.tr_fmt("fonts-fonts-cfcbff71", &args, cx)
+    fn matroska_checked(
+        &mut self,
+        target: RunTarget,
+        video: &Path,
+        fonts: Result<Vec<MatroskaFont>, MatroskaError>,
+        stopped: bool,
+        took: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let fonts = match fonts {
+            Ok(fonts) if !stopped && !fonts.is_empty() => fonts,
+            fonts => {
+                let id = match fonts {
+                    _ if stopped => "fonts-cancelled-nothing-was-written",
+                    Ok(_) => "fonts-loaded-mkv-file-does-not",
+                    Err(_) => "fonts-cannot-open-mkv-file",
+                };
+                self.nothing_written(id, took, cx);
+                return;
+            }
+        };
+        self.files_to_write = fonts.len();
+        self.rows = fonts
+            .iter()
+            .map(|font| CollectorRowView {
+                family: font.name.clone(),
+                bold: 400,
+                italic: false,
+                state: CollectorRowState::Found,
+                file: font.name.clone(),
+                lines: 0,
+                notes: String::new(),
+                simulated_bold: false,
+                simulated_italic: false,
+                first_use: None,
+            })
+            .collect();
+        if target.action == CollectorAction::Check {
+            self.set_stage(CollectorStage::Done, cx);
+            return;
         }
+        let tab = MatroskaFontTab {
+            video_path: video.to_string_lossy().into_owned(),
+            status: MatroskaFontTabStatus::Fonts,
+            fonts,
+        };
+        self.stage_run(target, Collected::Matroska(tab), took, cx);
     }
 
-    fn format_ready_line(&self, file_count: usize, target: &str, cx: &Context<Self>) -> String {
-        let count_phrase = self.format_font_count(file_count, cx);
-        match self.action {
+    fn stage_run(
+        &mut self,
+        target: RunTarget,
+        collected: Collected,
+        checked_in: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let place = target.destination.to_string_lossy();
+        self.review_text = match target.action {
+            CollectorAction::Attach => {
+                let subtitles = self.subtitles_name(target.subtitles, cx);
+                self.say("fonts-ready-to-attach-to-513c89eb", &[&subtitles], cx)
+            }
+            CollectorAction::Zip => self.say("fonts-ready-to-write", &[&place], cx),
             CollectorAction::LinkToFolder => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", count_phrase.as_str());
-                args.set("arg2", target);
-                format!(
-                    "{}\n",
-                    self.tr_fmt("fonts-ready-to-link-into-fc55a28b", &args, cx)
-                )
+                self.say("fonts-ready-to-link-into-faed4343", &[&place], cx)
             }
-            CollectorAction::CopyToFolder => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", count_phrase.as_str());
-                args.set("arg2", target);
-                format!(
-                    "{}\n",
-                    self.tr_fmt("fonts-ready-to-copy-to-590a50b5", &args, cx)
-                )
-            }
-            CollectorAction::Zip => {
-                let mut args = FluentArgs::new();
-                args.set("arg1", target);
-                format!("{}\n", self.tr_fmt("fonts-ready-to-write", &args, cx))
+            _ => self.say("fonts-ready-to-copy-to-a2467d8f", &[&place], cx),
+        };
+        self.staged = Some(StagedRun {
+            target,
+            collected,
+            checked_in,
+        });
+        self.set_stage(CollectorStage::Review, cx);
+    }
+
+    fn nothing_written(&mut self, id: &str, took: Duration, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self.log_text = self.with_text(cx, |text| {
+            format!(
+                "{}\n{}",
+                log::say(text, id, &[]),
+                log::finished_in(text, took)
+            )
+        });
+        self.set_stage(CollectorStage::Done, cx);
+    }
+
+    /// The files or attachments the staged run would replace, to ask about before [`Self::apply`].
+    fn conflict(&self, cx: &App) -> Option<CollectorConflict> {
+        let StagedRun {
+            target, collected, ..
+        } = self.staged.as_ref()?;
+        let names: Vec<&str> = match collected {
+            Collected::Subtitles(review) => review.files.iter().map(|f| f.name.as_str()).collect(),
+            Collected::Matroska(tab) => tab.fonts.iter().map(|f| f.name.as_str()).collect(),
+        };
+        match target.action {
+            CollectorAction::Check => None,
+            CollectorAction::Zip => (!target.replace_archive && target.destination.exists())
+                .then(|| CollectorConflict::Archive(target.destination.clone())),
+            CollectorAction::CopyToFolder | CollectorAction::LinkToFolder => {
+                let existing = existing_files(&target.destination, names);
+                (!existing.is_empty()).then(|| CollectorConflict::Files {
+                    place: target.destination.to_string_lossy().into_owned(),
+                    names: existing,
+                })
             }
             CollectorAction::Attach => {
-                let mut args = FluentArgs::new();
-                args.set("count", file_count as i64);
-                format!(
-                    "{}\n",
-                    self.tr_fmt("fonts-attach-to-subtitles-adds-file", &args, cx)
-                )
+                let session = self.session(target.subtitles?, cx)?;
+                let attached: BTreeSet<Vec<u8>> = attachments(session.read(cx).parts())
+                    .into_iter()
+                    .filter(|a| a.kind == AttachmentKind::Font)
+                    .map(|a| a.name)
+                    .collect();
+                let existing: BTreeSet<String> = names
+                    .into_iter()
+                    .filter(|name| {
+                        attached.contains(&attachment_name(AttachmentKind::Font, name.as_bytes()))
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                (!existing.is_empty()).then(|| CollectorConflict::Attached {
+                    place: self.subtitles_name(target.subtitles, cx),
+                    names: existing.into_iter().collect(),
+                })
             }
-            CollectorAction::Check => String::new(),
         }
     }
 
-    fn format_review_banner(&self, target: &str, cx: &Context<Self>) -> String {
-        let mut args = FluentArgs::new();
-        args.set("arg1", target);
-        match self.action {
-            CollectorAction::LinkToFolder => {
-                self.tr_fmt("fonts-ready-to-link-into-faed4343", &args, cx)
-            }
-            CollectorAction::CopyToFolder => {
-                self.tr_fmt("fonts-ready-to-copy-to-a2467d8f", &args, cx)
-            }
-            CollectorAction::Zip => self.tr_fmt("fonts-ready-to-write", &args, cx),
-            CollectorAction::Attach => self.tr("fonts-attach-to-subtitles", cx),
-            CollectorAction::Check => String::new(),
+    /// Writes the staged fonts, replacing what [`Self::conflict`] lists unless `keep_existing`.
+    /// Does nothing for an incomplete collection that wasn't `acknowledged`. Returns what it would
+    /// replace, and writes nothing, unless that is exactly the `answered` conflict.
+    pub fn apply(
+        &mut self,
+        acknowledged: bool,
+        answered: Option<&CollectorConflict>,
+        keep_existing: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<CollectorConflict> {
+        if self.stage != CollectorStage::Review || (self.review_incomplete() && !acknowledged) {
+            return None;
+        }
+        let conflict = self.conflict(cx);
+        if conflict.is_some() && conflict.as_ref() != answered {
+            return conflict;
+        }
+        let kept = match conflict {
+            Some(
+                CollectorConflict::Files { names, .. } | CollectorConflict::Attached { names, .. },
+            ) if keep_existing => names,
+            _ => Vec::new(),
+        };
+        let StagedRun {
+            target,
+            mut collected,
+            checked_in,
+        } = self.staged.take()?;
+        match &mut collected {
+            Collected::Subtitles(review) => review.files.retain(|f| !kept.contains(&f.name)),
+            Collected::Matroska(tab) => tab.fonts.retain(|f| !kept.contains(&f.name)),
+        }
+        let service = Arc::clone(&self.service);
+        if target.action == CollectorAction::Attach {
+            let started = Instant::now();
+            let session = target.subtitles.and_then(|id| self.session(id, cx));
+            let written = {
+                let mut output = AttachOutput {
+                    files: Vec::new(),
+                    attach: |files: &[AttachmentFile]| {
+                        session
+                            .as_ref()
+                            .is_some_and(|session| attach_fonts(session, files, cx))
+                    },
+                };
+                let never = AtomicBool::new(false);
+                write(collected, &mut output, service.as_ref(), &never)
+            };
+            self.written(target, &kept, written, checked_in + started.elapsed(), cx);
+            return None;
+        }
+        let destination = target.destination.clone();
+        let zip = target.action == CollectorAction::Zip;
+        self.run(
+            move |cancel| {
+                if zip {
+                    let mut output = ZipCollectorOutput::new(destination);
+                    write(collected, &mut output, service.as_ref(), cancel)
+                } else {
+                    let mut output = FolderCollectorOutput::new(destination);
+                    write(collected, &mut output, service.as_ref(), cancel)
+                }
+            },
+            move |this, written, took, cx| {
+                this.written(target, &kept, written, checked_in + took, cx);
+            },
+            cx,
+        );
+        None
+    }
+
+    fn written(
+        &mut self,
+        target: RunTarget,
+        kept: &[String],
+        written: Written,
+        took: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let subtitles = self.subtitles_name(target.subtitles, cx);
+        let mut rows = std::mem::take(&mut self.rows);
+        let (log_text, outcome, failed) = self.with_text(cx, |text| {
+            let mut out = String::new();
+            let (outcome, failed) = match &written {
+                Written::Subtitles(review, result) => {
+                    out.push_str(&log::retrieved(text, review));
+                    if !result.path_not_available {
+                        out.push_str(&log::families(text, &result.found, &result.not_found));
+                        out.push_str(&log::kept(text, target.action, kept));
+                        out.push_str(&log::renderer_check(text, review));
+                    }
+                    mark_result(&mut rows, text, result);
+                    let outcome = log::outcome(text, review, result, &subtitles);
+                    (outcome, !result.complete)
+                }
+                Written::Matroska(fonts, saved) => {
+                    for (index, font) in fonts.iter().enumerate() {
+                        let ok = saved.saved.get(index).copied().unwrap_or(false);
+                        let id = if ok {
+                            "fonts-saved-a-font-named"
+                        } else {
+                            "fonts-cannot-save-font-named"
+                        };
+                        let said = log::say(text, id, &[&font.name]);
+                        out.push_str(&said);
+                        out.push('\n');
+                        if !ok {
+                            for row in rows.iter_mut().filter(|row| row.file == font.name) {
+                                row.state = CollectorRowState::NotWritten(said.clone());
+                            }
+                        }
+                    }
+                    out.push_str(&log::kept(text, target.action, kept));
+                    let failed = saved.saved.len() < fonts.len() || saved.saved.contains(&false);
+                    (log::matroska_outcome(text, fonts, saved), failed)
+                }
+            };
+            out.push_str(&outcome);
+            out.push_str(&log::finished_in(text, took));
+            let outcome = log::kept(text, target.action, kept) + &outcome;
+            (out, outcome.trim_end().replace('\n', " "), failed)
+        });
+        self.rows = rows;
+        self.log_text = log_text;
+        self.outcome_text = outcome;
+        self.outcome_failed = failed;
+        self.output_folder = match target.action {
+            CollectorAction::Zip => target.destination.parent().map(Path::to_path_buf),
+            CollectorAction::Attach => None,
+            _ => Some(target.destination),
+        };
+        self.set_stage(CollectorStage::Done, cx);
+    }
+
+    /// Goes to the first line that uses the font of row `index`.
+    pub fn choose_row(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((id, line)) = self.rows.get(index).and_then(|row| row.first_use) else {
+            return;
+        };
+        let Some(workspace) = self.workspace.clone() else {
+            return;
+        };
+        workspace.update(cx, |ws, cx| {
+            ws.set_active(id, cx);
+        });
+        if let Some(session) = self.session(id, cx) {
+            session.update(cx, |session, cx| {
+                session.navigate_to(line, cx);
+            });
+        }
+    }
+
+    fn row(&self, face: &UsedFace, notes: String) -> CollectorRowView {
+        let state = match face.status {
+            UsedFaceStatus::Found => CollectorRowState::Found,
+            UsedFaceStatus::Simulated => CollectorRowState::Simulated,
+            UsedFaceStatus::Missing => CollectorRowState::Missing,
+        };
+        let (tab, line) = face.first_use;
+        let first_use = usize::try_from(line).ok().and_then(|line| {
+            let (_, id, document) = self.documents.iter().find(|(t, _, _)| *t == tab)?;
+            Some((*id, document.lines().nth(line)?.as_arc().id))
+        });
+        CollectorRowView {
+            family: face.family.clone(),
+            bold: face.bold,
+            italic: face.italic,
+            state,
+            file: face.file.clone(),
+            lines: face.lines.max(0) as usize,
+            notes,
+            simulated_bold: face.simulated_bold,
+            simulated_italic: face.simulated_italic,
+            first_use,
+        }
+    }
+
+    fn warnings_for(&self, files: &[CollectedFile], cx: &App) -> Vec<String> {
+        let attached = self.documents.first().map_or(0, |(_, _, document)| {
+            attachments(document.parts())
+                .iter()
+                .map(|a| a.decoded_size as u64)
+                .sum()
+        });
+        let files: Vec<AttachmentFile> = files
+            .iter()
+            .filter_map(|file| {
+                Some(AttachmentFile {
+                    name: file.name.clone(),
+                    bytes: file.bytes.as_ref()?.to_vec(),
+                })
+            })
+            .collect();
+        self.with_text(cx, |text| log::attach_warnings(text, attached, &files))
+    }
+
+    fn clear_run(&mut self) {
+        self.rows.clear();
+        self.log_text.clear();
+        self.faces_to_check = 0;
+        self.files_to_write = 0;
+        self.files_copied_instead = 0;
+        self.attach_warnings.clear();
+        self.outcome_text.clear();
+        self.outcome_failed = false;
+        self.review_text.clear();
+        self.documents.clear();
+        self.staged = None;
+    }
+
+    fn set_stage(&mut self, stage: CollectorStage, cx: &mut Context<Self>) {
+        self.stage = stage;
+        cx.emit(FontCollectorEvent::StageChanged(stage));
+        cx.notify();
+    }
+
+    fn video_path(&self, cx: &App) -> Option<PathBuf> {
+        let media = self.media.as_ref()?.read(cx);
+        media.timeline().video_path().map(Path::to_path_buf)
+    }
+
+    fn session(&self, id: DocumentId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        self.workspace.as_ref()?.read(cx).session_entity(id)
+    }
+
+    fn active_document(&self, cx: &App) -> Option<(DocumentId, Entity<DocumentSessionEntity>)> {
+        let workspace = self.workspace.as_ref()?.read(cx);
+        let id = workspace.active_document()?;
+        Some((id, workspace.session_entity(id)?))
+    }
+
+    fn subtitles_name(&self, id: Option<DocumentId>, cx: &App) -> String {
+        let workspace = self.workspace.as_ref().map(|w| w.read(cx));
+        workspace
+            .zip(id)
+            .and_then(|(w, id)| {
+                let file = w.destination(id).and_then(Path::file_name);
+                file.map(|name| name.to_string_lossy().into_owned())
+                    .or_else(|| w.title(id).map(str::to_owned))
+            })
+            .unwrap_or_else(|| self.tr("documents-untitled", cx))
+    }
+
+    fn with_text<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+        match &self.i18n {
+            Some(i18n) => f(i18n.read(cx).runtime()),
+            None => f(&I18n::bundled()),
         }
     }
 
     fn tr(&self, id: &str, cx: &App) -> String {
-        tr_with(self.i18n.as_ref(), id, cx)
+        self.say(id, &[], cx)
     }
 
-    fn tr_fmt(&self, id: &str, args: &FluentArgs<'_>, cx: &App) -> String {
-        tr_fmt_with(self.i18n.as_ref(), id, args, cx)
+    fn say(&self, id: &str, args: &[&str], cx: &App) -> String {
+        self.with_text(cx, |text| log::say(text, id, args))
     }
 }
 
-#[derive(Default)]
-struct StagedAttachOutput {
-    entries: Vec<(String, Vec<u8>)>,
-    committed: bool,
+struct CheckJob {
+    service: Arc<dyn FontServicePort>,
+    action: CollectorAction,
+    documents: Vec<(i32, SubtitleDocument)>,
+    font_folders: Vec<PathBuf>,
+    fonts: Vec<FontAttachment>,
 }
 
-impl CollectorOutput for StagedAttachOutput {
+impl CheckJob {
+    fn run(
+        self,
+        cancel: &AtomicBool,
+        faces: &mpsc::Sender<(UsedFace, usize)>,
+    ) -> Result<CollectorReview, FontError> {
+        let documents: Vec<_> = self
+            .documents
+            .iter()
+            .map(|(tab, document)| {
+                let ass = document.parts().format == SubtitleFormat::Ass;
+                CollectorDocument {
+                    tab: *tab,
+                    ass,
+                    script: if ass {
+                        encode_ass(document.parts(), SaveOptions::default())
+                    } else {
+                        Vec::new()
+                    },
+                    document: Some(document),
+                }
+            })
+            .collect();
+        let mut fonts = FolderFonts::load(self.font_folders).fonts;
+        fonts.extend(self.fonts);
+        let read: FileReader = Arc::new(|path| std::fs::read(path).ok().map(Arc::from));
+        FontCollector::new(self.service.as_ref(), Some(read)).prepare(
+            &documents,
+            self.action,
+            Some(cancel),
+            fonts,
+            Some(&mut |face: &UsedFace, _, total| {
+                let _ = faces.send((face.clone(), total));
+            }),
+        )
+    }
+}
+
+fn write(
+    collected: Collected,
+    output: &mut dyn CollectorOutput,
+    service: &dyn FontServicePort,
+    cancel: &AtomicBool,
+) -> Written {
+    match collected {
+        Collected::Subtitles(review) => {
+            let result =
+                FontCollector::new(service, None).apply(&review, output, true, Some(cancel));
+            Written::Subtitles(review, result)
+        }
+        Collected::Matroska(tab) => {
+            let saved = save_matroska_fonts(std::slice::from_ref(&tab), output, Some(cancel));
+            Written::Matroska(tab.fonts, saved.into_iter().next().unwrap_or_default())
+        }
+    }
+}
+
+struct AttachOutput<F> {
+    files: Vec<AttachmentFile>,
+    attach: F,
+}
+
+impl<F: FnMut(&[AttachmentFile]) -> bool> CollectorOutput for AttachOutput<F> {
     fn open(&mut self) -> bool {
         true
     }
 
     fn put(&mut self, name: &str, bytes: &[u8]) -> bool {
-        let att_name = ass_font_attachment_name(name);
-        if let Some(existing) = self
-            .entries
-            .iter_mut()
-            .find(|(n, _)| n.eq_ignore_ascii_case(&att_name))
-        {
-            existing.1 = bytes.to_vec();
-        } else {
-            self.entries.push((att_name, bytes.to_vec()));
-        }
+        self.files.push(AttachmentFile {
+            name: name.to_owned(),
+            bytes: bytes.to_vec(),
+        });
         true
     }
 
@@ -1059,86 +1150,93 @@ impl CollectorOutput for StagedAttachOutput {
     }
 
     fn commit(&mut self) -> bool {
-        self.committed = true;
-        true
+        (self.attach)(&self.files)
     }
 
     fn discard(&mut self) {
-        self.entries.clear();
-        self.committed = false;
+        self.files.clear();
     }
 }
 
-/// Formats an attachment name with the ASS `_0` convention before its extension (`arial.ttf` -> `arial_0.ttf`).
-pub fn ass_font_attachment_name(raw_name: &str) -> String {
-    let base = Path::new(raw_name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(raw_name);
-    if let Some((stem, ext)) = base.rsplit_once('.') {
-        if stem.ends_with("_0") {
-            base.to_owned()
-        } else {
-            format!("{stem}_0.{ext}")
-        }
-    } else if base.ends_with("_0") {
-        base.to_owned()
-    } else {
-        format!("{base}_0")
-    }
-}
-
-fn apply_attachments_to_session(
-    session_entity: &Entity<DocumentSessionEntity>,
-    entries: &[(String, Vec<u8>)],
-    keep_existing: bool,
+/// Attaches all of `files` or none, as one undo step, replacing fonts attached under the same name.
+fn attach_fonts(
+    session: &Entity<DocumentSessionEntity>,
+    files: &[AttachmentFile],
     cx: &mut Context<FontCollectorEntity>,
 ) -> bool {
-    if entries.is_empty() {
-        return true;
+    let attach = |document: &mut SubtitleDocument| {
+        files.iter().all(|file| {
+            let name = attachment_name(AttachmentKind::Font, file.name.as_bytes());
+            let attached = attachments(document.parts());
+            for (index, old) in attached.iter().enumerate().rev() {
+                if old.kind == AttachmentKind::Font && old.name == name {
+                    document.remove_attachment(index);
+                }
+            }
+            document.add_attachment(AttachmentKind::Font, &name, &file.bytes)
+        })
+    };
+    session.update(cx, |session, cx| {
+        let mut run = || {
+            let revision = session.session().revision();
+            let command = Command::new(b"Attach fonts", revision, BTreeSet::new(), true, attach);
+            session.run(command, cx)
+        };
+        // MUST KILL: `run` commits a pending line edit first, which makes the revision above stale.
+        match run() {
+            Err(CommandRefusal::StaleRevision) => run().is_ok(),
+            done => done.is_ok(),
+        }
+    })
+}
+
+fn project_font_folders(document: DocumentId, cx: &App) -> Vec<PathBuf> {
+    document_project(document, cx)
+        .map(|project| ProjectFile::open(&project.root).font_folders())
+        .unwrap_or_default()
+}
+
+fn family_block<'a>(
+    found: &'a BTreeMap<String, Block>,
+    not_found: &'a BTreeMap<String, Block>,
+    family: &str,
+) -> Option<&'a Block> {
+    found.get(family).or_else(|| not_found.get(family))
+}
+
+/// Puts what `result` says about each file on the rows that use it.
+fn mark_result(rows: &mut [CollectorRowView], text: &I18n, result: &CollectorResult) {
+    for row in rows.iter_mut() {
+        if let Some(block) = family_block(&result.found, &result.not_found, &row.family) {
+            row.notes = log::family_notes(text, block);
+        }
     }
-    let batch: Vec<(String, Vec<u8>)> = entries.to_vec();
-    let result = session_entity.update(cx, |session, cx| {
-        let rev = session.session().revision();
-        session.run(
-            Command::new(
-                b"Attach fonts".to_vec(),
-                rev,
-                BTreeSet::new(),
-                true,
-                move |doc: &mut hikari_subtitle::Document<SharedLine>| {
-                    let existing = decode_document_font_attachments(doc.parts());
-                    let mut replacement_indices: Vec<usize> = Vec::new();
-                    let mut to_add: Vec<(String, Vec<u8>)> = Vec::new();
-                    for (name, bytes) in &batch {
-                        if let Some(pos) = existing
-                            .iter()
-                            .position(|a| a.name.eq_ignore_ascii_case(name))
-                        {
-                            if keep_existing {
-                                continue;
-                            }
-                            replacement_indices.push(pos);
-                        }
-                        to_add.push((name.clone(), bytes.clone()));
-                    }
-                    replacement_indices.sort_unstable();
-                    replacement_indices.dedup();
-                    for idx in replacement_indices.into_iter().rev() {
-                        let _ = doc.remove_attachment(idx);
-                    }
-                    let mut changed = false;
-                    for (name, bytes) in to_add {
-                        changed |=
-                            doc.add_attachment(AttachmentKind::Font, name.as_bytes(), &bytes);
-                    }
-                    changed
-                },
-            ),
-            cx,
-        )
-    });
-    result.is_ok()
+    let blocks = result.found.values().chain(result.not_found.values());
+    for note in blocks.flat_map(|block| &block.warnings) {
+        let reason = match note.kind {
+            NoteKind::CannotLink if cfg!(windows) => {
+                log::say(text, "fonts-couldn-t-link-turn-on", &[])
+            }
+            NoteKind::CannotLink => log::say(text, "fonts-couldn-t-link", &[]),
+            NoteKind::CannotCopy | NoteKind::CannotZip | NoteKind::CannotAttach => {
+                log::note_text(text, note)
+            }
+            _ => continue,
+        };
+        let by_file = rows.iter().any(|row| row.file == note.a);
+        for row in rows.iter_mut() {
+            if (by_file && row.file == note.a) || (!by_file && row.family == note.family) {
+                row.state = CollectorRowState::NotWritten(reason.clone());
+            }
+        }
+    }
+}
+
+fn writes_files(action: CollectorAction) -> bool {
+    matches!(
+        action,
+        CollectorAction::CopyToFolder | CollectorAction::LinkToFolder | CollectorAction::Zip
+    )
 }
 
 fn action_from_setting(v: i64) -> CollectorAction {
@@ -1161,262 +1259,49 @@ fn setting_from_action(action: CollectorAction) -> i64 {
     }
 }
 
-fn ensure_trailing_sep(path: &str) -> String {
-    let sep = std::path::MAIN_SEPARATOR;
-    if path.ends_with(sep) || path.ends_with('/') {
-        path.to_owned()
-    } else {
-        format!("{path}{sep}")
-    }
-}
+#[cfg(test)]
+mod tests {
+    use std::fs;
 
-fn build_row_views(
-    review: &CollectorReview,
-    docs: &[(
-        usize,
-        DocumentId,
-        Entity<DocumentSessionEntity>,
-        hikari_subtitle::Document<SharedLine>,
-    )],
-    i18n: Option<&Entity<I18nEntity>>,
-    cx: &App,
-) -> Vec<CollectorRowView> {
-    review
-        .faces
-        .iter()
-        .map(|face: &UsedFace| {
-            let status = match face.status {
-                UsedFaceStatus::Found => "found",
-                UsedFaceStatus::Missing => "missing",
-                UsedFaceStatus::Simulated => "simulated",
-            };
-            let missing = face.status == UsedFaceStatus::Missing;
-            let file = if missing {
-                String::new()
-            } else {
-                face.file.clone()
-            };
-            let block = review
-                .found
-                .get(&face.family)
-                .or_else(|| review.not_found.get(&face.family));
-            let style_names: Vec<String> = block
-                .map(|b| b.styles.keys().cloned().collect())
-                .unwrap_or_default();
-            let notes = if !style_names.is_empty() {
-                let mut args = FluentArgs::new();
-                args.set("arg1", style_names.join(", "));
-                tr_fmt_with(i18n, "fonts-styles", &args, cx)
-            } else {
-                String::new()
-            };
-            let (first_tab, first_line) = face.first_use;
-            let first_tab_idx = first_tab.saturating_sub(1).max(0) as usize;
-            let target = docs.get(first_tab_idx).or_else(|| docs.first());
-            let (window_id, document_id, first_line_id) = match target {
-                Some((win, doc_id, _, doc)) => {
-                    let line_idx = first_line.max(0) as usize;
-                    let line_id = doc
-                        .lines()
-                        .nth(line_idx)
-                        .or_else(|| doc.lines().next())
-                        .map(|l| l.as_arc().id);
-                    (*win, Some(*doc_id), line_id)
-                }
-                None => (0, None, None),
-            };
-            CollectorRowView {
-                family: face.family.clone(),
-                bold: face.bold,
-                italic: face.italic,
-                status: status.to_owned(),
-                file,
-                lines: face.lines.max(0) as usize,
-                notes,
-                missing,
-                simulated_bold: face.simulated_bold,
-                simulated_italic: face.simulated_italic,
-                window_id,
-                document_id,
-                first_line_id,
-            }
-        })
-        .collect()
-}
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_seams::NoopFontResolver;
 
-fn build_summary_text(
-    review: &CollectorReview,
-    i18n: Option<&Entity<I18nEntity>>,
-    cx: &App,
-) -> String {
-    let total = review.faces.len();
-    let missing = review
-        .faces
-        .iter()
-        .filter(|f| f.status == UsedFaceStatus::Missing)
-        .count();
-    let total_phrase = format_font_count_with(total, i18n, cx);
-    if missing > 0 {
-        let mut args = FluentArgs::new();
-        args.set("count", missing as i64);
-        let missing_phrase = tr_fmt_with(i18n, "fonts-missing", &args, cx);
-        format!("{total_phrase} · {missing_phrase}.")
-    } else {
-        format!("{total_phrase}.")
-    }
-}
+    use super::*;
+    use crate::FallbackFontService;
 
-fn format_review_blocks(
-    review: &CollectorReview,
-    i18n: Option<&Entity<I18nEntity>>,
-    cx: &App,
-) -> String {
-    let mut out = String::new();
-    for block in review.found.values() {
-        append_block(&mut out, block, i18n, cx);
-    }
-    for block in review.not_found.values() {
-        append_block(&mut out, block, i18n, cx);
-    }
-    out
-}
+    #[gpui::test]
+    fn agreeing_to_replace_one_archive_never_covers_another(cx: &mut TestAppContext) {
+        let folder =
+            std::env::temp_dir().join(format!("hikari-replace-archive-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (asked, other) = (folder.join("asked.zip"), folder.join("other.zip"));
+        fs::write(&asked, "asked").unwrap();
+        fs::write(&other, "other").unwrap();
 
-fn append_block(out: &mut String, block: &Block, i18n: Option<&Entity<I18nEntity>>, cx: &App) {
-    let mut args = FluentArgs::new();
-    args.set("arg1", block.family.as_str());
-    match block.header {
-        BlockHeader::Found | BlockHeader::FoundDot => {
-            out.push_str(&tr_fmt_with(i18n, "fonts-found-font-56a2f6c0", &args, cx));
-            out.push('\n');
-        }
-        BlockHeader::NotFound => {
-            out.push_str(&tr_fmt_with(i18n, "fonts-font-not-found", &args, cx));
-            out.push('\n');
-        }
-    }
-    if !block.styles.is_empty() {
-        out.push_str(&tr_with(i18n, "fonts-in-styles", cx));
-        let tabs_sep = tr_with(i18n, "fonts-tabs", cx);
-        for (style_name, tabs) in &block.styles {
-            let tab_list = tabs
-                .iter()
-                .map(i32::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            out.push_str(&format!(" - {style_name}{tabs_sep}{tab_list}\n"));
-        }
-    }
-    if !block.lines.is_empty() {
-        let mut flat = Vec::new();
-        for lines in block.lines.values() {
-            flat.extend(lines.iter().copied());
-        }
-        let line_list = flat
-            .iter()
-            .map(i32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let in_lines = tr_with(i18n, "fonts-in-lines", cx);
-        out.push_str(&format!("{in_lines}{line_list}\n"));
-    }
-    for note in block.warnings.iter().chain(block.infos.iter()) {
-        if matches!(
-            note.kind,
-            NoteKind::MissingCharacters | NoteKind::FallbackCharacters
-        ) {
-            let mut n_args = FluentArgs::new();
-            n_args.set("arg1", note.a.as_str());
-            n_args.set("arg2", note.b.as_str());
-            let key = if note.kind == NoteKind::MissingCharacters {
-                "fonts-font-does-not-contain-characters"
-            } else {
-                "fonts-characters-were-drawn-by-the"
-            };
-            out.push_str(&tr_fmt_with(i18n, key, &n_args, cx));
-            out.push('\n');
-        }
-    }
-    out.push('\n');
-}
+        let service: Arc<dyn FontServicePort> =
+            Arc::new(FallbackFontService::new(Arc::new(NoopFontResolver)));
+        let collector = cx.update(|cx| {
+            let catalogs = cx.new(|cx| {
+                let service = Arc::clone(&service);
+                FontCatalogsEntity::new(folder.clone(), service, None, None, None, None, cx)
+            });
+            cx.new(|cx| FontCollectorEntity::new(service, catalogs, None, None, None, None, cx))
+        });
+        collector.update(cx, |c, cx| {
+            c.set_action(CollectorAction::Zip, cx);
+            c.set_path_text(folder.join("asked").to_string_lossy(), cx);
+            let stop = CollectorStop::ArchiveExists(asked.clone());
+            assert_eq!(c.start(false, None, cx), Err(stop.clone()));
 
-fn format_check_footer(
-    review: &CollectorReview,
-    elapsed: Duration,
-    i18n: Option<&Entity<I18nEntity>>,
-    cx: &App,
-) -> String {
-    let mut out = String::new();
-    let found_count = review.found_count.max(0) as usize;
-    let found_phrase = format_font_count_with(found_count, i18n, cx);
-    let found_verb = tr_with(i18n, "fonts-found", cx);
-    let mut fin_args = FluentArgs::new();
-    fin_args.set("arg1", found_verb.as_str());
-    fin_args.set("arg2", found_phrase.as_str());
-    out.push('\n');
-    out.push_str(&tr_fmt_with(i18n, "fonts-finished", &fin_args, cx));
-    out.push('\n');
-    if review.not_found_count > 0 {
-        let miss_phrase = format_font_count_with(review.not_found_count as usize, i18n, cx);
-        let mut miss_args = FluentArgs::new();
-        miss_args.set("arg1", miss_phrase.as_str());
-        out.push_str(&tr_fmt_with(i18n, "fonts-not-found", &miss_args, cx));
-        out.push('\n');
+            c.set_path_text(other.to_string_lossy(), cx);
+            let other_stop = CollectorStop::ArchiveExists(other.clone());
+            assert_eq!(c.start(false, Some(&asked), cx), Err(other_stop));
+
+            c.set_path_text(asked.to_string_lossy(), cx);
+            let agreed = c.start(false, Some(&asked), cx);
+            assert!(matches!(agreed, Err(CollectorStop::Refused { .. })));
+            assert_eq!(c.start(false, None, cx), Err(stop));
+        });
+        let _ = fs::remove_dir_all(&folder);
     }
-    out.push('\n');
-    out.push_str(&format_finished_in_with(elapsed, i18n, cx));
-    out
-}
-
-fn format_font_count_with(count: usize, i18n: Option<&Entity<I18nEntity>>, cx: &App) -> String {
-    let mut args = FluentArgs::new();
-    args.set("arg1", count.to_string());
-    if count == 1 {
-        tr_fmt_with(i18n, "fonts-font-a8db6470", &args, cx)
-    } else {
-        tr_fmt_with(i18n, "fonts-fonts-cfcbff71", &args, cx)
-    }
-}
-
-fn format_finished_in_with(
-    elapsed: Duration,
-    i18n: Option<&Entity<I18nEntity>>,
-    cx: &App,
-) -> String {
-    let secs = elapsed.as_secs();
-    let mins = (secs / 60) % 60;
-    let hours = secs / 3600;
-    let rem_secs = secs % 60;
-    let time_str = format!("{hours:02}:{mins:02}:{rem_secs:02}");
-    let mut args = FluentArgs::new();
-    args.set("arg1", time_str.as_str());
-    format!("{}\n", tr_fmt_with(i18n, "fonts-finished-in", &args, cx))
-}
-
-fn tr_with(i18n: Option<&Entity<I18nEntity>>, id: &str, cx: &App) -> String {
-    if let Some(entity) = i18n {
-        entity.read(cx).get(id).into_owned()
-    } else {
-        I18n::bundled().get(id).into_owned()
-    }
-}
-
-fn tr_fmt_with(
-    i18n: Option<&Entity<I18nEntity>>,
-    id: &str,
-    args: &FluentArgs<'_>,
-    cx: &App,
-) -> String {
-    if let Some(entity) = i18n {
-        entity.read(cx).format(id, args)
-    } else {
-        I18n::bundled().format(id, args)
-    }
-}
-
-/// Decodes raw font bytes attached under `[Fonts]` for a document.
-pub fn attached_font_bytes(parts: &DocumentParts<SharedLine>, index: usize) -> Option<Vec<u8>> {
-    decode_document_font_attachments(parts)
-        .into_iter()
-        .nth(index)
-        .map(|a| a.bytes.to_vec())
 }

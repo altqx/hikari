@@ -1,15 +1,71 @@
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
+use hikari_file_port::{PermitId, WriteOptions, WriteOutcome, write_atomic};
 
 use crate::collector::CollectorOutput;
 
 /// Marker filename written into folders and ZIP archives whenever a collection is incomplete.
 pub const INCOMPLETE_LABEL: &str = "INCOMPLETE.txt";
+
+/// Unique across launches: a sandbox gives every launch the same process id.
+fn temp_number() -> u64 {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    now.wrapping_add(SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) -> bool {
+    let permit = PermitId(temp_number());
+    let never = AtomicBool::new(false);
+    write_atomic(permit, path, bytes, &never, &WriteOptions::default()) == WriteOutcome::Written
+}
+
+fn make_link(target: &Path, at: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, at)
+    }
+    #[cfg(windows)]
+    {
+        // Windows requires Developer Mode or elevation for symlinks; fall back to a hard link.
+        std::os::windows::fs::symlink_file(target, at).or_else(|_| fs::hard_link(target, at))
+    }
+}
+
+fn replace_link(target: &Path, at: &Path) -> bool {
+    let temp = at.with_file_name(format!(
+        ".hikari-link-{}-{}",
+        std::process::id(),
+        temp_number()
+    ));
+    if make_link(target, &temp).is_err() {
+        return false;
+    }
+    let placed = fs::rename(&temp, at).is_ok();
+    if !placed {
+        let _ = fs::remove_file(&temp);
+    }
+    placed
+}
+
+/// The `names` that `folder` already holds, which a run would replace.
+pub fn existing_files<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut existing: Vec<String> = Vec::new();
+    for name in names {
+        if folder.join(name).exists() && !existing.iter().any(|n| n == name) {
+            existing.push(name.to_owned());
+        }
+    }
+    existing
+}
 
 /// Folder sink implementing [`CollectorOutput`] without writing through existing symlinks.
 pub struct FolderCollectorOutput {
@@ -71,14 +127,7 @@ impl CollectorOutput for FolderCollectorOutput {
         if !is_safe_output_name(name) {
             return false;
         }
-        let path = self.folder.join(name);
-        if fs::symlink_metadata(&path).is_ok() && fs::remove_file(&path).is_err() {
-            return false;
-        }
-        let Ok(mut file) = File::create(&path) else {
-            return false;
-        };
-        file.write_all(bytes).is_ok() && file.flush().is_ok()
+        replace_file(&self.folder.join(name), bytes)
     }
 
     fn link(&mut self, name: &str, target: &str) -> bool {
@@ -101,28 +150,11 @@ impl CollectorOutput for FolderCollectorOutput {
         if same_file(&at, &abs_target) {
             return true;
         }
-        if fs::symlink_metadata(&at).is_ok() && fs::remove_file(&at).is_err() {
-            return false;
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&abs_target, &at).is_ok()
-        }
-        #[cfg(windows)]
-        {
-            // Windows requires Developer Mode or elevation for symlinks; fall back to a hard link.
-            std::os::windows::fs::symlink_file(&abs_target, &at)
-                .or_else(|_| fs::hard_link(&abs_target, &at))
-                .is_ok()
-        }
+        replace_link(&abs_target, &at)
     }
 
     fn label(&mut self, utf8_text: &str) -> bool {
-        let path = self.folder.join(INCOMPLETE_LABEL);
-        let Ok(mut file) = File::create(&path) else {
-            return false;
-        };
-        file.write_all(utf8_text.as_bytes()).is_ok() && file.flush().is_ok()
+        replace_file(&self.folder.join(INCOMPLETE_LABEL), utf8_text.as_bytes())
     }
 
     fn unlabel(&mut self) -> bool {
@@ -148,16 +180,13 @@ struct ZipEntry {
     offset: u32,
 }
 
-static ZIP_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// Atomic PKZIP archive sink implementing [`CollectorOutput`] via `flate2` + `crc32fast`.
+/// PKZIP archive sink implementing [`CollectorOutput`]; an existing archive is replaced only by a
+/// successful `commit`.
 pub struct ZipCollectorOutput {
     archive: PathBuf,
-    temp_path: Option<PathBuf>,
-    file: Option<File>,
     folder_failed: bool,
     entries: Vec<ZipEntry>,
-    offset: u32,
+    bytes: Vec<u8>,
     dos_time: u16,
     dos_date: u16,
 }
@@ -166,20 +195,15 @@ impl ZipCollectorOutput {
     pub fn new(archive: impl Into<PathBuf>) -> Self {
         Self {
             archive: archive.into(),
-            temp_path: None,
-            file: None,
             folder_failed: false,
             entries: Vec::new(),
-            offset: 0,
+            bytes: Vec::new(),
             dos_time: 0,
             dos_date: (46 << 9) | (1 << 5) | 1,
         }
     }
 
     fn add_entry(&mut self, utf8_name: &[u8], data: &[u8]) -> bool {
-        let Some(ref mut file) = self.file else {
-            return false;
-        };
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
         if encoder.write_all(data).is_err() {
             return false;
@@ -187,15 +211,21 @@ impl ZipCollectorOutput {
         let Ok(deflated) = encoder.finish() else {
             return false;
         };
-        let crc = crc32fast::hash(data);
+        let (Ok(compressed), Ok(size), Ok(offset)) = (
+            u32::try_from(deflated.len()),
+            u32::try_from(data.len()),
+            u32::try_from(self.bytes.len()),
+        ) else {
+            return false;
+        };
         let entry = ZipEntry {
             name: utf8_name.to_vec(),
-            crc,
-            compressed: deflated.len() as u32,
-            size: data.len() as u32,
-            offset: self.offset,
+            crc: crc32fast::hash(data),
+            compressed,
+            size,
+            offset,
         };
-        let mut header = Vec::with_capacity(30 + utf8_name.len());
+        let header = &mut self.bytes;
         header.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         header.extend_from_slice(&20u16.to_le_bytes());
         header.extend_from_slice(&0x0800u16.to_le_bytes());
@@ -208,20 +238,9 @@ impl ZipCollectorOutput {
         header.extend_from_slice(&(utf8_name.len() as u16).to_le_bytes());
         header.extend_from_slice(&0u16.to_le_bytes());
         header.extend_from_slice(utf8_name);
-        if file.write_all(&header).is_err() || file.write_all(&deflated).is_err() {
-            return false;
-        }
-        self.offset = self
-            .offset
-            .wrapping_add((header.len() + deflated.len()) as u32);
+        header.extend_from_slice(&deflated);
         self.entries.push(entry);
         true
-    }
-}
-
-impl Drop for ZipCollectorOutput {
-    fn drop(&mut self) {
-        self.discard();
     }
 }
 
@@ -235,17 +254,8 @@ impl CollectorOutput for ZipCollectorOutput {
             self.folder_failed = true;
             return false;
         }
-        let seq = ZIP_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let mut temp_name = self.archive.file_name().unwrap_or_default().to_os_string();
-        temp_name.push(format!(".hikari-tmp-{}-{seq}", std::process::id()));
-        let temp_path = self.archive.with_file_name(temp_name);
-        let Ok(file) = File::create(&temp_path) else {
-            return false;
-        };
-        self.file = Some(file);
-        self.temp_path = Some(temp_path);
         self.entries.clear();
-        self.offset = 0;
+        self.bytes.clear();
         true
     }
 
@@ -273,10 +283,7 @@ impl CollectorOutput for ZipCollectorOutput {
     }
 
     fn commit(&mut self) -> bool {
-        let Some(mut file) = self.file.take() else {
-            return false;
-        };
-        let Some(temp_path) = self.temp_path.take() else {
+        let Ok(directory_offset) = u32::try_from(self.bytes.len()) else {
             return false;
         };
         let mut directory = Vec::new();
@@ -307,32 +314,16 @@ impl CollectorOutput for ZipCollectorOutput {
         end.extend_from_slice(&(self.entries.len() as u16).to_le_bytes());
         end.extend_from_slice(&(self.entries.len() as u16).to_le_bytes());
         end.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-        end.extend_from_slice(&self.offset.to_le_bytes());
+        end.extend_from_slice(&directory_offset.to_le_bytes());
         end.extend_from_slice(&0u16.to_le_bytes());
 
-        let wrote = file.write_all(&directory).is_ok()
-            && file.write_all(&end).is_ok()
-            && file.flush().is_ok();
-        drop(file);
-        if !wrote {
-            let _ = fs::remove_file(&temp_path);
-            return false;
-        }
-        #[cfg(windows)]
-        if self.archive.exists() {
-            let _ = fs::remove_file(&self.archive);
-        }
-        if fs::rename(&temp_path, &self.archive).is_err() {
-            let _ = fs::remove_file(&temp_path);
-            return false;
-        }
-        true
+        self.bytes.extend_from_slice(&directory);
+        self.bytes.extend_from_slice(&end);
+        replace_file(&self.archive, &self.bytes)
     }
 
     fn discard(&mut self) {
-        self.file.take();
-        if let Some(temp_path) = self.temp_path.take() {
-            let _ = fs::remove_file(&temp_path);
-        }
+        self.entries.clear();
+        self.bytes.clear();
     }
 }
