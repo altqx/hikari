@@ -22,7 +22,7 @@ use hikari_audio_core::{
     line_selection_with_duration, touches_audio_setting,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent, PanelState};
-use hikari_document::{DocumentSession, LineId, Selection, SessionDiff};
+use hikari_document::{DocumentId, DocumentSession, LineId, Selection, SessionDiff};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
@@ -345,6 +345,7 @@ pub struct AudioPanelView {
 /// Snapshot of the workspace's active document read by the audio display between session events.
 #[derive(Default)]
 struct LiveSession {
+    document: Option<DocumentId>,
     spans: Vec<AudioLineSpan>,
     active_idx: i32,
     active_id: Option<LineId>,
@@ -1119,9 +1120,9 @@ impl AudioPanelView {
             active_idx: -1,
             ..LiveSession::default()
         };
-        let entity = cx
-            .try_global::<WorkspaceHandle>()
-            .and_then(|h| h.0.read(cx).active_session_entity());
+        let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
+        live.document = workspace.and_then(|workspace| workspace.active_document());
+        let entity = workspace.and_then(|workspace| workspace.active_session_entity());
         if let Some(entity) = entity {
             let session = entity.read(cx).session();
             live.active_id = session.selection().active;
@@ -1144,13 +1145,14 @@ impl AudioPanelView {
     }
 
     fn on_workspace_session_changed(&mut self, cx: &mut Context<Self>) {
-        let previous = self.live.active_id;
+        let previous = (self.live.document, self.live.active_id);
         let previous_idx = self.live.active_idx;
         self.refresh_live_session(cx);
-        if self.live.active_id != previous {
-            self.previous_active_index = (previous_idx >= 0).then_some(previous_idx);
+        if (self.live.document, self.live.active_id) != previous {
+            self.previous_active_index =
+                (previous_idx >= 0 && self.live.document == previous.0).then_some(previous_idx);
             self.load_active_line_timing();
-            if self.display_options.auto_scroll {
+            if self.display_options.auto_scroll && self.live.active_id.is_some() {
                 self.view
                     .centre_on(self.selection_start_ms, SCROLLBAR_THICKNESS);
             }
