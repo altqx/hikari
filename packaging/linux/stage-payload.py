@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 import language_data  # noqa: E402
+import notices  # noqa: E402
 
 REQUIRED_BINARIES = ("hikarisub", "hikari-media-helper", "hikari-plugin-host", "hikari-lua-helper")
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
@@ -31,6 +32,7 @@ def stage_payload(
     bin_dir: Path,
     out_dir: Path,
     language_data_dir: Path,
+    rust_notices_dir: Path,
     vcpkg_prefix: Path | None = None,
     repo_root: Path = ROOT,
     webview_addon: Path | None = None,
@@ -122,6 +124,7 @@ def stage_payload(
 
     language_data.stage("linux-x86_64", language_data_dir, vcpkg_prefix, out_dir)
     language_data.list_dictionaries(out_dir)
+    notices.stage(rust_notices_dir, out_dir)
 
     for pkg in REQUIRED_VCPKG_LICENSES:
         src = vcpkg_prefix / "share" / pkg / "copyright"
@@ -157,11 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
     )
+    parser.add_argument("--rust-notices", type=Path, required=True, help="directory from packaging/notices.py")
     args = parser.parse_args(argv)
     bundled = stage_payload(
         args.bin_dir.resolve(),
         args.out.resolve(),
         args.language_data.resolve(),
+        args.rust_notices.resolve(),
         args.vcpkg_prefix,
         webview_addon=args.webview_addon.resolve() if args.webview_addon else None,
         vsfiltermod=args.vsfiltermod.resolve(),

@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
 import language_data  # noqa: E402
+import notices  # noqa: E402
 
 REQUIRED_VCPKG_LICENSES = ("hikari-ffms2", "ffmpeg", "zlib", "luajit", "pcre2", "clipper2", "curl", "libass")
 OPTIONAL_VCPKG_LICENSES = ("dav1d",)
@@ -154,6 +155,7 @@ def stage_windows_payload(
     bin_dir: Path,
     out_dir: Path,
     language_data_dir: Path,
+    rust_notices_dir: Path,
     symbols_out: Path | None = None,
     vcpkg_prefix: Path | None = None,
     crt_dir: Path | None = None,
@@ -257,6 +259,7 @@ def stage_windows_payload(
 
     language_data.stage("windows-x86_64", language_data_dir, vcpkg_prefix, out_dir)
     language_data.list_dictionaries(out_dir)
+    notices.stage(rust_notices_dir, out_dir)
 
     for pkg in REQUIRED_VCPKG_LICENSES:
         src = vcpkg_prefix / "share" / pkg / "copyright"
@@ -308,11 +311,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--language-data", type=Path, required=True, help="directory from packaging/language_data.py"
     )
+    parser.add_argument("--rust-notices", type=Path, required=True, help="directory from packaging/notices.py")
     args = parser.parse_args(argv)
     files = stage_windows_payload(
         bin_dir=args.bin_dir.resolve(),
         out_dir=args.out.resolve(),
         language_data_dir=args.language_data.resolve(),
+        rust_notices_dir=args.rust_notices.resolve(),
         symbols_out=args.symbols_out.resolve() if args.symbols_out else None,
         vcpkg_prefix=args.vcpkg_prefix.resolve() if args.vcpkg_prefix else None,
         crt_dir=args.crt_dir.resolve() if args.crt_dir else None,
