@@ -403,6 +403,8 @@ plugins-show = Show
 
 plugins-hikarisub-closed-while-s-panel = HikariSub closed while { $arg1 }’s panel was open.
 
+plugins-loading-the-panel = Loading the panel…
+
 plugins-the-panel-couldn-t-load = The panel couldn’t load.
 
 plugins-its-panels-stay-closed-until = Its panels stay closed until you choose Load again.

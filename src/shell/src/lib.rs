@@ -66,6 +66,7 @@ pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod unapplied_work;
 pub mod video_overlay;
 mod video_preview;
@@ -201,8 +202,8 @@ pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
 pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
-    DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
-    OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
+    OcclusionId, OcclusionRegion, OverlayOcclusion, OverlayOcclusionEvent, covers_web_views,
+    cuts_into_web_views,
 };
 pub use overlays::{
     ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
@@ -294,6 +295,7 @@ pub use text_menu::{
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
@@ -313,8 +315,7 @@ pub use wheel_scroll::{
 };
 pub use widgets::{
     BODY_TEXT_SIZE, InlineBarParts, InlineBarSeverity, OnBarClose, PushButtonKind, ToolButtonState,
-    check_box, icon_text_button, icon_tool_button, inline_bar, line_edit_key, line_field,
-    link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
+    icon_tool_button, inline_bar, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
     AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
@@ -327,7 +328,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
@@ -385,6 +387,7 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
         hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
+        hikari_dock::set_dock_tooltip(controls::HkTooltip::hk_tooltip, cx);
         cx.set_global(controls::ControlKeysBound);
         popup_kit::install_prompt_builder(cx);
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {

@@ -20,15 +20,15 @@ mod tests {
     use crate::abi::validate_abi_v1;
     use hikari_plugin_protocol::{PanelArea, TrustTier, WebViewPanelSpec};
     use hikari_webview_core::{
-        LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks, WebViewCreateConfig,
-        WebViewHandle, WebViewSnapshot,
+        LimitsProof, LogicalRect, SnapshotDone, WebViewBackend, WebViewCallbacks,
+        WebViewCreateConfig, WebViewHandle, WebViewSnapshot,
     };
     use raw_window_handle::{RawWindowHandle, WaylandWindowHandle, XcbWindowHandle};
     use std::num::NonZeroU32;
     use std::path::{Path, PathBuf};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+    use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
     use std::time::Duration;
 
     fn dummy_x11_parent() -> RawWindowHandle {
@@ -173,6 +173,19 @@ mod tests {
             Ok(())
         }
 
+        fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+            let event = format!("scale:{scale}");
+            test_state().events.lock().unwrap().push(event);
+            Ok(())
+        }
+
+        fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
+            let widths: Vec<f32> = places.iter().map(|place| place.width).collect();
+            let event = format!("cut_out:{widths:?}");
+            test_state().events.lock().unwrap().push(event);
+            Ok(())
+        }
+
         fn evaluate_script(&self, js: &str) -> Result<(), String> {
             if test_state().panic_on_eval.load(Ordering::Relaxed) {
                 panic!("boom inside addon");
@@ -234,9 +247,15 @@ mod tests {
         }
     }
 
+    static LIMITS: LazyLock<LimitsProof> = LazyLock::new(LimitsProof::default);
+
     impl WebViewBackend for TestBackend {
         fn name(&self) -> &'static str {
             "wry"
+        }
+
+        fn limits_proof(&self) -> &LimitsProof {
+            &LIMITS
         }
 
         fn uses_https_scheme(&self) -> bool {
@@ -337,6 +356,11 @@ mod tests {
         handle
             .park_offscreen(LogicalRect::new(0.0, 0.0, 400.0, 300.0))
             .unwrap();
+        handle
+            .cut_out(&[5.0, 7.0].map(|width| LogicalRect::new(0.0, 0.0, width, 1.0)))
+            .unwrap();
+        handle.cut_out(&[]).unwrap();
+        handle.set_scale(1.5).unwrap();
         handle
             .load_url("hikari-plugin://demo-plugin/next.html")
             .unwrap();
