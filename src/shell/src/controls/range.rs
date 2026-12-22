@@ -319,6 +319,7 @@ impl RenderOnce for Slider {
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
+    aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
 }
@@ -327,9 +328,15 @@ impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
         Self {
             id: id.into(),
+            aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
             height: 6.0,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
     }
 
     pub fn height(mut self, height: f32) -> Self {
@@ -354,6 +361,9 @@ impl RenderOnce for ProgressBar {
             .border_1()
             .border_color(rgba(c.line))
             .overflow_hidden();
+        if let Some(label) = self.aria_label {
+            track = track.aria_label(label);
+        }
         match self.fraction {
             Some(fraction) => {
                 track = track.aria_numeric_value(f64::from(fraction)).child(
@@ -426,6 +436,7 @@ pub struct ScrollBar {
     id: ElementId,
     handle: gpui::ScrollHandle,
     style: ScrollBarStyle,
+    thickness: f32,
 }
 
 #[derive(Default)]
@@ -476,7 +487,14 @@ impl ScrollBar {
             id: id.into(),
             handle: handle.clone(),
             style: ScrollBarStyle::Fusion,
+            thickness: Self::THICKNESS,
         }
+    }
+
+    /// The thumb's width; a bar whose QML sets `width: 6` keeps Fusion's padding and draws 2 px.
+    pub fn thickness(mut self, thickness: f32) -> Self {
+        self.thickness = thickness;
+        self
     }
 
     pub fn style(mut self, style: ScrollBarStyle) -> Self {
@@ -488,13 +506,14 @@ impl ScrollBar {
 impl RenderOnce for ScrollBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let thickness = self.thickness;
         let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
         let pad = match self.style {
             ScrollBarStyle::Fusion => 2.0,
             ScrollBarStyle::Grid => 0.0,
         };
         let minimum = match self.style {
-            ScrollBarStyle::Fusion => Self::THICKNESS + 2.0 * pad,
+            ScrollBarStyle::Fusion => thickness + 2.0 * pad,
             ScrollBarStyle::Grid => 24.0,
         };
         let dragging = drag.read(cx).grab.is_some();
@@ -522,7 +541,7 @@ impl RenderOnce for ScrollBar {
                         );
                         window.paint_quad(
                             gpui::fill(thumb, gpui::Hsla::from(thumb_ink))
-                                .corner_radii(gpui::Corners::all(px(Self::THICKNESS / 2.0))),
+                                .corner_radii(gpui::Corners::all(px(thickness / 2.0))),
                         );
                     }
                 },
@@ -533,7 +552,7 @@ impl RenderOnce for ScrollBar {
         let hover = drag.clone();
         let mut bar = div()
             .id(self.id)
-            .w(px(Self::THICKNESS + 2.0 * pad))
+            .w(px(thickness + 2.0 * pad))
             .h_full()
             .p(px(pad))
             .flex_shrink_0()
@@ -546,7 +565,7 @@ impl RenderOnce for ScrollBar {
             });
         if self.style == ScrollBarStyle::Grid {
             bar = bar
-                .rounded(px(Self::THICKNESS / 2.0))
+                .rounded(px(thickness / 2.0))
                 .bg(rgba(c.field))
                 .border_1()
                 .border_color(rgba(c.line));

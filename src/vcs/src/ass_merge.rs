@@ -1,12 +1,14 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 
-use crate::ass_diff::{
-    AssLineSnapshot, LineDiffKind, ParsedAss, ParsedStyleSection, diff_lines_q875,
-    parse_ass_for_diff,
-};
+use crate::ass_diff::{AssLineSnapshot, diff_lines_q875};
+use crate::ass_rows::{AssRow, AssSection, RowName, TextForm, read_sections};
 use crate::error::{VcsFailure, VcsProblem};
+use crate::text_diff::TIME_FOR_SHORTEST;
 
 /// User choice for resolving one line conflict in the Merge tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,39 +47,45 @@ pub struct HeaderConflict {
     pub theirs: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-enum MergedEventSlot {
-    Clean(String),
-    Conflict(usize),
+/// Aegisub's own view state, such as the scroll position. Yours always wins.
+pub(crate) const VIEW_STATE: &[u8] = b"[Aegisub Project Garbage]";
+
+/// How a row is known on all three sides.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum RowId {
+    Named(RowName),
+    /// A comment, a blank line or another row without a name, by its place in the base's section.
+    NamelessOfBase(usize),
+    /// One that isn't in the base: the place it was added before, and which one of its text there.
+    NamelessAdded(usize, RowName),
+    LineOfBase(usize),
+    LineOfOurs(usize),
+    LineOfTheirs(usize),
 }
 
 #[derive(Debug, Clone)]
-enum MergedHeaderSlot {
-    Clean(String),
-    Conflict(usize),
+enum Merged {
+    Row(AssRow),
+    LineConflict(usize, Sides),
+    HeaderConflict(usize, Sides),
 }
 
 #[derive(Debug, Clone)]
-struct MergedSection {
-    header: String,
-    format_raw: Option<String>,
-    entries: Vec<MergedHeaderSlot>,
+struct Sides {
+    ours: Option<AssRow>,
+    theirs: Option<AssRow>,
 }
 
-/// Result of a 3-way per-Line ASS merge.
+/// Result of a three-way merge of a subtitle file by Line.
 #[derive(Debug, Clone)]
 pub struct AssMergeResult {
     pub auto_merged_lines: usize,
     pub auto_merged_headers: usize,
     pub line_conflicts: Vec<LineConflict>,
     pub header_conflicts: Vec<HeaderConflict>,
-    eol: &'static str,
-    header_sections: Vec<MergedSection>,
-    events_header: String,
-    events_format: Option<String>,
-    events_prefix: Vec<String>,
-    events: Vec<MergedEventSlot>,
-    trailing_sections: Vec<String>,
+    form: TextForm,
+    eol: &'static [u8],
+    rows: Vec<Merged>,
 }
 
 impl AssMergeResult {
@@ -89,7 +97,7 @@ impl AssMergeResult {
         self.line_conflicts.len() + self.header_conflicts.len()
     }
 
-    /// Renders the merged ASS file after every conflict has been given a resolution.
+    /// The merged file once every conflict has a resolution.
     pub fn render_resolved(
         &self,
         line_resolutions: &[ConflictResolution],
@@ -103,590 +111,477 @@ impl AssMergeResult {
                 "Every merge conflict must be resolved before finishing.",
             ));
         }
-
-        let eol = self.eol;
-        let mut out = String::new();
-
-        for sec in &self.header_sections {
-            if !sec.header.is_empty() {
-                out.push_str(&sec.header);
-                out.push_str(eol);
-            }
-            if let Some(fmt) = &sec.format_raw {
-                out.push_str(fmt);
-                out.push_str(eol);
-            }
-            for slot in &sec.entries {
-                match slot {
-                    MergedHeaderSlot::Clean(raw) => {
-                        out.push_str(raw);
-                        out.push_str(eol);
+        let mut out = RowWriter::new(self.eol);
+        for merged in &self.rows {
+            match merged {
+                Merged::Row(row) => out.row(row),
+                Merged::LineConflict(id, sides) => match &line_resolutions[*id] {
+                    ConflictResolution::TakeOurs => out.rows(&sides.ours),
+                    ConflictResolution::TakeTheirs => out.rows(&sides.theirs),
+                    ConflictResolution::TakeBoth => {
+                        out.rows(&sides.ours);
+                        out.rows(&sides.theirs);
                     }
-                    MergedHeaderSlot::Conflict(cid) => {
-                        let conflict = &self.header_conflicts[*cid];
-                        let chosen = match &header_resolutions[*cid] {
-                            HeaderResolution::TakeOurs => conflict.ours.as_deref(),
-                            HeaderResolution::TakeTheirs => conflict.theirs.as_deref(),
-                            HeaderResolution::Custom(s) => Some(s.as_str()),
-                        };
-                        if let Some(raw) = chosen {
-                            out.push_str(raw);
-                            out.push_str(eol);
-                        }
-                    }
-                }
-            }
-            out.push_str(eol);
-        }
-
-        out.push_str(&self.events_header);
-        out.push_str(eol);
-        if let Some(fmt) = &self.events_format {
-            out.push_str(fmt);
-            out.push_str(eol);
-        }
-        for extra in &self.events_prefix {
-            out.push_str(extra);
-            out.push_str(eol);
-        }
-        for slot in &self.events {
-            match slot {
-                MergedEventSlot::Clean(raw) => {
-                    out.push_str(raw);
-                    out.push_str(eol);
-                }
-                MergedEventSlot::Conflict(cid) => {
-                    let conflict = &self.line_conflicts[*cid];
-                    match &line_resolutions[*cid] {
-                        ConflictResolution::TakeOurs => {
-                            if let Some(o) = &conflict.ours {
-                                out.push_str(&o.raw);
-                                out.push_str(eol);
-                            }
-                        }
-                        ConflictResolution::TakeTheirs => {
-                            if let Some(t) = &conflict.theirs {
-                                out.push_str(&t.raw);
-                                out.push_str(eol);
-                            }
-                        }
-                        ConflictResolution::TakeBoth => {
-                            if let Some(o) = &conflict.ours {
-                                out.push_str(&o.raw);
-                                out.push_str(eol);
-                            }
-                            if let Some(t) = &conflict.theirs {
-                                out.push_str(&t.raw);
-                                out.push_str(eol);
-                            }
-                        }
-                        ConflictResolution::Custom(s) => {
-                            out.push_str(s);
-                            out.push_str(eol);
-                        }
-                    }
-                }
+                    ConflictResolution::Custom(text) => out.text(text),
+                },
+                Merged::HeaderConflict(id, sides) => match &header_resolutions[*id] {
+                    HeaderResolution::TakeOurs => out.rows(&sides.ours),
+                    HeaderResolution::TakeTheirs => out.rows(&sides.theirs),
+                    HeaderResolution::Custom(text) => out.text(text),
+                },
             }
         }
-        for trailing in &self.trailing_sections {
-            out.push_str(eol);
-            out.push_str(trailing);
-        }
-        Ok(out.into_bytes())
+        Ok(self.form.encode(out.bytes))
     }
 
-    /// Renders the merged ASS file with Git conflict markers around conflicting items only.
+    /// The merged file with Git's conflict markers around the conflicts only.
     pub fn render_with_conflict_markers(
         &self,
         ours_label: &str,
         theirs_label: &str,
         marker_size: usize,
     ) -> Vec<u8> {
-        let len = marker_size.max(7);
-        let open = "<".repeat(len);
-        let mid = "=".repeat(len);
-        let close = ">".repeat(len);
-        let eol = self.eol;
-        let mut out = String::new();
-
-        for sec in &self.header_sections {
-            if !sec.header.is_empty() {
-                out.push_str(&sec.header);
-                out.push_str(eol);
-            }
-            if let Some(fmt) = &sec.format_raw {
-                out.push_str(fmt);
-                out.push_str(eol);
-            }
-            for slot in &sec.entries {
-                match slot {
-                    MergedHeaderSlot::Clean(raw) => {
-                        out.push_str(raw);
-                        out.push_str(eol);
-                    }
-                    MergedHeaderSlot::Conflict(cid) => {
-                        let c = &self.header_conflicts[*cid];
-                        out.push_str(&format!("{open} {ours_label}{eol}"));
-                        if let Some(o) = &c.ours {
-                            out.push_str(o);
-                            out.push_str(eol);
-                        }
-                        out.push_str(&format!("{mid}{eol}"));
-                        if let Some(t) = &c.theirs {
-                            out.push_str(t);
-                            out.push_str(eol);
-                        }
-                        out.push_str(&format!("{close} {theirs_label}{eol}"));
-                    }
-                }
-            }
-            out.push_str(eol);
-        }
-
-        out.push_str(&self.events_header);
-        out.push_str(eol);
-        if let Some(fmt) = &self.events_format {
-            out.push_str(fmt);
-            out.push_str(eol);
-        }
-        for extra in &self.events_prefix {
-            out.push_str(extra);
-            out.push_str(eol);
-        }
-        for slot in &self.events {
-            match slot {
-                MergedEventSlot::Clean(raw) => {
-                    out.push_str(raw);
-                    out.push_str(eol);
-                }
-                MergedEventSlot::Conflict(cid) => {
-                    let c = &self.line_conflicts[*cid];
-                    out.push_str(&format!("{open} {ours_label}{eol}"));
-                    if let Some(o) = &c.ours {
-                        out.push_str(&o.raw);
-                        out.push_str(eol);
-                    }
-                    out.push_str(&format!("{mid}{eol}"));
-                    if let Some(t) = &c.theirs {
-                        out.push_str(&t.raw);
-                        out.push_str(eol);
-                    }
-                    out.push_str(&format!("{close} {theirs_label}{eol}"));
+        let marker = |sign: &str| sign.repeat(marker_size.max(7));
+        let mut out = RowWriter::new(self.eol);
+        for merged in &self.rows {
+            match merged {
+                Merged::Row(row) => out.row(row),
+                Merged::LineConflict(_, sides) | Merged::HeaderConflict(_, sides) => {
+                    out.text(&format!("{} {ours_label}", marker("<")));
+                    out.rows(&sides.ours);
+                    out.text(&marker("="));
+                    out.rows(&sides.theirs);
+                    out.text(&format!("{} {theirs_label}", marker(">")));
                 }
             }
         }
-        for trailing in &self.trailing_sections {
-            out.push_str(eol);
-            out.push_str(trailing);
-        }
-        out.into_bytes()
+        self.form.encode(out.bytes)
     }
 }
 
-#[derive(Debug, Clone)]
-enum BaseLineOp {
-    Keep,
-    Replace(AssLineSnapshot),
-    Delete,
+struct RowWriter {
+    bytes: Vec<u8>,
+    eol: &'static [u8],
 }
 
-struct SideChanges {
-    ops: Vec<BaseLineOp>,
-    insertions: Vec<Vec<AssLineSnapshot>>,
-}
+impl RowWriter {
+    fn new(eol: &'static [u8]) -> Self {
+        let bytes = Vec::new();
+        Self { bytes, eol }
+    }
 
-fn project_side_changes(base: &[AssLineSnapshot], side: &[AssLineSnapshot]) -> SideChanges {
-    let rows = diff_lines_q875(base, side);
-    let mut ops = vec![BaseLineOp::Keep; base.len()];
-    let mut insertions = vec![Vec::new(); base.len() + 1];
-    let mut current_base = 0usize;
-
-    for row in rows {
-        match row.kind {
-            LineDiffKind::Unchanged => {
-                if let Some(idx) = row.old_index {
-                    ops[idx] = BaseLineOp::Keep;
-                    current_base = idx + 1;
-                }
-            }
-            LineDiffKind::Changed => {
-                if let (Some(idx), Some(new_line)) = (row.old_index, row.new_line) {
-                    ops[idx] = BaseLineOp::Replace(new_line);
-                    current_base = idx + 1;
-                }
-            }
-            LineDiffKind::Removed => {
-                if let Some(idx) = row.old_index {
-                    ops[idx] = BaseLineOp::Delete;
-                    current_base = idx + 1;
-                }
-            }
-            LineDiffKind::Added => {
-                if let Some(new_line) = row.new_line {
-                    insertions[current_base].push(new_line);
-                }
-            }
+    fn start_row(&mut self) {
+        if !self.bytes.is_empty() && !self.bytes.ends_with(b"\n") {
+            self.bytes.extend_from_slice(self.eol);
         }
     }
 
-    SideChanges { ops, insertions }
-}
-
-/// Performs a 3-way per-Line ASS merge across `base`, `ours`, and `theirs` per Q840/Q875.
-pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> AssMergeResult {
-    let b = parse_ass_for_diff(base);
-    let o = parse_ass_for_diff(ours);
-    let t = parse_ass_for_diff(theirs);
-
-    let mut header_conflicts = Vec::new();
-    let mut auto_merged_headers = 0usize;
-    let mut header_sections = Vec::new();
-
-    merge_property_sections(
-        &b,
-        &o,
-        &t,
-        &mut header_sections,
-        &mut header_conflicts,
-        &mut auto_merged_headers,
-    );
-    merge_style_sections(
-        &b,
-        &o,
-        &t,
-        &mut header_sections,
-        &mut header_conflicts,
-        &mut auto_merged_headers,
-    );
-
-    let ours_changes = project_side_changes(&b.lines, &o.lines);
-    let theirs_changes = project_side_changes(&b.lines, &t.lines);
-
-    let mut events = Vec::new();
-    let mut line_conflicts = Vec::new();
-    let mut auto_merged_lines = 0usize;
-
-    for gap in 0..=b.lines.len() {
-        merge_insertions(
-            &ours_changes.insertions[gap],
-            &theirs_changes.insertions[gap],
-            &mut events,
-            &mut auto_merged_lines,
-        );
-
-        if gap == b.lines.len() {
-            break;
-        }
-        let base_line = &b.lines[gap];
-        match (&ours_changes.ops[gap], &theirs_changes.ops[gap]) {
-            (BaseLineOp::Keep, BaseLineOp::Keep) => {
-                events.push(MergedEventSlot::Clean(base_line.raw.clone()));
-            }
-            (BaseLineOp::Keep, BaseLineOp::Replace(tl)) => {
-                events.push(MergedEventSlot::Clean(tl.raw.clone()));
-                auto_merged_lines += 1;
-            }
-            (BaseLineOp::Replace(ol), BaseLineOp::Keep) => {
-                events.push(MergedEventSlot::Clean(ol.raw.clone()));
-                auto_merged_lines += 1;
-            }
-            (BaseLineOp::Keep, BaseLineOp::Delete)
-            | (BaseLineOp::Delete, BaseLineOp::Keep)
-            | (BaseLineOp::Delete, BaseLineOp::Delete) => {
-                auto_merged_lines += 1;
-            }
-            (BaseLineOp::Replace(ol), BaseLineOp::Replace(tl)) if ol.semantic_eq(tl) => {
-                events.push(MergedEventSlot::Clean(ol.raw.clone()));
-                auto_merged_lines += 1;
-            }
-            (BaseLineOp::Replace(ol), BaseLineOp::Replace(tl)) => {
-                let id = line_conflicts.len();
-                line_conflicts.push(LineConflict {
-                    id,
-                    base: Some(base_line.clone()),
-                    ours: Some(ol.clone()),
-                    theirs: Some(tl.clone()),
-                });
-                events.push(MergedEventSlot::Conflict(id));
-            }
-            (BaseLineOp::Replace(ol), BaseLineOp::Delete) => {
-                let id = line_conflicts.len();
-                line_conflicts.push(LineConflict {
-                    id,
-                    base: Some(base_line.clone()),
-                    ours: Some(ol.clone()),
-                    theirs: None,
-                });
-                events.push(MergedEventSlot::Conflict(id));
-            }
-            (BaseLineOp::Delete, BaseLineOp::Replace(tl)) => {
-                let id = line_conflicts.len();
-                line_conflicts.push(LineConflict {
-                    id,
-                    base: Some(base_line.clone()),
-                    ours: None,
-                    theirs: Some(tl.clone()),
-                });
-                events.push(MergedEventSlot::Conflict(id));
-            }
-        }
+    fn row(&mut self, row: &AssRow) {
+        self.start_row();
+        self.bytes.extend_from_slice(&row.text);
+        self.bytes.extend_from_slice(&row.line_end);
     }
 
-    AssMergeResult {
-        auto_merged_lines,
-        auto_merged_headers,
-        line_conflicts,
-        header_conflicts,
-        eol: o.eol,
-        header_sections,
-        events_header: o.events_header,
-        events_format: o.events_format.or(b.events_format),
-        events_prefix: o.events_prefix,
-        events,
-        trailing_sections: o.trailing_sections,
+    fn rows<'a>(&mut self, rows: impl IntoIterator<Item = &'a AssRow>) {
+        rows.into_iter().for_each(|row| self.row(row));
+    }
+
+    fn text(&mut self, text: &str) {
+        self.start_row();
+        self.bytes.extend_from_slice(text.as_bytes());
+        self.bytes.extend_from_slice(self.eol);
     }
 }
 
-fn merge_insertions(
-    ours: &[AssLineSnapshot],
-    theirs: &[AssLineSnapshot],
-    events: &mut Vec<MergedEventSlot>,
-    auto_merged_lines: &mut usize,
-) {
-    if ours.is_empty() && theirs.is_empty() {
-        return;
+/// Merges `ours` and `theirs`, which both come from `base`, by Line and by header key.
+///
+/// The result is `ours` with what `theirs` changed; everything else keeps its bytes. `None` when
+/// a side has no events, such as an `.hss` file, when both changed a section whose fields they order
+/// differently, or when their encodings don't fit together: such files can only be merged as text.
+pub fn merge_ass_three_way(base: &[u8], ours: &[u8], theirs: &[u8]) -> Option<AssMergeResult> {
+    if [base, ours, theirs].into_iter().any(TextForm::repeats_bom) {
+        return None;
     }
-    if theirs.is_empty() {
-        for l in ours {
-            events.push(MergedEventSlot::Clean(l.raw.clone()));
-            *auto_merged_lines += 1;
-        }
-        return;
+    let form = TextForm::of(ours);
+    let [base, ours, theirs] = [base, ours, theirs].map(TextForm::decode);
+    if !form.can_hold(&theirs) {
+        return None;
     }
-    if ours.is_empty() {
-        for l in theirs {
-            events.push(MergedEventSlot::Clean(l.raw.clone()));
-            *auto_merged_lines += 1;
-        }
-        return;
-    }
-    if ours.len() == theirs.len()
-        && ours
-            .iter()
-            .zip(theirs.iter())
-            .all(|(a, b)| a.semantic_eq(b))
+    let eol: &'static [u8] = match ours.iter().position(|&b| b == b'\n') {
+        Some(at) if ours[..at].ends_with(b"\r") => b"\r\n",
+        _ => b"\n",
+    };
+    let [mut base, ours, mut theirs] =
+        [base, ours, theirs].map(|text: Cow<'_, [u8]>| read_sections(&text));
+    if ![&ours, &theirs]
+        .iter()
+        .all(|sections| sections.iter().any(AssSection::is_events))
     {
-        for l in ours {
-            events.push(MergedEventSlot::Clean(l.raw.clone()));
-            *auto_merged_lines += 1;
-        }
-        return;
+        return None;
     }
-
-    let mut combined: Vec<(i64, u8, usize, &AssLineSnapshot)> = Vec::new();
-    for (idx, l) in ours.iter().enumerate() {
-        combined.push((l.start_us, 0, idx, l));
+    for section in base.iter_mut().chain(&mut theirs) {
+        let rows = section.header.iter_mut().chain(&mut section.rows);
+        rows.for_each(|row| row.use_line_ends(eol));
     }
-    for (idx, l) in theirs.iter().enumerate() {
-        if !ours.iter().any(|o| o.semantic_eq(l)) {
-            combined.push((l.start_us, 1, idx, l));
-        }
-    }
-    combined.sort_by_key(|&(start_us, side, idx, _)| (start_us, side, idx));
-    for (_, _, _, line) in combined {
-        events.push(MergedEventSlot::Clean(line.raw.clone()));
-        *auto_merged_lines += 1;
-    }
+    let mut merge = Merge {
+        ids: LineIds::of(&base, &ours, &theirs),
+        result: AssMergeResult {
+            auto_merged_lines: 0,
+            auto_merged_headers: 0,
+            line_conflicts: Vec::new(),
+            header_conflicts: Vec::new(),
+            form,
+            eol,
+            rows: Vec::new(),
+        },
+    };
+    merge.sections(&base, &ours, &theirs)?;
+    Some(merge.result)
 }
 
-fn merge_property_sections(
-    b: &ParsedAss,
-    o: &ParsedAss,
-    t: &ParsedAss,
-    out: &mut Vec<MergedSection>,
-    conflicts: &mut Vec<HeaderConflict>,
-    auto_merged: &mut usize,
-) {
-    let mut names: Vec<&String> = b
-        .property_sections
-        .keys()
-        .chain(o.property_sections.keys())
-        .chain(t.property_sections.keys())
-        .collect();
-    names.sort();
-    names.dedup();
+struct LineIds {
+    base: Vec<RowId>,
+    ours: Vec<RowId>,
+    theirs: Vec<RowId>,
+}
 
-    for sec in names {
-        let bm = prop_map(b.property_sections.get(sec));
-        let om = prop_map(o.property_sections.get(sec));
-        let tm = prop_map(t.property_sections.get(sec));
-
-        let mut key_order: Vec<String> = Vec::new();
-        for list in [
-            b.property_sections.get(sec),
-            o.property_sections.get(sec),
-            t.property_sections.get(sec),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for (k, _, _) in list {
-                if !key_order.contains(k) {
-                    key_order.push(k.clone());
-                }
+impl LineIds {
+    fn of(base: &[AssSection], ours: &[AssSection], theirs: &[AssSection]) -> Self {
+        let [base, ours, theirs] = [base, ours, theirs].map(|sections| {
+            let rows = sections.iter().flat_map(|section| &section.rows);
+            let lines = rows.filter_map(|row| row.line.clone().map(|(_, line)| line));
+            lines.collect::<Vec<_>>()
+        });
+        let ours_places = places_in_base(&base, &ours);
+        let theirs_places = places_in_base(&base, &theirs);
+        let mut added_by_ours: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (line, place) in ours_places.iter().enumerate() {
+            if let Place::AddedBefore(next) = place {
+                added_by_ours.entry(*next).or_default().push(line);
             }
         }
-
-        let mut merger = KeyedSectionMerger {
-            section: sec,
-            entries: Vec::new(),
-            conflicts,
-            auto_merged,
-        };
-        for key in key_order {
-            merger.push(
-                &key,
-                bm.get(key.as_str()).copied(),
-                om.get(key.as_str()).copied(),
-                tm.get(key.as_str()).copied(),
-            );
-        }
-        out.push(MergedSection {
-            header: sec.clone(),
-            format_raw: None,
-            entries: merger.entries,
-        });
-    }
-}
-
-fn prop_map(list: Option<&Vec<(String, String, String)>>) -> BTreeMap<&str, (&str, &str)> {
-    list.into_iter()
-        .flatten()
-        .map(|(k, v, raw)| (k.as_str(), (v.as_str(), raw.as_str())))
-        .collect()
-}
-
-fn merge_style_sections(
-    b: &ParsedAss,
-    o: &ParsedAss,
-    t: &ParsedAss,
-    out: &mut Vec<MergedSection>,
-    conflicts: &mut Vec<HeaderConflict>,
-    auto_merged: &mut usize,
-) {
-    let mut names: Vec<&String> = b
-        .style_sections
-        .keys()
-        .chain(o.style_sections.keys())
-        .chain(t.style_sections.keys())
-        .collect();
-    names.sort();
-    names.dedup();
-
-    for sec in names {
-        let bs = b.style_sections.get(sec);
-        let os = o.style_sections.get(sec);
-        let ts = t.style_sections.get(sec);
-
-        let bm = style_map(bs);
-        let om = style_map(os);
-        let tm = style_map(ts);
-
-        let mut order: Vec<String> = Vec::new();
-        for s in [bs, os, ts].into_iter().flatten() {
-            for (name, _, _) in &s.styles {
-                if !order.contains(name) {
-                    order.push(name.clone());
-                }
+        let theirs_ids = theirs_places.iter().enumerate().map(|(line, place)| {
+            let next = match place {
+                Place::Matches(line) => return RowId::LineOfBase(*line),
+                Place::AddedBefore(next) => next,
+            };
+            let same_place = added_by_ours.entry(*next).or_default();
+            let same = |&at: &usize| ours[at].semantic_eq(&theirs[line]);
+            match same_place.iter().position(same) {
+                Some(at) => RowId::LineOfOurs(same_place.remove(at)),
+                None => RowId::LineOfTheirs(line),
             }
-        }
-
-        let mut merger = KeyedSectionMerger {
-            section: sec,
-            entries: Vec::new(),
-            conflicts,
-            auto_merged,
-        };
-        for name in order {
-            merger.push(
-                &name,
-                bm.get(name.as_str()).copied(),
-                om.get(name.as_str()).copied(),
-                tm.get(name.as_str()).copied(),
-            );
-        }
-
-        let format_raw = os
-            .and_then(|s| s.format_raw.clone())
-            .or_else(|| bs.and_then(|s| s.format_raw.clone()))
-            .or_else(|| ts.and_then(|s| s.format_raw.clone()));
-        out.push(MergedSection {
-            header: sec.clone(),
-            format_raw,
-            entries: merger.entries,
         });
+        let theirs = theirs_ids.collect();
+        let ours_ids = ours_places
+            .iter()
+            .enumerate()
+            .map(|(line, place)| match place {
+                Place::Matches(line) => RowId::LineOfBase(*line),
+                Place::AddedBefore(_) => RowId::LineOfOurs(line),
+            });
+        Self {
+            base: (0..base.len()).map(RowId::LineOfBase).collect(),
+            ours: ours_ids.collect(),
+            theirs,
+        }
     }
 }
 
-fn style_map(sec: Option<&ParsedStyleSection>) -> BTreeMap<&str, (&str, &str)> {
-    sec.into_iter()
-        .flat_map(|s| s.styles.iter())
-        .map(|(name, _, raw)| (name.as_str(), (raw.as_str(), raw.as_str())))
-        .collect()
+enum Place {
+    Matches(usize),
+    AddedBefore(usize),
 }
 
-struct KeyedSectionMerger<'a> {
-    section: &'a str,
-    entries: Vec<MergedHeaderSlot>,
-    conflicts: &'a mut Vec<HeaderConflict>,
-    auto_merged: &'a mut usize,
+fn places_in_base(base: &[AssLineSnapshot], side: &[AssLineSnapshot]) -> Vec<Place> {
+    let mut next = 0;
+    let mut places = Vec::with_capacity(side.len());
+    for row in diff_lines_q875(base, side) {
+        if let Some(line) = row.old_index {
+            next = line + 1;
+        }
+        if row.new_index.is_some() {
+            places.push(match row.old_index {
+                Some(line) => Place::Matches(line),
+                None => Place::AddedBefore(next),
+            });
+        }
+    }
+    places
 }
 
-impl KeyedSectionMerger<'_> {
-    fn push(
+/// The ids of a section's rows. Rows without a name match the base's by their order.
+fn row_ids(
+    (base, base_lines): (&[AssRow], &[RowId]),
+    (side, side_lines): (&[AssRow], &[RowId]),
+) -> Vec<RowId> {
+    let known = |rows: &[AssRow], lines: &[RowId]| {
+        let ids = rows.iter().map(|row| match &row.line {
+            Some((line, _)) => lines[*line].clone(),
+            None if row.is_nameless() => RowId::Named(RowName {
+                count: 0,
+                ..row.name.clone()
+            }),
+            None => RowId::Named(row.name.clone()),
+        });
+        ids.collect::<Vec<_>>()
+    };
+    let (base, mut ids) = (known(base, base_lines), known(side, side_lines));
+    let mut added = HashMap::new();
+    let deadline = Some(Instant::now() + TIME_FOR_SHORTEST);
+    for change in capture_diff_slices_deadline(Algorithm::Myers, &base, &ids.clone(), deadline) {
+        let is_equal = matches!(change, DiffOp::Equal { .. });
+        let (from, to) = (change.old_range(), change.new_range());
+        for (offset, at) in to.enumerate() {
+            if !side[at].is_nameless() {
+                continue;
+            }
+            ids[at] = if is_equal {
+                RowId::NamelessOfBase(from.start + offset)
+            } else {
+                let mut name = side[at].name.clone();
+                let count: &mut usize = added.entry((from.end, name.text.clone())).or_default();
+                *count += 1;
+                name.count = *count;
+                RowId::NamelessAdded(from.end, name)
+            };
+        }
+    }
+    ids
+}
+
+/// What became of one of our rows, and what theirs adds after it.
+#[derive(Default)]
+struct OurPlace {
+    merged: Option<Merged>,
+    is_ours_alone: bool,
+    is_line: bool,
+    start: i64,
+    then: Vec<Merged>,
+}
+
+fn all_rows(section: &AssSection) -> Vec<Merged> {
+    section.all_rows().cloned().map(Merged::Row).collect()
+}
+
+struct Merge {
+    ids: LineIds,
+    result: AssMergeResult,
+}
+
+impl Merge {
+    fn sections(
         &mut self,
-        key: &str,
-        bv: Option<(&str, &str)>,
-        ov: Option<(&str, &str)>,
-        tv: Option<(&str, &str)>,
-    ) {
-        let b_val = bv.map(|(v, _)| v);
-        let o_val = ov.map(|(v, _)| v);
-        let t_val = tv.map(|(v, _)| v);
-
-        if o_val == t_val {
-            if let Some((_, raw)) = ov {
-                self.entries.push(MergedHeaderSlot::Clean(raw.to_owned()));
+        base: &[AssSection],
+        ours: &[AssSection],
+        theirs: &[AssSection],
+    ) -> Option<()> {
+        let names = |sections: &[AssSection]| {
+            let names = sections.iter().map(|section| section.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        let find = |sections: &'_ [AssSection], name: &RowName| {
+            sections.iter().position(|section| section.name == *name)
+        };
+        let (our_names, their_names) = (names(ours), names(theirs));
+        let only_they_changed_the_order = our_names == names(base);
+        let (mut order, others) = if only_they_changed_the_order {
+            (their_names, our_names)
+        } else {
+            (our_names, their_names)
+        };
+        let mut after = 0;
+        for name in others {
+            if let Some(at) = order.iter().position(|known| *known == name) {
+                after = at + 1;
+            } else {
+                order.insert(after, name);
+                after += 1;
             }
-            if o_val != b_val {
-                *self.auto_merged += 1;
-            }
-            return;
         }
-        if o_val == b_val {
-            if let Some((_, raw)) = tv {
-                self.entries.push(MergedHeaderSlot::Clean(raw.to_owned()));
-            }
-            *self.auto_merged += 1;
-            return;
+        for name in order {
+            let was = find(base, &name).map(|at| &base[at]);
+            let our = find(ours, &name).map(|at| &ours[at]);
+            let their = find(theirs, &name).map(|at| &theirs[at]);
+            let rows = match (our, their) {
+                (Some(our), Some(their)) => self.section(was, our, their)?,
+                (Some(alone), None) | (None, Some(alone)) => {
+                    self.result.auto_merged_headers += 1;
+                    if was.is_some_and(|was| was.is_same_as(alone)) {
+                        Vec::new()
+                    } else {
+                        all_rows(alone)
+                    }
+                }
+                (None, None) => Vec::new(),
+            };
+            self.result.rows.extend(rows);
         }
-        if t_val == b_val {
-            if let Some((_, raw)) = ov {
-                self.entries.push(MergedHeaderSlot::Clean(raw.to_owned()));
-            }
-            *self.auto_merged += 1;
-            return;
-        }
-
-        let id = self.conflicts.len();
-        self.conflicts.push(HeaderConflict {
-            id,
-            section: self.section.to_owned(),
-            key: key.to_owned(),
-            base: bv.map(|(_, r)| r.to_owned()),
-            ours: ov.map(|(_, r)| r.to_owned()),
-            theirs: tv.map(|(_, r)| r.to_owned()),
-        });
-        self.entries.push(MergedHeaderSlot::Conflict(id));
+        Some(())
     }
+
+    fn section(
+        &mut self,
+        base: Option<&AssSection>,
+        ours: &AssSection,
+        theirs: &AssSection,
+    ) -> Option<Vec<Merged>> {
+        let taken_whole = match base {
+            Some(base) if base.is_exactly(theirs) => Some(ours),
+            Some(base) if base.is_exactly(ours) => Some(theirs),
+            _ => None,
+        };
+        if ours.field_order() != theirs.field_order() {
+            return taken_whole.map(all_rows);
+        }
+        let base_rows = base.map_or(&[][..], |base| &base.rows);
+        let base_side = (base_rows, &*self.ids.base);
+        let base_ids = row_ids(base_side, base_side);
+        let our_ids = row_ids(base_side, (&ours.rows, &self.ids.ours));
+        let their_ids = row_ids(base_side, (&theirs.rows, &self.ids.theirs));
+        let places_of = |ids: &[RowId]| -> HashMap<RowId, usize> {
+            let ids = ids.iter().enumerate();
+            ids.map(|(at, id)| (id.clone(), at)).collect()
+        };
+        let (base_at, ours_at) = (places_of(&base_ids), places_of(&our_ids));
+        let theirs_at = places_of(&their_ids);
+        let header = &ours.header;
+
+        let mut places = vec![OurPlace::default()];
+        for (row, id) in ours.rows.iter().zip(&our_ids) {
+            let was = base_at.get(id).map(|&at| &base_rows[at]);
+            let their = theirs_at.get(id).map(|&at| &theirs.rows[at]);
+            places.push(OurPlace {
+                merged: self.row(ours, was, Some(row), their),
+                is_ours_alone: was.is_none() && their.is_none(),
+                is_line: row.line.is_some(),
+                start: row.start(),
+                then: Vec::new(),
+            });
+        }
+        let mut after = 0;
+        for (row, id) in theirs.rows.iter().zip(&their_ids) {
+            if let Some(at) = ours_at.get(id) {
+                after = at + 1;
+                continue;
+            }
+            let was = base_at.get(id).map(|&at| &base_rows[at]);
+            if let Some(merged) = self.row(ours, was, None, Some(row)) {
+                after = place_for(row, &places, after);
+                places[after].then.push(merged);
+            }
+        }
+        if let Some(section) = taken_whole {
+            return Some(all_rows(section));
+        }
+        let rows = places
+            .into_iter()
+            .flat_map(|place| place.merged.into_iter().chain(place.then));
+        Some(
+            header
+                .iter()
+                .cloned()
+                .map(Merged::Row)
+                .chain(rows)
+                .collect(),
+        )
+    }
+
+    fn row(
+        &mut self,
+        section: &AssSection,
+        base: Option<&AssRow>,
+        ours: Option<&AssRow>,
+        theirs: Option<&AssRow>,
+    ) -> Option<Merged> {
+        let both = |a: Option<&AssRow>, b: Option<&AssRow>, are: fn(&AssRow, &AssRow) -> bool| {
+            match (a, b) {
+                (Some(a), Some(b)) => are(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            }
+        };
+        let same = |a, b| both(a, b, AssRow::is_same_as);
+        let exactly = |a, b| both(a, b, AssRow::is_exactly);
+        let is_line = [base, ours, theirs]
+            .into_iter()
+            .flatten()
+            .any(|row| row.line.is_some());
+        let kept = if exactly(ours, base) {
+            theirs
+        } else if exactly(theirs, base) || same(ours, theirs) || same(theirs, base) {
+            ours
+        } else if same(ours, base) {
+            theirs
+        } else if section.name.text.eq_ignore_ascii_case(VIEW_STATE) {
+            ours
+        } else {
+            return Some(self.conflict(section, is_line, base, ours, theirs));
+        };
+        if !same(ours, base) || !same(theirs, base) {
+            *if is_line {
+                &mut self.result.auto_merged_lines
+            } else {
+                &mut self.result.auto_merged_headers
+            } += 1;
+        }
+        kept.cloned().map(Merged::Row)
+    }
+
+    fn conflict(
+        &mut self,
+        section: &AssSection,
+        is_line: bool,
+        base: Option<&AssRow>,
+        ours: Option<&AssRow>,
+        theirs: Option<&AssRow>,
+    ) -> Merged {
+        let sides = Sides {
+            ours: ours.cloned(),
+            theirs: theirs.cloned(),
+        };
+        if is_line {
+            let id = self.result.line_conflicts.len();
+            let line = |row: Option<&AssRow>| Some(row?.line.as_ref()?.1.clone());
+            self.result.line_conflicts.push(LineConflict {
+                id,
+                base: line(base),
+                ours: line(ours),
+                theirs: line(theirs),
+            });
+            return Merged::LineConflict(id, sides);
+        }
+        let id = self.result.header_conflicts.len();
+        let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let text = |row: Option<&AssRow>| row.map(|row| shown(&row.text));
+        let header = section.header.as_ref();
+        let name = ours.or(theirs).map(|row| shown(&row.name.text));
+        self.result.header_conflicts.push(HeaderConflict {
+            id,
+            section: header.map_or_else(String::new, |header| shown(&header.text)),
+            key: name.unwrap_or_default(),
+            base: text(base),
+            ours: text(ours),
+            theirs: text(theirs),
+        });
+        Merged::HeaderConflict(id, sides)
+    }
+}
+
+/// Where among our rows a row that only theirs has goes, at the earliest after `after`. Where
+/// both sides added Lines, they are ordered by start, ours first (Q882).
+fn place_for(row: &AssRow, places: &[OurPlace], after: usize) -> usize {
+    let mut best = after;
+    let next = places.iter().enumerate().skip(after + 1);
+    for (at, place) in next.take_while(|(_, place)| place.is_ours_alone || place.merged.is_none()) {
+        if !place.is_ours_alone {
+            continue;
+        }
+        match (row.line.is_some(), place.is_line) {
+            (true, true) if place.start <= row.start() => best = at,
+            (true, false) => {}
+            (false, false) => best = at,
+            _ => break,
+        }
+    }
+    best
 }

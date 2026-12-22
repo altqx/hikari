@@ -6,13 +6,12 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentValue;
-use hikari_panel_video::VideoFrameSource as _;
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, MediaSessionHandle, Modality,
     WorkspaceHandle, open_dialog_window,
 };
 use hikari_video::frame::PixelFormat;
-use hikari_video::sources::{Ratio, length_text, rate_decimal, rate_is_rounded};
+use hikari_video::sources::{Ratio, is_dummy_video, length_text, rate_decimal, rate_is_rounded};
 
 use super::kit::{DialogHandle, Palette, Tip, push_button, tr, tr_args};
 use crate::video_wiring::LiveVideoHandle;
@@ -113,9 +112,10 @@ fn gather(cx: &App) -> Option<Details> {
     let live = cx
         .try_global::<LiveVideoHandle>()
         .map(|h| Arc::clone(&h.0))?;
-    let shown = live.metadata()?;
     let (path, meta, _, _) = live.timeline_snapshot()?;
-    let dummy = path.is_none() && shown.path_label.starts_with("?dummy");
+    let dummy = path
+        .as_ref()
+        .is_some_and(|path| is_dummy_video(&path.to_string_lossy()));
     let file = if dummy {
         tr(cx, "video-dummy-video").to_string()
     } else {

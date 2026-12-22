@@ -36,8 +36,8 @@ use hikari_shell::{
     DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
     KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
     PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WindowSpelling, WorkspaceHandle, active_theme,
+    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
+    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
     show_context_menu, window_spell_checker,
 };
@@ -73,6 +73,7 @@ pub const PANEL_GRID: &str = "grid";
 
 const PLAYING_FRAME_MARKS_INTERVAL: Duration = Duration::from_millis(100);
 const CELL_PAD_X: f32 = 4.0;
+const KEYBOARD_MENU_INSET: f32 = 12.0;
 const CHAR_WIDTH_ESTIMATE: f32 = 7.5;
 // MUST KILL: a typical font's underline position, because gpui keeps the real one private
 const UNDERLINE_OFFSET_EM: f32 = 0.1;
@@ -1705,12 +1706,9 @@ impl GridView {
     /// Where a menu opened from the keyboard goes: under the current cell, in window coordinates.
     pub fn keyboard_menu_anchor(&self) -> Point<Pixels> {
         let row = self.current_row().unwrap_or(0);
-        let col = self
-            .current_column()
-            .min(self.column_count().saturating_sub(1));
-        let cell = self.cell_rect(row, col);
+        let cell = self.cell_rect(row, 0);
         point(
-            self.origin.x + cell.origin.x,
+            self.origin.x + px(KEYBOARD_MENU_INSET),
             self.origin.y + cell.origin.y + cell.size.height,
         )
     }
@@ -1839,16 +1837,8 @@ impl GridView {
         }
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        if self.own_menus
-            && (ks.key == "menu"
-                || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control))
-        {
-            self.show_row_menu_from_keyboard(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         if (ks.modifiers.control || ks.modifiers.platform)
             && !ks.modifiers.alt
             && ks.key.eq_ignore_ascii_case("a")
@@ -2032,6 +2022,11 @@ impl Render for GridView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_key_down(cx.listener(Self::on_key_down))
+            .when(self.own_menus, |grid| {
+                grid.on_action(cx.listener(|this, _: &ShowFocusedContextMenu, window, cx| {
+                    this.show_row_menu_from_keyboard(window, cx);
+                }))
+            })
             .child(SubtitleGridElement {
                 view: cx.entity().clone(),
             });

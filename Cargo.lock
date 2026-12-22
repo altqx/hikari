@@ -2955,7 +2955,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3271,7 +3271,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3421,7 +3421,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.11#60b226513e43e46bcb5ed9724732f09826f1ee69"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.12#53a96e4471cd95d90f058dfebefdfd434eb100d4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3744,6 +3744,7 @@ dependencies = [
  "hikari-thread-store",
  "httparse",
  "jiff 1.1.1",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -3774,6 +3775,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
  "jiff 1.1.1",
  "serde_json",
 ]
@@ -3862,6 +3864,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-text-encoding",
+ "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
  "hikari-tools-ui",
@@ -3966,6 +3969,7 @@ dependencies = [
  "hikari-helper-messages",
  "hikari-hotkeys",
  "hikari-lua-protocol",
+ "hikari-node-effects",
  "hikari-package-info",
  "hikari-seams",
  "hikari-settings",
@@ -3980,6 +3984,7 @@ dependencies = [
 name = "hikari-automation-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
  "hikari-a11y",
@@ -3991,7 +3996,6 @@ dependencies = [
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-lua-protocol",
- "hikari-node-effects",
  "hikari-seams",
  "hikari-settings",
  "hikari-shell",
@@ -4034,6 +4038,7 @@ name = "hikari-document"
 version = "0.1.0"
 dependencies = [
  "hikari-ass",
+ "hikari-file-port",
  "hikari-perf",
  "hikari-subtitle",
  "hikari-task-pool",
@@ -4118,8 +4123,6 @@ dependencies = [
 name = "hikari-file-port"
 version = "0.1.0"
 dependencies = [
- "hikari-document",
- "hikari-subtitle",
  "hikari-task-pool",
 ]
 
@@ -4237,6 +4240,7 @@ dependencies = [
  "hikari-ass",
  "hikari-subtitle",
  "memchr",
+ "serde_json",
  "sha2 0.11.3",
 ]
 
@@ -4485,6 +4489,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "hikari-ass",
+ "hikari-automation",
  "hikari-dock",
  "hikari-document",
  "hikari-i18n",
@@ -4676,8 +4681,10 @@ name = "hikari-panel-video"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-a11y",
  "hikari-dock",
+ "hikari-grid-core",
  "hikari-i18n",
  "hikari-seams",
  "hikari-settings",
@@ -4857,6 +4864,7 @@ dependencies = [
  "hikari-shell",
  "hikari-theme",
  "hikari-video",
+ "hikari-workspace",
  "serde_json",
 ]
 
@@ -4876,6 +4884,7 @@ dependencies = [
  "gpui-component",
  "gpui_platform",
  "hikari-a11y",
+ "hikari-automation",
  "hikari-crash-report",
  "hikari-dock",
  "hikari-document",
@@ -5087,11 +5096,16 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
+ "hikari-file-port",
+ "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
  "serde",
  "serde_json",
+ "similar",
+ "ureq",
+ "url",
 ]
 
 [[package]]

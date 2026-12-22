@@ -13,9 +13,5 @@ layer = "L0"
 [dependencies]
 hikari-task-pool.workspace = true
 
-[dev-dependencies]
-hikari-document.workspace = true
-hikari-subtitle.workspace = true
-
 [lints]
 workspace = true

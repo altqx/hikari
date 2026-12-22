@@ -19,6 +19,7 @@ use hikari_editor_core::{
 use hikari_seams::{EditorField, EditorFocusRequest, SpellMark, TextOffsetSpace};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
     EditedCaret, EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle,
@@ -1608,6 +1609,9 @@ impl EditorPanel {
                 }
             })
         });
+        if ok && advance {
+            note_line_advanced(cx);
+        }
         self.refresh_spell_marks(EditorTextRole::Original, cx);
         if self.state.translation_mode() {
             self.refresh_spell_marks(EditorTextRole::Translation, cx);
