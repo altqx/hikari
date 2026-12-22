@@ -39,6 +39,8 @@ pub struct TabReview {
     pub by_child: Vec<(String, usize)>,
 }
 
+const NEW_TAB_GAP: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DocumentTabBarEvent {
     CloseRequested(DocumentId),
@@ -138,6 +140,18 @@ impl DocumentTabBar {
     pub fn shown(cx: &App) -> bool {
         cx.try_global::<WorkspaceHandle>()
             .is_some_and(|ws| !ws.0.read(cx).open_documents().is_empty())
+    }
+
+    /// The width that shows the current tab whole beside the new-tab button, as last drawn.
+    pub fn minimum_width(&self, cx: &App) -> Pixels {
+        let tabs = Self::tabs(cx);
+        let drawn = |index| {
+            self.scroll
+                .bounds_for_item(index)
+                .map_or(px(0.0), |bounds| bounds.size.width)
+        };
+        let current = tabs.iter().position(|tab| tab.current).map(drawn);
+        current.unwrap_or_default() + px(NEW_TAB_GAP) + drawn(tabs.len())
     }
 
     fn keep_current_in_view(&self, cx: &App) {
@@ -566,8 +580,8 @@ impl Render for DocumentTabBar {
             window,
             cx,
         )
-        .when(dir.is_rtl(), |d| d.mr(px(4.0)))
-        .when(!dir.is_rtl(), |d| d.ml(px(4.0)))
+        .when(dir.is_rtl(), |d| d.mr(px(NEW_TAB_GAP)))
+        .when(!dir.is_rtl(), |d| d.ml(px(NEW_TAB_GAP)))
         .role(Role::Button)
         .aria_label(new_tab_label.clone())
         .tooltip(text_tooltip(new_tab_label))

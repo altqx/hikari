@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -17,17 +18,19 @@ use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, EditorTextRole, TagCleanupOptions, TagFamilies,
     TagFamily, TimeFieldRole,
 };
+use hikari_grammar::checked_text;
 use hikari_seams::{
     EditorField, ProblemMarker, ProblemSeverity, TextOffsetSpace, Timecodes, VideoMetadata,
 };
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
-    CommandRegistry, EditorFocusEntity, EditorFocusHandle, HotkeyWindow, I18nEntity, I18nHandle,
-    InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText, MediaSessionEntity,
-    MediaSessionHandle, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
-    SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle, edited_caret,
-    install_shell_globals, line_selection, register_shell_window, select_in_line,
+    CommandRegistry, EditorFocusEntity, EditorFocusHandle, GrammarMark, HotkeyWindow, I18nEntity,
+    I18nHandle, InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText,
+    MediaSessionEntity, MediaSessionHandle, ProblemsEntity, ProblemsHandle, SettingsEntity,
+    SettingsHandle, SharedSessionEntity, SharedSessionHandle, WindowGrammar, WorkspaceEntity,
+    WorkspaceHandle, edited_caret, install_shell_globals, line_selection, register_shell_window,
+    select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -929,4 +932,63 @@ fn commands_and_selections_stay_in_the_window_they_come_from(cx: &mut TestAppCon
         assert_eq!(first.read(cx).state().text(), "s\\hign");
         assert_eq!(second.read(cx).state().text(), "sign");
     });
+}
+
+#[gpui::test]
+fn a_grammar_suggestion_changes_only_its_words_when_tags_are_hidden(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    vcx.update(|_, cx| {
+        cx.set_global(WindowGrammar::new(
+            Rc::new(|_, raw, format, _| {
+                let checked = checked_text(raw, format).text;
+                let (Some(at), Some(start)) = (raw.find("there"), checked.find("there")) else {
+                    return Vec::new();
+                };
+                vec![GrammarMark {
+                    range: at..at + 5,
+                    checked: start..start + 5,
+                    text: "there".to_owned(),
+                    message: String::new(),
+                    suggestions: vec!["their".to_owned()],
+                    word: false,
+                    group: None,
+                    group_name: String::new(),
+                }]
+            }),
+            Rc::new(|_, _| {}),
+        ));
+    });
+    open_sample_line(vcx, 0);
+    let menu_at = |offset: usize, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.open_context_menu_for(EditorTextRole::Original, offset, false, window, cx);
+                p.context_menu().spelling_suggestions.clone()
+            })
+        })
+    };
+    panel.update(vcx, |p, cx| p.set_show_tags(false, cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        panel.read_with(vcx, |p, _| p.state().text().to_owned()),
+        "Hi there"
+    );
+    assert!(menu_at(1, vcx).is_empty());
+    assert_eq!(menu_at(8, vcx), ["their"]);
+
+    let take = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            panel.update(cx, |p, cx| p.trigger_spelling_suggestion(0, window, cx))
+        })
+    };
+    let stored = |vcx: &mut VisualTestContext| {
+        panel.read_with(vcx, |p, _| {
+            p.state().raw_text(EditorTextRole::Original).to_owned()
+        })
+    };
+    assert!(take(vcx));
+    assert_eq!(stored(vcx), "{\\i1}Hi{\\i0} their");
+    assert!(!take(vcx), "the text is no longer the one that was checked");
+    assert_eq!(stored(vcx), "{\\i1}Hi{\\i0} their");
+    assert!(menu_at(8, vcx).is_empty());
 }

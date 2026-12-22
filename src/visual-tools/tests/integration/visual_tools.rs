@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
 use hikari_ass::load_ass;
-use hikari_document::DocumentSession;
+use hikari_document::{DocumentSession, SubtitleDocument};
 use hikari_seams::{CombineOp, JoinType, ShapeClipper};
 use hikari_shape::Point;
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, SharedLine};
 use hikari_visual_tools::{
     FAMILY_COUNT, Family, Gesture, HikariShapeClipper, Key, LEGACY_FAMILY_COUNT, NamedHandle,
-    Overlay, PointF, SourceGeometry, families, family_info, family_of_hotkey, keys,
+    Overlay, PointF, PreviewLines, SourceGeometry, families, family_info, family_of_hotkey, keys,
     make_visual_tool, named_handle_at, source_aspect_ratio, vector_clip_option_of_hotkey,
 };
 
@@ -213,13 +213,15 @@ fn visual_gesture_preview_holds_only_the_shown_lines() {
     let mut g = Gesture::begin(&session, vec![all[0], all[2]], "Visual positioning tool").unwrap();
     g.stage(all[0], b"{\\pos(1,1)}first".to_vec(), false);
     g.stage(all[2], b"{\\pos(3,3)}third".to_vec(), false);
-    let texts = |time: i64, playing: bool| -> Vec<String> {
-        let preview = g.preview(session.document(), time, playing);
-        preview
-            .lines()
-            .map(|l| String::from_utf8_lossy(&l.text).into_owned())
-            .collect()
+    let mut kept = PreviewLines::default();
+    let mut shown = |g: &Gesture, document: &SubtitleDocument, time: i64, playing: bool| {
+        let preview = g.preview(document, time, playing, &mut kept);
+        let texts = preview.lines().map(|l| l.text.clone());
+        texts
+            .map(|text| String::from_utf8(text).expect("UTF-8"))
+            .collect::<Vec<_>>()
     };
+    let mut texts = |time, playing| shown(&g, session.document(), time, playing);
     assert_eq!(texts(1500, false), vec!["{\\pos(1,1)}first"]);
     assert_eq!(texts(1994, false), vec!["{\\pos(1,1)}first"]);
     assert_eq!(texts(1995, false), vec!["{\\pos(1,1)}first", "second"]);
@@ -236,30 +238,21 @@ fn visual_gesture_preview_holds_only_the_shown_lines() {
         vec!["{\\pos(1,1)}first", "{\\pos(3,3)}third", "note"]
     );
     assert_eq!(session.document().lines().count(), 4);
-}
 
-#[test]
-fn visual_gesture_preview_from_base_matches_preview_across_staged_edits() {
-    let session = load_session(SCRIPT);
-    let all = ids(&session);
-    let mut g = Gesture::begin(&session, vec![all[0], all[2]], "Visual positioning tool").unwrap();
-    let base = g.preview_base(session.document(), 1995, false);
-    for step in 1..=3 {
-        let updated = format!("{{\\pos({step},{step})}}first").into_bytes();
-        g.stage(all[0], updated, false);
-        let via_base: Vec<Vec<u8>> = g
-            .preview_from_base(&base)
-            .lines()
-            .map(|l| l.text.clone())
-            .collect();
-        let via_full: Vec<Vec<u8>> = g
-            .preview(session.document(), 1995, false)
-            .lines()
-            .map(|l| l.text.clone())
-            .collect();
-        assert_eq!(via_base, via_full);
-        assert_eq!(via_base.len(), 2);
-    }
+    assert_eq!(texts(1995, false), vec!["{\\pos(1,1)}first", "second"]);
+    g.stage(all[0], b"{\\pos(2,2)}first".to_vec(), false);
+    let mut edited = session.document().clone();
+    let mut second = line_of(&session, all[1]).clone();
+    second.text = b"edited".to_vec();
+    assert!(edited.replace_line(SharedLine::new(second)));
+    assert_eq!(
+        shown(&g, session.document(), 1995, false),
+        vec!["{\\pos(2,2)}first", "second"]
+    );
+    assert_eq!(
+        shown(&g, &edited, 1995, false),
+        vec!["{\\pos(2,2)}first", "edited"]
+    );
 }
 
 #[test]

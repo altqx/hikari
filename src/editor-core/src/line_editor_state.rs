@@ -1310,7 +1310,8 @@ impl LineEditorState {
         }
     }
 
-    fn active_record(&self, session: &DocumentSession) -> Option<Line> {
+    /// The active line as it is stored, with what is typed so far.
+    pub fn active_record(&self, session: &DocumentSession) -> Option<Line> {
         let active = session.selection().active?;
         if session.draft_line() == Some(active) {
             return session.draft_record();
