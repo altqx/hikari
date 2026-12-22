@@ -497,7 +497,9 @@ impl WebViewPanelSession {
             return Ok(());
         }
         self.parked = false;
-        if let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds) {
+        if self.page_opened
+            && let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds)
+        {
             handle.set_bounds(bounds)?;
         }
         Ok(())
@@ -908,7 +910,12 @@ mod tests {
         session.push_panel_message(&json!("early"));
         let record = Arc::clone(&backend.records()[0]);
         assert_eq!(record.lock().unwrap().scripts.len(), 1);
-        assert!(record.lock().unwrap().bounds_history.is_empty());
+        let place = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        let places = || record.lock().unwrap().bounds_history.clone();
+        assert_eq!(places(), [place.parked_offscreen()]);
+        session.park_for_overlay().unwrap();
+        session.restore_from_overlay().unwrap();
+        assert!(!places().contains(&place));
 
         let event = session.handle_ipc_raw(page_opened, Instant::now(), &bridge);
         assert_eq!(event, Some(SessionEvent::PageOpened));
@@ -917,12 +924,9 @@ mod tests {
             panel_message_push_script(&json!("early"))
         );
         session.reveal(true).unwrap();
-        assert!(record.lock().unwrap().bounds_history.is_empty());
+        assert!(!places().contains(&place));
         session.restore_from_overlay().unwrap();
-        assert_eq!(
-            record.lock().unwrap().bounds_history,
-            [LogicalRect::new(0.0, 0.0, 400.0, 300.0)]
-        );
+        assert_eq!(places().last(), Some(&place));
         let _ = std::fs::remove_dir_all(&base);
     }
 
