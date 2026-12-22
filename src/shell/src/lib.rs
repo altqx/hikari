@@ -51,6 +51,7 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
+pub mod qt_controls;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -272,8 +273,10 @@ pub use unapplied_work::{
     register_unapplied_work,
 };
 pub use video_overlay::{
-    PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
-    VideoPointerEvent, VideoPointerKind, VisualTool,
+    FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
+    VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
+    VideoToolChromeFactory, VisualTool,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
