@@ -80,7 +80,8 @@ impl From<IdError> for HssSaveRefusal {
 /// A `.hss` file as it was opened, matched to the Document's Lines by [`LineId`].
 ///
 /// It stays as opened for as long as the Document is open, so undo brings back what an edit removed even after a save.
-#[derive(Debug)]
+/// Only [`edit_hss`](crate::edit_hss) gives the Document a changed one.
+#[derive(Debug, Clone)]
 pub struct HssBinding {
     pub(crate) hss: HssDocument,
     pub(crate) included: Option<IncludedContent>,
@@ -88,10 +89,10 @@ pub struct HssBinding {
     baseline_info: Vec<InfoPair>,
     baseline_styles: Vec<StyleRecord>,
     baseline_media: Media,
-    attachments: Attachments,
+    attachments: Arc<Attachments>,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
-    new_ids: Mutex<NewIds>,
+    new_ids: Arc<Mutex<NewIds>>,
 }
 
 /// The ids given to what was added since the file was opened, so every save writes the same ones.
@@ -260,13 +261,13 @@ impl HssBinding {
             baseline_info: info_pairs(&hss, &styles),
             baseline_styles: style_records(&styles),
             baseline_media,
-            attachments,
+            attachments: Arc::new(attachments),
             hss,
             included,
             origins,
             include_problem,
             diagnostics,
-            new_ids: Mutex::default(),
+            new_ids: Arc::default(),
         }
     }
 
