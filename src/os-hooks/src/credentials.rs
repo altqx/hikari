@@ -1,7 +1,10 @@
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hikari_seams::{CredentialStore, ServiceError};
 
@@ -34,6 +37,8 @@ impl From<CredentialError> for ServiceError {
     fn from(err: CredentialError) -> Self {
         match err {
             CredentialError::Unavailable => Self::unsupported(err.to_string()),
+            CredentialError::Denied => Self::Denied(err.to_string()),
+            CredentialError::NotPrivate => Self::NotPrivate(err.to_string()),
             other => Self::new(other.to_string()),
         }
     }
@@ -89,56 +94,182 @@ impl CredentialStore for OsCredentialStore {
     }
 }
 
-/// Per-user private file credential store sealed with Windows DPAPI, with one-time migration
-/// from an earlier [`CredentialStore`] (such as Windows Credential Manager).
+/// The service HikariSub's AI and plugin keys are stored under.
+pub const APP_KEY_SERVICE: &str = "hikarisub";
+
+/// The system's store for HikariSub's keys: Secret Service on Linux, a private folder of
+/// DPAPI-sealed files on Windows. Unavailable on Windows without a `user_folder`.
+pub fn app_key_store(user_folder: Option<&Path>) -> Arc<dyn CredentialStore> {
+    #[cfg(windows)]
+    {
+        let folder = user_folder
+            .map(|folder| folder.join("ai").join("secrets"))
+            .unwrap_or_default();
+        Arc::new(
+            FileKeyStore::new(folder)
+                .with_newer_entries(Arc::new(OsCredentialStore::new()))
+                .with_older_entries(Arc::new(QtCredentialStore)),
+        )
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = user_folder;
+        Arc::new(MovingKeyStore::new(
+            Arc::new(OsCredentialStore::new()),
+            Arc::new(QtCredentialStore),
+        ))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = user_folder;
+        Arc::new(OsCredentialStore::new())
+    }
+}
+
+/// Keeps keys in `store`. An entry in `earlier` moves there once, when its key is first read, and
+/// never after its key was saved or removed. A removed key leaves an empty entry in `store`.
+pub struct MovingKeyStore {
+    store: Arc<dyn CredentialStore>,
+    earlier: Arc<dyn CredentialStore>,
+    turn: Mutex<()>,
+}
+
+impl MovingKeyStore {
+    pub fn new(store: Arc<dyn CredentialStore>, earlier: Arc<dyn CredentialStore>) -> Self {
+        Self {
+            store,
+            earlier,
+            turn: Mutex::new(()),
+        }
+    }
+
+    fn take_turn(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remove_earlier_if_saved(&self, service: &str, account: &str, secret: &str) {
+        if self.store.read(service, account).ok().flatten().as_deref() == Some(secret) {
+            let _ = self.earlier.remove(service, account);
+        }
+    }
+}
+
+impl CredentialStore for MovingKeyStore {
+    fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+        let _turn = self.take_turn();
+        if let Some(secret) = self.store.read(service, account)? {
+            return Ok(Some(secret).filter(|secret| !secret.is_empty()));
+        }
+        let earlier = self.earlier.read(service, account).ok().flatten();
+        if let Some(secret) = &earlier
+            && self.store.write(service, account, secret).is_ok()
+        {
+            self.remove_earlier_if_saved(service, account, secret);
+        }
+        Ok(earlier)
+    }
+
+    fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), ServiceError> {
+        let _turn = self.take_turn();
+        self.store.write(service, account, secret)?;
+        self.remove_earlier_if_saved(service, account, secret);
+        Ok(())
+    }
+
+    fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        let _turn = self.take_turn();
+        let had = self
+            .store
+            .read(service, account)?
+            .is_some_and(|secret| !secret.is_empty());
+        let had_earlier = self.earlier.remove(service, account)?;
+        if !had && !had_earlier {
+            return Ok(false);
+        }
+        if self.store.write(service, account, "").is_err() && had {
+            self.store.remove(service, account)?;
+        }
+        Ok(true)
+    }
+}
+
+/// A folder of keys kept for the user alone, one file each, sealed with DPAPI on Windows.
+/// An entry in an earlier store moves here once, when its key is first read, and never after its
+/// key was saved or removed here.
 pub struct FileKeyStore {
     folder: PathBuf,
-    earlier: Option<Arc<dyn CredentialStore>>,
+    newer: Option<Arc<dyn CredentialStore>>,
+    older: Option<Arc<dyn CredentialStore>>,
+    turn: Mutex<()>,
 }
 
 impl FileKeyStore {
-    pub fn new(folder: impl Into<PathBuf>, earlier: Option<Arc<dyn CredentialStore>>) -> Self {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
-            earlier,
+            newer: None,
+            older: None,
+            turn: Mutex::new(()),
         }
+    }
+
+    /// Moves entries from `store`, which win once over a file HikariSub's Qt builds wrote.
+    pub fn with_newer_entries(mut self, store: Arc<dyn CredentialStore>) -> Self {
+        self.newer = Some(store);
+        self
+    }
+
+    /// Moves entries from `store` for keys that have no file.
+    pub fn with_older_entries(mut self, store: Arc<dyn CredentialStore>) -> Self {
+        self.older = Some(store);
+        self
     }
 
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
-    fn key_path(&self, service: &str, account: &str) -> PathBuf {
-        let mut key_id = String::with_capacity(service.len() + account.len() + 1);
-        if !service.is_empty() {
-            key_id.push_str(service);
-            key_id.push(':');
-        }
-        key_id.push_str(account);
-        let hex = hex_encode(key_id.as_bytes());
-        self.folder.join(format!("{hex}.key"))
-    }
-
-    fn save_sealed(
-        &self,
-        service: &str,
-        account: &str,
-        secret: &str,
-    ) -> Result<(), CredentialError> {
+    fn take_turn(&self) -> Result<MutexGuard<'_, ()>, CredentialError> {
         if self.folder.as_os_str().is_empty() {
             return Err(CredentialError::Unavailable);
         }
+        Ok(self.turn.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn key_path(&self, service: &str, account: &str) -> PathBuf {
+        // MUST KILL: files of APP_KEY_SERVICE are named without it, as HikariSub's Qt builds named them.
+        let key_id = match service {
+            "" | APP_KEY_SERVICE => account.to_owned(),
+            _ => format!("{service}:{account}"),
+        };
+        self.folder
+            .join(format!("{}.key", hex_encode(key_id.as_bytes())))
+    }
+
+    fn write_file(
+        &self,
+        service: &str,
+        account: &str,
+        sealed: &[u8],
+    ) -> Result<(), CredentialError> {
         fs::create_dir_all(&self.folder).map_err(|e| CredentialError::Other(e.to_string()))?;
         if !keep_for_user_alone(&self.folder) {
             return Err(CredentialError::NotPrivate);
         }
-        let sealed = seal_bytes(secret.as_bytes())?;
         let dest = self.key_path(service, account);
         let tmp = dest.with_extension("key.tmp");
-        write_private_file(&tmp, &sealed).map_err(|e| CredentialError::Other(e.to_string()))?;
-        if !keep_for_user_alone(&tmp) {
+        let contents = [SETTLED, sealed].concat();
+        let written = match write_private_file(&tmp, &contents).and_then(|()| fs::read(&tmp)) {
+            Ok(read_back) if read_back != contents => Err(CredentialError::Other(
+                "the saved key reads back differently".to_owned(),
+            )),
+            Ok(_) if !keep_for_user_alone(&tmp) => Err(CredentialError::NotPrivate),
+            Ok(_) => Ok(()),
+            Err(err) => Err(CredentialError::Other(err.to_string())),
+        };
+        if written.is_err() {
             let _ = fs::remove_file(&tmp);
-            return Err(CredentialError::NotPrivate);
+            return written;
         }
         if let Err(err) = fs::rename(&tmp, &dest) {
             let _ = fs::remove_file(&tmp);
@@ -147,36 +278,61 @@ impl FileKeyStore {
         Ok(())
     }
 
+    fn read_file(&self, service: &str, account: &str) -> Result<KeyFile, CredentialError> {
+        let bytes = fs::read(self.key_path(service, account)).map_err(|err| file_error(&err))?;
+        Ok(match bytes.strip_prefix(SETTLED) {
+            Some([]) => KeyFile::Removed,
+            Some(sealed) => KeyFile::Settled(sealed.to_vec()),
+            None => KeyFile::FromQt(bytes),
+        })
+    }
+
+    /// Deletes the earlier entries only after `secret` is on disk and can be read again.
+    fn settle(&self, service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+        let sealed = seal_bytes(secret.as_bytes())?;
+        if unseal_text(&sealed)? != secret {
+            return Err(CredentialError::Other("the key can't be sealed".to_owned()));
+        }
+        self.write_file(service, account, &sealed)?;
+        let _ = self.remove_earlier(service, account);
+        Ok(())
+    }
+
+    fn remove_earlier(&self, service: &str, account: &str) -> Result<bool, CredentialError> {
+        let [newer, older] = [&self.newer, &self.older].map(|earlier| {
+            earlier
+                .as_ref()
+                .map_or(Ok(false), |earlier| earlier.remove(service, account))
+                .map_err(|err| CredentialError::Other(err.to_string()))
+        });
+        Ok(newer? | older?)
+    }
+
     pub fn read_secret(&self, service: &str, account: &str) -> Result<String, CredentialError> {
-        if self.folder.as_os_str().is_empty() {
-            return Err(CredentialError::Unavailable);
-        }
-        let path = self.key_path(service, account);
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let plain = unseal_bytes(&bytes)?;
-                String::from_utf8(plain)
-                    .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let Some(ref earlier) = self.earlier else {
-                    return Err(CredentialError::NotFound);
-                };
-                match earlier.read(service, account) {
-                    Ok(Some(secret)) => {
-                        if self.save_sealed(service, account, &secret).is_ok() {
-                            let _ = earlier.remove(service, account);
-                        }
-                        Ok(secret)
-                    }
-                    _ => Err(CredentialError::NotFound),
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                Err(CredentialError::Denied)
-            }
-            Err(err) => Err(CredentialError::Other(err.to_string())),
-        }
+        let _turn = self.take_turn()?;
+        let from_qt = match self.read_file(service, account) {
+            Ok(KeyFile::Settled(sealed)) => return unseal_text(&sealed),
+            Ok(KeyFile::Removed) => return Err(CredentialError::NotFound),
+            Ok(KeyFile::FromQt(sealed)) => Some(sealed),
+            Err(CredentialError::NotFound) => None,
+            Err(err) => return Err(err),
+        };
+        let entry = |earlier: &Option<Arc<dyn CredentialStore>>| match earlier {
+            Some(earlier) => earlier.read(service, account),
+            None => Ok(None),
+        };
+        let secret = match (entry(&self.newer), from_qt) {
+            (Ok(Some(secret)), _) => secret,
+            (Ok(None), Some(sealed)) => unseal_text(&sealed)?,
+            (Ok(None), None) => entry(&self.older)
+                .ok()
+                .flatten()
+                .ok_or(CredentialError::NotFound)?,
+            (Err(_), Some(sealed)) => return unseal_text(&sealed),
+            (Err(_), None) => return Err(CredentialError::NotFound),
+        };
+        let _ = self.settle(service, account, &secret);
+        Ok(secret)
     }
 
     pub fn write_secret(
@@ -185,30 +341,47 @@ impl FileKeyStore {
         account: &str,
         secret: &str,
     ) -> Result<(), CredentialError> {
-        if self.folder.as_os_str().is_empty() {
-            return Err(CredentialError::Unavailable);
-        }
-        self.save_sealed(service, account, secret)
+        let _turn = self.take_turn()?;
+        self.settle(service, account, secret)
     }
 
     pub fn remove_secret(&self, service: &str, account: &str) -> Result<(), CredentialError> {
-        if self.folder.as_os_str().is_empty() {
-            return Err(CredentialError::Unavailable);
+        let _turn = self.take_turn()?;
+        let had_file = !matches!(
+            self.read_file(service, account),
+            Ok(KeyFile::Removed) | Err(CredentialError::NotFound)
+        );
+        let removed_earlier = self.remove_earlier(service, account);
+        if !had_file && removed_earlier == Ok(false) {
+            return Err(CredentialError::NotFound);
         }
-        if let Some(ref earlier) = self.earlier {
-            let _ = earlier.remove(service, account);
+        if self.write_file(service, account, &[]).is_err() && had_file {
+            fs::remove_file(self.key_path(service, account)).map_err(|err| file_error(&err))?;
         }
-        let path = self.key_path(service, account);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Err(CredentialError::NotFound)
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                Err(CredentialError::Denied)
-            }
-            Err(err) => Err(CredentialError::Other(err.to_string())),
-        }
+        removed_earlier.map(|_| ())
+    }
+}
+
+/// Starts a file whose key has moved, been saved or been removed here: its earlier entries no
+/// longer count. A removed key's file holds nothing else.
+const SETTLED: &[u8] = b"HKR1";
+
+enum KeyFile {
+    Settled(Vec<u8>),
+    Removed,
+    FromQt(Vec<u8>),
+}
+
+fn unseal_text(sealed: &[u8]) -> Result<String, CredentialError> {
+    String::from_utf8(unseal_bytes(sealed)?)
+        .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
+}
+
+fn file_error(err: &io::Error) -> CredentialError {
+    match err.kind() {
+        io::ErrorKind::NotFound => CredentialError::NotFound,
+        io::ErrorKind::PermissionDenied => CredentialError::Denied,
+        _ => CredentialError::Other(err.to_string()),
     }
 }
 
@@ -245,7 +418,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+fn write_private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -255,7 +428,8 @@ fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
         opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
-    file.write_all(data)
+    file.write_all(data)?;
+    file.sync_all()
 }
 
 #[cfg(windows)]
@@ -405,12 +579,13 @@ mod os_backend {
     }
 
     pub fn read_secret(service: &str, account: &str) -> Result<String, CredentialError> {
+        read_item(&attrs(service, account))
+    }
+
+    pub fn read_item(attrs: &HashMap<String, String>) -> Result<String, CredentialError> {
         futures_lite::future::block_on(async {
             let collection = open_collection().await?;
-            let items = collection
-                .search_items(&attrs(service, account))
-                .await
-                .map_err(map_err)?;
+            let items = collection.search_items(attrs).await.map_err(map_err)?;
             let Some(item) = items.into_iter().next() else {
                 return Err(CredentialError::NotFound);
             };
@@ -442,12 +617,13 @@ mod os_backend {
     }
 
     pub fn remove_secret(service: &str, account: &str) -> Result<(), CredentialError> {
+        remove_items(&attrs(service, account))
+    }
+
+    pub fn remove_items(attrs: &HashMap<String, String>) -> Result<(), CredentialError> {
         futures_lite::future::block_on(async {
             let collection = open_collection().await?;
-            let items = collection
-                .search_items(&attrs(service, account))
-                .await
-                .map_err(map_err)?;
+            let items = collection.search_items(attrs).await.map_err(map_err)?;
             if items.is_empty() {
                 return Err(CredentialError::NotFound);
             }
@@ -461,7 +637,7 @@ mod os_backend {
 
 #[cfg(windows)]
 mod os_backend {
-    use super::CredentialError;
+    use super::{CredentialError, unseal_bytes};
     use std::ptr;
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
@@ -486,26 +662,40 @@ mod os_backend {
     }
 
     pub fn read_secret(service: &str, account: &str) -> Result<String, CredentialError> {
-        let target = target_wide(service, account);
+        read_item(&target_wide(service, account))
+    }
+
+    /// Reads an entry of ours, or one QtKeychain split over its attributes because of its size.
+    pub fn read_item(target: &[u16]) -> Result<String, CredentialError> {
         let mut cred: *mut CREDENTIALW = ptr::null_mut();
         // SAFETY: `target` is NUL-terminated UTF-16; `cred` is freed via CredFree on success.
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut cred) };
         if ok == 0 || cred.is_null() {
             return Err(map_last_error());
         }
-        // SAFETY: `cred` points to a valid CREDENTIALW allocated by CredReadW.
-        let bytes = unsafe {
+        // SAFETY: CredReadW filled `cred`; every blob and attribute lives until CredFree.
+        let (data, split) = unsafe {
             let c = &*cred;
-            let data = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
-                Vec::new()
-            } else {
-                std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
-            };
+            let mut data = copy_blob(c.CredentialBlob, c.CredentialBlobSize);
+            for i in 0..c.AttributeCount as usize {
+                let attribute = &*c.Attributes.add(i);
+                data.extend(copy_blob(attribute.Value, attribute.ValueSize));
+            }
+            let split = c.AttributeCount > 0;
             CredFree(cred.cast());
-            data
+            (data, split)
         };
-        String::from_utf8(bytes)
+        let data = if split { unseal_bytes(&data)? } else { data };
+        String::from_utf8(data)
             .map_err(|e| CredentialError::Other(format!("invalid UTF-8 secret: {e}")))
+    }
+
+    unsafe fn copy_blob(bytes: *const u8, len: u32) -> Vec<u8> {
+        if bytes.is_null() || len == 0 {
+            return Vec::new();
+        }
+        // SAFETY: The caller passes a buffer of `len` bytes.
+        unsafe { std::slice::from_raw_parts(bytes, len as usize) }.to_vec()
     }
 
     pub fn write_secret(service: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
@@ -536,13 +726,75 @@ mod os_backend {
     }
 
     pub fn remove_secret(service: &str, account: &str) -> Result<(), CredentialError> {
-        let target = target_wide(service, account);
+        remove_items(&target_wide(service, account))
+    }
+
+    pub fn remove_items(target: &[u16]) -> Result<(), CredentialError> {
         // SAFETY: `target` is a NUL-terminated UTF-16 string.
         let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
         if ok == 0 {
             return Err(map_last_error());
         }
         Ok(())
+    }
+}
+
+/// The entries HikariSub's Qt builds left in Credential Manager or the Linux keyring, to read
+/// and remove.
+#[cfg(any(windows, target_os = "linux"))]
+struct QtCredentialStore;
+
+#[cfg(target_os = "linux")]
+impl QtCredentialStore {
+    // KWallet's Secret Service lists its own entries with the same two attributes.
+    fn target(service: &str, account: &str) -> Option<HashMap<String, String>> {
+        (service == APP_KEY_SERVICE).then(|| {
+            HashMap::from([
+                ("server".to_owned(), "HikariSub".to_owned()),
+                ("user".to_owned(), format!("ai-provider/{account}")),
+            ])
+        })
+    }
+}
+
+#[cfg(windows)]
+impl QtCredentialStore {
+    fn target(service: &str, account: &str) -> Option<Vec<u16>> {
+        (service == APP_KEY_SERVICE).then(|| {
+            format!("ai-provider/{account}@HikariSub")
+                .encode_utf16()
+                .chain([0])
+                .collect()
+        })
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+impl CredentialStore for QtCredentialStore {
+    fn read(&self, service: &str, account: &str) -> Result<Option<String>, ServiceError> {
+        let Some(target) = Self::target(service, account) else {
+            return Ok(None);
+        };
+        match os_backend::read_item(&target) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(CredentialError::NotFound) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn write(&self, _service: &str, _account: &str, _secret: &str) -> Result<(), ServiceError> {
+        Err(CredentialError::Unavailable.into())
+    }
+
+    fn remove(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        let Some(target) = Self::target(service, account) else {
+            return Ok(false);
+        };
+        match os_backend::remove_items(&target) {
+            Ok(()) => Ok(true),
+            Err(CredentialError::NotFound) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
     }
 }
 
@@ -564,5 +816,82 @@ mod os_backend {
 
     pub fn remove_secret(_service: &str, _account: &str) -> Result<(), CredentialError> {
         Err(CredentialError::Unavailable)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::ptr;
+    use windows_sys::Win32::Security::Credentials::{
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIAL_ATTRIBUTEW, CREDENTIALW,
+        CredWriteW,
+    };
+
+    fn write_as_qtkeychain(account: &str, blob: &[u8], attributes: &[&[u8]]) {
+        let mut target = QtCredentialStore::target(APP_KEY_SERVICE, account).unwrap();
+        let mut keyword: Vec<u16> = "QtKeychain Attrib\0".encode_utf16().collect();
+        let mut attributes: Vec<CREDENTIAL_ATTRIBUTEW> = attributes
+            .iter()
+            .map(|value| CREDENTIAL_ATTRIBUTEW {
+                Keyword: keyword.as_mut_ptr(),
+                Flags: 0,
+                ValueSize: value.len() as u32,
+                Value: value.as_ptr().cast_mut(),
+            })
+            .collect();
+        let entry = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: target.as_mut_ptr(),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_ptr().cast_mut(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount: attributes.len() as u32,
+            Attributes: if attributes.is_empty() {
+                ptr::null_mut()
+            } else {
+                attributes.as_mut_ptr()
+            },
+            ..CREDENTIALW::default()
+        };
+        // SAFETY: Every pointer in `entry` is valid for the synchronous call.
+        let written = unsafe { CredWriteW(&entry, 0) };
+        assert_ne!(written, 0, "{}", io::Error::last_os_error());
+    }
+
+    #[test]
+    fn entries_of_earlier_versions_move_out_of_credential_manager_once() {
+        let user_folder =
+            std::env::temp_dir().join(format!("hikari-app-keys-{}", std::process::id()));
+        let id = |name: &str| format!("test-{}-{name}", std::process::id());
+        let large = "large sign-in ".repeat(300);
+        let sealed = seal_bytes(large.as_bytes()).unwrap();
+        let (blob, rest) = sealed.split_at(2560);
+        write_as_qtkeychain(&id("qt"), b"sk-qt", &[]);
+        write_as_qtkeychain(&id("large"), blob, &rest.chunks(256).collect::<Vec<_>>());
+        let beta7 = OsCredentialStore::new();
+        beta7
+            .write_secret(APP_KEY_SERVICE, &id("beta7"), "sk-beta7")
+            .unwrap();
+
+        let store = app_key_store(Some(&user_folder));
+        for (name, secret) in [
+            ("qt", "sk-qt"),
+            ("large", large.as_str()),
+            ("beta7", "sk-beta7"),
+        ] {
+            for _ in 0..2 {
+                let read = store.read(APP_KEY_SERVICE, &id(name)).unwrap();
+                assert!(read.as_deref() == Some(secret), "{name}");
+            }
+            assert_eq!(beta7.read(APP_KEY_SERVICE, &id(name)), Ok(None), "{name}");
+            assert_eq!(
+                QtCredentialStore.read(APP_KEY_SERVICE, &id(name)),
+                Ok(None),
+                "{name}"
+            );
+            assert_eq!(store.remove(APP_KEY_SERVICE, &id(name)), Ok(true), "{name}");
+        }
+        fs::remove_dir_all(&user_folder).unwrap();
     }
 }

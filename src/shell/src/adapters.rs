@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
-use hikari_document::document_files::select_saved_active_line;
+use hikari_document::document_files::{ProjectGarbageEdit, select_saved_active_line};
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
@@ -731,7 +732,7 @@ impl SharedSessionEntity {
                             let s = session.read(cx);
                             (s.selection().clone(), s.playback())
                         };
-                        this.sync_fields(sel, pb, cx);
+                        this.sync_fields(sel, pb, event.diff.document, cx);
                     }
                 },
             )
@@ -743,20 +744,25 @@ impl SharedSessionEntity {
             }
             None => (Selection::default(), PlaybackCursor::default()),
         };
-        self.sync_fields(selection, playback, cx);
+        self.sync_fields(selection, playback, false, cx);
     }
 
     fn sync_fields(
         &mut self,
         selection: Selection,
         playback: PlaybackCursor,
+        document_changed: bool,
         cx: &mut Context<Self>,
     ) {
         let before = self.state.generations();
-        let sel_changed = self.state.set_selection(selection);
-        let pb_changed = self.state.set_playback(playback);
-        if sel_changed || pb_changed {
-            cx.emit(self.state.diff_since(before));
+        self.state.set_selection(selection);
+        self.state.set_playback(playback);
+        let diff = SessionDiff {
+            document: document_changed,
+            ..self.state.diff_since(before)
+        };
+        if diff.any() {
+            cx.emit(diff);
             cx.notify();
         }
     }
@@ -1078,6 +1084,13 @@ impl DocumentSessionEntity {
         self.session.prepare_save()
     }
 
+    /// Commits the edits that the before-history-move hooks still hold.
+    pub fn commit_pending_edits(&mut self, cx: &mut Context<Self>) {
+        let before = self.session.generations();
+        self.flush_before_history_move(cx);
+        self.finish_mutation(before, cx);
+    }
+
     pub fn prepare_save_with_flush(
         &mut self,
         cx: &mut Context<Self>,
@@ -1304,8 +1317,14 @@ pub struct WorkspaceEntity {
     save_options: SaveOptions,
     generator_version: Option<Vec<u8>>,
     tab_text_max_chars: usize,
+    project_garbage_source: Option<ProjectGarbageSource>,
     titles: HashMap<DocumentId, String>,
 }
+
+/// Builds a document's `[Aegisub Project Garbage]` edits for a save to the given destination;
+/// the flag says whether the document is the shown tab. Runs while the workspace is being updated.
+pub type ProjectGarbageSource =
+    Rc<dyn Fn(DocumentId, &Path, bool, &App) -> Vec<ProjectGarbageEdit>>;
 
 impl EventEmitter<WorkspaceChanged> for WorkspaceEntity {}
 impl EventEmitter<ActiveDocumentChanged> for WorkspaceEntity {}
@@ -1338,8 +1357,13 @@ impl WorkspaceEntity {
             save_options: SaveOptions::default(),
             generator_version: None,
             tab_text_max_chars: crate::preferences::DEFAULT_TAB_TEXT_MAX_CHARS,
+            project_garbage_source: None,
             titles: HashMap::new(),
         }
+    }
+
+    pub fn set_project_garbage_source(&mut self, source: ProjectGarbageSource) {
+        self.project_garbage_source = Some(source);
     }
 
     pub fn tab_text_max_chars(&self) -> usize {
@@ -1653,10 +1677,15 @@ impl WorkspaceEntity {
                 None
             }
         };
-        let layout = if snapshot.parts.format == SubtitleFormat::Ass {
-            layout
+        let (layout, project_garbage) = if snapshot.parts.format == SubtitleFormat::Ass {
+            let garbage = self
+                .project_garbage_source
+                .clone()
+                .map(|source| source(id, &destination, self.active == Some(id), cx))
+                .unwrap_or_default();
+            (layout, garbage)
         } else {
-            None
+            (None, Vec::new())
         };
         Ok(SavePlan {
             document: id,
@@ -1668,6 +1697,7 @@ impl WorkspaceEntity {
             generator_version: self.generator_version.clone(),
             active_line,
             layout,
+            project_garbage,
         })
     }
 

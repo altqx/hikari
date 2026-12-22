@@ -307,13 +307,11 @@ impl LastDirMemory {
         let Some(dir) = self.directory_for(role) else {
             return;
         };
-        let prefix = format!("{}\t", role.key());
-        let mut rows: Vec<String> = settings
-            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
-            .into_iter()
-            .filter(|row| !row.starts_with(&prefix))
-            .collect();
-        rows.push(format!("{prefix}{}", path_to_file_url(dir)));
+        let rows = with_picker_folder(
+            settings.list(ids::WORKSPACE_PICKER_FOLDERS, window),
+            role.key(),
+            dir,
+        );
         let _ = settings.set(ids::WORKSPACE_PICKER_FOLDERS, rows);
     }
 
@@ -322,14 +320,10 @@ impl LastDirMemory {
         window: WindowId,
         role: FileDialogRole,
     ) -> Option<PathBuf> {
-        let prefix = format!("{}\t", role.key());
-        store
-            .list(ids::WORKSPACE_PICKER_FOLDERS, window)
-            .into_iter()
-            .find_map(|row| {
-                let raw = row.strip_prefix(&prefix)?;
-                parse_picker_folder_value(raw)
-            })
+        picker_folder(
+            &store.list(ids::WORKSPACE_PICKER_FOLDERS, window),
+            role.key(),
+        )
     }
 
     /// Resolves the initial folder: explicit override -> in-memory role -> persisted picker folder -> settings hint -> fallback doc dir -> cwd.
@@ -389,6 +383,26 @@ pub fn path_to_file_url(path: &Path) -> String {
         }
     }
     encoded
+}
+
+/// The folder `kind` last picked, from `workspace.pickerFolders` rows (`<role>\t<folder url>`).
+pub fn picker_folder(rows: &[String], kind: &str) -> Option<PathBuf> {
+    let prefix = format!("{kind}\t");
+    rows.iter().find_map(|row| {
+        let raw = row.strip_prefix(&prefix)?;
+        parse_picker_folder_value(raw)
+    })
+}
+
+/// `rows` with `kind`'s `workspace.pickerFolders` entry replaced by `folder`.
+pub fn with_picker_folder(rows: Vec<String>, kind: &str, folder: &Path) -> Vec<String> {
+    let prefix = format!("{kind}\t");
+    let mut rows: Vec<String> = rows
+        .into_iter()
+        .filter(|row| !row.starts_with(&prefix))
+        .collect();
+    rows.push(format!("{prefix}{}", path_to_file_url(folder)));
+    rows
 }
 
 fn parse_picker_folder_value(raw: &str) -> Option<PathBuf> {
@@ -547,6 +561,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: false,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let filters = request.filters;
         let role = request.role;
@@ -594,6 +609,7 @@ impl FileDialogBackend for GpuiFileDialogBackend {
             directories: true,
             multiple: request.multiple,
             prompt: Some(prompt),
+            ..Default::default()
         });
         let role = request.role;
         let popups_open = hold_popups_open(cx);

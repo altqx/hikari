@@ -15,7 +15,7 @@ use gpui::{
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
-use hikari_panel_video::{CHROME_BOTTOM_HEIGHT, CHROME_TOP_HEIGHT, VideoPanelView};
+use hikari_panel_video::{CHROME_HEIGHT, VideoPanelView};
 use hikari_perf::bench::{
     BenchUnit, BenchmarkResult, RunSummary, WARM_WARMUP, wants_workload, write_report,
 };
@@ -310,7 +310,7 @@ fn summarize_runs(
 }
 
 fn bench_video_overlay_zoom_step() -> BenchmarkResult {
-    let chrome_h = (CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT) as f32;
+    let chrome_h = CHROME_HEIGHT as f32;
     let mut cx = TestAppContext::single();
     let (_root, panel, vcx) =
         build_harness(&mut cx, overlay_50k_script(), 1000.0, 562.0 + chrome_h);
@@ -392,7 +392,7 @@ fn bench_video_overlay_zoom_step() -> BenchmarkResult {
 }
 
 fn bench_video_overlay_drag_resize() -> BenchmarkResult {
-    let chrome_h = (CHROME_TOP_HEIGHT + CHROME_BOTTOM_HEIGHT) as f32;
+    let chrome_h = CHROME_HEIGHT as f32;
     let mut cx = TestAppContext::single();
     let (root, panel, vcx) = build_harness(&mut cx, overlay_50k_script(), 1000.0, 562.0 + chrome_h);
     vcx.update(|_, cx| activate_family(Family::Position, cx));

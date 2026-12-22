@@ -7,6 +7,7 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod banners;
@@ -14,7 +15,10 @@ mod chrome;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
+mod media_association;
+mod media_commands;
 mod panels;
+mod project_garbage;
 mod projects;
 mod sample_frame;
 mod tab_menu;
@@ -57,9 +61,9 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint, NativeScreenSampler,
-    OsCredentialStore, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
+    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -83,10 +87,12 @@ use hikari_shell::{
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
-use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling::{
+    SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
+};
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
@@ -342,21 +348,20 @@ impl Config {
     }
 }
 
-const AI_KEYRING_SERVICE: &str = "hikarisub";
-
 struct SeamKeyStore(Arc<dyn CredentialStore>);
 
 fn map_credential_error(err: ServiceError) -> KeyError {
-    if err.is_unsupported() {
-        KeyError::Unavailable
-    } else {
-        KeyError::Other
+    match err {
+        ServiceError::Unsupported(_) => KeyError::Unavailable,
+        ServiceError::Denied(_) => KeyError::Denied,
+        ServiceError::NotPrivate(_) => KeyError::NotPrivate,
+        ServiceError::Failed(_) => KeyError::Other,
     }
 }
 
 impl KeyStore for SeamKeyStore {
     fn read(&mut self, id: &str) -> Result<String, KeyError> {
-        match self.0.read(AI_KEYRING_SERVICE, id) {
+        match self.0.read(APP_KEY_SERVICE, id) {
             Ok(Some(secret)) => Ok(secret),
             Ok(None) => Err(KeyError::NotFound),
             Err(err) => Err(map_credential_error(err)),
@@ -365,13 +370,13 @@ impl KeyStore for SeamKeyStore {
 
     fn write(&mut self, id: &str, key: &str) -> Result<(), KeyError> {
         self.0
-            .write(AI_KEYRING_SERVICE, id, key)
+            .write(APP_KEY_SERVICE, id, key)
             .map_err(map_credential_error)
     }
 
     fn remove(&mut self, id: &str) -> Result<(), KeyError> {
         self.0
-            .remove(AI_KEYRING_SERVICE, id)
+            .remove(APP_KEY_SERVICE, id)
             .map(|_| ())
             .map_err(map_credential_error)
     }
@@ -456,7 +461,7 @@ fn install_ai_runtime(
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
-        folders.push(root.join("Dictionary"));
+        folders.push(root.join("dictionaries"));
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
@@ -467,6 +472,19 @@ fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+fn merge_old_dictionary_folder(user_folder: &Path) {
+    let old = user_folder.join("Dictionary");
+    let is_bundled = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("Dictionary") == old)
+    });
+    if !is_bundled
+        && let Err(err) = merge_dictionary_folder(&old, &user_folder.join("dictionaries"))
+    {
+        eprintln!("cannot merge {}: {err}", old.display());
+    }
 }
 
 fn harper_program_path() -> PathBuf {
@@ -553,7 +571,7 @@ fn build_service_registry_with_audio(
     let registry = ServiceRegistry::new()
         .with_shape_clipper(Arc::new(HikariShapeClipper))
         .with_audio_peaks(Arc::clone(&audio_peaks) as Arc<dyn hikari_seams::AudioPeaksPort>)
-        .with_credential_store(Arc::new(OsCredentialStore::new()))
+        .with_credential_store(app_key_store(user_folder))
         .with_subtitle_renderer(Arc::new(LibassRendererFactory))
         .with_node_plugin_provider(plugin_runtime.node_plugin_provider())
         .with_editor_completion(plugin_runtime.editor_completion_provider())
@@ -672,6 +690,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
@@ -694,8 +713,12 @@ fn install_standard_globals(
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
+    video_wiring::install_subtitle_providers(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
+    audio_wiring::follow_media_timeline(cx);
+    media_commands::register_media_commands(cx);
+    audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
@@ -711,6 +734,9 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
+        if let Some(folder) = settings_folder {
+            merge_old_dictionary_folder(folder);
+        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -1104,6 +1130,7 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        video_wiring::bind_fullscreen_leave(&dock, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1269,8 +1296,11 @@ fn main() -> ExitCode {
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
     let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let (services, audio_peaks) =
+    let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
+    if settings_folder.is_none() {
+        services.set_credential_store(app_key_store(None));
+    }
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1856,16 +1886,7 @@ mod tests {
             assert_eq!(responses.len(), 7);
             assert!(responses[0].ok);
             assert_eq!(responses[0].result, json!({ "arg": { "file": "a.ass" } }));
-            assert!(responses[1].ok);
-            assert_eq!(responses[1].result, json!({ "frame": 1 }));
-            assert!(responses[2].ok);
-            assert_eq!(responses[2].result, json!({ "zoom": 2.0 }));
-            assert!(responses[3].ok);
-            assert_eq!(responses[3].result, json!({ "zoom": 1.0 }));
-            assert!(responses[4].ok);
-            assert_eq!(responses[4].result, json!({ "fullscreen": true }));
-            assert!(responses[5].ok);
-            assert_eq!(responses[5].result, json!({ "fullscreen": false }));
+            assert!(responses[1..6].iter().all(|r| !r.ok && r.error.is_some()));
             assert!(!responses[6].ok);
             assert!(responses[6].error.is_some());
             Ok(())
