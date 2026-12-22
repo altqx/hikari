@@ -762,23 +762,6 @@ fn on_press(
     })
 }
 
-pub(crate) struct TooltipText(pub(crate) SharedString);
-
-impl Render for TooltipText {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(self.0.clone())
-    }
-}
-
 impl Render for TimingAssistantView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let roles = active_theme(cx).roles;
