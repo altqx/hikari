@@ -3201,17 +3201,32 @@ impl VideoPanelView {
         } else {
             self.no_video_text(cx).to_string()
         };
+        // MUST KILL: a pointer readout without room wraps to a second line that is not shown
         transport = transport.child(
             div()
                 .flex_1()
                 .min_w_0()
+                .h(px(TRANSPORT_MIN_HEIGHT))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .content_start()
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(pal.muted)
-                .font_family("monospace")
-                .child(div().pl(px(8.0)).pr(px(4.0)).child(readout)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(pal.muted)
+                        .font_family("monospace")
+                        .child(div().pl(px(8.0)).pr(px(4.0)).child(readout)),
+                )
+                .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
-        transport = transport.children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone()));
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
         }
