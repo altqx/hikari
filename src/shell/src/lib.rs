@@ -88,7 +88,6 @@ pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
-    floating_panel_key_handler,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -126,9 +125,8 @@ pub use fonts::{
     is_supported_font_path,
 };
 pub use guide::{
-    GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,
-    GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
-    has_guide_page,
+    GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
+    guide_surface_name, guide_url, has_guide_page, open_guide,
 };
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
@@ -154,8 +152,9 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, keep_shell_keys_reachable,
-    key_dispatch_context, menu_is_open, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, dispatch_floating_shortcut,
+    is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context, menu_is_open,
+    route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -181,7 +180,7 @@ pub use menu_bar::{
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
-pub use menu_help::{MenuHelp, menu_help, menu_help_text};
+pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
     menu_bar_for, show_context_menu, show_dialog, update_context_menu,
@@ -343,9 +342,6 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<AppLinkRouter>() {
         cx.set_global(AppLinkRouter::new());
-    }
-    if !cx.has_global::<UserGuideRouter>() {
-        cx.set_global(UserGuideRouter::new());
     }
     if !cx.has_global::<ShellPreferences>() {
         cx.set_global(ShellPreferences::default());

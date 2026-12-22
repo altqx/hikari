@@ -4,9 +4,7 @@ use gpui::{App, Entity};
 use hikari_document::DocumentSession;
 use hikari_seams::Timecodes;
 use hikari_settings::WindowId;
-use hikari_shell::{
-    GuideSurface, ServiceRegistryGlobal, UserGuideRouter, guide_url, media_session_in,
-};
+use hikari_shell::{GuideSurface, ServiceRegistryGlobal, guide_url, media_session_in, open_guide};
 use hikari_visual_tools::perspective::{Reader, StyleCache, read_tags};
 use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::{
@@ -566,13 +564,8 @@ impl VisualToolGuideState {
         }
     }
 
-    /// Opens the tool's online guide URL via [`UserGuideRouter`] if installed.
     pub fn open_online_guide(&self, cx: &App) -> String {
-        if let Some(router) = cx.try_global::<UserGuideRouter>() {
-            router.open_surface(GuideSurface::Panel, family_guide_id(self.family))
-        } else {
-            self.guide_url.clone()
-        }
+        open_guide(GuideSurface::Panel, family_guide_id(self.family), cx)
     }
 }
 

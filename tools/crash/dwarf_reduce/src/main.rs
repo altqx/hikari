@@ -1,9 +1,12 @@
-//! dwarf-reduce ELF INFO ABBREV
+//! dwarf-reduce ELF FOLDER
 //!
-//! Writes a `.debug_info` and `.debug_abbrev` for ELF that keep what PostHog's symbolicator (cymbal, through
-//! symbolic's SymCacheConverter) reads: each unit's root DIE, and its subprogram and inlined-subroutine DIEs with
-//! their names, origins, ranges and call sites. The other DWARF sections stay valid against the result, except
-//! `.debug_aranges` and the name indexes, which hold unit offsets and must be dropped.
+//! Writes the sections of ELF that can be smaller into FOLDER, each named after its section. They keep what PostHog's
+//! symbolicator (cymbal, through symbolic's SymCacheConverter) reads: each unit's root DIE, the subprogram and
+//! inlined-subroutine DIEs that have code, the DIEs those take their names from, and their names, origins, ranges and
+//! call sites. The other DWARF sections stay valid against the result, except `.debug_aranges`, `.debug_macro` and the
+//! name indexes, which hold offsets into the rewritten sections and must be dropped.
+
+#![allow(non_upper_case_globals)]
 
 use gimli::constants::*;
 use gimli::{AttributeValue, EndianSlice, LittleEndian, Section, SectionId, UnitType};
@@ -124,47 +127,256 @@ fn offset32(value: usize) -> Result<u32, Box<dyn Error>> {
     u32::try_from(value).map_err(|_| "DWARF over 4 GiB".into())
 }
 
-fn kept_offsets(
-    dwarf: &gimli::Dwarf<Reader>,
-    mut units: Units,
-) -> Result<Vec<u32>, Box<dyn Error>> {
-    let mut kept = Vec::new();
+#[derive(Default)]
+struct Scan {
+    offsets: Vec<u32>,
+    has_code: Vec<bool>,
+    kept: Vec<bool>,
+    references: Vec<(u32, u32)>,
+}
+
+impl Scan {
+    fn index(&self, offset: u32) -> Option<usize> {
+        self.offsets.binary_search(&offset).ok()
+    }
+
+    fn is_kept(&self, offset: u32) -> bool {
+        self.index(offset).is_some_and(|index| self.kept[index])
+    }
+
+    fn keep_what_is_referenced(&mut self) {
+        let mut pending: Vec<usize> = (0..self.kept.len()).filter(|&i| self.kept[i]).collect();
+        while let Some(index) = pending.pop() {
+            let from = self.offsets[index];
+            let first = self
+                .references
+                .partition_point(|&(source, _)| source < from);
+            for at in first..self.references.len() {
+                let (source, target) = self.references[at];
+                if source != from {
+                    break;
+                }
+                if let Some(target) = self.index(target).filter(|&target| !self.kept[target]) {
+                    self.kept[target] = true;
+                    pending.push(target);
+                }
+            }
+        }
+    }
+}
+
+fn is_skipped(header: &gimli::UnitHeader<Reader>) -> bool {
+    matches!(
+        header.type_(),
+        UnitType::Type { .. } | UnitType::SplitType { .. }
+    )
+}
+
+fn referenced_die(
+    start: usize,
+    value: &AttributeValue<Reader>,
+) -> Result<Option<u32>, Box<dyn Error>> {
+    Ok(match value {
+        AttributeValue::UnitRef(offset) => Some(offset32(start + offset.0)?),
+        AttributeValue::DebugInfoRef(offset) => Some(offset32(offset.0)?),
+        _ => None,
+    })
+}
+
+// A linker leaves 0, or the highest addresses, on code it dropped; symbolic ignores those.
+#[derive(Default)]
+struct Code {
+    low: Option<u64>,
+    high: Option<u64>,
+    size: Option<u64>,
+    in_ranges: bool,
+}
+
+impl Code {
+    fn read(
+        &mut self,
+        dwarf: &gimli::Dwarf<Reader>,
+        unit: &gimli::Unit<Reader>,
+        name: DwAt,
+        value: AttributeValue<Reader>,
+    ) -> Result<(), Box<dyn Error>> {
+        match name {
+            DW_AT_low_pc => self.low = dwarf.attr_address(unit, value)?,
+            DW_AT_high_pc => match value.udata_value() {
+                Some(size) => self.size = Some(size),
+                None => self.high = dwarf.attr_address(unit, value)?,
+            },
+            DW_AT_ranges => {
+                if let Some(mut ranges) = dwarf.attr_ranges(unit, value)? {
+                    while let Some(range) = ranges.next()? {
+                        self.in_ranges |= range.begin > 0;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn exists(&self) -> bool {
+        let low = self.low.filter(|low| (1..u64::MAX - 1).contains(low));
+        self.in_ranges
+            || low.is_some_and(|low| {
+                self.high.is_some_and(|high| high != low) || self.size.is_some_and(|size| size != 0)
+            })
+    }
+}
+
+fn scan(dwarf: &gimli::Dwarf<Reader>) -> Result<Scan, Box<dyn Error>> {
+    let mut scan = Scan::default();
+    let mut units: Units = dwarf.debug_info.units();
     while let Some(header) = units.next()? {
-        if matches!(
-            header.type_(),
-            UnitType::Type { .. } | UnitType::SplitType { .. }
-        ) {
+        if is_skipped(&header) {
             continue;
         }
         let start = header.offset().0;
-        let abbreviations = header.abbreviations(&dwarf.debug_abbrev)?;
-        let mut entries = header.entries_raw(&abbreviations, None)?;
+        let unit = dwarf.unit(header)?;
+        let mut entries = unit.entries_raw(None)?;
+        let mut functions: Vec<(isize, bool)> = Vec::new();
         while !entries.is_empty() {
             let at = entries.next_offset().0;
             let depth = entries.next_depth();
             let Some(abbreviation) = entries.read_abbreviation()? else {
                 continue;
             };
-            if kept_tag(abbreviation.tag(), depth) {
-                kept.push(offset32(start + at)?);
+            let tag = abbreviation.tag();
+            while functions.last().is_some_and(|&(d, _)| d >= depth) {
+                functions.pop();
             }
-            entries.skip_attributes(abbreviation.attributes())?;
+            if !kept_tag(tag, depth) {
+                entries.skip_attributes(abbreviation.attributes())?;
+                continue;
+            }
+            let offset = offset32(start + at)?;
+            let mut code = Code::default();
+            for spec in abbreviation.attributes() {
+                let attribute = entries.read_attribute(*spec)?;
+                let name = spec.name();
+                code.read(dwarf, &unit, name, attribute.value())?;
+                if FUNCTION_ATTRIBUTES.contains(&name) || name == DW_AT_import {
+                    if let Some(target) = referenced_die(start, &attribute.raw_value())? {
+                        scan.references.push((offset, target));
+                    }
+                }
+            }
+            let is_function = tag == DW_TAG_subprogram || tag == DW_TAG_inlined_subroutine;
+            let has_code = is_function
+                && code.exists()
+                && (tag == DW_TAG_subprogram || functions.last().is_some_and(|&(_, live)| live));
+            if is_function {
+                functions.push((depth, has_code));
+            }
+            scan.offsets.push(offset);
+            scan.has_code.push(has_code);
+            scan.kept.push(has_code || !is_function);
         }
     }
-    Ok(kept)
+    scan.references.sort_unstable();
+    scan.keep_what_is_referenced();
+    Ok(scan)
+}
+
+struct Compacted<'a> {
+    old: &'a [u8],
+    new: Vec<u8>,
+    moved: HashMap<usize, u32>,
+    parts: HashMap<&'a [u8], u32>,
+}
+
+impl<'a> Compacted<'a> {
+    fn new(old: &'a [u8]) -> Self {
+        Self {
+            old,
+            new: Vec::new(),
+            moved: HashMap::new(),
+            parts: HashMap::new(),
+        }
+    }
+
+    fn place(
+        &mut self,
+        at: usize,
+        size: impl Fn(&[u8]) -> Option<usize>,
+    ) -> Result<u32, Box<dyn Error>> {
+        if let Some(&moved) = self.moved.get(&at) {
+            return Ok(moved);
+        }
+        let rest = self
+            .old
+            .get(at..)
+            .ok_or("an offset is outside its section")?;
+        let part = &rest[..size(rest).ok_or("a part has no end")?];
+        let moved = match self.parts.get(part) {
+            Some(&moved) => moved,
+            None => {
+                let moved = offset32(self.new.len())?;
+                self.new.extend_from_slice(part);
+                self.parts.insert(part, moved);
+                moved
+            }
+        };
+        self.moved.insert(at, moved);
+        Ok(moved)
+    }
+}
+
+fn string_size(rest: &[u8]) -> Option<usize> {
+    rest.iter().position(|&byte| byte == 0).map(|end| end + 1)
+}
+
+fn range_list_size(rest: &[u8], address_size: usize) -> Option<usize> {
+    let pair = 2 * address_size;
+    let end = rest
+        .chunks_exact(pair)
+        .position(|p| p.iter().all(|&byte| byte == 0))?;
+    Some((end + 1) * pair)
+}
+
+// Line programs and `.debug_str_offsets` can also point into `.debug_str`.
+fn only_info_uses_strings(dwarf: &gimli::Dwarf<Reader>) -> Result<bool, Box<dyn Error>> {
+    if !dwarf.debug_str_offsets.reader().is_empty() {
+        return Ok(false);
+    }
+    let mut units: Units = dwarf.debug_info.units();
+    while let Some(header) = units.next()? {
+        if header.version() < 5 {
+            continue;
+        }
+        if let Some(program) = dwarf.unit(header)?.line_program {
+            let lines = program.header();
+            let in_strings =
+                |value: &AttributeValue<Reader>| matches!(value, AttributeValue::DebugStrRef(_));
+            if lines.include_directories().iter().any(in_strings)
+                || lines
+                    .file_names()
+                    .iter()
+                    .any(|file| in_strings(&file.path_name()))
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn reduce(
     dwarf: &gimli::Dwarf<Reader>,
     info: &[u8],
-    kept: &[u32],
+    scan: &Scan,
+    strings: &mut Option<Compacted>,
+    ranges: &mut Compacted,
 ) -> Result<Output, Box<dyn Error>> {
     let mut out = Output {
         info: Vec::with_capacity(info.len() / 3),
         abbreviations: HashMap::new(),
         order: Vec::new(),
-        old_offsets: Vec::with_capacity(kept.len()),
-        new_offsets: Vec::with_capacity(kept.len()),
+        old_offsets: Vec::new(),
+        new_offsets: Vec::new(),
         fixups: Vec::new(),
     };
     let mut units = dwarf.debug_info.units();
@@ -172,13 +384,11 @@ fn reduce(
         if header.format() != gimli::Format::Dwarf32 {
             return Err("64-bit DWARF is not supported".into());
         }
-        if matches!(
-            header.type_(),
-            UnitType::Type { .. } | UnitType::SplitType { .. }
-        ) {
+        if is_skipped(&header) {
             continue;
         }
         let start = header.offset().0;
+        let address_size = usize::from(header.encoding().address_size);
         let abbreviations = header.abbreviations(&dwarf.debug_abbrev)?;
         let mut entries = header.entries_raw(&abbreviations, None)?;
         let mut nodes: Vec<Node> = Vec::new();
@@ -193,13 +403,27 @@ fn reduce(
             while ancestors.last().is_some_and(|&d| d >= depth) {
                 ancestors.pop();
             }
-            if !kept_tag(tag, depth) {
+            let old = offset32(start + at)?;
+            let Some(index) = scan.index(old).filter(|&index| scan.kept[index]) else {
                 entries.skip_attributes(abbreviation.attributes())?;
                 continue;
-            }
+            };
+            let has_linkage_name = abbreviation
+                .attributes()
+                .iter()
+                .any(|spec| matches!(spec.name(), DW_AT_linkage_name | DW_AT_MIPS_linkage_name));
+            let is_unread = |name: DwAt| {
+                depth != 0
+                    && match name {
+                        DW_AT_name => has_linkage_name,
+                        DW_AT_low_pc | DW_AT_high_pc | DW_AT_ranges | DW_AT_call_file
+                        | DW_AT_call_line => !scan.has_code[index],
+                        _ => false,
+                    }
+            };
             let mut node = Node {
                 depth: ancestors.len(),
-                old: offset32(start + at)?,
+                old,
                 abbreviation: Abbreviation {
                     tag: tag.0,
                     children: false,
@@ -213,7 +437,7 @@ fn reduce(
                 let from = entries.next_offset().0;
                 let attribute = entries.read_attribute(*spec)?;
                 let to = entries.next_offset().0;
-                if !kept_attribute(tag, depth, spec.name()) {
+                if !kept_attribute(tag, depth, spec.name()) || is_unread(spec.name()) {
                     continue;
                 }
                 let (target, local) = match attribute.raw_value() {
@@ -225,7 +449,7 @@ fn reduce(
                     _ => (None, false),
                 };
                 match target {
-                    Some(target) if kept.binary_search(&target).is_err() => {}
+                    Some(target) if !scan.is_kept(target) => {}
                     Some(target) => {
                         let form = if local {
                             DW_FORM_ref4
@@ -243,8 +467,23 @@ fn reduce(
                         node.abbreviation
                             .attributes
                             .push((spec.name().0, spec.form().0, constant));
-                        node.bytes
-                            .extend_from_slice(&info[start + from..start + to]);
+                        let moved = match (attribute.raw_value(), strings.as_mut()) {
+                            (AttributeValue::DebugStrRef(at), Some(strings)) => {
+                                Some(strings.place(at.0, string_size)?)
+                            }
+                            (AttributeValue::SecOffset(at), _)
+                                if spec.name() == DW_AT_ranges && header.version() < 5 =>
+                            {
+                                Some(ranges.place(at, |rest| range_list_size(rest, address_size))?)
+                            }
+                            _ => None,
+                        };
+                        match moved {
+                            Some(moved) => node.bytes.extend_from_slice(&moved.to_le_bytes()),
+                            None => node
+                                .bytes
+                                .extend_from_slice(&info[start + from..start + to]),
+                        }
                     }
                 }
             }
@@ -292,8 +531,8 @@ fn reduce(
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, input, info_path, abbrev_path] = args.as_slice() else {
-        return Err("usage: dwarf-reduce ELF INFO ABBREV".into());
+    let [_, input, folder] = args.as_slice() else {
+        return Err("usage: dwarf-reduce ELF FOLDER".into());
     };
     let file = std::fs::File::open(input)?;
     // SAFETY: the input is a file this process only reads, and nothing else writes it while it runs.
@@ -314,15 +553,37 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let dwarf = gimli::Dwarf::load(section)?;
     let info = dwarf.debug_info.reader().slice();
-    let kept = kept_offsets(&dwarf, dwarf.debug_info.units())?;
-    let out = reduce(&dwarf, info, &kept)?;
-    std::fs::write(info_path, &out.info)?;
-    std::fs::write(abbrev_path, out.abbrev_section())?;
+    let scan = scan(&dwarf)?;
+    let mut strings =
+        only_info_uses_strings(&dwarf)?.then(|| Compacted::new(dwarf.debug_str.reader().slice()));
+    let old_ranges = elf
+        .section_by_name(SectionId::DebugRanges.name())
+        .and_then(|section| section.data().ok())
+        .unwrap_or(&[]);
+    let mut ranges = Compacted::new(old_ranges);
+    let out = reduce(&dwarf, info, &scan, &mut strings, &mut ranges)?;
+    let write = |id: SectionId, old: usize, new: &[u8]| -> std::io::Result<()> {
+        if old == 0 {
+            return Ok(());
+        }
+        eprintln!("dwarf-reduce: {} {old} -> {} bytes", id.name(), new.len());
+        std::fs::write(std::path::Path::new(folder).join(id.name()), new)
+    };
+    write(SectionId::DebugInfo, info.len(), &out.info)?;
+    let abbreviations = out.abbrev_section();
+    write(
+        SectionId::DebugAbbrev,
+        dwarf.debug_abbrev.reader().len(),
+        &abbreviations,
+    )?;
+    write(SectionId::DebugRanges, old_ranges.len(), &ranges.new)?;
+    if let Some(strings) = &strings {
+        write(SectionId::DebugStr, strings.old.len(), &strings.new)?;
+    }
     eprintln!(
-        "dwarf-reduce: .debug_info {} -> {} bytes, {} DIEs kept",
-        info.len(),
-        out.info.len(),
-        kept.len()
+        "dwarf-reduce: {} of {} functions and inlined calls kept",
+        scan.kept.iter().filter(|&&kept| kept).count(),
+        scan.kept.len()
     );
     Ok(())
 }

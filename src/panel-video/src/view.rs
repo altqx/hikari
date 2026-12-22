@@ -2667,7 +2667,7 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) {
         self.fullscreen_key_pressed("menu", cx);
-        if self.jump_to.is_visible() {
+        if self.is_jump_to_open() {
             return;
         }
         self.show_context_menu_at(window.mouse_position(), window, cx);
