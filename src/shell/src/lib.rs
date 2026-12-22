@@ -68,6 +68,7 @@ pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_grammar;
 pub mod window_spelling;
 
 pub use adapters::{
@@ -305,6 +306,10 @@ pub use window_frame::{
     TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
     classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
     system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_grammar::{
+    GrammarMark, IgnoreGrammarGroupFn, LineGrammarFn, WindowGrammar, grammar_changed,
+    ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
