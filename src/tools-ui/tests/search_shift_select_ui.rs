@@ -797,23 +797,23 @@ fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext)
 
     let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
     assert!(clipboard.is_some_and(|text| text.contains("ÄHRE two")));
-    let left = cx.update(|_, cx| {
-        let session = env.workspace.read(cx).active_session_entity().unwrap();
-        let lines = session.read(cx).document().lines();
-        lines.map(|line| line.text.clone()).collect::<Vec<_>>()
-    });
-    assert_eq!(left, ["Ähre one".as_bytes()]);
+    let texts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let session = env.workspace.read(cx).active_session_entity().unwrap();
+            let lines = session.read(cx).document().lines();
+            lines.map(|line| line.text.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(texts(&mut cx), ["Ähre one".as_bytes()]);
 
     cx.update(|_, cx| {
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        assert!(session.update(cx, |session, cx| session.undo(cx)));
         env.settings.update(cx, |s, cx| {
             s.set(ids::GRID_IGNORE_FILTERING, SettingValue::Bool(true), cx)
         })
     })
     .expect("ignore filtering");
     cx.simulate_keystrokes("enter");
-    let left = cx.update(|_, cx| {
-        let session = env.workspace.read(cx).active_session_entity().unwrap();
-        session.read(cx).document().lines().count()
-    });
-    assert_eq!(left, 0);
+    assert_eq!(texts(&mut cx), [b""], "one empty line stays");
 }
