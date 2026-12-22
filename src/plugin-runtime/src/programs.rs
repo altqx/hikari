@@ -649,7 +649,7 @@ impl PluginPrograms {
         } = self.start_process(plugin_id, req)?;
 
         let stdin = Some(ProgramInput::new(stdin));
-        let proc_id = format!("proc-{}", PROCESS_SEQ.fetch_add(1, Ordering::Relaxed));
+        let proc_id = format!("p{}", PROCESS_SEQ.fetch_add(1, Ordering::Relaxed));
         let child_arc = Arc::new(Mutex::new(child));
         let stopped = Arc::new(AtomicBool::new(false));
 
