@@ -18,17 +18,20 @@ use hikari_fonts::{
 };
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_override_tags::{TokenKind, tokenize};
-use hikari_settings::{WindowId, ids, write_file_atomically};
+use hikari_settings::{ClashChoice, Tier, WindowId, ids};
+use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, SettingsChanged,
-    SettingsEntity, WorkspaceEntity,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, ProjectChanged,
+    ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity, window_project,
 };
 use hikari_subtitle::{DocumentParts, SharedLine};
-use hikari_workspace::list_files::{
-    FontCatalogItem, font_catalogs_from_text, font_catalogs_to_toml,
-};
+use hikari_workspace::list_files::font_catalogs_from_text;
 
+use crate::catalog_notices::{post_file_news, post_not_saved};
 use crate::decode_document_font_attachments;
+use crate::tiered_catalogs::{
+    CatalogClash, CatalogKey, CatalogRow, NotSaved, TieredCatalogs, named_catalogs, same_name,
+};
 
 const DEFAULT_PREVIEW_TEXT: &str = "光 Hikari 日本";
 const MAX_CATALOG_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -47,11 +50,25 @@ pub struct CatalogLoadClash {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogLoadPreview {
     pub file_name: String,
-    pub total_in_file: usize,
-    pub new_catalogs: Vec<String>,
-    pub identical_catalogs: Vec<String>,
+    /// How many of the user's catalogues already hold the same fonts.
+    pub identical: usize,
     pub clashes: Vec<CatalogLoadClash>,
     pub parsed: Vec<Catalog>,
+}
+
+/// What loading a catalogue file did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CatalogLoadCounts {
+    pub added: usize,
+    pub merged: usize,
+    pub replaced: usize,
+    pub renamed: usize,
+}
+
+impl CatalogLoadCounts {
+    pub fn total(&self) -> usize {
+        self.added + self.merged + self.replaced + self.renamed
+    }
 }
 
 /// Autosave state for the font catalogs manager.
@@ -542,7 +559,7 @@ impl Drop for FontWorker {
 /// GPUI entity coordinating font catalogs, system/external/attached faces, async scans, and family resolution.
 pub struct FontCatalogsEntity {
     catalog_dir: PathBuf,
-    catalogs: FontCatalogs,
+    tiers: TieredCatalogs,
     service: Arc<dyn FontServicePort>,
     worker: FontWorker,
     session_fonts: SessionFonts,
@@ -553,9 +570,6 @@ pub struct FontCatalogsEntity {
     sample_key: u64,
     next_request_id: AtomicU64,
     settings_state: FontCatalogsSettings,
-    dirty: bool,
-    window_opened: bool,
-    autosave_dir: Option<PathBuf>,
     autosave_next_slot: usize,
     autosave_state: CatalogAutosaveState,
     last_external_signature: Vec<(String, u64)>,
@@ -582,7 +596,7 @@ impl FontCatalogsEntity {
         media: Option<Entity<MediaSessionEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let catalogs = load_catalogs_from_dir(&catalog_dir);
+        let tiers = TieredCatalogs::open(&catalog_dir);
         let worker = FontWorker::new(Arc::clone(&service));
         let mut subs = Vec::new();
         if let Some(ref settings_entity) = settings {
@@ -598,13 +612,19 @@ impl FontCatalogsEntity {
                 workspace_entity,
                 |this, _ws, event: &ActiveDocumentChanged, cx| {
                     this.bind_active_document(event.session.clone(), cx);
+                    this.follow_project(cx);
                 },
             ));
+        }
+        if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+            subs.push(cx.subscribe(&projects, |this, _, _: &ProjectChanged, cx| {
+                this.follow_project(cx);
+            }));
         }
 
         let mut entity = Self {
             catalog_dir,
-            catalogs,
+            tiers,
             service,
             worker,
             session_fonts: SessionFonts::new(),
@@ -615,9 +635,6 @@ impl FontCatalogsEntity {
             sample_key: 0,
             next_request_id: AtomicU64::new(1),
             settings_state: FontCatalogsSettings::default(),
-            dirty: false,
-            window_opened: false,
-            autosave_dir: None,
             autosave_next_slot: 0,
             autosave_state: CatalogAutosaveState::default(),
             last_external_signature: Vec::new(),
@@ -639,45 +656,53 @@ impl FontCatalogsEntity {
             let active = ws.read(cx).active_session_entity();
             entity.bind_active_document(active, cx);
         }
+        entity.follow_project(cx);
+        post_file_news(entity.tiers.take_news(), cx);
         entity
+    }
+
+    fn follow_project(&mut self, cx: &mut Context<Self>) {
+        let window = self
+            .workspace
+            .as_ref()
+            .map_or(WindowId(0), |ws| ws.read(cx).active_window());
+        let root = window_project(window, cx).map(|project| project.root);
+        if self.tiers.project_root() == root.as_deref() {
+            return;
+        }
+        let saved = self.tiers.open_project(root);
+        self.report(saved, cx);
+        self.catalogs_changed(cx);
+    }
+
+    fn catalogs_changed(&self, cx: &mut Context<Self>) {
+        cx.emit(FontCatalogsEvent::CatalogsChanged);
+        cx.notify();
+    }
+
+    fn report(&self, saved: Result<(), NotSaved>, cx: &mut App) -> bool {
+        post_file_news(self.tiers.take_news(), cx);
+        match saved {
+            Ok(()) => true,
+            Err(not_saved) => {
+                post_not_saved(&not_saved, cx);
+                false
+            }
+        }
     }
 
     pub fn catalog_dir(&self) -> &Path {
         &self.catalog_dir
     }
 
-    pub fn set_catalog_dir(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        self.catalog_dir = dir;
-        self.catalogs = load_catalogs_from_dir(&self.catalog_dir);
-        self.dirty = false;
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-    }
-
-    pub fn set_autosave_dir(&mut self, dir: Option<PathBuf>) {
-        self.autosave_dir = dir;
-    }
-
     pub fn set_font_service(&mut self, service: Arc<dyn FontServicePort>, cx: &mut Context<Self>) {
         self.service = Arc::clone(&service);
         self.worker.set_service(service);
-        self.reload_catalogs(cx);
         self.refresh_fonts_inner(false, cx);
     }
 
-    pub fn reload_catalogs(&mut self, cx: &mut Context<Self>) {
-        self.catalogs = load_catalogs_from_dir(&self.catalog_dir);
-        self.dirty = false;
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-    }
-
-    pub fn mark_window_opened(&mut self) {
-        self.window_opened = true;
-    }
-
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.tiers.is_dirty()
     }
 
     pub fn generation(&self) -> u64 {
@@ -809,21 +834,42 @@ impl FontCatalogsEntity {
         sorted_unique_families(&covered)
     }
 
+    /// The names of the catalogues in use: the project's, and the user's that it doesn't hide.
     pub fn catalog_names(&self) -> Vec<String> {
-        self.catalogs.names().to_vec()
+        self.catalogs().names().to_vec()
     }
 
     pub fn catalogs(&self) -> &FontCatalogs {
-        &self.catalogs
+        self.tiers.visible()
+    }
+
+    pub fn has_project(&self) -> bool {
+        self.tiers.project_root().is_some()
+    }
+
+    pub fn catalog_rows(&self) -> Vec<CatalogRow> {
+        self.tiers.rows()
+    }
+
+    /// The catalogue in use under `name`, whatever its case.
+    pub fn catalog_key(&self, name: &str) -> Option<CatalogKey> {
+        self.tiers.key(name)
+    }
+
+    pub fn fonts_of(&self, key: &CatalogKey) -> Vec<String> {
+        self.tiers
+            .find(key)
+            .map(|c| c.fonts.clone())
+            .unwrap_or_default()
     }
 
     pub fn catalog_choices(&self, cx: &App) -> Vec<String> {
         let all_label = self.tr("fonts-all-fonts", cx);
         let without_label = self.tr("fonts-without-catalogue", cx);
-        if self.catalogs.names().is_empty() {
+        if self.catalogs().names().is_empty() {
             return vec![all_label, without_label];
         }
-        catalog_choices(self.catalogs.names(), &all_label, &without_label)
+        catalog_choices(self.catalogs().names(), &all_label, &without_label)
     }
 
     pub fn catalog_view(
@@ -842,7 +888,7 @@ impl FontCatalogsEntity {
         };
         let value = choice
             .checked_sub(2)
-            .and_then(|idx| self.catalogs.names().get(idx))
+            .and_then(|idx| self.catalogs().names().get(idx))
             .map(String::as_str)
             .unwrap_or("");
         self.catalog_view_of(choice, value, installed)
@@ -851,16 +897,16 @@ impl FontCatalogsEntity {
     /// Fonts of `installed` shown for `choice`; any choice past "Without catalogue" lists catalogue `value`.
     pub fn catalog_view_of(&self, choice: usize, value: &str, installed: &[String]) -> Vec<String> {
         let mut scratch = FontCatalogs::with_default_order(default_lower());
-        scratch.load(self.catalogs.catalogs());
+        scratch.load(self.catalogs().catalogs());
         catalog_view(choice, value, installed, &mut scratch)
     }
 
     pub fn is_font_in_catalog(&self, catalog: &str, family: &str) -> bool {
-        self.catalogs.contains(catalog, family)
+        self.catalogs().contains(catalog, family)
     }
 
     pub fn catalogs_of(&self, family: &str) -> Vec<String> {
-        self.catalogs
+        self.catalogs()
             .catalogs()
             .iter()
             .filter(|c| c.fonts.iter().any(|f| f == family))
@@ -869,103 +915,133 @@ impl FontCatalogsEntity {
     }
 
     pub fn fonts_in_catalog(&self, catalog: &str) -> Vec<String> {
-        self.catalogs
+        self.catalogs()
             .find(catalog)
             .map(|c| c.fonts.clone())
             .unwrap_or_default()
     }
 
-    pub fn add_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let trimmed = name.trim();
-        if trimmed.is_empty() || !self.catalogs.add_catalog(trimmed) {
-            return false;
-        }
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
-    }
-
-    pub fn rename_catalog(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
-        let trimmed = to.trim();
-        if trimmed.is_empty() || !self.catalogs.rename(from, trimmed, None) {
-            return false;
-        }
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
-    }
-
-    pub fn rename_catalog_with_clash(
+    pub fn add_catalog(
         &mut self,
-        from: &str,
+        name: &str,
+        tier: Tier,
+        cx: &mut Context<Self>,
+    ) -> Option<CatalogKey> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let key = self.tiers.create(name, tier)?;
+        self.edited(cx);
+        Some(key)
+    }
+
+    /// Renames a catalogue; `clash` answers for one of the same tier that has the new name.
+    pub fn rename_catalog(
+        &mut self,
+        key: &CatalogKey,
         to: &str,
         clash: RenameClash,
         cx: &mut Context<Self>,
+    ) -> Option<CatalogKey> {
+        let name = to.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let renamed = self.tiers.rename(key, name, clash)?;
+        self.edited(cx);
+        Some(renamed)
+    }
+
+    pub fn remove_catalog(&mut self, key: &CatalogKey, cx: &mut Context<Self>) -> bool {
+        let removed = self.tiers.remove(key);
+        if removed {
+            self.edited(cx);
+        }
+        removed
+    }
+
+    pub fn set_fonts_in_catalog(
+        &mut self,
+        key: &CatalogKey,
+        families: &[String],
+        add: bool,
+        cx: &mut Context<Self>,
     ) -> bool {
-        let trimmed = to.trim();
-        let mut answer = || clash;
-        if trimmed.is_empty() || !self.catalogs.rename(from, trimmed, Some(&mut answer)) {
-            return false;
+        let changed = self.tiers.set_fonts(key, families, add);
+        if changed {
+            self.edited(cx);
         }
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
+        changed
     }
 
-    pub fn remove_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        if self.catalogs.find(name).is_none() {
-            return false;
-        }
-        self.catalogs.remove(name);
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
+    /// The catalogue of the other tier that `key` would meet there under the same name.
+    pub fn catalog_clash(&self, key: &CatalogKey) -> Option<CatalogClash> {
+        self.tiers.clash(key)
     }
 
+    /// Copies or moves a catalogue to the other tier and saves; where it landed.
+    pub fn transfer_catalog(
+        &mut self,
+        key: &CatalogKey,
+        choice: &ClashChoice,
+        transfer: TierTransfer,
+        cx: &mut Context<Self>,
+    ) -> Option<CatalogKey> {
+        let (saved, landed) = match self.tiers.transfer(key, choice, transfer) {
+            Ok(landed) => (Ok(()), landed),
+            Err(not_saved) => (Err(not_saved), None),
+        };
+        self.report(saved, cx);
+        self.catalogs_changed(cx);
+        landed
+    }
+
+    /// Adds `family` to the catalogue in use under that name, and saves.
     pub fn add_font_to_catalog(
         &mut self,
         catalog: &str,
         family: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.catalogs.find(catalog).is_none() || self.catalogs.contains(catalog, family) {
-            return false;
-        }
-        self.catalogs.add_font(catalog, family);
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
+        self.toggle_font(catalog, family, true, cx)
     }
 
+    /// Takes `family` out of the catalogue in use under that name, and saves.
     pub fn remove_font_from_catalog(
         &mut self,
         catalog: &str,
         family: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.catalogs.contains(catalog, family) {
-            return false;
-        }
-        self.catalogs.remove_font(catalog, family);
-        self.dirty = true;
-        self.autosave(cx);
-        cx.emit(FontCatalogsEvent::CatalogsChanged);
-        cx.notify();
-        true
+        self.toggle_font(catalog, family, false, cx)
     }
 
+    fn toggle_font(
+        &mut self,
+        catalog: &str,
+        family: &str,
+        add: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(key) = self.tiers.key(catalog) else {
+            return false;
+        };
+        let changed = self.set_fonts_in_catalog(&key, &[family.to_owned()], add, cx);
+        if changed {
+            self.save_if_dirty(cx);
+        }
+        changed
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.autosave(cx);
+        self.catalogs_changed(cx);
+    }
+
+    /// Compares the catalogues of a file with the user's, where they are loaded to.
     pub fn preview_load_file(&self, path: &Path) -> Option<CatalogLoadPreview> {
-        let parsed = load_catalog_list_from_file(path)?;
+        let parsed = one_per_name(load_catalog_list_from_file(path)?);
         if parsed.is_empty() {
             return None;
         }
@@ -974,75 +1050,79 @@ impl FontCatalogsEntity {
             .and_then(|n| n.to_str())
             .unwrap_or_default()
             .to_owned();
-        let mut new_catalogs = Vec::new();
-        let mut identical_catalogs = Vec::new();
         let mut clashes = Vec::new();
-        for cat in &parsed {
-            if self.catalogs.find(&cat.name).is_none() {
-                new_catalogs.push(cat.name.clone());
+        let mut identical = 0usize;
+        for catalog in &parsed {
+            let Some(here) = self.tiers.mine().find_no_case(&catalog.name) else {
                 continue;
-            }
-            let local_fonts = self
-                .catalogs
-                .find(&cat.name)
-                .map(|c| c.fonts.as_slice())
-                .unwrap_or(&[]);
-            let mut new_in_file = 0usize;
-            for f in &cat.fonts {
-                if !self.catalogs.contains(&cat.name, f) {
-                    new_in_file += 1;
-                }
-            }
-            let same_set = new_in_file == 0 && local_fonts.len() == cat.fonts.len();
-            if same_set {
-                identical_catalogs.push(cat.name.clone());
+            };
+            let added = catalog
+                .fonts
+                .iter()
+                .filter(|font| !here.fonts.contains(font))
+                .count();
+            if added == 0 && here.fonts.len() == catalog.fonts.len() {
+                identical += 1;
             } else {
                 clashes.push(CatalogLoadClash {
-                    name: cat.name.clone(),
-                    local_count: local_fonts.len(),
-                    file_count: cat.fonts.len(),
-                    new_in_file_count: new_in_file,
+                    name: catalog.name.clone(),
+                    local_count: here.fonts.len(),
+                    file_count: catalog.fonts.len(),
+                    new_in_file_count: added,
                 });
             }
         }
         Some(CatalogLoadPreview {
             file_name,
-            total_in_file: parsed.len(),
-            new_catalogs,
-            identical_catalogs,
+            identical,
             clashes,
             parsed,
         })
     }
 
+    /// Loads the file's new catalogues, and those that exist as `choices` says.
     pub fn apply_load_preview(
         &mut self,
         preview: &CatalogLoadPreview,
         choices: &HashMap<String, LoadChoice>,
         cx: &mut Context<Self>,
-    ) -> usize {
-        let ordered_choices: Vec<LoadChoice> = preview
-            .parsed
-            .iter()
-            .map(|cat| {
-                choices.get(&cat.name).cloned().unwrap_or(LoadChoice {
+    ) -> CatalogLoadCounts {
+        let mut counts = CatalogLoadCounts::default();
+        let mut added = Vec::<String>::new();
+        let mut chosen = Vec::with_capacity(preview.parsed.len());
+        for catalog in &preview.parsed {
+            let is_mine = |name: &str| self.tiers.mine().find_no_case(name).is_some();
+            let choice = match choices.get(&catalog.name) {
+                Some(choice) => choice.clone(),
+                None if is_mine(&catalog.name) => LoadChoice {
                     action: LoadAction::Skip,
                     new_name: String::new(),
-                })
-            })
-            .collect();
-        let applied = ordered_choices
-            .iter()
-            .filter(|c| c.action != LoadAction::Skip)
-            .count();
-        self.catalogs.apply(&preview.parsed, &ordered_choices);
-        if applied > 0 {
-            self.dirty = true;
-            self.autosave(cx);
-            cx.emit(FontCatalogsEvent::CatalogsChanged);
-            cx.notify();
+                },
+                None => LoadChoice::default(),
+            };
+            let mut is_new = |name: &str| {
+                let new = !is_mine(name) && !added.iter().any(|a| same_name(a, name));
+                if new {
+                    added.push(name.to_owned());
+                }
+                new
+            };
+            // MUST KILL: these counts mirror FontCatalogs::apply()'s rules
+            match choice.action {
+                LoadAction::Skip => {}
+                LoadAction::Replace => counts.replaced += 1,
+                LoadAction::Rename if is_new(&choice.new_name) => counts.renamed += 1,
+                LoadAction::Merge if is_new(&catalog.name) => counts.added += 1,
+                LoadAction::Rename | LoadAction::Merge => counts.merged += 1,
+            }
+            chosen.push(choice);
         }
-        applied
+        if counts.total() > 0 {
+            self.tiers
+                .edit_mine(|mine| mine.apply(&preview.parsed, &chosen));
+            self.edited(cx);
+        }
+        counts
     }
 
     /// Collects fonts used by styles and `\fn` tags of active or all open documents into a catalog.
@@ -1057,13 +1137,11 @@ impl FontCatalogsEntity {
         if trimmed.is_empty() {
             return None;
         }
-        let target_name = self
-            .catalogs
-            .names()
-            .iter()
-            .find(|existing| existing.eq_ignore_ascii_case(trimmed))
-            .cloned()
-            .unwrap_or_else(|| trimmed.to_owned());
+        let key = self
+            .tiers
+            .key(trimmed)
+            .or_else(|| self.tiers.create(trimmed, Tier::Mine))?;
+        let target_name = key.name.clone();
 
         let docs = self.collect_target_documents(all_open_files, cx);
         let collector_docs: Vec<hikari_fonts::CollectorDocument<'_, SharedLine>> = docs
@@ -1088,28 +1166,18 @@ impl FontCatalogsEntity {
             }
         }
 
-        if self.catalogs.find(&target_name).is_none() {
-            self.catalogs.add_catalog(&target_name);
-        }
         if replace {
-            let existing = self.fonts_in_catalog(&target_name);
-            for font in existing {
-                self.catalogs.remove_font(&target_name, &font);
-            }
+            let existing = self.fonts_of(&key);
+            self.tiers.set_fonts(&key, &existing, false);
         }
-        let mut added_count = 0usize;
-        for family in &collected {
-            if !self.catalogs.contains(&target_name, family) {
-                self.catalogs.add_font(&target_name, family);
-                added_count += 1;
-            }
-        }
+        let held = self.fonts_of(&key);
+        collected.retain(|family| !held.contains(family));
+        let added_count = collected.len();
+        self.tiers.set_fonts(&key, &collected, true);
 
-        self.dirty = true;
-        let saved = self.save_to_disk();
+        let saved = self.tiers.save().is_ok();
         let title = self.tr("fonts-add-fonts-from-subtitles-970d76e0", cx);
         let notice = if saved {
-            self.dirty = false;
             let mut args = FluentArgs::new();
             args.set("count", added_count as i64);
             args.set("arg1", target_name.as_str());
@@ -1132,32 +1200,19 @@ impl FontCatalogsEntity {
         })
     }
 
-    pub fn save_to_disk(&mut self) -> bool {
-        let toml_path = self.catalog_dir.join("fonts.toml");
-        if fs::create_dir_all(&self.catalog_dir).is_err() {
-            return false;
-        }
-        let serialized = serialize_catalogs_toml(&self.catalogs);
-        let ok = write_atomic_text(&toml_path, &serialized);
-        if ok {
-            self.dirty = false;
-        }
-        ok
+    /// Saves what changed, leaving untouched files as they are; reports a file that can't be written.
+    pub fn save_if_dirty(&mut self, cx: &mut App) -> bool {
+        let saved = self.tiers.save();
+        self.report(saved, cx)
     }
 
-    /// Saves `fonts.toml` if catalogs were modified since load, leaving untouched files byte-identical.
-    pub fn save_if_dirty(&mut self) -> bool {
-        if !self.dirty {
-            return true;
-        }
-        self.save_to_disk()
+    /// [`Self::save_if_dirty`] when the program ends.
+    pub fn finish_saving(&mut self) -> bool {
+        self.tiers.finish().is_ok()
     }
 
     pub fn autosave(&mut self, cx: &mut Context<Self>) -> bool {
-        let dir = self
-            .autosave_dir
-            .clone()
-            .unwrap_or_else(|| self.catalog_dir.join("autosave"));
+        let dir = self.catalog_dir.join("autosave");
         if fs::create_dir_all(&dir).is_err() {
             self.autosave_state = CatalogAutosaveState {
                 failed: true,
@@ -1169,7 +1224,7 @@ impl FontCatalogsEntity {
         }
         let slot = self.autosave_next_slot % AUTOSAVE_COPIES;
         let path = dir.join(font_catalogs_autosave_file(slot as i32));
-        let text = self.catalogs.serialize();
+        let text = self.tiers.mine().serialize();
         if write_font_catalog_file(&path, &text) {
             self.autosave_next_slot = (slot + 1) % AUTOSAVE_COPIES;
             self.autosave_state = CatalogAutosaveState {
@@ -1515,9 +1570,7 @@ impl FontCatalogsEntity {
 
 impl Drop for FontCatalogsEntity {
     fn drop(&mut self) {
-        if self.dirty {
-            let _ = self.save_to_disk();
-        }
+        self.finish_saving();
     }
 }
 
@@ -1618,19 +1671,21 @@ fn sorted_unique_families(faces: &[SystemFace]) -> Vec<String> {
     names
 }
 
-fn load_catalogs_from_dir(dir: &Path) -> FontCatalogs {
-    let mut catalogs = FontCatalogs::with_default_order(default_lower());
-    let toml_path = dir.join("fonts.toml");
-    if let Some(list) = load_catalog_list_from_file(&toml_path) {
-        catalogs.load(&list);
-        return catalogs;
+fn one_per_name(catalogs: Vec<Catalog>) -> Vec<Catalog> {
+    let mut out = Vec::<Catalog>::new();
+    for catalog in catalogs {
+        match out.iter_mut().find(|c| same_name(&c.name, &catalog.name)) {
+            None => out.push(catalog),
+            Some(first) => {
+                for font in catalog.fonts {
+                    if !first.fonts.contains(&font) {
+                        first.fonts.push(font);
+                    }
+                }
+            }
+        }
     }
-    let legacy_path = dir.join("FontCatalogs.txt");
-    if let Some(list) = load_catalog_list_from_file(&legacy_path) {
-        catalogs.load(&list);
-        return catalogs;
-    }
-    catalogs
+    out
 }
 
 fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {
@@ -1652,7 +1707,7 @@ fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {
     {
         let text = String::from_utf8(bytes).ok()?;
         let items = font_catalogs_from_text(&text)?;
-        return Some(catalog_list_from_items(items));
+        return Some(named_catalogs(items));
     }
     let text = decode_catalog_bytes(&bytes)?;
     let parsed = FontCatalogs::parse(&text);
@@ -1662,91 +1717,4 @@ fn load_catalog_list_from_file(path: &Path) -> Option<Vec<Catalog>> {
             .filter(|c| !c.name.trim().is_empty())
             .collect(),
     )
-}
-
-fn catalog_list_from_items(items: Vec<FontCatalogItem>) -> Vec<Catalog> {
-    let mut out = Vec::new();
-    for item in items {
-        let name = item.name.trim();
-        if name.is_empty() {
-            continue;
-        }
-        let fonts: Vec<String> = item
-            .fonts
-            .into_iter()
-            .map(|f| f.trim().to_owned())
-            .filter(|f| !f.is_empty())
-            .collect();
-        out.push(Catalog {
-            name: name.to_owned(),
-            fonts,
-        });
-    }
-    out
-}
-
-fn serialize_catalogs_toml(catalogs: &FontCatalogs) -> String {
-    let items: Vec<FontCatalogItem> = catalogs
-        .catalogs()
-        .iter()
-        .filter(|c: &&Catalog| !c.name.trim().is_empty())
-        .map(|c| FontCatalogItem {
-            name: c.name.clone(),
-            fonts: c.fonts.clone(),
-        })
-        .collect();
-    let values = font_catalogs_to_toml(&items);
-    let mut out = String::from("version = 1\n");
-    for value in values {
-        out.push_str("\n[[catalog]]\n");
-        if let Some(table) = value.as_table() {
-            if let Some(name) = table.get("name").and_then(|v| v.as_str()) {
-                out.push_str(&format!("name = {}\n", toml_string(name)));
-            }
-            if let Some(fonts) = table.get("fonts").and_then(|v| v.as_array()) {
-                out.push_str("fonts = [");
-                for (idx, f) in fonts.iter().enumerate() {
-                    if idx > 0 {
-                        out.push_str(", ");
-                    }
-                    if let Some(s) = f.as_str() {
-                        out.push_str(&toml_string(s));
-                    }
-                }
-                out.push_str("]\n");
-            }
-        }
-    }
-    out
-}
-
-fn toml_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_ascii_control() => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn write_atomic_text(path: &Path, text: &str) -> bool {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && (meta.file_type().is_symlink() || meta.is_dir())
-    {
-        return false;
-    }
-    write_file_atomically(path, text.as_bytes(), None).is_ok()
 }

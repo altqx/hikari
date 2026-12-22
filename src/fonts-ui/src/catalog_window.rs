@@ -1,14 +1,12 @@
-use std::collections::HashMap;
-use std::path::Path;
-
 use gpui::{App, Context, Entity, Subscription};
-use hikari_fonts::{LoadChoice, RenameClash};
+use hikari_fonts::RenameClash;
 use hikari_i18n::{FluentArgs, I18n};
+use hikari_settings::{ClashChoice, Tier};
 use hikari_shell::I18nEntity;
+use hikari_shell::controls::TierTransfer;
 
-use crate::catalogs::{
-    CatalogLoadPreview, FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome,
-};
+use crate::catalogs::{FontCatalogsEntity, FontCatalogsEvent, FontsFromSubtitlesOutcome};
+use crate::tiered_catalogs::{CatalogKey, CatalogRow};
 
 /// Notice emitted by the Font Catalogs window or Fonts from Subtitles dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,8 +21,7 @@ pub struct FontCatalogWindowState {
     catalogs: Entity<FontCatalogsEntity>,
     i18n: Option<Entity<I18nEntity>>,
     current_font: String,
-    selected_catalog: Option<String>,
-    pending_load: Option<CatalogLoadPreview>,
+    chosen: Option<CatalogKey>,
     _sub: Subscription,
 }
 
@@ -34,12 +31,9 @@ impl FontCatalogWindowState {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.subscribe(&catalogs, |this, cats, event: &FontCatalogsEvent, cx| {
-            if matches!(event, FontCatalogsEvent::CatalogsChanged)
-                && let Some(ref selected) = this.selected_catalog
-                && cats.read(cx).catalogs().find(selected).is_none()
-            {
-                this.selected_catalog = cats.read(cx).catalog_names().into_iter().next();
+        let sub = cx.subscribe(&catalogs, |this, _, event: &FontCatalogsEvent, cx| {
+            if matches!(event, FontCatalogsEvent::CatalogsChanged) {
+                this.keep_a_catalog_chosen(cx);
             }
             cx.notify();
         });
@@ -49,8 +43,7 @@ impl FontCatalogWindowState {
             catalogs,
             i18n,
             current_font: String::new(),
-            selected_catalog: None,
-            pending_load: None,
+            chosen: None,
             _sub: sub,
         }
     }
@@ -72,139 +65,147 @@ impl FontCatalogWindowState {
         &self.current_font
     }
 
-    pub fn selected_catalog(&self) -> Option<&str> {
-        self.selected_catalog.as_deref()
+    pub fn chosen(&self) -> Option<&CatalogKey> {
+        self.chosen.as_ref()
     }
 
-    pub fn resolved_for(&self, cx: &App) -> String {
-        self.catalogs.read(cx).resolved_preview_text()
+    /// The row of the chosen catalogue among [`FontCatalogsEntity::catalog_rows`].
+    pub fn chosen_row(&self, cx: &App) -> Option<(usize, CatalogRow)> {
+        let chosen = self.chosen.as_ref()?;
+        self.catalogs
+            .read(cx)
+            .catalog_rows()
+            .into_iter()
+            .enumerate()
+            .find(|(_, row)| row.key == *chosen)
     }
 
-    pub fn sample_text(&self, cx: &App) -> String {
-        self.catalogs.read(cx).resolved_preview_text()
+    /// After a project opened or closed, the catalogue of the same name takes over from a chosen
+    /// one that is gone.
+    fn keep_a_catalog_chosen(&mut self, cx: &App) {
+        if self.chosen_row(cx).is_some() {
+            return;
+        }
+        let catalogs = self.catalogs.read(cx);
+        self.chosen = self
+            .chosen
+            .take()
+            .and_then(|gone| catalogs.catalog_key(&gone.name))
+            .or_else(|| catalogs.catalog_key(catalogs.catalogs().names().first()?));
     }
 
-    pub fn open_for(
-        &mut self,
-        family: impl Into<String>,
-        catalog: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_for(&mut self, family: impl Into<String>, cx: &mut Context<Self>) {
         self.current_font = family.into();
-        if catalog.is_some() {
-            self.selected_catalog = catalog;
-        } else if self.selected_catalog.is_none() {
-            self.selected_catalog = self.catalogs.read(cx).catalog_names().into_iter().next();
+        if self.open_count == 0 {
+            let catalogs = self.catalogs.read(cx);
+            let holding = catalogs.catalogs_of(&self.current_font);
+            self.chosen = holding.first().and_then(|name| catalogs.catalog_key(name));
         }
         if !self.visible {
             self.open_count = self.open_count.saturating_add(1);
         }
         self.visible = true;
-        self.catalogs
-            .update(cx, |cats, _| cats.mark_window_opened());
+        self.keep_a_catalog_chosen(cx);
         cx.notify();
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
-        self.pending_load = None;
+        self.catalogs.update(cx, |cats, cx| cats.save_if_dirty(cx));
         cx.notify();
     }
 
-    pub fn select_catalog(&mut self, name: Option<String>, cx: &mut Context<Self>) {
-        self.selected_catalog = name;
+    pub fn choose(&mut self, key: CatalogKey, cx: &mut Context<Self>) {
+        self.chosen = Some(key);
         cx.notify();
     }
 
-    pub fn create_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+    /// Chooses the catalogue `by` rows further in the list.
+    pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let mut rows = self.catalogs.read(cx).catalog_rows();
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.chosen_row(cx).map_or(0, |(at, _)| {
+            at.saturating_add_signed(by).min(rows.len() - 1)
+        });
+        self.choose(rows.swap_remove(at).key, cx);
+    }
+
+    pub fn create_catalog(&mut self, name: &str, tier: Tier, cx: &mut Context<Self>) -> bool {
         let created = self
             .catalogs
-            .update(cx, |cats, cx| cats.add_catalog(name, cx));
-        if created {
-            self.selected_catalog = Some(name.trim().to_owned());
-            cx.notify();
+            .update(cx, |cats, cx| cats.add_catalog(name, tier, cx));
+        let done = created.is_some();
+        if let Some(key) = created {
+            self.choose(key, cx);
         }
-        created
+        done
     }
 
-    pub fn rename_catalog(&mut self, from: &str, to: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self
-            .catalogs
-            .update(cx, |cats, cx| cats.rename_catalog(from, to, cx));
-        if ok && self.selected_catalog.as_deref() == Some(from) {
-            self.selected_catalog = Some(to.trim().to_owned());
-        }
-        cx.notify();
-        ok
-    }
-
-    pub fn rename_catalog_with_clash(
+    pub fn rename_catalog(
         &mut self,
-        from: &str,
+        key: &CatalogKey,
         to: &str,
         clash: RenameClash,
         cx: &mut Context<Self>,
     ) -> bool {
-        let ok = self.catalogs.update(cx, |cats, cx| {
-            cats.rename_catalog_with_clash(from, to, clash, cx)
-        });
-        if ok && self.selected_catalog.as_deref() == Some(from) {
-            self.selected_catalog = Some(to.trim().to_owned());
-        }
-        cx.notify();
-        ok
-    }
-
-    pub fn delete_catalog(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let ok = self
+        let renamed = self
             .catalogs
-            .update(cx, |cats, cx| cats.remove_catalog(name, cx));
-        if ok && self.selected_catalog.as_deref() == Some(name) {
-            self.selected_catalog = self.catalogs.read(cx).catalog_names().into_iter().next();
+            .update(cx, |cats, cx| cats.rename_catalog(key, to, clash, cx));
+        let done = renamed.is_some();
+        if let Some(renamed) = renamed {
+            let in_use = self.catalogs.read(cx).catalog_key(&renamed.name);
+            self.choose(in_use.unwrap_or(renamed), cx);
         }
-        cx.notify();
-        ok
+        done
     }
 
-    pub fn add_font(&mut self, catalog: &str, family: &str, cx: &mut Context<Self>) -> bool {
-        self.catalogs
-            .update(cx, |cats, cx| cats.add_font_to_catalog(catalog, family, cx))
+    /// Deletes a catalogue and chooses the one that takes its place in the list.
+    pub fn delete_catalog(&mut self, key: &CatalogKey, cx: &mut Context<Self>) -> bool {
+        let names = self.catalogs.read(cx).catalog_names();
+        let at = names.iter().position(|name| *name == key.name);
+        let deleted = self
+            .catalogs
+            .update(cx, |cats, cx| cats.remove_catalog(key, cx));
+        if deleted {
+            let catalogs = self.catalogs.read(cx);
+            let left = catalogs.catalogs().names();
+            self.chosen = at
+                .and_then(|at| left.get(at.min(left.len().checked_sub(1)?)))
+                .and_then(|name| catalogs.catalog_key(name));
+            cx.notify();
+        }
+        deleted
     }
 
-    pub fn remove_font(&mut self, catalog: &str, family: &str, cx: &mut Context<Self>) -> bool {
+    pub fn set_fonts(
+        &mut self,
+        key: &CatalogKey,
+        families: &[String],
+        add: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.catalogs.update(cx, |cats, cx| {
-            cats.remove_font_from_catalog(catalog, family, cx)
+            cats.set_fonts_in_catalog(key, families, add, cx)
         })
     }
 
-    pub fn begin_load_file(
+    /// Copies or moves a catalogue to the other tier and chooses it there.
+    pub fn transfer_catalog(
         &mut self,
-        path: &Path,
+        key: &CatalogKey,
+        choice: &ClashChoice,
+        transfer: TierTransfer,
         cx: &mut Context<Self>,
-    ) -> Option<CatalogLoadPreview> {
-        let preview = self.catalogs.read(cx).preview_load_file(path);
-        self.pending_load = preview.clone();
-        cx.notify();
-        preview
-    }
-
-    pub fn pending_load(&self) -> Option<&CatalogLoadPreview> {
-        self.pending_load.as_ref()
-    }
-
-    pub fn apply_pending_load(
-        &mut self,
-        choices: &HashMap<String, LoadChoice>,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        let Some(preview) = self.pending_load.take() else {
-            return 0;
-        };
-        let count = self.catalogs.update(cx, |cats, cx| {
-            cats.apply_load_preview(&preview, choices, cx)
+    ) {
+        let landed = self.catalogs.update(cx, |cats, cx| {
+            cats.transfer_catalog(key, choice, transfer, cx)
         });
-        cx.notify();
-        count
+        let in_use = landed.and_then(|key| self.catalogs.read(cx).catalog_key(&key.name));
+        if let Some(key) = in_use {
+            self.choose(key, cx);
+        }
     }
 
     pub fn status_text(&self, cx: &App) -> String {
@@ -359,20 +360,11 @@ impl FontsFromSubtitlesState {
         };
         if self.replace {
             let trimmed = self.catalog_text.trim();
-            if let Some(existing) = self
-                .catalogs
-                .read(cx)
-                .catalog_names()
-                .into_iter()
-                .find(|n| n.eq_ignore_ascii_case(trimmed))
-                && !self
-                    .catalogs
-                    .read(cx)
-                    .fonts_in_catalog(&existing)
-                    .is_empty()
+            if let Some(existing) = self.catalogs.read(cx).catalogs().find_no_case(trimmed)
+                && !existing.fonts.is_empty()
             {
                 let mut args = FluentArgs::new();
-                args.set("arg1", existing.as_str());
+                args.set("arg1", existing.name.as_str());
                 let suffix = self.tr_fmt("fonts-the-fonts-holds-now-are", &args, cx);
                 base.push(' ');
                 base.push_str(&suffix);

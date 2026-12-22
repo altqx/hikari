@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const SHAPES_FIXTURE: &str = "\u{FEFF}Shape: box; m 0 0 l 100 0 100 100 0 100; 0; 0\n\
 Shape: Kółko; m 50 0 b 77 0 100 22 100 50; 1; 1\n\
@@ -444,7 +444,9 @@ fn list_waiting_for_the_lock_is_read() {
         file.write(tags_to_toml(&default_tag_list_items())),
         ListWrite::Written
     );
-    let other = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let other = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO)
+        .expect("lock")
+        .expect("free");
     let one = edited(Kind::Tags, &file.read().unwrap());
     assert_eq!(file.write(one.clone()), ListWrite::Waiting);
     assert_eq!(file.read().as_deref(), Some(one.as_slice()));
@@ -454,6 +456,52 @@ fn list_waiting_for_the_lock_is_read() {
         open(&dir, &spec, None).read().as_deref(),
         Some(one.as_slice())
     );
+}
+
+#[test]
+fn a_lock_left_by_a_crash_does_not_stop_saving() {
+    let spec = spec_of(Kind::Tags);
+    let dir = TempDir::new("stale_lock");
+    let lock = dir.write(".settings.lock", "1");
+    let file = open(&dir, &spec, None);
+    let tags = tags_to_toml(&default_tag_list_items());
+    assert_eq!(file.write(tags.clone()), ListWrite::Waiting);
+    fs::File::options()
+        .write(true)
+        .open(&lock)
+        .and_then(|f| f.set_modified(SystemTime::now() - Duration::from_secs(60)))
+        .expect("age the lock");
+    assert!(file.flush());
+    assert_eq!(open(&dir, &spec, None).read(), Some(tags));
+    assert!(!lock.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_list_stays_inside_the_project() {
+    let dir = TempDir::new("project_list");
+    let (root, outside) = (dir.at("project"), dir.at("outside"));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(outside.join("catalogs")).unwrap();
+    fs::write(outside.join("catalogs/fonts.toml"), "not toml [").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join(".hikari")).unwrap();
+    let path = root.join(".hikari/catalogs/fonts.toml");
+    let list = ListFile::in_project(&root, &path, &FONT_CATALOGS_FORMAT, ListReport::default());
+    let items = font_catalogs_to_toml(&[FontCatalogItem {
+        name: String::from("Anime"),
+        fonts: vec![String::from("Arial")],
+    }]);
+    assert_eq!(list.read(), None);
+    assert_eq!(list.write(items.clone()), ListWrite::Failed);
+    let left: Vec<_> = fs::read_dir(outside.join("catalogs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["fonts.toml"]);
+
+    fs::remove_file(root.join(".hikari")).unwrap();
+    assert_eq!(list.write(items.clone()), ListWrite::Written);
+    assert_eq!(list.read(), Some(items));
 }
 
 #[test]
@@ -532,7 +580,9 @@ fn flush_waits_for_synchronous_retry_conversion() {
     edits.set_lock_timeout(Duration::from_millis(20));
     edits.set_retry_delay(Duration::from_millis(1));
 
-    let held = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let held = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO)
+        .expect("lock")
+        .expect("free");
     let one = edited(Kind::FontCatalogs, &edits.read().unwrap());
     armed.store(true, Ordering::Release);
     assert_eq!(edits.write(one.clone()), ListWrite::Waiting);
