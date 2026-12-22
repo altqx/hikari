@@ -118,13 +118,10 @@ fn workspace_entity(cx: &App) -> Result<gpui::Entity<hikari_shell::WorkspaceEnti
 fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let Some(window) = command_window(window, cx) else {
-        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            let text = i18n
-                .read(cx)
-                .get("editor-save-failed-the-file-on")
-                .into_owned();
-            log_notice(cx, LogSeverity::Error, "", text);
-        }
+        let id = "editor-save-failed-the-file-on";
+        let i18n = cx.try_global::<I18nHandle>();
+        let text = i18n.map_or(id.to_owned(), |h| h.0.read(cx).get(id).into_owned());
+        log_notice(cx, LogSeverity::Error, "", text);
         return Err(CommandError::Execution(
             "the save came from no shell window".into(),
         ));
@@ -451,7 +448,7 @@ mod tests {
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
     use hikari_shell::{
-        WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+        I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
     };
     use std::cell::Cell;
     use std::rc::Rc;
@@ -586,6 +583,8 @@ mod tests {
         let ws = cx.new(|_| WorkspaceEntity::new());
         cx.update(|cx| {
             install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
             cx.set_global(WorkspaceHandle(ws.clone()));
             register_document_commands(cx);
         });
