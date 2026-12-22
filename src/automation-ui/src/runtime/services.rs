@@ -19,8 +19,8 @@ use hikari_seams::{EditorField, MediaTimeline, TextOffsetSpace, Timecodes};
 use hikari_settings::ids;
 use hikari_shell::{
     EditorFocusHandle, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter,
-    MediaSessionHandle, OpenFileRequest, SaveFileRequest, SettingsHandle, SharedSessionHandle,
-    StatusAlignment, StatusBarHandle, WorkspaceHandle,
+    I18nHandle, MediaSessionHandle, OpenFileRequest, SaveFileRequest, SettingsHandle,
+    SharedSessionHandle, StatusAlignment, StatusBarHandle, WorkspaceHandle,
 };
 
 use super::{AutomationRuntime, AutomationRuntimeConfig};
@@ -279,6 +279,14 @@ impl MediaAnswers {
     }
 }
 
+/// A script's own English text in the app's language, from the catalogue kept for scripts.
+fn translated(source: &str, cx: &App) -> String {
+    match cx.try_global::<I18nHandle>() {
+        Some(i18n) => i18n.0.read(cx).gettext(source).into_owned(),
+        None => source.to_owned(),
+    }
+}
+
 fn answer_templater(
     config: &AutomationRuntimeConfig,
     request: &HostServiceRequest,
@@ -289,7 +297,7 @@ fn answer_templater(
     let mut router = AutomationServiceRouter::new();
     router.set_media(Some(&mut media));
     router.set_path_context(|| path_context(config, cx));
-    router.set_translation(str::to_owned);
+    router.set_translation(|source| translated(source, cx));
     router.handle(request, reply);
 }
 
@@ -446,7 +454,7 @@ impl AutomationRuntime {
             router.set_file_picker(Some(&mut picker));
             router.set_script_resolution(Some(&mut resolution));
             router.set_path_context(|| path_context(&self.config, app));
-            router.set_translation(str::to_owned);
+            router.set_translation(|source| translated(source, app));
             router.handle(request, reply);
         }
         for task in later.0.take() {
