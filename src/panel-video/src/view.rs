@@ -3219,11 +3219,13 @@ impl VideoPanelView {
                         .h_full()
                         .flex()
                         .items_center()
+                        .pl(px(8.0))
+                        .pr(px(4.0))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_color(pal.muted)
                         .font_family("monospace")
-                        .child(div().pl(px(8.0)).pr(px(4.0)).child(readout)),
+                        .child(readout),
                 )
                 .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
