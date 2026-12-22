@@ -34,6 +34,7 @@ fn failure(failure: VcsFailure) -> Box<ApiError> {
         VcsProblem::TooLarge => (errors::REFUSED, "too_large"),
         VcsProblem::NotText => (errors::REFUSED, "not_text"),
         VcsProblem::Conflict => (errors::REFUSED, "conflict"),
+        VcsProblem::SignInNeeded => (errors::REFUSED, "sign_in_needed"),
         VcsProblem::Failed => (errors::UNAVAILABLE, "failed"),
     };
     Box::new(ApiError::with_data(
