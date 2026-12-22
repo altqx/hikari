@@ -522,7 +522,12 @@ fn export_docs_settings_schema_matches_definitions_and_options() {
     assert_eq!(dark_pair[0]["value"].as_str(), Some("dark"));
 
     assert!(!by_key.contains_key("video.playbackPlayer"));
-    assert!(!by_key.contains_key("video.subtitleProvider"));
+    let provider = &by_key["video.subtitleProvider"];
+    assert_eq!(provider["label"].as_str(), Some("Subtitle display filter"));
+    assert_eq!(
+        provider["values"][1]["label"].as_str(),
+        Some("vsfiltermod_textsub (slow; only for VSFilterMod tags)")
+    );
 
     let api = &by_key["audio.outputHostApi"];
     assert_eq!(api["platform"].as_str(), Some("windows"));
