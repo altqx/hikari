@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gpui::{App, Global};
 use serde_json::Value;
 
-use crate::processes::deliver_to_plugin;
+use crate::processes::{deliver_program_event, deliver_to_plugin};
 
 /// The events running plugins subscribed to.
 #[derive(Clone, Default)]
@@ -37,6 +37,22 @@ impl PluginEvents {
     }
 }
 
+/// Queues `program.output` or `program.exited` for `plugin`, which started the program.
+pub fn emit_program_event(name: &str, data: Value, plugin: &str, cx: &mut App) {
+    let subscribed = cx
+        .try_global::<PluginEvents>()
+        .is_some_and(|events| events.subscribers(name).iter().any(|p| p == plugin));
+    if subscribed {
+        deliver_program_event(plugin, name, data, cx);
+    }
+}
+
+/// Waiting events with the same key merge: only news about the same document or settings replaces older news.
+fn merge_key(name: &str, data: &Value) -> String {
+    let about = data.get("document").or_else(|| data.get("ids"));
+    about.map_or_else(|| name.to_owned(), |about| format!("{name} {about}"))
+}
+
 /// Queues `name` for every running plugin subscribed to it, or only for `only` when given.
 pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut App) {
     let Some(events) = cx.try_global::<PluginEvents>().cloned() else {
@@ -44,7 +60,23 @@ pub fn emit_plugin_event(name: &str, data: &Value, only: Option<&str>, cx: &mut 
     };
     for plugin in events.subscribers(name) {
         if only.is_none_or(|only| only == plugin) {
-            deliver_to_plugin(&plugin, name, data.clone(), Some(name.to_owned()), cx);
+            deliver_to_plugin(&plugin, name, data.clone(), Some(merge_key(name, data)), cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn news_about_another_document_or_setting_is_never_merged_away() {
+        let key = |data| merge_key("x.changed", &data);
+        let first = key(json!({ "document": 1, "revision": 4 }));
+        assert_eq!(first, key(json!({ "document": 1, "revision": 5 })));
+        assert_ne!(first, key(json!({ "document": 2, "revision": 5 })));
+        assert_ne!(key(json!({ "ids": ["a"] })), key(json!({ "ids": ["b"] })));
     }
 }

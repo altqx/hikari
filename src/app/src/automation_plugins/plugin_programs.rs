@@ -40,7 +40,8 @@ use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
     PluginApiFallback, PluginCall, PluginRuntimeGlobal, answer_plugin, emit_plugin_event,
-    plugin_process_state, plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
+    emit_program_event, plugin_process_state, plugin_secrets, report_program_refusal,
+    set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -375,15 +376,15 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
             stream,
             data,
             encoding,
-        }) => emit_plugin_event(
+        }) => emit_program_event(
             "program.output",
-            &json!({
+            json!({
                 "process": process,
                 "stream": stream,
                 "data": data,
                 "encoding": encoding.as_str(),
             }),
-            Some(&plugin_id),
+            &plugin_id,
             cx,
         ),
         ProgramNews::Event(ProgramEvent::Exited {
@@ -391,10 +392,10 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
             process,
             exit_code,
             stopped,
-        }) => emit_plugin_event(
+        }) => emit_program_event(
             "program.exited",
-            &json!({ "process": process, "exitCode": exit_code, "stopped": stopped }),
-            Some(&plugin_id),
+            json!({ "process": process, "exitCode": exit_code, "stopped": stopped }),
+            &plugin_id,
             cx,
         ),
     }
@@ -456,10 +457,10 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
     if docs_changed {
         tell_documents_changed(&docs_before, active_before, tracked, cx);
     }
-    for plugin in resettled {
+    for (plugin, ids) in resettled {
         emit_plugin_event(
             "plugin_settings.changed",
-            &json!({}),
+            &json!({ "ids": ids }),
             Some(plugin.as_str()),
             cx,
         );
@@ -578,7 +579,20 @@ fn effective_settings(
     secrets.fill(manifest, resolved)
 }
 
-fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> Vec<String> {
+fn changed_settings(old: &Map<String, Value>, new: &Map<String, Value>) -> Vec<String> {
+    let ids: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    ids.into_iter()
+        .filter(|id| old.get(*id) != new.get(*id))
+        .cloned()
+        .collect()
+}
+
+/// Brings the plugins that are on up to date; returns the changed settings of each that kept running.
+fn sync_plugins(
+    global: &PluginProgramsGlobal,
+    tracked: &mut Tracked,
+    cx: &mut App,
+) -> Vec<(String, Vec<String>)> {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return Vec::new();
     };
@@ -655,15 +669,13 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
     for (id, entry) in &plugins {
         set_start_settings(id, &entry.settings, cx);
     }
-    let resettled: Vec<String> = plugins
+    let resettled: Vec<(String, Vec<String>)> = plugins
         .iter()
-        .filter(|(id, entry)| {
-            tracked
-                .plugins
-                .iter()
-                .any(|(was, old)| was == id && old.settings != entry.settings)
+        .filter_map(|(id, entry)| {
+            let (_, old) = tracked.plugins.iter().find(|(was, _)| was == id)?;
+            let changed = changed_settings(&old.settings, &entry.settings);
+            (!changed.is_empty()).then(|| (id.clone(), changed))
         })
-        .map(|(id, _)| id.clone())
         .collect();
     tracked.plugins = plugins;
     global.shared.revision.fetch_add(1, Ordering::SeqCst);

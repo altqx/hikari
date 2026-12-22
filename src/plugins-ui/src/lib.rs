@@ -20,7 +20,7 @@ pub use controller::{
     InstalledRow, MarketplaceRow, PluginDetailsViewModel, PluginsPanelController, PluginsTab,
     SelectedPluginTarget,
 };
-pub use events::{PluginEvents, emit_plugin_event};
+pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
 };

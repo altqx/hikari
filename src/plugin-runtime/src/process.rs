@@ -19,6 +19,7 @@ use crate::confinement::{StartRefusal, base_environment, host_profile, start_hos
 
 pub const STILL_WORKING_AFTER: Duration = Duration::from_secs(10);
 const MAX_QUEUED: usize = 64;
+const MAX_WAITING_OUTPUT: usize = 64 * 1024 * 1024;
 const MIN_REPEAT: Duration = Duration::from_millis(100);
 const MAX_DIAGNOSTICS: usize = 8 * 1024;
 const PLUGIN_MEMORY_CAP_BYTES: usize = 64 * 1024 * 1024;
@@ -421,6 +422,8 @@ pub struct PluginProcess {
     next_request: u64,
     next_ticket: u64,
     queue: VecDeque<Unit>,
+    program_events: VecDeque<Unit>,
+    waiting_output: usize,
     running: Option<Running>,
     timers: BTreeMap<u64, Timer>,
     job: Option<Job>,
@@ -446,6 +449,8 @@ impl PluginProcess {
             next_request: 1,
             next_ticket: 1,
             queue: VecDeque::new(),
+            program_events: VecDeque::new(),
+            waiting_output: 0,
             running: None,
             timers: BTreeMap::new(),
             job: None,
@@ -570,6 +575,26 @@ impl PluginProcess {
         true
     }
 
+    /// Queues what a plugin's program wrote or how it ended: every event, in order, none merged.
+    /// A plugin that leaves too much of it waiting is stopped.
+    pub fn deliver_program_event(&mut self, event: &str, data: Value, now: Instant) {
+        if !matches!(self.state, ProcessState::Starting | ProcessState::Ready) {
+            return;
+        }
+        self.waiting_output += output_size(&data);
+        if self.waiting_output > MAX_WAITING_OUTPUT {
+            let diagnostics = "More than 64 MB of program output waited for the plugin.";
+            self.stopped(StopReason::Crashed, diagnostics.to_owned());
+            return;
+        }
+        self.program_events.push_back(Unit::Event {
+            name: event.to_owned(),
+            data,
+            coalesce: None,
+        });
+        self.next(now);
+    }
+
     /// From now on the running job learns that it is cancelled when it asks.
     pub fn cancel_job(&mut self) {
         if let Some(job) = &mut self.job {
@@ -587,6 +612,8 @@ impl PluginProcess {
     pub fn end(&mut self) {
         self.link = None;
         self.queue.clear();
+        self.program_events.clear();
+        self.waiting_output = 0;
         self.running = None;
         self.timers.clear();
         self.job = None;
@@ -699,16 +726,13 @@ impl PluginProcess {
     }
 
     fn next(&mut self, now: Instant) {
-        if self.running.is_some() {
+        if self.running.is_some() || self.link.is_none() {
             return;
         }
-        let Some(link) = &self.link else {
-            return;
-        };
         if self.state != ProcessState::Ready && self.queue.front() != Some(&Unit::Load) {
             return;
         }
-        let Some(unit) = self.queue.pop_front() else {
+        let Some(unit) = self.queue.pop_front().or_else(|| self.next_program_event()) else {
             return;
         };
         let request = self.next_request;
@@ -719,7 +743,9 @@ impl PluginProcess {
             self.end_unit(request, HostReply::err("the request is too large"), now);
             return;
         };
-        link.send(frame);
+        if let Some(link) = &self.link {
+            link.send(frame);
+        }
         self.running = Some(Running::begin(unit, request, now));
         self.notices.push_back(Notice::WorkChanged);
     }
@@ -902,6 +928,14 @@ impl PluginProcess {
         self.next(now);
     }
 
+    fn next_program_event(&mut self) -> Option<Unit> {
+        let unit = self.program_events.pop_front()?;
+        if let Unit::Event { data, .. } = &unit {
+            self.waiting_output -= output_size(data);
+        }
+        Some(unit)
+    }
+
     fn event_ended(&mut self, event: String, result: Result<Value, String>) {
         if let Err(message) = result {
             self.notices
@@ -919,6 +953,8 @@ impl PluginProcess {
                 });
             }
         }
+        self.program_events.clear();
+        self.waiting_output = 0;
         self.timers.clear();
         self.end_job();
         self.link = None;
@@ -948,6 +984,10 @@ impl PluginProcess {
             diagnostics,
         });
     }
+}
+
+fn output_size(data: &Value) -> usize {
+    data.get("data").and_then(Value::as_str).map_or(0, str::len)
 }
 
 impl Running {
@@ -1155,6 +1195,34 @@ mod tests {
         assert_eq!(b.sent().1["data_json"], r#"{"revision":3}"#);
         b.finish(HostReply::ok(Value::Null));
         assert_eq!(b.sent().1["name"], "panel.event");
+    }
+
+    #[test]
+    fn program_output_arrives_whole_and_in_order_however_long_the_plugin_is_busy() {
+        let mut b = Bench::started(false);
+        b.process
+            .deliver("document.changed", json!({}), None, b.now);
+        let mut wrote: Vec<Value> = (0..200)
+            .map(|n| json!({ "process": "p1", "data": format!("{n}\n") }))
+            .collect();
+        wrote.push(json!({ "process": "p1", "exitCode": 0 }));
+        for data in &wrote {
+            b.process
+                .deliver_program_event("program.output", data.clone(), b.now);
+        }
+        for data in &wrote {
+            b.finish(HostReply::ok(json!({})));
+            let (_, sent) = b.sent();
+            let heard = sent["data_json"].as_str().unwrap();
+            assert_eq!(&serde_json::from_str::<Value>(heard).unwrap(), data);
+        }
+
+        let flood = json!({ "process": "p1", "data": "x".repeat(MAX_WAITING_OUTPUT / 2 + 1) });
+        for _ in 0..2 {
+            b.process
+                .deliver_program_event("program.output", flood.clone(), b.now);
+        }
+        assert_eq!(b.process.state(), ProcessState::Stopped);
     }
 
     #[test]

@@ -276,6 +276,13 @@ pub fn deliver_to_plugin(
     .unwrap_or(false)
 }
 
+/// Queues an event of a program the plugin started, see [`PluginProcess::deliver_program_event`].
+pub(crate) fn deliver_program_event(plugin: &str, event: &str, data: Value, cx: &mut App) {
+    with_process(plugin, cx, |process, now| {
+        process.deliver_program_event(event, data, now);
+    });
+}
+
 pub fn answer_plugin(call: &PluginCall, reply: &ServiceReply, cx: &mut App) {
     with_process(&call.plugin, cx, |process, now| {
         process.answer(call.call, reply, now);
