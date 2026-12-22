@@ -38,6 +38,11 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
     ("view-panels-source-lines", ids::NODE_SOURCES),
 ];
 
+pub(super) fn panels() -> impl Iterator<Item = &'static str> {
+    let listed = PANEL_SUBMENUS.into_iter().map(|(_, panel)| panel);
+    listed.chain([ids::REVIEW])
+}
+
 pub(super) fn register(cx: &mut App) {
     for (submenu, panel) in PANEL_SUBMENUS {
         register_submenu_provider(cx, submenu, move |cx| panel_rows(panel, cx));
