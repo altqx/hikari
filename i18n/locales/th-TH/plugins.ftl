@@ -40,8 +40,6 @@ plugins-the-signature-s-trusted-comment = ความคิดเห็นท�
 
 plugins-the-minisig-file-beside-the = ไฟล์ .minisig ข้างแพ็กเกจไม่ใช่ลายเซ็น minisign
 
-plugins-full-trust-it-may-run = เชื่อถือเต็มที่: อาจเรียกใช้โค้ดเนทีฟนอกขอบเขตที่ HikariSub จำกัดไว้
-
 plugins-shows-its-own-panels-inside = แสดงแผงของตัวเองภายใน HikariSub
 
 plugins-read-and-edit-every-open = อ่านและแก้ไขไฟล์คำบรรยายทุกไฟล์ที่เปิดอยู่: { $arg1 }
@@ -120,13 +118,9 @@ plugins-it-asks-for-these-permissions = ปลั๊กอินนี้ขอ�
 
 plugins-it-asks-for-no-permissions = ปลั๊กอินนี้ไม่ขอสิทธิ์ใดนอกเหนือจากไฟล์คำบรรยายที่ใช้งานอยู่
 
-plugins-install-it-only-if-you = ติดตั้งเฉพาะเมื่อคุณเชื่อถือ { $arg1 } ปลั๊กอินนี้จะเข้าถึงคอมพิวเตอร์ของคุณได้เต็มที่
-
 plugins-signed-by-and-checked-against = ลงนามโดย { $arg1 } และตรวจสอบกับมาร์เก็ตเพลสแล้ว
 
 plugins-trust-and-install = เชื่อถือและติดตั้ง
-
-plugins-install-with-full-access = ติดตั้งพร้อมสิทธิ์เต็ม
 
 plugins-cancelling = กำลังยกเลิก…
 

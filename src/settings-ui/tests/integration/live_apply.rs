@@ -227,7 +227,7 @@ fn toasts_hidden_questions_and_dialog_memory_apply_live(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn shell_preferences_numpad_title_bar_ai_sidebar_and_fit_video_apply_live(cx: &mut TestAppContext) {
+fn shell_preferences_numpad_title_bar_and_fit_video_apply_live(cx: &mut TestAppContext) {
     let _sub = cx.update(setup_live_env);
     let settings = cx.read(|cx| cx.global::<SettingsHandle>().0.clone());
 
@@ -261,12 +261,6 @@ fn shell_preferences_numpad_title_bar_ai_sidebar_and_fit_video_apply_live(cx: &m
             cx,
         )
         .unwrap();
-        s.set(
-            ids::APPEARANCE_AI_SIDE_BAR,
-            SettingValue::Text("left".to_owned()),
-            cx,
-        )
-        .unwrap();
         s.set(ids::VIDEO_FIT_PANEL_TO_VIDEO, SettingValue::Bool(true), cx)
             .unwrap();
     });
@@ -287,7 +281,6 @@ fn shell_preferences_numpad_title_bar_ai_sidebar_and_fit_video_apply_live(cx: &m
     cx.read(|cx| {
         let prefs = cx.global::<ShellPreferences>();
         assert!(prefs.uses_system_title_bar());
-        assert!(prefs.ai_side_bar_on_left());
         assert!(prefs.fit_panel_to_video);
     });
 }

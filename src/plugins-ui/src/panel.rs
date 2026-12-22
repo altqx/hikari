@@ -20,6 +20,7 @@ use crate::controller::{
     PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
 use crate::runtime::{DeclarativePanelState, PluginRuntimeGlobal};
+use crate::wiring::{PluginsPanelRequest, PluginsUnsandboxed};
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 pub const CMD_OPEN_PLUGIN_SETTINGS: &str = "PLUGINS_OPEN_SETTINGS";
@@ -186,8 +187,17 @@ impl PluginsPanelView {
             );
         }
 
-        if let Some(reason) = &details.revoked_reason {
+        for reason in details.revoked_reason.iter().chain(&details.last_error) {
             pane = pane.child(div().text_xs().text_color(danger).child(reason.clone()));
+        }
+
+        let unsandboxed = cx
+            .try_global::<PluginsUnsandboxed>()
+            .is_some_and(|unsandboxed| unsandboxed.0);
+        if unsandboxed && details.runs_code {
+            let warning = colour_to_rgba(roles.warning());
+            let note = tr(&self.i18n, cx, "plugins-hikarisub-keeps-it-to-these");
+            pane = pane.child(div().text_xs().text_color(warning).child(note));
         }
 
         let mut actions = div()
@@ -218,14 +228,12 @@ impl PluginsPanelView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |_this, _: &MouseDownEvent, _window, cx| {
-                        if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                            rt.with_state_mut(|st, bridge| {
-                                st.set_plugin_enabled(bridge, &plugin_id, next_enabled);
-                            });
-                            rt.sync_plugin_shortcuts_to_keymap(&plugin_id, cx);
-                            rt.sync_own_icons_to_bridge(cx);
-                            cx.notify();
+                        if let Err(err) =
+                            crate::wiring::set_plugin_enabled(&plugin_id, next_enabled, cx)
+                        {
+                            crate::wiring::report_error("plugins-plugin-not-changed", &err, cx);
                         }
+                        cx.notify();
                     }),
                 )
                 .child(toggle_label),
@@ -335,6 +343,15 @@ impl Panel for PluginsPanelView {
 impl Render for PluginsPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_i18n_if_needed(cx);
+        if let Some(plugin) = cx
+            .try_global::<PluginsPanelRequest>()
+            .and_then(|r| r.0.clone())
+        {
+            cx.set_global(PluginsPanelRequest(None));
+            self.controller.set_tab(PluginsTab::Installed);
+            self.controller
+                .select(Some(SelectedPluginTarget::Installed(plugin)));
+        }
         let theme = active_theme(cx);
         let roles = &theme.roles;
         let bg = colour_to_rgba(roles.panel());
@@ -399,6 +416,29 @@ impl Render for PluginsPanelView {
                         }),
                     )
                     .child(marketplace_tab_label),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("pluginInstallDev")
+                    .px_2()
+                    .py_1()
+                    .rounded(px(ThemeMetrics::RADIUS))
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(control))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_this, _: &MouseDownEvent, window, cx| {
+                            let _ = CommandRegistry::dispatch_global(
+                                crate::wiring::COMMAND_INSTALL_DEV,
+                                &Value::Null,
+                                Some(window),
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(tr(&self.i18n, cx, "plugins-install-dev-plugin")),
             );
 
         let runtime = cx.try_global::<PluginRuntimeGlobal>().cloned();

@@ -10,9 +10,7 @@ use hikari_ai::sandbox::{Sandbox, SandboxLauncher, SandboxProfile};
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_ai::updater::{SidecarInstall, ai_auto_update_off_by_policy};
 use hikari_ai::{AiApiHost, ApiCaller};
-use hikari_os_hooks::{OwnProfile, profile_name};
-
-use crate::ai_sandbox::OsSandbox;
+use hikari_os_hooks::{OsSandbox, OwnProfile, profile_name};
 
 const POLICY_FILE: &str = "/etc/hikarisub/policy.json";
 

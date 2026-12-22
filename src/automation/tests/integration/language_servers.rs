@@ -2,15 +2,17 @@ use hikari_ass::load_ass;
 use hikari_automation::{
     DiagnosticSeverity, HeldLanguageProblem, LanguageField, LanguageProblemFix,
     LanguageProblemsStore, LanguageServerConfig, LanguageServerLimits, LanguageServerState,
-    LanguageServers, LanguageServersWiring, LspProcessSpec, OpenDocument, ProblemEdit,
-    RegisteredLanguageServer, ServerScope, StoppedLanguageServer, TagHandling, blank_tags,
-    diagnostic_problems, quick_fix, server_text,
+    LanguageServers, LanguageServersWiring, OpenDocument, ProblemEdit, RegisteredLanguageServer,
+    ServerScope, StoppedLanguageServer, TagHandling, blank_tags, diagnostic_problems, quick_fix,
+    server_text,
 };
 use hikari_document::{DocumentSession, SubtitleDocument};
-use hikari_seams::ProblemMarkersStore;
+use hikari_seams::{ProblemMarkersStore, ProcessHandle, StartedProcess};
 use hikari_subtitle::LineId;
 use serde_json::{Value as JsonValue, json};
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +24,42 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,\u{00E9}\u{1F600} bad\n";
 
 fn test_lsp_exe() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_hikari-test-lsp"))
+}
+
+struct TestProcess(Child);
+
+impl ProcessHandle for TestProcess {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn wait(&mut self) -> io::Result<i32> {
+        Ok(self.0.wait()?.code().unwrap_or(-1))
+    }
+
+    fn wait_timeout(&mut self, _: Duration) -> io::Result<Option<i32>> {
+        Ok(self.0.try_wait()?.map(|s| s.code().unwrap_or(-1)))
+    }
+
+    fn kill_tree(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_unconfined(program: &Path, args: &[String]) -> io::Result<StartedProcess> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    Ok(StartedProcess {
+        stdin: Box::new(child.stdin.take().unwrap()),
+        stdout: Box::new(child.stdout.take().unwrap()),
+        stderr: Box::new(child.stderr.take().unwrap()),
+        handle: Box::new(TestProcess(child)),
+    })
 }
 
 fn load_doc(text: &str) -> SubtitleDocument {
@@ -119,12 +157,8 @@ impl TestEnv {
             LanguageServersWiring {
                 servers: Some(Arc::new(move || servers.lock().unwrap().clone())),
                 start: Some(Arc::new(move |_owner, _server| {
-                    Ok(LspProcessSpec {
-                        program: program.lock().unwrap().clone(),
-                        args: args.lock().unwrap().clone(),
-                        env: Vec::new(),
-                        cwd: None,
-                    })
+                    start_unconfined(&program.lock().unwrap(), &args.lock().unwrap())
+                        .map_err(|e| e.to_string())
                 })),
                 settings: Some(Arc::new(|_| json!({ "style": { "level": "high" } }))),
                 log: Some(Arc::new(move |_, line| {
