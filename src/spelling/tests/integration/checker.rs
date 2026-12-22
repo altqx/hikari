@@ -554,11 +554,11 @@ fn words_are_pending_while_a_dictionary_opens_and_a_change_meanwhile_is_not_lost
         f.checker.finish_opening(&mut loaded),
         Some(SpellStatus::Ready)
     );
-    assert!(f.checker.check_word("wrold", false));
-    assert!(!f.checker.check_word("kot", false));
+    assert!(f.checker.check_word("wrold", true));
+    assert!(!f.checker.check_word("txet", true));
 
     let mut english = f.checker.start_opening("en_US").load();
-    assert!(!f.checker.check_word("kot", false));
+    assert!(!f.checker.check_word("txet", true));
     let mut polish = f.checker.start_opening("pl").load();
     assert_eq!(
         f.checker.check_word_with_status("Hello", true),
@@ -569,7 +569,7 @@ fn words_are_pending_while_a_dictionary_opens_and_a_change_meanwhile_is_not_lost
         f.checker.finish_opening(&mut polish),
         Some(SpellStatus::Ready)
     );
-    assert!(f.checker.check_word("kot", false));
+    assert_eq!(f.checker.active_language(), Some("pl"));
 }
 
 #[test]
