@@ -286,7 +286,7 @@ Q941:
 - **macOS and Linux** use the system install. When it is missing or older than 54.0, the Mux window shows an install card: "MKVToolNix 54.0 or newer is needed to mux." with the platform's install line and **Locate…**.
 - **Settings › Conversion › Muxing › MKVToolNix folder** takes a custom path. The row shows the version found.
 - **The licence.** MKVToolNix is GPL-2.0, and HikariSub runs it as a separate program ([ADR 0037](../adr/0037-the-mux-runs-mkvmerge-as-a-separate-program.md)). Each Windows release ships `licenses/mkvtoolnix/COPYING` and a notice naming the version and where its source is. Each GitHub release has the matching MKVToolNix source tarball as an asset.
-- **Versions.** HikariSub reads `mkvmerge -J` output from 54.0 on, and refuses older versions with the install card. **Legacy font types** needs 67.0 or newer; with an older one the switch is off, with the version it needs.
+- **Versions.** HikariSub reads `mkvmerge -J` output from 54.0 on, and refuses older versions with the install card. **Legacy font types** needs 67.0 or newer; with an older one the switch is off, with the version it needs. Turning a track's Enabled flag off needs 65.0, and **stop after the video ends** needs 76.0. Edition names are left out of the MKV before 71.0, which refuses a chapter file with them.
 
 ## The CLI
 

@@ -27,7 +27,7 @@ pub use hikari_shell::colour_popover::{
     FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 pub use panel::{
-    EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,
+    EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID, bind_editor_dock,
     register_editor_panel,
 };
 pub use remove_tags_options::{

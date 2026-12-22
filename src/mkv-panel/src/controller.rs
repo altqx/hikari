@@ -12,8 +12,8 @@ use hikari_matroska::mux::recipes::{
 };
 use hikari_matroska::mux::runner::{MuxJob, MuxJobState, MuxQueue};
 use hikari_matroska::mux::{
-    ChapterSourceChoice, MuxAttachmentPlan, MuxError, MuxPlan, MuxProblem, MuxSource, TrackFlags,
-    TrackType, font_mime_type,
+    ChapterSourceChoice, MkvToolNixVersion, MuxAttachmentPlan, MuxError, MuxPlan, MuxSource,
+    TrackFlags, TrackType, font_mime_type,
 };
 
 /// Simple vs Advanced mode in the Mux window (`docs/ux/mkv-mux.md`, Q921).
@@ -206,11 +206,8 @@ impl ChaptersController {
     fn ensure_default_edition(&mut self) -> &mut ChapterEdition {
         if self.chapters.editions.is_empty() {
             self.chapters.editions.push(ChapterEdition {
-                uid: None,
                 default: true,
-                hidden: false,
-                ordered: false,
-                atoms: Vec::new(),
+                ..ChapterEdition::default()
             });
             self.selected_edition = 0;
         }
@@ -676,12 +673,7 @@ impl MuxWindowController {
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("hss"));
         if is_hss {
-            return Err(MuxError::new(
-                MuxProblem::HssForbidden,
-                I18n::bundled()
-                    .get("matroska-mux-error-hss-forbidden")
-                    .into_owned(),
-            ));
+            return Err(MuxError::HssForbidden { file: path });
         }
         let name = path
             .file_name()
@@ -761,11 +753,15 @@ impl MuxWindowController {
         preset_from_plan(&self.plan, output_pattern)
     }
 
-    pub fn build_options(&self) -> Result<Vec<String>, MuxError> {
-        build_mkvmerge_options(&self.plan)
+    pub fn build_options(&self, version: MkvToolNixVersion) -> Result<Vec<String>, MuxError> {
+        build_mkvmerge_options(&self.plan, version)
     }
 
-    pub fn export_recipe(&self, mkvmerge_program: &str) -> Result<ExportedRecipeBundle, MuxError> {
-        export_recipe_bundle(&self.plan, mkvmerge_program)
+    pub fn export_recipe(
+        &self,
+        mkvmerge_program: &str,
+        version: MkvToolNixVersion,
+    ) -> Result<ExportedRecipeBundle, MuxError> {
+        export_recipe_bundle(&self.plan, mkvmerge_program, version)
     }
 }
