@@ -5059,17 +5059,18 @@ dependencies = [
 name = "hikari-vcs-panel"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
- "hikari-ass",
  "hikari-dock",
+ "hikari-document",
  "hikari-i18n",
- "hikari-seams",
  "hikari-shell",
- "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
  "hikari-vcs",
+ "hikari-workspace",
  "serde_json",
 ]
 

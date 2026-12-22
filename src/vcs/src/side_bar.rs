@@ -188,7 +188,12 @@ impl SideBar<'_> {
         self.snapshot.stashes.first().filter(|_| self.can_write())
     }
 
-    /// Whether the last commit can be amended or undone.
+    /// An empty `message` keeps the last commit's, so then something has to be staged.
+    pub fn can_amend(&self, message: &str) -> bool {
+        self.can_change_last_commit()
+            && (!self.groups.staged.is_empty() || !message.trim().is_empty())
+    }
+
     pub fn can_change_last_commit(&self) -> bool {
         self.can_write()
             && self.snapshot.operation.is_none()
