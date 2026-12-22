@@ -1,7 +1,7 @@
-use hikari_settings::FileProblem;
+use hikari_settings::{FileProblem, FolderLock, SharedFileStorage, ids};
 use hikari_workspace::list_files::{
-    ConvertFn, FONT_CATALOGS_FORMAT, FolderLock, FontCatalogItem, ListFile, ListFormat, ListReport,
-    ListWrite, SHAPES_FORMAT, ShapeListItem, TAGS_FORMAT, TagListItem, default_tag_list_items,
+    ConvertFn, FONT_CATALOGS_FORMAT, FontCatalogItem, ListFile, ListFormat, ListReport, ListWrite,
+    SHAPES_FORMAT, ShapeListItem, TAGS_FORMAT, TagListItem, default_tag_list_items,
     font_catalogs_from_toml, font_catalogs_to_toml, list_file_text, read_legacy_font_catalogs,
     read_legacy_shapes, read_legacy_tags, shapes_from_toml, shapes_to_toml, tags_from_toml,
     tags_to_toml,
@@ -122,6 +122,7 @@ struct Reports {
     converted: Arc<Mutex<Vec<String>>>,
     problems: Arc<Mutex<Vec<FileProblem>>>,
     replaced: Arc<Mutex<Vec<FileProblem>>>,
+    unsaved: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Reports {
@@ -129,6 +130,7 @@ impl Reports {
         let converted = Arc::clone(&self.converted);
         let problems = Arc::clone(&self.problems);
         let replaced = Arc::clone(&self.replaced);
+        let unsaved = Arc::clone(&self.unsaved);
         ListReport {
             converted: Some(Arc::new(move |legacy, file| {
                 let entry = format!(
@@ -143,6 +145,9 @@ impl Reports {
             })),
             replaced: Some(Arc::new(move |problem| {
                 replaced.lock().unwrap().push(problem.clone());
+            })),
+            unsaved: Some(Arc::new(move |path| {
+                unsaved.lock().unwrap().push(path.to_path_buf());
             })),
         }
     }
@@ -435,6 +440,61 @@ fn permissions_carry_over() {
     }
 }
 
+fn lock_as_the_settings_store(dir: &TempDir) -> FolderLock {
+    FolderLock::try_lock(&dir.root)
+        .expect("lock file")
+        .expect("lock")
+}
+
+#[test]
+fn lists_save_after_the_settings_were_written() {
+    for kind in ALL_KINDS {
+        let spec = spec_of(kind);
+        let dir = TempDir::new("after_settings");
+        dir.write(spec.legacy, spec.fixture);
+        let settings = SharedFileStorage::open(&dir.root);
+        settings.set(ids::VIDEO_VOLUME, 41).expect("setting");
+        assert!(settings.flush());
+
+        let file = open(&dir, &spec, None);
+        let changed = edited(kind, &file.read().expect("converted"));
+        assert_eq!(file.write(changed.clone()), ListWrite::Written);
+        assert_eq!(
+            read_all(&dir.at(spec.file)),
+            list_file_text(spec.format, changed)
+        );
+    }
+}
+
+#[test]
+fn unsaved_edits_are_reported_once_until_a_save_works() {
+    let spec = spec_of(Kind::Shapes);
+    let dir = TempDir::new("unsaved");
+    dir.write(spec.legacy, spec.fixture);
+    let reports = Reports::default();
+    let file = open(&dir, &spec, Some(&reports));
+    file.set_lock_timeout(Duration::ZERO);
+    file.set_retry_delay(Duration::from_secs(3600));
+    file.set_unsaved_report_delay(Duration::ZERO);
+    let items = file.read().expect("converted");
+    let path = dir.at(spec.file);
+
+    let held = lock_as_the_settings_store(&dir);
+    assert_eq!(file.write(items.clone()), ListWrite::Waiting);
+    assert_eq!(file.write(items.clone()), ListWrite::Waiting);
+    assert_eq!(
+        reports.unsaved.lock().unwrap().as_slice(),
+        std::slice::from_ref(&path)
+    );
+    drop(held);
+    assert!(file.flush());
+
+    fs::remove_file(dir.at(".settings.lock")).unwrap();
+    fs::create_dir(dir.at(".settings.lock")).unwrap();
+    assert_eq!(file.write(items), ListWrite::Failed);
+    assert_eq!(*reports.unsaved.lock().unwrap(), [path.clone(), path]);
+}
+
 #[test]
 fn list_waiting_for_the_lock_is_read() {
     let spec = spec_of(Kind::Tags);
@@ -444,11 +504,11 @@ fn list_waiting_for_the_lock_is_read() {
         file.write(tags_to_toml(&default_tag_list_items())),
         ListWrite::Written
     );
-    let other = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let other = lock_as_the_settings_store(&dir);
     let one = edited(Kind::Tags, &file.read().unwrap());
     assert_eq!(file.write(one.clone()), ListWrite::Waiting);
     assert_eq!(file.read().as_deref(), Some(one.as_slice()));
-    other.unlock();
+    drop(other);
     assert!(file.flush());
     assert_eq!(
         open(&dir, &spec, None).read().as_deref(),
@@ -532,11 +592,11 @@ fn flush_waits_for_synchronous_retry_conversion() {
     edits.set_lock_timeout(Duration::from_millis(20));
     edits.set_retry_delay(Duration::from_millis(1));
 
-    let held = FolderLock::try_lock(dir.at(".settings.lock"), Duration::ZERO).expect("lock");
+    let held = lock_as_the_settings_store(&dir);
     let one = edited(Kind::FontCatalogs, &edits.read().unwrap());
     armed.store(true, Ordering::Release);
     assert_eq!(edits.write(one.clone()), ListWrite::Waiting);
-    held.unlock();
+    drop(held);
 
     {
         let guard = entered.0.lock().unwrap();

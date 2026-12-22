@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod buttons;
 pub mod paint;
 pub mod panel;
 pub mod spectrum_tiles;
@@ -12,6 +13,7 @@ pub use spectrum_tiles::{
     SpectrumTileKey, bgra_to_render_image,
 };
 pub use view::{
-    AudioPanelShared, AudioPanelView, active_audio_panel, resolve_audio_action,
+    AudioMinBodySink, AudioOutputControl, AudioPanelPlayer, AudioPanelShared, AudioPanelView,
+    ShownVideo, active_audio_panel, output_devices_changed, resolve_audio_action,
     resolve_audio_action_with_policy,
 };

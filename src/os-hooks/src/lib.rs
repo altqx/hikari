@@ -20,7 +20,10 @@ pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
     run_crash_monitor_server, write_panic_record,
 };
-pub use credentials::{CredentialError, FileKeyStore, OsCredentialStore};
+pub use credentials::{
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
+    app_key_store,
+};
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
     HangWatchdog, HangWatchdogConfig, RecoveryCallback, disable_core_dumps, fault_for_test,

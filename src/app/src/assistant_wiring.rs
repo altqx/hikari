@@ -1,16 +1,18 @@
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId,
-    Global, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
 };
 use gpui_component::Placement;
-use hikari_dock::{DockPlacement, DockWorkspace, InsertTarget, find_panel_placement};
+use hikari_dock::{
+    DockArea, DockPanelEntry, DockPlacement, DockWorkspace, InsertTarget, find_panel_placement,
+};
 use hikari_document::DocumentId;
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
-    CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
-    I18nHandle, PanelRegistrationStore, WorkspaceHandle, active_theme, colour_to_rgba,
+    CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
@@ -19,28 +21,22 @@ use hikari_tools_ui::{
 };
 use serde_json::json;
 
+use crate::panels::{close_panel, in_main_window, show_panel};
+
 const ORIGINAL_PANEL_HEIGHT_PX: f32 = 140.0;
 
 struct AssistantHosts {
-    dock: WeakEntity<DockWorkspace>,
     dialogs: WeakEntity<DialogHost>,
     _original_sync: Entity<OriginalSync>,
 }
 
 impl Global for AssistantHosts {}
 
-/// Lets the assistant commands show panels and ask questions in the main window, and keeps the
+/// Lets the assistant commands ask questions in the main window, and keeps the
 /// Original panel shown while the active file is in Translation mode.
-pub fn bind_assistant_hosts(
-    dock: &Entity<DockWorkspace>,
-    dialogs: &Entity<DialogHost>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let main_window = window.window_handle();
-    let original_sync = cx.new(|cx| OriginalSync::new(main_window, cx));
+pub fn bind_assistant_hosts(dialogs: &Entity<DialogHost>, cx: &mut App) {
+    let original_sync = cx.new(OriginalSync::new);
     cx.set_global(AssistantHosts {
-        dock: dock.downgrade(),
         dialogs: dialogs.downgrade(),
         _original_sync: original_sync,
     });
@@ -57,20 +53,18 @@ pub fn bind_assistant_hosts(
 }
 
 struct OriginalSync {
-    window: AnyWindowHandle,
     on: bool,
     session: Option<(EntityId, Subscription)>,
     _workspace: Option<Subscription>,
 }
 
 impl OriginalSync {
-    fn new(window: AnyWindowHandle, cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let workspace = cx
             .try_global::<WorkspaceHandle>()
             .map(|h| h.0.clone())
             .map(|ws| cx.observe(&ws, |this, _, cx| this.sync(cx)));
         let mut sync = Self {
-            window,
             on: false,
             session: None,
             _workspace: workspace,
@@ -91,65 +85,29 @@ impl OriginalSync {
         let on = translation_mode_on(cx);
         if on != self.on {
             self.on = on;
-            let window = self.window;
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| place_original(on, window, cx));
-            });
+            arrangement_swapped(cx);
         }
     }
 }
 
-fn dock(cx: &App) -> Option<Entity<DockWorkspace>> {
-    cx.try_global::<AssistantHosts>()?.dock.upgrade()
-}
-
-fn ensure_built(name: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(dock) = dock(cx) else {
-        return false;
-    };
-    let catalog = dock.read(cx).catalog().clone();
-    if catalog.contains(name) {
-        return true;
-    }
-    let (Some(factory), Some(i18n)) = (
-        cx.try_global::<PanelRegistrationStore>()
-            .and_then(|store| store.get(name).cloned()),
-        cx.try_global::<I18nHandle>().map(|h| h.0.clone()),
-    ) else {
-        return false;
-    };
-    catalog.insert(factory.build_entry(&i18n, window, cx));
-    true
-}
-
-fn show_panel(name: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(dock) = dock(cx) else {
-        return false;
-    };
-    ensure_built(name, window, cx)
-        && dock.update(cx, |d, cx| d.show_panel(name, window, cx).is_ok())
-}
-
-fn add_original_above_editor(window: &mut Window, cx: &mut App) -> bool {
-    let Some(dock) = dock(cx) else {
-        return false;
-    };
-    let catalog = dock.read(cx).catalog().clone();
-    let (Some(original), Some(editor)) = (
-        catalog.get(ORIGINAL_PANEL_NAME),
-        catalog.get(EDITOR_PANEL_NAME),
-    ) else {
-        return false;
+fn add_original_above_editor(
+    dock: &Entity<DockWorkspace>,
+    original: &DockPanelEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(editor) = dock.read(cx).catalog().get(EDITOR_PANEL_NAME) else {
+        return;
     };
     let (original_id, editor_id) = (original.panel_id(cx), editor.panel_id(cx));
     let area = dock.read(cx).dock_area().clone();
     area.update(cx, |area, cx| {
-        if area
-            .layout(DockPlacement::Center)
-            .and_then(|tree| tree.find_panel_node(editor_id))
-            .is_none()
-        {
-            return false;
+        let editor_node = |area: &DockArea| {
+            area.layout(DockPlacement::Center)
+                .and_then(|tree| tree.find_panel_node(editor_id))
+        };
+        if editor_node(area).is_none() {
+            return;
         }
         area.add_panel_view(
             original.panel_view(),
@@ -158,11 +116,8 @@ fn add_original_above_editor(window: &mut Window, cx: &mut App) -> bool {
             window,
             cx,
         );
-        let Some(node) = area
-            .layout(DockPlacement::Center)
-            .and_then(|tree| tree.find_panel_node(editor_id))
-        else {
-            return false;
+        let Some(node) = editor_node(area) else {
+            return;
         };
         area.move_panel(
             original_id,
@@ -174,33 +129,37 @@ fn add_original_above_editor(window: &mut Window, cx: &mut App) -> bool {
             window,
             cx,
         );
-        true
-    })
+    });
 }
 
-fn place_original(on: bool, window: &mut Window, cx: &mut App) {
-    let Some(dock) = dock(cx) else {
-        return;
-    };
+fn place_original(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {
+    let on = translation_mode_on(cx);
     let shown = dock.read(cx).is_panel_shown(ORIGINAL_PANEL_NAME, cx);
     if on && !shown {
-        let placed = ensure_built(ORIGINAL_PANEL_NAME, window, cx)
-            && dock
-                .read(cx)
-                .catalog()
-                .get(ORIGINAL_PANEL_NAME)
-                .is_some_and(|entry| {
-                    find_panel_placement(dock.read(cx).dock_area().read(cx), entry.panel_id(cx))
-                        .is_some()
-                });
-        if placed || !add_original_above_editor(window, cx) {
-            show_panel(ORIGINAL_PANEL_NAME, window, cx);
+        let Ok(original) = dock.update(cx, |dock, cx| {
+            dock.ensure_entry(ORIGINAL_PANEL_NAME, window, cx)
+        }) else {
+            return;
+        };
+        let workspace = dock.read(cx);
+        let has_place = workspace
+            .sidebars()
+            .contains_panel(ORIGINAL_PANEL_NAME)
+            .is_some()
+            || find_panel_placement(workspace.dock_area().read(cx), original.panel_id(cx))
+                .is_some();
+        if !has_place {
+            add_original_above_editor(dock, &original, window, cx);
         }
+        show_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
     } else if !on && shown {
-        dock.update(cx, |d, cx| {
-            let _ = d.close_panel(ORIGINAL_PANEL_NAME, window, cx);
-        });
+        close_panel(dock, ORIGINAL_PANEL_NAME, window, cx);
     }
+}
+
+/// Puts the Original panel back, or takes it away, after another arrangement replaced the panels.
+pub(crate) fn arrangement_swapped(cx: &mut App) {
+    in_main_window(cx, place_original);
 }
 
 struct TurnOffBody {
@@ -291,13 +250,12 @@ pub fn register_assistant_commands(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, window, cx| {
-            let window = window.ok_or_else(|| {
-                CommandError::WindowRequired(TIMING_ASSISTANT_COMMAND_ID.to_owned())
-            })?;
-            let shown = show_panel(SHIFT_TIMES_PANEL_NAME, window, cx);
-            let opened = open_timing_assistant(window, cx);
-            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME, "shown": shown, "opened": opened }))
+        reg.register_handler(TIMING_ASSISTANT_COMMAND_ID, |_args, _window, cx| {
+            in_main_window(cx, |dock, window, cx| {
+                show_panel(dock, SHIFT_TIMES_PANEL_NAME, window, cx);
+                open_timing_assistant(window, cx);
+            });
+            Ok(json!({ "panel": SHIFT_TIMES_PANEL_NAME }))
         });
         reg.register_handler(TRANSLATION_MODE_COMMAND_ID, |args, _window, cx| {
             let confirmed = args.get("confirmed").and_then(serde_json::Value::as_bool);
