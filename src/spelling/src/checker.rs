@@ -2,9 +2,9 @@ use crate::scan::{SpellMarks, SpellScratch, check_text_and_brackets_into, legacy
 use crate::scripts::{Script, Scripts, scripts_of_dictionary, word_scripts};
 use crate::segment::SpellingText;
 use crate::user_dict::{
-    append_to_word_list, append_user_word, available_dictionaries_in_folders, read_user_dictionary,
-    read_word_list, remove_user_words, user_dictionary_entries, user_dictionary_words,
-    write_user_dictionary,
+    append_to_project_words, append_user_word, available_dictionaries_in_folders,
+    read_user_dictionary, read_word_list, remove_user_words, user_dictionary_entries,
+    user_dictionary_words, write_user_dictionary,
 };
 use hashbrown::HashMap;
 use hikari_subtitle::SubtitleFormat;
@@ -535,7 +535,7 @@ impl SpellChecker {
         if self.project_words.as_os_str().is_empty()
             || word.is_empty()
             || legacy_is_number(word)
-            || !append_to_word_list(&self.project_words, word)
+            || !append_to_project_words(&self.project_words, word)
         {
             return false;
         }
