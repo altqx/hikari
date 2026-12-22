@@ -19,10 +19,12 @@ use hikari_panel_video::{
 };
 use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
+use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, MediaSessionChanged,
-    MediaSessionHandle, SettingsChanged, SettingsHandle, WorkspaceHandle,
+    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, LogNoticeRequest, LogSeverity,
+    MediaSessionChanged, MediaSessionHandle, SettingsChanged, SettingsHandle, WorkspaceHandle,
+    log_line, post_notice,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -30,12 +32,13 @@ use hikari_subtitle::{
 use hikari_video::frame::VideoDecoderFactory;
 use hikari_video::overlay::FontLease;
 use hikari_video::properties::session_video_matrix;
-use hikari_video::selection::{ordered_providers, resolve_provider};
+use hikari_video::selection::resolve_provider;
 use hikari_video::sources::is_video_extension;
 use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
+use crate::lifecycle::dialog_window::{tr, tr_args};
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
@@ -346,69 +349,118 @@ pub fn install_video_wiring(
     });
 }
 
-/// Holds the settings subscription that follows `video.subtitleProvider`.
-pub struct SubtitleProviderGuard {
-    #[allow(dead_code)]
-    subscription: Option<Subscription>,
+struct SubtitleProviders {
+    missing_reported: String,
+    _follow_setting: Option<Subscription>,
 }
 
-impl Global for SubtitleProviderGuard {}
+impl Global for SubtitleProviders {}
 
 /// Looks for VSFilterMod off the UI thread, offers it beside `libass`, and follows the
 /// `video.subtitleProvider` setting from then on.
 pub fn install_subtitle_providers(cx: &mut App) {
-    if cx.has_global::<SubtitleProviderGuard>() {
+    if cx.has_global::<SubtitleProviders>() {
         return;
     }
-    cx.set_global(InstalledSubtitleProviders::default());
-    let subscription = cx
-        .try_global::<SettingsHandle>()
-        .map(|h| h.0.clone())
-        .map(|settings| {
-            cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
-                if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
-                    apply_subtitle_provider_setting(cx);
-                }
-            })
-        });
-    cx.set_global(SubtitleProviderGuard { subscription });
+    cx.set_global(SubtitleProviders {
+        missing_reported: String::new(),
+        _follow_setting: None,
+    });
     cx.spawn(async move |cx| {
         let found = cx
             .background_executor()
             .spawn(async { VsFilterModRendererFactory::discover() })
             .await;
-        cx.update(|cx| match found {
-            Some(Ok(factory)) => {
-                if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
-                    live.add_subtitle_provider(VSFILTERMOD_PROVIDER, Arc::new(factory));
+        cx.update(|cx| {
+            match found {
+                Some(Ok(factory)) => {
+                    if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| h.0.clone()) {
+                        live.add_subtitle_provider(VSFILTERMOD_PROVIDER, Arc::new(factory));
+                    }
+                    let installed = vec![VSFILTERMOD_PROVIDER.to_owned()];
+                    cx.set_global(SubtitleRenderers(installed.clone()));
+                    cx.set_global(InstalledSubtitleProviders(installed));
                 }
-                cx.global_mut::<InstalledSubtitleProviders>()
-                    .0
-                    .push(VSFILTERMOD_PROVIDER.to_owned());
-                apply_subtitle_provider_setting(cx);
+                Some(Err(err)) => report_renderer_not_loaded(&err.to_string(), cx),
+                None => {}
             }
-            Some(Err(err)) => eprintln!("VSFilterMod renderer not loaded: {err}"),
-            None => {}
+            apply_subtitle_provider_setting(cx);
+            follow_subtitle_provider_setting(cx);
         });
     })
     .detach();
 }
 
-fn apply_subtitle_provider_setting(cx: &mut App) {
-    let requested = cx
-        .try_global::<SettingsHandle>()
+fn follow_subtitle_provider_setting(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let subscription = cx.subscribe(&settings, |_, event: &SettingsChanged, cx| {
+        if event.full_reload || event.changed_ids.contains(&ids::VIDEO_SUBTITLE_PROVIDER) {
+            apply_subtitle_provider_setting(cx);
+        }
+    });
+    cx.global_mut::<SubtitleProviders>()._follow_setting = Some(subscription);
+}
+
+fn requested_subtitle_provider(cx: &App) -> String {
+    cx.try_global::<SettingsHandle>()
         .map(|h| h.0.read(cx).text(ids::VIDEO_SUBTITLE_PROVIDER, WindowId(0)))
-        .unwrap_or_default();
-    let installed = cx
-        .try_global::<InstalledSubtitleProviders>()
-        .map(|p| p.0.clone())
-        .unwrap_or_default();
-    let names: Vec<&str> = installed.iter().map(String::as_str).collect();
-    let available = ordered_providers(&names);
+        .unwrap_or_default()
+}
+
+fn apply_subtitle_provider_setting(cx: &mut App) {
+    let requested = requested_subtitle_provider(cx);
+    let available = subtitle_renderers(cx);
     let chosen = resolve_provider(&requested, &available).to_owned();
+    if requested.is_empty() || chosen == requested {
+        cx.global_mut::<SubtitleProviders>()
+            .missing_reported
+            .clear();
+    } else {
+        report_renderer_missing(requested, cx);
+    }
     if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
         live.select_subtitle_provider(&chosen);
     }
+}
+
+fn report_renderer_missing(name: String, cx: &mut App) {
+    let providers = cx.global_mut::<SubtitleProviders>();
+    if providers.missing_reported == name {
+        return;
+    }
+    providers.missing_reported.clone_from(&name);
+    let title = tr(cx, "options-subtitle-display-filter");
+    let text = tr_args(
+        cx,
+        "video-subtitle-renderer-not-installed",
+        &[("name", name)],
+    );
+    log_line(cx, LogSeverity::Warning, title, text);
+}
+
+/// Shows a notice when the Settings ask for the renderer, and only a Log line otherwise.
+fn report_renderer_not_loaded(reason: &str, cx: &mut App) {
+    let wanted = requested_subtitle_provider(cx) == VSFILTERMOD_PROVIDER;
+    let name = VSFILTERMOD_PROVIDER.to_owned();
+    let title = tr(cx, "options-subtitle-display-filter");
+    let text = tr_args(cx, "video-subtitle-renderer-not-loaded", &[("name", name)]);
+    if !wanted {
+        log_line(cx, LogSeverity::Warning, title, format!("{text} {reason}"));
+        return;
+    }
+    cx.global_mut::<SubtitleProviders>().missing_reported = VSFILTERMOD_PROVIDER.to_owned();
+    post_notice(
+        cx,
+        LogNoticeRequest {
+            severity: LogSeverity::Warning,
+            title: title.into(),
+            text: text.into(),
+            details: reason.to_owned(),
+            window: None,
+        },
+    );
 }
 
 pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Window, cx: &mut App) {

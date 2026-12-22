@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::path::Path;
 use std::rc::Rc;
@@ -12,6 +12,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use crate::adapters::{SettingsChanged, SettingsEntity};
 
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
+const RETRY_DELAYS: [Duration; 6] = [1, 2, 4, 8, 16, 32].map(Duration::from_secs);
 
 /// Reports each time something changes `settings.toml` on disk.
 struct SettingsFileChanges {
@@ -27,8 +28,9 @@ struct SettingsFileSync {
 
 impl Global for SettingsFileSync {}
 
-/// Writes every settings change to disk on the next tick and on quit, and re-reads
-/// `settings.toml` 150 ms after something else changes it. Installing twice is a no-op.
+/// Writes every settings change to disk on the next tick and on quit, trying again for a minute
+/// when a write fails, and re-reads `settings.toml` 150 ms after something else changes it.
+/// Installing twice is a no-op.
 pub fn install_settings_file_sync(settings: Entity<SettingsEntity>, cx: &mut App) {
     if cx.has_global::<SettingsFileSync>() {
         return;
@@ -46,15 +48,16 @@ fn sync_settings_file(
     cx: &mut App,
 ) {
     let queued = Rc::new(Cell::new(false));
+    let retry = Rc::new(RefCell::new(None));
     let flush_on_change = cx.subscribe(&settings, move |settings, _: &SettingsChanged, cx| {
         if queued.get() || !settings.read(cx).is_dirty() {
             return;
         }
         queued.set(true);
-        let queued = queued.clone();
+        let (queued, retry) = (queued.clone(), retry.clone());
         cx.defer(move |cx| {
             queued.set(false);
-            settings.update(cx, |settings, _| settings.flush());
+            retry.replace(save_with_retries(settings, cx));
         });
     });
     let quitting = settings.clone();
@@ -74,6 +77,28 @@ fn sync_settings_file(
         _reload: reload,
         _subscriptions: vec![flush_on_change, flush_on_quit],
     });
+}
+
+/// Saves now; the returned task keeps trying while something else holds the files.
+fn save_with_retries(settings: Entity<SettingsEntity>, cx: &mut App) -> Option<Task<()>> {
+    let save = move |cx: &mut App| {
+        settings.update(cx, |settings, _| {
+            settings.flush();
+            !settings.is_dirty()
+        })
+    };
+    if save(cx) {
+        return None;
+    }
+    let executor = cx.background_executor().clone();
+    Some(cx.spawn(async move |cx| {
+        for delay in RETRY_DELAYS {
+            executor.timer(delay).await;
+            if cx.update(|cx| save(cx)) {
+                break;
+            }
+        }
+    }))
 }
 
 fn watch_settings_file(path: &Path) -> Option<SettingsFileChanges> {
@@ -128,7 +153,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_settings::{Defaults, FileStore, WindowId, ids};
+    use hikari_settings::{Defaults, FileStore, FolderLock, WindowId, ids};
 
     use super::*;
 
@@ -187,5 +212,31 @@ mod tests {
 
         let language = settings.read_with(cx, |s, _| s.text(ids::PROGRAM_LANGUAGE, WindowId(0)));
         assert_eq!(language, "ko");
+    }
+
+    #[gpui::test]
+    fn a_change_is_saved_once_another_program_lets_go_of_the_files(cx: &mut TestAppContext) {
+        let folder = TempFolder::new("settings-held");
+        let settings = cx.new(|_| SettingsEntity::open_folder(&folder.0, Defaults::default()));
+        cx.update(|cx| sync_settings_file(settings.clone(), None, cx));
+        let saved = || {
+            FileStore::open(&folder.0, Defaults::default())
+                .hub()
+                .text(ids::PROGRAM_LANGUAGE, WindowId(0))
+        };
+
+        let held = FolderLock::try_lock(&folder.0).unwrap().unwrap();
+        settings
+            .update(cx, |s, cx| s.set(ids::PROGRAM_LANGUAGE, "pl", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(RETRY_DELAYS[0]);
+        cx.run_until_parked();
+        assert_ne!(saved(), "pl");
+
+        drop(held);
+        cx.executor().advance_clock(RETRY_DELAYS[1]);
+        cx.run_until_parked();
+        assert_eq!(saved(), "pl");
     }
 }
