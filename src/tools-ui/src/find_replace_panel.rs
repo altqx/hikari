@@ -604,7 +604,7 @@ pub struct FindReplacePanelView {
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
     _document_sub: Subscription,
-    session_sub: Option<Subscription>,
+    _session_sub: Option<Subscription>,
 }
 
 impl EventEmitter<PanelEvent> for FindReplacePanelView {}
@@ -685,7 +685,7 @@ impl FindReplacePanelView {
             _i18n_sub,
             _settings_sub,
             _document_sub,
-            session_sub: None,
+            _session_sub: None,
         };
         this.follow_document(cx);
         this
@@ -698,7 +698,7 @@ impl FindReplacePanelView {
     }
 
     fn follow_document(&mut self, cx: &mut Context<Self>) {
-        self.session_sub = self
+        self._session_sub = self
             .workspace
             .read(cx)
             .active_session_entity()
