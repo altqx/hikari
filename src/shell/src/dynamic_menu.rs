@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -73,7 +74,7 @@ pub fn fill_open_submenus(root: &mut [MenuItem], nav: &mut MenuNav, cx: &mut App
     };
     let path = nav.open_path().to_vec();
     let mut items = root;
-    let mut submenu = None;
+    let mut submenu: Option<Cow<'static, str>> = None;
     for level in 0..=path.len() {
         if let Some(id) = submenu.take()
             && opened.is_some_and(|first| level >= first)
