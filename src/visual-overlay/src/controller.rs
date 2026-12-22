@@ -1747,18 +1747,11 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     64
                 );
 
-                let first_id = cx
-                    .global::<WorkspaceHandle>()
-                    .0
-                    .read(cx)
-                    .active_session_entity()
-                    .expect("session")
-                    .read(cx)
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("first line")
-                    .id;
+                let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+                let doc_id = workspace.active_document().expect("open document");
+                let session = workspace.active_session_entity().expect("session");
+                let document = session.read(cx).document().clone();
+                let first_id = document.lines().next().expect("first line").id;
                 ctrl.update(cx, |c, cx| {
                     use hikari_visual_tools::VisualHost as _;
                     let mut bridge = crate::host::VisualHostBridge::new(&mut c.host, cx);
@@ -1772,7 +1765,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     );
                     bridge.flush_preview(Some(c.tool.as_ref()));
                 });
-                let shown = document_on_video(doc_id, session_ent.read(cx).document().clone(), cx);
+                let shown = document_on_video(doc_id, document, cx);
                 let line = shown.lines().next().expect("line on the video");
                 assert_eq!(line.translation, b"{\\pos(100,200)}Brama");
 
