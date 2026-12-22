@@ -1,5 +1,5 @@
 use gpui::{Context, Entity};
-use hikari_document::DocumentId;
+use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_settings::WindowId;
 
 use super::{
@@ -496,7 +496,7 @@ mod tests {
             let old = w.create_new_in(WindowId(1), cx);
             let last = w.create_new_in(WindowId(1), cx);
             w.set_active_in(WindowId(1), old, cx);
-            let document = text_import_file(&[]).document;
+            let document = SubtitleDocument::new(text_import_file(&[]).document);
             let new = w
                 .replace_with_unsaved(old, document, cx)
                 .expect("the tab is open");

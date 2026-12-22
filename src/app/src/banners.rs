@@ -16,6 +16,7 @@ use hikari_shell::{
     BarCommand, CommandRegistry, I18nHandle, InlineBarAction, InlineBarParts, InlineBarSeverity,
     InlineBarSpec, LocaleChanged, OnBarClose, PushButtonKind, WorkspaceHandle, active_theme,
     colour_to_rgba, inline_bar, inline_bar_order, inline_bars, register_inline_bar_source,
+    shell_window_of,
 };
 use serde_json::Value;
 
