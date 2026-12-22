@@ -8,7 +8,7 @@ use hikari_shell::{
     CommandAvailability, CommandRegistry, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
 };
 use hikari_subtitle::{Line, LineId};
-use hikari_visual_tools::position_commands::{self, Axis, Edge, Geometry, RelativeTo, Size};
+use hikari_visual_tools::position_commands::{self, Axis, Edge, Geometry, Keep, RelativeTo, Size};
 use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::transform::{Context, line_style, text_size};
 use hikari_visual_tools::{ToolNotice, decode_styles};
@@ -107,6 +107,18 @@ fn run_positioned(
         .is_ok()
 }
 
+fn phantom(keep: Keep, cx: &mut App) -> bool {
+    let Some(entity) = editable_session_entity(cx) else {
+        return false;
+    };
+    entity.update(cx, |doc, dcx| {
+        doc.commit_draft(dcx);
+        doc.update_session(dcx, |session| {
+            position_commands::phantom(session, keep, None).is_ok()
+        })
+    })
+}
+
 fn align_to_video_frame(cx: &App) -> bool {
     cx.try_global::<SettingsHandle>().is_some_and(|h| {
         h.0.read(cx)
@@ -160,4 +172,70 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         Ok(json!({ "applied": applied }))
     });
     reg.set_availability("GLOBAL_MARGINS_TO_POSITION", when_editing);
+    for (id, keep) in [
+        ("GLOBAL_PHANTOM_KEEP_START", Keep::Start),
+        ("GLOBAL_PHANTOM_KEEP_END", Keep::End),
+    ] {
+        reg.register_handler(id, move |_args, _window, cx| {
+            Ok(json!({ "applied": phantom(keep, cx) }))
+        });
+        reg.set_availability(id, when_editing);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AppContext as _;
+    use hikari_ass::load_ass;
+    use hikari_document::{Selection, SubtitleDocument};
+    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+
+    use super::*;
+
+    #[test]
+    fn phantom_changes_the_typed_text_in_one_undo_step() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                crate::register(cx);
+                let script =
+                    "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+                    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                    Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,old\n";
+                let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+                let line = document.lines().next().expect("line").id;
+                let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                let entity = workspace.read(cx).session_entity(id).expect("session");
+                let text = |cx: &App| {
+                    let session = entity.read(cx);
+                    let line = session.document().line(line).expect("line");
+                    String::from_utf8_lossy(&line.text).into_owned()
+                };
+                for (command, phantom) in [
+                    (
+                        "GLOBAL_PHANTOM_KEEP_START",
+                        "{\\alpha&HFF&}b{\\alpha}ab{\\alpha&HFF&}c",
+                    ),
+                    (
+                        "GLOBAL_PHANTOM_KEEP_END",
+                        "{\\alpha&HFF&}a{\\alpha}bc{\\alpha&HFF&}b",
+                    ),
+                ] {
+                    entity.update(cx, |doc, cx| {
+                        doc.set_selection(Selection::single(line), cx);
+                        doc.edit_draft_text(line, b"a{}b{}c".to_vec(), cx);
+                    });
+                    CommandRegistry::dispatch_global(command, &json!({}), None, cx)
+                        .expect("handled");
+                    assert_eq!(text(cx), phantom);
+                    entity.update(cx, |doc, cx| doc.undo(cx));
+                    assert_eq!(text(cx), "a{}b{}c");
+                }
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
 }
