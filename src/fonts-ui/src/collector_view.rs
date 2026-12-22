@@ -18,8 +18,7 @@ use hikari_shell::{
     },
     dialog_body, dialog_window_handle, show_dialog_window,
 };
-use hikari_theme::Colour;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{Colour, ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::collector::{CollectorRowView, CollectorStage, FontCollectorEntity};
 use crate::widgets::{below, menu_row, popup_frame};
@@ -676,7 +675,12 @@ impl Render for FontCollectorView {
                             .flex_1()
                             .gap(px(4.0))
                             .child(self.render_segments(cx))
-                            .child(div().text_size(small).text_color(rgba(c.muted)).child(hint)),
+                            .child(
+                                div()
+                                    .type_role(TypeRole::SMALL, cx)
+                                    .text_color(rgba(c.muted))
+                                    .child(hint),
+                            ),
                     ),
             )
             .child(
