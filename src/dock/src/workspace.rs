@@ -593,12 +593,12 @@ impl DockWorkspace {
 
         self.tabs.set_active_arrangement(target.clone());
         self.refresh_constraints(window, cx);
-        let restore_floating = FloatingHost::restore_floating(
-            self.floating_host.clone(),
-            target.resolved_floating_windows(),
-            available,
-            cx,
-        );
+        let floating = target.resolved_floating_windows();
+        for panel in floating.iter().flat_map(|window| &window.panels) {
+            let _ = self.ensure_entry(&panel.panel_name, window, cx);
+        }
+        let restore_floating =
+            FloatingHost::restore_floating(self.floating_host.clone(), floating, available, cx);
         cx.notify();
         cx.spawn(async move |_, _| {
             restore_floating.await?;
@@ -2380,6 +2380,71 @@ mod tests {
         vcx.run_until_parked();
         vcx.simulate_keystrokes("right");
         assert_eq!(in_strip(vcx), tab("Styles"));
+    }
+
+    #[gpui::test]
+    fn restored_layout_reopens_floating_panels_not_built_yet(cx: &mut TestAppContext) {
+        fn entry(name: &'static str, cx: &mut App) -> DockPanelEntry {
+            let panel = cx.new(|cx| StubPanel {
+                name,
+                focus: cx.focus_handle(),
+            });
+            DockPanelEntry::new(DockPanelMeta::new(name, name), panel)
+        }
+        let (ws, vcx) = cx.add_window_view(|window, cx| {
+            gpui_component::init(cx);
+            let catalog = PanelCatalog::new();
+            catalog.insert(entry("Editor", cx));
+            for name in ["Editor", "Log"] {
+                let catalog = catalog.clone();
+                crate::register_panel(cx, name, move |_, _, _| {
+                    catalog.get(name).expect("built panel").panel_view()
+                });
+            }
+            let editor = catalog.get("Editor").unwrap().panel_view();
+            let mut ws = DockWorkspace::new(
+                "test-dock",
+                catalog,
+                1,
+                move |area, window, cx| {
+                    area.update(cx, |area, cx| {
+                        let tabs = crate::DockLayout::tabs().panel_view(editor, cx);
+                        area.set_center(tabs, window, cx);
+                    });
+                    WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
+                },
+                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
+                SideBarFrameState::with_defaults(&[], &[], 1200.0),
+                FloatingWindowConfig::default(),
+                window,
+                cx,
+            );
+            ws.set_panel_builder(
+                Rc::new(|name, _, cx| (name == "Log").then(|| entry("Log", cx))),
+                [],
+            );
+            ws
+        });
+        let mut saved = vcx.update(|_, cx| DockWorkspace::capture_envelope(&ws, cx));
+        saved.floating.push(crate::FloatingPanelState {
+            panel_name: "Log".into(),
+            last_placement: DockPlacement::Center,
+            bounds: None,
+            open: true,
+            state: serde_json::Value::Null,
+        });
+        let saved = saved.to_json().expect("layout json");
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.restore_layout_json(&saved, false, None, window, cx)
+                    .detach();
+            });
+        });
+        vcx.run_until_parked();
+        assert_eq!(
+            ws.read_with(vcx, |ws, cx| ws.floating_host().read(cx).floating_names()),
+            ["Log"]
+        );
     }
 
     #[gpui::test]
