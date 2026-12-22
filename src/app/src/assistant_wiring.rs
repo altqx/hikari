@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::Placement;
 use hikari_dock::{DockPlacement, DockWorkspace, InsertTarget, find_panel_placement};
+use hikari_document::DocumentId;
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
@@ -217,6 +218,13 @@ impl Render for TurnOffBody {
     }
 }
 
+fn active_document(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_document()
+}
+
 fn confirm_turn_off(cx: &mut App) -> bool {
     let Some(dialogs) = cx
         .try_global::<AssistantHosts>()
@@ -240,12 +248,10 @@ fn confirm_turn_off(cx: &mut App) -> bool {
         text: text.into(),
         detail: detail.into(),
     });
-    let spec = DialogSpec {
-        id: "translatorModeOffConfirm".into(),
-        title_ftl: "translation-translation-mode".into(),
-        message: None,
-        body: Some(body.into()),
-        buttons: vec![
+    let asked_for = active_document(cx);
+    let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
+        .body(body)
+        .buttons(vec![
             DialogButton {
                 id: "keepOn".into(),
                 label_ftl: "translation-keep-it-on".into(),
@@ -256,14 +262,13 @@ fn confirm_turn_off(cx: &mut App) -> bool {
                 label_ftl: "translation-turn-off".into(),
                 role: DialogButtonRole::Danger,
             },
-        ],
-        dismissible_with_escape: true,
-        on_close: Some(Box::new(move |button, cx| {
-            if button == Some("turnOff") {
+        ])
+        .default_button("keepOn")
+        .on_close(move |button, cx| {
+            if button == Some("turnOff") && active_document(cx) == asked_for {
                 turn_off_translation_mode_now(cx);
             }
-        })),
-    };
+        });
     dialogs.update(cx, |host, cx| host.open(spec, cx));
     true
 }

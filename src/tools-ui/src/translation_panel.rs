@@ -12,7 +12,7 @@ use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
     PanelDescriptor, PanelRegistration, SettingsHandle, WorkspaceHandle, active_theme,
-    colour_to_rgba, empty_state_icon_asset_path,
+    colour_to_rgba, document_settings_window, empty_state_icon_asset_path,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_theme::ThemeMetrics;
@@ -90,8 +90,12 @@ pub fn register_translation_mode_state(reg: &mut CommandRegistry) {
 }
 
 fn move_tags_on(cx: &App) -> bool {
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).active_document())
+        .map_or(WindowId(0), |id| document_settings_window(id, cx));
     cx.try_global::<SettingsHandle>()
-        .is_some_and(|h| h.0.read(cx).boolean(MOVE_TAGS_SETTING, WindowId(0)))
+        .is_some_and(|h| h.0.read(cx).boolean(MOVE_TAGS_SETTING, window))
 }
 
 fn set_move_tags(on: bool, cx: &mut App) {
