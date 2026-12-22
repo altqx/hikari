@@ -724,6 +724,18 @@ mod tests {
             });
             assert_eq!(written(cx), before);
         }
+
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(4711, doc));
+        });
+        effects.update(cx, |e, cx| {
+            e.plugin_nodes_changed(&OnePlugin { on: false }, cx)
+        });
+        assert_eq!(written(cx), before);
+        cx.executor().advance_clock(COMMIT_DELAY);
+        cx.run_until_parked();
+        let file = String::from_utf8_lossy(&written(cx)).into_owned();
+        assert!(file.contains("\"seed\":4711") && file.contains("com.example.glow"));
     }
 
     #[gpui::test]
