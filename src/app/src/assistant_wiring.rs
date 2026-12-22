@@ -1,7 +1,6 @@
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    App, AppContext as _, BorrowAppContext as _, Context, Entity, EntityId, Global, Subscription,
+    WeakEntity, Window, px,
 };
 use gpui_component::Placement;
 use hikari_dock::{
@@ -12,7 +11,7 @@ use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_panel_grid::update_grid_original_columns;
 use hikari_shell::{
     CommandRegistry, DialogButton, DialogButtonRole, DialogHost, DialogSpec, I18nHandle,
-    WorkspaceHandle, active_theme, colour_to_rgba,
+    NoticeSeverity, WorkspaceHandle,
 };
 use hikari_tools_ui::{
     ORIGINAL_PANEL_NAME, SHIFT_TIMES_PANEL_NAME, TIMING_ASSISTANT_COMMAND_ID,
@@ -162,32 +161,6 @@ pub(crate) fn arrangement_swapped(cx: &mut App) {
     in_main_window(cx, place_original);
 }
 
-struct TurnOffBody {
-    text: SharedString,
-    detail: SharedString,
-}
-
-impl Render for TurnOffBody {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .max_w(px(480.0))
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.text.clone()),
-            )
-            .child(
-                div()
-                    .text_color(colour_to_rgba(roles.muted()))
-                    .child(self.detail.clone()),
-            )
-    }
-}
-
 fn active_document(cx: &App) -> Option<DocumentId> {
     cx.try_global::<WorkspaceHandle>()?
         .0
@@ -214,13 +187,11 @@ fn confirm_turn_off(cx: &mut App) -> bool {
             )
         })
         .unwrap_or_default();
-    let body = cx.new(|_| TurnOffBody {
-        text: text.into(),
-        detail: detail.into(),
-    });
     let asked_for = active_document(cx);
     let spec = DialogSpec::new("translatorModeOffConfirm", "translation-translation-mode")
-        .body(body)
+        .message(text)
+        .detail(detail)
+        .severity(NoticeSeverity::Warning)
         .buttons(vec![
             DialogButton {
                 id: "keepOn".into(),
