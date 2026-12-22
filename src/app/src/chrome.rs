@@ -1075,7 +1075,7 @@ mod tests {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugins, None);
-                install_standard_globals(cx, None, None, services, plugins);
+                install_standard_globals(cx, None, services, plugins);
             });
             let window = session
                 .open_window(viewport(1280, 800), |window, cx| {
