@@ -27,6 +27,7 @@ use crate::home_view::direction;
 const ROW_HEIGHT: f32 = 28.0;
 const VALUE_COLUMN: f32 = 160.0;
 const STATUS_COLUMN: f32 = 84.0;
+const DETAIL_LINE: f32 = 15.0;
 
 pub(crate) type Importer = SettingsImportController<Settings<MemoryStorage>>;
 
@@ -358,7 +359,9 @@ impl Render for ImportReview {
             .overflow_hidden()
             .child(
                 div()
-                    .line_clamp(3)
+                    .line_height(px(DETAIL_LINE))
+                    .h(px(3.0 * DETAIL_LINE))
+                    .overflow_hidden()
                     .child(details(current.and_then(|i| shown.get(i)), cx)),
             );
         let link = |id: &'static str,
