@@ -8,9 +8,8 @@ use gpui::{
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, SettingsChanged, SettingsEntity,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
-    text_field_owns_key,
+    CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
