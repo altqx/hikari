@@ -770,6 +770,7 @@ fn install_standard_globals(
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(LogPanelRegistration);
     });
+    hikari_panel_workspace::app_log(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();
