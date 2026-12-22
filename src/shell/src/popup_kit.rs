@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render,
-    ScrollHandle, SharedString, Size, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle,
+    SharedString, Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
@@ -13,8 +13,8 @@ use hikari_a11y::ControlA11yExt;
 
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
-    BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
+    ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
 use crate::menu_placement::fit_menu_origin;
 use crate::overlays::{
