@@ -786,10 +786,11 @@ impl ScriptDialogView {
             }
         };
         let (next, previous) = (leave(false), leave(true));
+        let line_height = UiFont::label_height(cx);
         let mut frame = field_frame(look, &ControlColours::active(cx))
             .items_start()
             .size_full()
-            .line_height(UiFont::label_height(cx))
+            .line_height(line_height)
             .min_w(px(120.0))
             .min_h(px(2.0 * BODY_TEXT * 1.5 + 12.0))
             .capture_action(move |_: &IndentInline, window, cx| next(window, cx))
@@ -809,6 +810,7 @@ impl ScriptDialogView {
                         .xsmall()
                         .size_full()
                         .text_size(px(BODY_TEXT))
+                        .line_height(line_height)
                         .aria_label(name),
                 ),
             );
@@ -1755,6 +1757,6 @@ impl Render for ScriptDialogView {
             .children(strip)
             .children(layers)
             .children(drag)
-            .children(save)
+            .children(save.map(|save| div().absolute().size_0().child(save)))
     }
 }

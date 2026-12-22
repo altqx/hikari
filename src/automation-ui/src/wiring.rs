@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Entity, SharedString};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString};
 use hikari_automation::build_service_handler;
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;

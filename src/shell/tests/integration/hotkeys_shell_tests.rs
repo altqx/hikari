@@ -198,7 +198,7 @@ fn a_plugin_shortcut_runs_its_command_and_shows_in_its_menu_row(cx: &mut TestApp
         );
         assert_eq!(
             km.display_shortcut_for("plugin.hello.run", None).as_deref(),
-            Some("Ctrl+Alt+H")
+            Some("Alt+Ctrl+H")
         );
     });
     let (_, cx) = cx.add_window_view(|window, cx| {
