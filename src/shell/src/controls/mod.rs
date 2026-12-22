@@ -35,6 +35,7 @@ pub(crate) use focus::{
     is_space_click, note_push_button, push_button_focused, space_activates, space_held,
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
+pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
