@@ -319,6 +319,33 @@ fn reload(cx: &mut App) -> Result<Value, CommandError> {
     Ok(Value::Null)
 }
 
+/// Compares the tab's file with what the tab read or saved last, and shows the disk-change bar when it differs. A missing
+/// file differs too, without the bar.
+pub fn differs_on_disk(id: DocumentId, cx: &mut App) -> bool {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
+        return false;
+    };
+    let Some(path) = ws.destination(id) else {
+        return false;
+    };
+    let Some(known) = ws.known_bytes(id) else {
+        return false;
+    };
+    let on_disk = fs::read(path).ok();
+    let differs = on_disk.as_deref() != Some(known);
+    if differs && on_disk.is_some() && cx.has_global::<FileBars>() {
+        cx.global_mut::<FileBars>().changed.insert(id);
+    }
+    differs
+}
+
+/// Takes what a save wrote as the tab's baseline at once, for a save that follows before the event arrives.
+pub fn saved(id: DocumentId, cx: &mut App) {
+    if cx.has_global::<FileBars>() {
+        remember(id, true, cx);
+    }
+}
+
 /// Qt's `changedOnDisk[id]`: another program changed the file since the tab read or saved it.
 pub fn changed_on_disk(id: DocumentId, cx: &App) -> bool {
     cx.try_global::<FileBars>()
@@ -328,19 +355,18 @@ pub fn changed_on_disk(id: DocumentId, cx: &App) -> bool {
 /// Qt's `acceptFileOnDisk` + `endDiskChange`: takes the file as it is now as the tab's baseline,
 /// so the next save writes over it. Returns `false` when the file can't be read.
 pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
-    let Some(path) = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| Some(ws.0.read(cx).destination(id)?.to_path_buf()))
-    else {
+    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return false;
     };
-    match fs::read(&path) {
-        Ok(bytes) => {
-            set_baseline(id, &path, bytes, cx);
-            true
-        }
-        Err(_) => false,
-    }
+    let Some(path) = ws.read(cx).destination(id).map(Path::to_path_buf) else {
+        return false;
+    };
+    let Ok(bytes) = fs::read(&path) else {
+        return false;
+    };
+    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes.clone()));
+    set_baseline(id, &path, bytes, cx);
+    true
 }
 
 fn document_arg(args: &Value) -> Result<DocumentId, CommandError> {
@@ -475,7 +501,9 @@ pub fn install(cx: &mut App) {
         reg.register_handler(RELOAD, |_, _, cx| reload(cx));
         reg.register_handler(KEEP_MINE, |_, _, cx| keep_mine(cx));
         reg.register_handler(CHANGED_ON_DISK, |args, _, cx| {
-            Ok(json!({ "changed": changed_on_disk(document_arg(args)?, cx) }))
+            let id = document_arg(args)?;
+            differs_on_disk(id, cx);
+            Ok(json!({ "changed": changed_on_disk(id, cx) }))
         });
         reg.register_handler(ACCEPT_FILE_ON_DISK, |args, _, cx| {
             Ok(json!({ "ok": accept_file_on_disk(document_arg(args)?, cx) }))
