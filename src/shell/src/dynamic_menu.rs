@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -9,12 +8,14 @@ use crate::menu_popup::MenuNav;
 
 type SubmenuProvider = Rc<dyn Fn(&mut App) -> Vec<MenuItem>>;
 type SubmenuOpened = Rc<dyn Fn(&mut App)>;
+pub(crate) type SubmenuClosed = Rc<dyn Fn()>;
 
 #[derive(Default)]
 struct SubmenuProviders {
     by_id: HashMap<String, SubmenuProvider>,
     static_rows: HashMap<String, Vec<MenuItem>>,
     opened: HashMap<String, SubmenuOpened>,
+    closed: HashMap<String, SubmenuClosed>,
     revision: usize,
 }
 
@@ -45,6 +46,14 @@ pub fn register_submenu_opened(
         .insert(id.into(), Rc::new(opened));
 }
 
+/// Calls `closed` each time the submenu with this `id` closes, alone or with its whole menu. The
+/// row that closed the menu has not run yet.
+pub fn register_submenu_closed(cx: &mut App, id: impl Into<String>, closed: impl Fn() + 'static) {
+    cx.default_global::<SubmenuProviders>()
+        .closed
+        .insert(id.into(), Rc::new(closed));
+}
+
 /// Asks the providers of the menus that are open for their rows again, once what they list changed.
 pub fn refresh_open_submenus(cx: &mut App) {
     cx.default_global::<SubmenuProviders>().revision += 1;
@@ -69,7 +78,10 @@ pub fn fill_open_submenus(root: &mut [MenuItem], nav: &mut MenuNav, cx: &mut App
         if let Some(id) = submenu.take()
             && opened.is_some_and(|first| level >= first)
         {
-            announce_opened(id, cx);
+            announce_opened(&id, cx);
+            if let Some(closed) = closed_callback(&id, cx) {
+                nav.call_when_closed(level, closed);
+            }
         }
         if level >= first_level {
             fill_children(items, cx);
@@ -91,10 +103,14 @@ pub fn fill_open_submenus(root: &mut [MenuItem], nav: &mut MenuNav, cx: &mut App
     }
 }
 
-fn announce_opened(id: Cow<'static, str>, cx: &mut App) {
+fn closed_callback(id: &str, cx: &App) -> Option<SubmenuClosed> {
+    cx.try_global::<SubmenuProviders>()?.closed.get(id).cloned()
+}
+
+fn announce_opened(id: &str, cx: &mut App) {
     let opened = cx
         .try_global::<SubmenuProviders>()
-        .and_then(|providers| providers.opened.get(id.as_ref()).cloned());
+        .and_then(|providers| providers.opened.get(id).cloned());
     if let Some(opened) = opened {
         opened(cx);
     }

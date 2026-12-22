@@ -3,14 +3,15 @@ use std::sync::Arc;
 
 use gpui::{AnyView, App, AppContext as _, Entity};
 use hikari_ai::inline_controller::{
-    InlineAsk, make_custom_ask, make_inline_ask, make_rewrite_ask, make_translate_ask,
+    InlineAiController, InlineAsk, make_custom_ask, make_inline_ask, make_rewrite_ask,
+    make_translate_ask,
 };
 use hikari_ai::providers::Role;
 use hikari_i18n::FluentArgs;
 use hikari_shell::{
     CommandError, EDITOR_AI_SUBMENU, EditedText, GRID_AI_SUBMENU, InlineAi, InlineAiHandle,
-    KeymapHandle, LiteralMenuItem, MenuItem, refresh_open_submenus, register_submenu_opened,
-    register_submenu_provider,
+    KeymapHandle, LiteralMenuItem, MenuItem, refresh_open_submenus, register_submenu_closed,
+    register_submenu_opened, register_submenu_provider,
 };
 use serde_json::{Value, json};
 
@@ -269,6 +270,20 @@ impl InlineAi for InlineAiInApp {
     }
 }
 
+fn cancel_synonyms_after_the_chosen_row_ran(controller: InlineAiController, cx: &mut App) {
+    let (sender, mut closed) = futures::channel::mpsc::unbounded::<()>();
+    register_submenu_closed(cx, EDITOR_AI_SUBMENU, move || {
+        let _ = sender.unbounded_send(());
+    });
+    cx.spawn(async move |_| {
+        use futures::StreamExt as _;
+        while closed.next().await.is_some() {
+            controller.cancel_synonyms();
+        }
+    })
+    .detach();
+}
+
 pub(crate) fn install(layer: &Entity<InlineAiLayer>, cx: &mut App) {
     let ai: Rc<dyn InlineAi> = Rc::new(InlineAiInApp(layer.clone()));
     for submenu in [EDITOR_AI_SUBMENU, GRID_AI_SUBMENU] {
@@ -291,6 +306,7 @@ pub(crate) fn install(layer: &Entity<InlineAiLayer>, cx: &mut App) {
         }
     });
     let controller = layer.read(cx).controller().clone();
+    cancel_synonyms_after_the_chosen_row_ran(controller.clone(), cx);
     let (sender, mut found) = futures::channel::mpsc::unbounded::<()>();
     controller.on_synonyms_changed(Arc::new(move || {
         let _ = sender.unbounded_send(());

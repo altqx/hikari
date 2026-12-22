@@ -20,8 +20,8 @@ use hikari_shell::{
     I18nEntity, Keymap, KeymapHandle, LiteralMenuItem, MenuBarHost, MenuBarModel, MenuItem,
     RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, ToastHost, ToastLevel, TopMenu,
     ensure_theme_initialized, focus_stays, hotkey_id_of, install_shell_globals,
-    keep_shell_keys_reachable, open_dialog_window, register_submenu_provider, route_shell_keys,
-    update_context_menu,
+    keep_shell_keys_reachable, open_dialog_window, register_submenu_closed,
+    register_submenu_provider, route_shell_keys, update_context_menu,
 };
 
 actions!(menu_keys_tests, [PanelDown]);
@@ -332,10 +332,15 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
 ) {
     let builds = Arc::new(AtomicUsize::new(0));
     let builds_cb = builds.clone();
+    let closes = Arc::new(AtomicUsize::new(0));
+    let closes_cb = closes.clone();
     cx.update(|cx| {
         ensure_theme_initialized(cx);
         cx.set_global(CommandRegistry::with_builtin_actions());
         register_submenu_provider(cx, "chapters", |_| Vec::new());
+        register_submenu_closed(cx, "recent", move || {
+            closes_cb.fetch_add(1, Ordering::SeqCst);
+        });
         register_submenu_provider(cx, "recent", move |_| {
             let n = builds_cb.fetch_add(1, Ordering::SeqCst) + 1;
             vec![
@@ -399,7 +404,9 @@ fn dynamic_submenus_rebuild_on_open_and_empty_or_disabled_ones_are_skipped(
         vcx.simulate_keystrokes("down");
         vcx.run_until_parked();
         assert_eq!(builds.load(Ordering::SeqCst) as u64, expected);
+        assert_eq!(closes.load(Ordering::SeqCst) as u64, expected - 1);
         vcx.simulate_keystrokes("enter");
+        assert_eq!(closes.load(Ordering::SeqCst) as u64, expected);
         assert_eq!(
             opened.lock().unwrap().last(),
             Some(&("OPEN_RECENT".to_owned(), Some(expected)))

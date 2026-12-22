@@ -105,7 +105,8 @@ pub use dialog_frame::{
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
 pub use dynamic_menu::{
-    fill_open_submenus, refresh_open_submenus, register_submenu_opened, register_submenu_provider,
+    fill_open_submenus, refresh_open_submenus, register_submenu_closed, register_submenu_opened,
+    register_submenu_provider,
 };
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,

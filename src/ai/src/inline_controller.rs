@@ -1553,6 +1553,7 @@ impl InlineAiController {
         selection_end: usize,
         field_text: &str,
     ) -> bool {
+        self.cancel_synonyms();
         if !self.on() {
             return false;
         }
@@ -1573,7 +1574,6 @@ impl InlineAiController {
         if !self.ready().chat {
             return false;
         }
-        self.cancel_synonyms();
         let word = stored[bytes.0..bytes.1].to_owned();
         let cap = self.host.daily_cap();
         if cap > 0.0 && self.host.spent_today() >= cap {
@@ -1758,7 +1758,10 @@ impl InlineAiController {
     pub fn cancel_synonyms(&self) {
         let stream = {
             let mut st = self.state.lock().expect("inline state");
-            st.synonyms.take().map(|s| s.stream).unwrap_or(0)
+            let Some(asked) = st.synonyms.take() else {
+                return;
+            };
+            asked.stream
         };
         if stream != 0 {
             if let Some(over) = self.host.requests_override() {
