@@ -103,7 +103,7 @@ pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
 };
-pub use font_family_box::{FontFamilyBoxState, FontFamilyBoxView};
+pub use font_family_box::{FontFamilyBoxEvent, FontFamilyBoxState, FontFamilyBoxView};
 pub use fonts::{
     BundledFont, FontLoadFailure, FontLoadReport, FontRegistry, collect_font_files,
     is_supported_font_path,

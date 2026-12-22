@@ -664,6 +664,8 @@ pub struct EditableComboBox {
     items: Vec<SharedString>,
     label: Option<SharedString>,
     disabled: bool,
+    font: Option<(SharedString, f32)>,
+    height: Option<f32>,
     on_select: Option<SelectHandler>,
 }
 
@@ -684,6 +686,8 @@ impl EditableComboBox {
             items,
             label: None,
             disabled: false,
+            font: None,
+            height: None,
             on_select: None,
         }
     }
@@ -695,6 +699,18 @@ impl EditableComboBox {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Replaces the body font of the text.
+    pub fn font(mut self, family: impl Into<SharedString>, size: f32) -> Self {
+        self.font = Some((family.into(), size));
+        self
+    }
+
+    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -737,8 +753,11 @@ impl RenderOnce for EditableComboBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
+        if let Some((family, _)) = self.font {
+            input = input.font_family(family);
+        }
         if let Some(label) = self.label {
             input = input.aria_label(label);
         }
@@ -795,6 +814,7 @@ impl RenderOnce for EditableComboBox {
             });
         }
         let face = field_frame(look, &c)
+            .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
             .pl(px(8.0))
             .pr(px(26.0))
