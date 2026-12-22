@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
@@ -14,7 +15,9 @@ use hikari_a11y::ControlA11yExt;
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
     Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
-    ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    ScrollBar, ToolButton, control_focus, control_scope, focus_as_tab, focus_outline, footer_order,
+    is_space_click, note_push_button, push_button_focused, rgba, space_activates, space_held,
+    tab_focused,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
@@ -96,6 +99,10 @@ pub struct MessageBoxSpec {
     pub detail: Option<String>,
     pub severity: NoticeSeverity,
     pub dont_ask: bool,
+    /// The check box's own words; "Don't ask again" when unset.
+    pub dont_ask_text: Option<String>,
+    /// Opens with the check box ticked.
+    pub dont_ask_checked: bool,
     pub details: Option<String>,
     pub choices: Vec<MessageChoice>,
 }
@@ -259,10 +266,10 @@ impl MessageBoxView {
         callback: Option<MessageBoxCallback>,
         cx: &mut Context<Self>,
     ) {
+        self.dont_ask_checked = spec.dont_ask && spec.dont_ask_checked;
         self.active = Some(ActiveMessage { spec, callback });
         self.focus_pending = true;
         self.details_expanded = false;
-        self.dont_ask_checked = false;
         cx.notify();
     }
 
@@ -386,6 +393,8 @@ fn prompt_spec(
             PromptLevel::Critical => NoticeSeverity::Error,
         },
         dont_ask: false,
+        dont_ask_text: None,
+        dont_ask_checked: false,
         details: None,
         choices,
     }
@@ -470,11 +479,14 @@ impl MessageBoxView {
             div()
                 .mt(px(8.0))
                 .child(
-                    CheckBox::new("hikari-message-box-dont-ask", dont_ask_label)
-                        .checked(self.dont_ask_checked)
-                        .on_toggle(move |_, _, cx| {
-                            toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
-                        }),
+                    CheckBox::new(
+                        "hikari-message-box-dont-ask",
+                        spec.dont_ask_text.clone().unwrap_or(dont_ask_label),
+                    )
+                    .checked(self.dont_ask_checked)
+                    .on_toggle(move |_, _, cx| {
+                        toggler.update(cx, |this, cx| this.toggle_dont_ask(cx));
+                    }),
                 )
                 .into_any_element()
         });
@@ -498,8 +510,17 @@ impl MessageBoxView {
         if let Some(details) = spec.details.clone() {
             let expanded = self.details_expanded;
             let toggler = entity.clone();
+            let id = gpui::ElementId::from("hikari-message-box-disclosure");
+            let focus = control_focus(&id, None, true, window, cx);
+            note_push_button(&focus, window, cx);
+            let space = space_held(&id, window, cx);
+            let on_space = toggler.clone();
             let mut disclosure = div()
-                .id("hikari-message-box-disclosure")
+                .id(id)
+                .track_focus(&focus)
+                .when(tab_focused(&focus, window, cx), |button| {
+                    button.child(focus_outline(4.0, 0.0, &c))
+                })
                 .role(gpui::accesskit::Role::Button)
                 .aria_label(details_label.clone())
                 .aria_expanded(expanded)
@@ -514,9 +535,16 @@ impl MessageBoxView {
                     let hover = c.hover;
                     move |s| s.bg(rgba(hover))
                 })
-                .on_click(move |_, _, cx| {
-                    toggler.update(cx, |this, cx| this.toggle_details(cx));
+                .on_click(move |event, _, cx| {
+                    if !is_space_click(event) {
+                        toggler.update(cx, |this, cx| this.toggle_details(cx));
+                    }
                 });
+            disclosure = space_activates(
+                disclosure,
+                space,
+                Rc::new(move |_, cx| on_space.update(cx, |this, cx| this.toggle_details(cx))),
+            );
             if let Some(chevron) = message_icon_role(
                 if expanded {
                     "chevron-down"
@@ -622,10 +650,9 @@ impl MessageBoxView {
                 .w_full()
                 .text_color(rgba(c.text))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    let on_other_button = button_focus
-                        .iter()
-                        .enumerate()
-                        .any(|(i, f)| Some(i) != default_index && f.is_focused(window));
+                    let on_default =
+                        default_index.is_some_and(|index| button_focus[index].is_focused(window));
+                    let on_other_button = !on_default && push_button_focused(window, cx);
                     match event.keystroke.key.as_str() {
                         "escape" => {
                             this.press_escape(cx);

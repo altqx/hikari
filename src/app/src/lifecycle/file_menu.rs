@@ -1210,7 +1210,24 @@ mod tests {
             session.update(cx, |session, cx| {
                 session.update_session(cx, |s| type_into_first_line(s, b"unfinished"));
             });
-            assert_eq!(run("GLOBAL_QUIT", cx)["unsaved"], 2);
+            let (_, edited) = open(cx);
+            edited.update(cx, |session, cx| {
+                session.update_session(cx, |s| {
+                    type_into_first_line(s, b"early edit");
+                    assert!(s.commit_draft());
+                });
+            });
+            hold_edit(&edited, cx);
+            assert_eq!(run("GLOBAL_QUIT", cx)["unsaved"], 3);
+            let first = edited
+                .read(cx)
+                .document()
+                .lines()
+                .next()
+                .expect("a line")
+                .text
+                .clone();
+            assert_eq!(first.as_slice(), b"late edit");
             assert!(
                 session.read(cx).draft_line().is_some(),
                 "the line stays unfinished until the answer"

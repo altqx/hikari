@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement,
-    KeyboardButton, KeyboardClickEvent, RenderOnce, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, Pixels, RenderOnce,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::{Colour, IconBridge, IconColours};
@@ -15,7 +16,9 @@ use super::style::{
     focus_outline, over, rgba, transparent, with_opacity,
 };
 use super::tooltip::with_tooltip;
-use crate::i18n_layout::{LocaleDirectionExt as _, program_direction};
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _, program_direction};
+
+type MenuOpener = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -62,6 +65,7 @@ pub struct Button {
     tab_index: Option<isize>,
     focusable: bool,
     on_click: Option<ClickHandler>,
+    menu: Option<(SharedString, MenuOpener)>,
 }
 
 impl Button {
@@ -81,8 +85,20 @@ impl Button {
             focus: None,
             tab_index: None,
             focusable: true,
+            menu: None,
             on_click: None,
         }
+    }
+
+    /// A chevron at the button's end, 20 px wide, that opens a menu under the whole button; Alt+Down
+    /// opens it too. `open` gets the button's bounds in the window.
+    pub fn menu(
+        mut self,
+        name: impl Into<SharedString>,
+        open: impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.menu = Some((name.into(), Rc::new(open)));
+        self
     }
 
     pub fn kind(mut self, kind: ButtonKind) -> Self {
@@ -301,15 +317,25 @@ impl RenderOnce for Button {
         let base = if *space.read(cx) { down.or(base) } else { base };
         let icon_only = self.label.is_empty() && self.icon.is_some();
 
+        let dir = program_direction(cx);
+        let edge = if border.is_some() { 1.0 } else { 0.0 };
         let mut face = div()
             .id("face")
             .flex()
-            .flex_row_for(program_direction(cx))
+            .flex_row_for(dir)
             .items_center()
             .justify_center()
             .gap(px(LABEL_SPACING))
             .size_full()
-            .px(px(if border.is_some() { 11.0 } else { 12.0 }))
+            .px(px(12.0 - edge))
+            .when(self.menu.is_some(), |face| {
+                let room = px(12.0 + MenuChevron::WIDTH + 8.0 - edge);
+                if dir.is_rtl() {
+                    face.pl(room)
+                } else {
+                    face.pr(room)
+                }
+            })
             .py(px(3.0))
             .rounded_tl(left_radius)
             .rounded_bl(left_radius)
@@ -389,6 +415,16 @@ impl RenderOnce for Button {
         if !square_focus {
             button = button.rounded(radius);
         }
+        if let Some((name, open)) = self.menu {
+            let chevron = MenuChevron {
+                id: id_for_focus.clone(),
+                name,
+                ink: if self.disabled { colours.disabled } else { ink },
+                disabled: self.disabled,
+                open,
+            };
+            button = chevron.add_to(button, dir, window, cx);
+        }
         if self.disabled {
             return with_tooltip(button, self.tooltip);
         }
@@ -418,6 +454,94 @@ impl RenderOnce for Button {
             });
         }
         with_tooltip(button, self.tooltip)
+    }
+}
+
+struct MenuChevron {
+    id: ElementId,
+    name: SharedString,
+    ink: Colour,
+    disabled: bool,
+    open: MenuOpener,
+}
+
+impl MenuChevron {
+    const WIDTH: f32 = 20.0;
+
+    fn add_to(
+        self,
+        button: Stateful<Div>,
+        dir: LayoutDirection,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        let bounds = window.use_keyed_state((self.id.clone(), "menu-anchor"), cx, |_, _| {
+            Bounds::<Pixels>::default()
+        });
+        let at_end = |part: Div, inset: f32| {
+            if dir.is_rtl() {
+                part.left(px(inset))
+            } else {
+                part.right(px(inset))
+            }
+        };
+        let recorder = bounds.clone();
+        let mut chevron = at_end(div(), 0.0)
+            .id((self.id, "menu"))
+            .a11y_button(self.name)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(Self::WIDTH))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(icon_element(
+                "chevron-down",
+                ICON,
+                self.ink,
+                self.disabled,
+                window,
+                cx,
+            ));
+        if self.disabled {
+            return button.child(chevron);
+        }
+        let on_key = Rc::clone(&self.open);
+        let key_bounds = bounds.clone();
+        chevron = chevron
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let anchor = *bounds.read(cx);
+                (self.open)(anchor, window, cx);
+            });
+        button
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "down" && keystroke.modifiers.alt {
+                    let anchor = *key_bounds.read(cx);
+                    on_key(anchor, window, cx);
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                canvas(
+                    move |bounds, _, cx| recorder.update(cx, |anchor, _| *anchor = bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                at_end(div(), Self::WIDTH)
+                    .absolute()
+                    .top(px(4.0))
+                    .bottom(px(4.0))
+                    .w(px(1.0))
+                    .bg(rgba(self.ink)),
+            )
+            .child(chevron)
     }
 }
 
