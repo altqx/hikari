@@ -24,7 +24,7 @@ margins: 120 120 60
 
 [group g4h2k7ma] Cold open
 
-@k3m9x2qa 1:02.35 1:04.8
+@k3m5x2qa 1:02.35 1:04.8
 style: Default
 group: g4h2k7ma
 > Where are you going?
@@ -247,7 +247,7 @@ The name is case-sensitive, unique in the file, and can't hold `]`. Fields that 
 
 ```
 [group g4h2k7ma] Cold open
-parent: f2k8m3qa
+parent: f2k5m3qa
 ```
 
 - A group has a name (the title) and an optional `parent:` (Q912). Groups nest through `parent:`.
@@ -308,7 +308,7 @@ The head holds the id, the start and the end (Q888). The fields follow in this o
 One block for each sung line (Q896, Q897):
 
 ```
-[karaoke r6m2q8za] 1:20 1:23.5
+[karaoke r6m2q4za] 1:20 1:23.5
 style: Romaji
 actor: Lead
 tag: kf
@@ -350,7 +350,7 @@ translation: Tomorrow, again
 ### `[note id]`
 
 ```
-[note k8d3m2qa] 12:40.5
+[note k4d3m2qa] 12:40.5
 kind: qc
 section: Timing
 done
@@ -409,7 +409,7 @@ One field for each Aegisub modifier (Q891, Q910):
 ### `[graph id] Name`
 
 ```
-[graph h3m8k2qa] Sparkles
+[graph h3m4k2qa] Sparkles
 style: Romaji
 seed: b7d2m4qa
 body:
@@ -501,7 +501,7 @@ name: Opening
 name.ja: オープニング
 end: 3:00.013
 
-[chapter c3k9d2ma] 3:00.013
+[chapter c3k4d2ma] 3:00.013
 name: Part A
 ```
 
@@ -852,7 +852,7 @@ Git needs one unchanged text line between two edits, and the empty text line bet
 
 ## The TextMate grammar and file association
 
-- **Grammar.** `docs/formats/hss.tmLanguage.json` lands with [part 8](#parts). Its scopes are the head, keys, flags, the text line (with ASS override blocks inside it), syllables, bodies and comments (Q915). A Tree-sitter grammar comes later.
+- **Grammar.** [`hss.tmLanguage.json`](hss.tmLanguage.json) is the TextMate grammar for editors. Its scopes are the head, keys, flags, the text line (with ASS override blocks inside it), syllables, bodies and comments (Q915). A Tree-sitter grammar comes later.
 - **File association.** The MIME type is `text/x-hikarisub-source`, with a glob of `*.hss`, a shared-mime-info entry, a `.desktop` association, and the Windows installer's ProgID.
 
 ## Conformance

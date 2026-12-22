@@ -80,4 +80,5 @@
 /tests/fixtures/automation-thirdparty/** -text
 /tests/fixtures/matroska-muxed/** -text
 /tests/fixtures/hss/** text eol=lf
+*.hss text eol=lf linguist-language=HikariSub-Source
 /docs/fixtures/approved-departures/** -text
