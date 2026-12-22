@@ -154,13 +154,16 @@ struct FoldPlan {
 }
 
 fn plan_folds(document: &SubtitleDocument) -> FoldPlan {
-    let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
-    let rows: HashMap<LineId, usize> = lines.iter().enumerate().map(|(r, l)| (l.id, r)).collect();
     let found = aegisub_folds(document);
     let mut plan = FoldPlan {
         folds: Vec::new(),
         skipped: found.dropped.len(),
     };
+    if found.folds.is_empty() {
+        return plan;
+    }
+    let lines: Vec<&Line> = document.lines().map(|l| &**l).collect();
+    let rows: HashMap<LineId, usize> = lines.iter().enumerate().map(|(r, l)| (l.id, r)).collect();
     for fold in found.folds {
         let from = rows[&fold.opener];
         let to = rows[&fold.ender];

@@ -722,6 +722,13 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             Session,
             |c, cx| c.filter(cx, |s, _| convert_folds_to_groups(s).map(|_| ())),
         );
+        reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
+            if active_session(cx).is_some() && !GridView::active_has_aegisub_folds(cx) {
+                CommandAvailability::Disabled(Some("main-window-no-aegisub-folds-in-this"))
+            } else {
+                available(Session, cx)
+            }
+        });
         register(reg, c, "GRID_SET_FPS_FROM_VIDEO", Video, |c, cx| {
             let Some((at, _)) = shown_frame(cx) else {
                 return Ok(json!({ "applied": false }));

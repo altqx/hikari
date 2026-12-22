@@ -2,56 +2,45 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred,
-    div, prelude::FluentBuilder as _, px,
+    Anchor, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, accesskit, anchored, canvas, deferred, div, point,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
+use gpui_component::input::{Escape, InputEvent, InputState, MoveDown, MoveUp};
 use hikari_fonts::FontFamilyFilter;
-use hikari_i18n::I18n;
 use hikari_theme::IconBridge;
 
-use crate::controls::{CONTROL_HEIGHT, ControlColours, FieldLook, field_frame, rgba};
-use crate::{I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _};
+use crate::controls::{CONTROL_HEIGHT, ControlColours, TextField, rgba};
+use crate::{I18nHandle, LocaleChanged};
 
-/// Reusable type-to-filter font family combobox state backed by [`FontFamilyFilter`].
+const FAMILY_ROW_HEIGHT: f32 = 28.0;
+const FAMILY_ROWS_SHOWN: usize = 12;
+const ROOM_BELOW: f32 = 160.0;
+const WINDOW_MARGIN: f32 = 6.0;
+
+/// The families of a [`FontFamilyBoxView`]: those that match what was typed, and whether the list
+/// is open.
 pub struct FontFamilyBoxState {
     filter: FontFamilyFilter,
     text: String,
+    typed: bool,
     popup_open: bool,
     highlighted_index: Option<usize>,
-    browsed_family: String,
-    picked_history: Vec<String>,
-    i18n: Option<Entity<I18nEntity>>,
 }
 
-impl EventEmitter<String> for FontFamilyBoxState {}
-
 impl FontFamilyBoxState {
-    pub fn new(families: Vec<String>, i18n: Option<Entity<I18nEntity>>) -> Self {
+    pub fn new(families: Vec<String>) -> Self {
         let mut filter = FontFamilyFilter::new();
         filter.set_families(families);
         Self {
             filter,
             text: String::new(),
+            typed: false,
             popup_open: false,
             highlighted_index: None,
-            browsed_family: String::new(),
-            picked_history: Vec::new(),
-            i18n,
         }
-    }
-
-    pub fn set_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
-        self.filter.set_families(families);
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.text = text.into();
-        self.browsed_family = self.text.clone();
-        cx.notify();
     }
 
     pub fn text(&self) -> &str {
@@ -70,149 +59,104 @@ impl FontFamilyBoxState {
         self.highlighted_index
     }
 
-    pub fn browsed_family(&self) -> &str {
-        &self.browsed_family
-    }
-
-    pub fn picked_history(&self) -> &[String] {
-        &self.picked_history
-    }
-
-    pub fn shows_no_match(&self) -> bool {
-        self.popup_open && self.filter.matches().is_empty()
-    }
-
-    pub fn no_match_label(&self, cx: &App) -> String {
-        if let Some(ref i18n) = self.i18n {
-            i18n.read(cx)
-                .get("fonts-no-installed-font-matches")
-                .into_owned()
-        } else {
-            I18n::bundled()
-                .get("fonts-no-installed-font-matches")
-                .into_owned()
-        }
-    }
-
-    pub fn open_all(&mut self, cx: &mut Context<Self>) {
+    fn open_all(&mut self) {
         self.filter.set_text("");
         self.popup_open = true;
-        self.highlighted_index = self.filter.row(&self.text).or_else(|| {
-            if self.filter.matches().is_empty() {
-                None
-            } else {
-                Some(0)
-            }
-        });
-        if let Some(idx) = self.highlighted_index
-            && let Some(name) = self.filter.matches().get(idx)
-        {
-            self.browsed_family = name.clone();
-        }
-        cx.notify();
+        self.highlighted_index = self.filter.row(&self.text);
     }
 
-    pub fn type_text(&mut self, input: &str, cx: &mut Context<Self>) {
-        self.text.push_str(input);
-        self.filter.set_text(self.text.clone());
+    fn edited(&mut self, text: &str) {
+        self.text = text.to_owned();
+        self.typed = true;
+        self.filter.set_text(text);
         self.popup_open = true;
-        self.sync_highlight();
-        cx.notify();
+        self.highlighted_index = (!self.filter.is_empty()).then_some(0);
     }
 
-    pub fn clear_text(&mut self, cx: &mut Context<Self>) {
-        self.text.clear();
+    fn step(&mut self, by: isize) {
+        if !self.popup_open {
+            self.open_all();
+        } else if !self.filter.is_empty() {
+            let last = self.filter.len() - 1;
+            let next = self
+                .highlighted_index
+                .map_or(-1, |at| at as isize)
+                .saturating_add(by);
+            self.highlighted_index = Some(next.max(0).min(last as isize) as usize);
+        }
+    }
+
+    fn close(&mut self) {
+        self.popup_open = false;
+        self.highlighted_index = None;
+    }
+
+    fn pick(&mut self, family: &str) {
+        self.text = family.to_owned();
+        self.typed = false;
+        self.close();
+    }
+
+    /// The highlighted family, or the text while none is.
+    fn chosen(&self) -> String {
+        let highlighted = self.highlighted_index.filter(|_| self.popup_open);
+        highlighted
+            .and_then(|at| self.filter.get(at))
+            .unwrap_or(&self.text)
+            .to_owned()
+    }
+
+    /// Closes the list and gives the installed family that the typed text names, if it names one.
+    fn left(&mut self) -> Option<String> {
+        self.close();
         self.filter.set_text("");
-        self.popup_open = true;
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.filter.matches().len();
-        if len == 0 {
-            self.highlighted_index = None;
-            return;
-        }
-        let next = match self.highlighted_index {
-            Some(cur) => (cur as isize + delta).clamp(0, (len - 1) as isize) as usize,
-            None => 0,
-        };
-        self.highlighted_index = Some(next);
-        self.browsed_family = self.filter.matches()[next].clone();
-        cx.notify();
-    }
-
-    pub fn backspace(&mut self, cx: &mut Context<Self>) {
-        self.text.pop();
-        self.filter.set_text(self.text.clone());
-        self.popup_open = true;
-        self.sync_highlight();
-        cx.notify();
-    }
-
-    pub fn pick(&mut self, family: String, cx: &mut Context<Self>) {
-        self.text = family.clone();
-        self.browsed_family = family.clone();
-        self.popup_open = false;
-        self.picked_history.push(family.clone());
-        cx.emit(family);
-        cx.notify();
-    }
-
-    pub fn press_escape(&mut self, cx: &mut Context<Self>) {
-        self.popup_open = false;
-        cx.notify();
-    }
-
-    pub fn press_return(&mut self, cx: &mut Context<Self>) -> String {
-        let picked = self
-            .highlighted_index
-            .and_then(|idx| self.filter.matches().get(idx).cloned())
-            .unwrap_or_else(|| self.text.clone());
-        self.text = picked.clone();
-        self.browsed_family = picked.clone();
-        self.popup_open = false;
-        self.picked_history.push(picked.clone());
-        cx.emit(picked.clone());
-        cx.notify();
-        picked
-    }
-
-    fn sync_highlight(&mut self) {
-        if self.filter.matches().is_empty() {
-            self.highlighted_index = None;
-        } else {
-            self.highlighted_index = Some(0);
-            self.browsed_family = self.filter.matches()[0].clone();
-        }
+        let at = self.filter.row(&self.text).filter(|_| self.typed)?;
+        self.filter.get(at).map(str::to_owned)
     }
 }
 
-/// GPUI view for [`FontFamilyBoxState`]: a type-to-filter field whose list shows each family in its face.
+/// What [`FontFamilyBoxView`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontFamilyBoxEvent {
+    /// A family was chosen from the list or with Enter, or typed in full.
+    Picked(String),
+    /// The box was left with this text in it.
+    EditingFinished(String),
+}
+
+/// qt-final's `FontFamilyBox`: a text field whose list shows the matching families, each in its
+/// own face.
 pub struct FontFamilyBoxView {
-    state: Entity<FontFamilyBoxState>,
-    focus: FocusHandle,
+    state: FontFamilyBoxState,
+    input: Entity<InputState>,
+    label: Option<SharedString>,
     width: Option<Pixels>,
-    drawn_width: Rc<Cell<Pixels>>,
-    _subs: Vec<Subscription>,
+    font: Option<(SharedString, f32)>,
+    disabled: bool,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    scroll: UniformListScrollHandle,
+    _subscriptions: Vec<Subscription>,
 }
 
-const FAMILY_ROW_HEIGHT: f32 = 26.0;
-const FAMILY_ROWS_SHOWN: usize = 12;
+impl EventEmitter<FontFamilyBoxEvent> for FontFamilyBoxView {}
 
 impl FontFamilyBoxView {
-    pub fn new(state: Entity<FontFamilyBoxState>, cx: &mut Context<Self>) -> Self {
-        let mut subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+    pub fn new(families: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let mut subscriptions = vec![cx.subscribe_in(&input, window, Self::input_event)];
         if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
+            subscriptions.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
         }
         Self {
-            state,
-            focus: cx.focus_handle(),
+            state: FontFamilyBoxState::new(families),
+            input,
+            label: None,
             width: Some(px(260.0)),
-            drawn_width: Rc::new(Cell::new(px(260.0))),
-            _subs: subs,
+            font: None,
+            disabled: false,
+            bounds: Rc::new(Cell::new(Bounds::default())),
+            scroll: UniformListScrollHandle::new(),
+            _subscriptions: subscriptions,
         }
     }
 
@@ -227,185 +171,326 @@ impl FontFamilyBoxView {
         self
     }
 
-    pub fn state(&self) -> &Entity<FontFamilyBoxState> {
+    pub fn with_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn state(&self) -> &FontFamilyBoxState {
         &self.state
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let ks = &event.keystroke;
-        self.state.update(cx, |st, cx| match ks.key.as_str() {
-            "up" => st.step(-1, cx),
-            "down" if !st.popup_open() => st.open_all(cx),
-            "down" => st.step(1, cx),
-            "enter" => {
-                st.press_return(cx);
+    pub fn set_font(&mut self, family: impl Into<SharedString>, size: f32) {
+        self.font = Some((family.into(), size));
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool) {
+        self.disabled = disabled;
+    }
+
+    pub fn set_families(&mut self, families: Vec<String>, cx: &mut Context<Self>) {
+        self.state.filter.set_families(families);
+        cx.notify();
+    }
+
+    pub fn set_placeholder(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).presentation().placeholder().as_ref() != text {
+            let text = SharedString::from(text.to_owned());
+            self.input
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+        }
+    }
+
+    /// Shows `text`, unless something is being typed.
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.typed || self.state.text == text {
+            return;
+        }
+        self.state.text = text.to_owned();
+        self.show_text(window, cx);
+    }
+
+    /// What was typed since the last pick, as the box reports it when it is left.
+    pub fn take_typed(&mut self) -> Option<String> {
+        let typed = self.state.typed;
+        let family = self.state.left();
+        self.state.typed = false;
+        typed.then(|| family.unwrap_or_else(|| self.state.text.clone()))
+    }
+
+    fn show_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.state.text.clone();
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+    }
+
+    fn input_event(
+        &mut self,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                let text = input.read(cx).value();
+                self.state.edited(&text);
+                self.scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
-            "escape" => st.press_escape(cx),
-            "backspace" => st.backspace(cx),
-            _ if !ks.modifiers.control && !ks.modifiers.platform => {
-                if let Some(typed) = ks.key_char.as_deref().filter(|t| !t.is_empty()) {
-                    st.type_text(typed, cx);
+            InputEvent::PressEnter { .. } => {
+                let family = self.state.chosen();
+                self.pick(&family, window, cx);
+            }
+            InputEvent::Focus => {}
+            InputEvent::Blur => {
+                if let Some(family) = self.state.left() {
+                    self.pick(&family, window, cx);
+                } else {
+                    self.state.typed = false;
+                    cx.emit(FontFamilyBoxEvent::EditingFinished(self.state.text.clone()));
                 }
             }
-            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn pick(&mut self, family: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.pick(family);
+        self.show_text(window, cx);
+        cx.emit(FontFamilyBoxEvent::Picked(family.to_owned()));
+        cx.notify();
+    }
+
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.popup_open {
+            self.state.close();
+        } else {
+            self.state.open_all();
+            self.show_highlighted(ScrollStrategy::Center);
+        }
+        window.focus(&self.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let opened = !self.state.popup_open;
+        self.state.step(by);
+        self.show_highlighted(if opened {
+            ScrollStrategy::Center
+        } else {
+            ScrollStrategy::Nearest
         });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn show_highlighted(&self, strategy: ScrollStrategy) {
+        if let Some(at) = self.state.highlighted_index {
+            self.scroll.scroll_to_item(at, strategy);
+        }
+    }
+
+    fn arrow(&self, c: &ControlColours, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let hover = rgba(c.hover);
+        let icon = IconBridge::try_global(cx).and_then(|bridge| {
+            bridge.icon_element("chevron-down", px(12.0), c.muted, c.muted, false, window)
+        });
+        div()
+            .id("font-family-box-arrow")
+            .size(px(CONTROL_HEIGHT - 2.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .when(self.state.popup_open, |el| el.bg(rgba(c.pressed)))
+            .when(!self.disabled, |el| {
+                el.hover(move |s| s.bg(hover)).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.toggle(window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
+            .children(icon)
+    }
+
+    fn popup(
+        &self,
+        c: &ControlColours,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let field = self.bounds.get();
+        let under = f32::from(window.viewport_size().height - field.bottom()) - WINDOW_MARGIN;
+        let over = f32::from(field.top()) - WINDOW_MARGIN;
+        let below = under >= ROOM_BELOW || under >= over;
+        let room = (FAMILY_ROW_HEIGHT + 2.0).max(if below { under } else { over });
+        let count = self.state.shown().len();
+        let rows = count.clamp(1, FAMILY_ROWS_SHOWN) as f32;
+        let height = (rows * FAMILY_ROW_HEIGHT + 2.0).min(room);
+        let (corner, at) = if below {
+            (Anchor::TopLeft, point(field.left(), field.bottom()))
+        } else {
+            (Anchor::BottomLeft, field.origin)
+        };
+        let list = div()
+            .id("font-family-box-popup")
+            .occlude()
+            .w(field.size.width)
+            .h(px(height))
+            .p(px(1.0))
+            .border_1()
+            .border_color(rgba(c.line))
+            .bg(rgba(c.field))
+            .text_color(rgba(c.text))
+            .role(accesskit::Role::ListBox)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                if !this.bounds.get().contains(&event.position) {
+                    this.state.close();
+                    cx.notify();
+                }
+            }));
+        let list = if count == 0 {
+            let no_match = cx
+                .try_global::<I18nHandle>()
+                .map(|i18n| {
+                    i18n.0
+                        .read(cx)
+                        .get("fonts-no-installed-font-matches")
+                        .into_owned()
+                })
+                .unwrap_or_default();
+            list.child(
+                div()
+                    .id("font-family-box-no-match")
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px(px(8.0))
+                    .text_color(rgba(c.muted))
+                    .child(div().truncate().child(SharedString::from(no_match))),
+            )
+        } else {
+            let select = rgba(c.select);
+            let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|at| {
+                        let family = this.state.filter.get(at)?.to_owned();
+                        let on = this.state.highlighted_index == Some(at);
+                        Some(this.row(at, family, on.then_some(select), cx))
+                    })
+                    .collect()
+            });
+            list.child(
+                uniform_list("font-family-box-list", count, rows)
+                    .track_scroll(&self.scroll)
+                    .size_full(),
+            )
+        };
+        deferred(anchored().anchor(corner).position(at).child(list)).with_priority(1)
+    }
+
+    fn row(
+        &self,
+        at: usize,
+        family: String,
+        highlight: Option<gpui::Rgba>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let picked = family.clone();
+        div()
+            .id(("font-family-box-item", at))
+            .role(accesskit::Role::ListBoxOption)
+            .aria_label(SharedString::from(family.clone()))
+            .h(px(FAMILY_ROW_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .px(px(8.0))
+            .text_size(px(15.0))
+            .font_family(SharedString::from(family.clone()))
+            .when_some(highlight, |el, colour| el.bg(colour))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.state.highlighted_index = Some(at);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.pick(&picked, window, cx)))
+            .child(div().truncate().child(SharedString::from(family)))
     }
 }
 
 impl Focusable for FontFamilyBoxView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.read(cx).focus_handle(cx)
     }
 }
 
 impl Render for FontFamilyBoxView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
         let c = ControlColours::active(cx);
-        let muted = rgba(c.muted);
-        let (text, popup_open, shown, highlighted, no_match) = {
-            let st = self.state.read(cx);
-            (
-                st.text().to_owned(),
-                st.popup_open(),
-                st.shown().to_vec(),
-                st.highlighted_index(),
-                st.no_match_label(cx),
-            )
-        };
-        let focused = self.focus.is_focused(window);
-        let state = self.state.clone();
-        let look = FieldLook {
-            editing: focused || popup_open,
-            ..FieldLook::default()
-        };
-        let face = field_frame(look, &c)
-            .id("font-family-box")
-            .track_focus(&self.focus)
+        let mut field = TextField::new("font-family-box", &self.input)
+            .disabled(self.disabled)
+            .trailing(self.arrow(&c, window, cx), CONTROL_HEIGHT);
+        if let Some((family, size)) = self.font.clone() {
+            field = field.font(family, size);
+        }
+        if let Some(label) = self.label.clone() {
+            field = field.aria_label(label);
+        }
+        let drawn = Rc::clone(&self.bounds);
+        div()
+            .relative()
             .map(|el| match self.width {
                 Some(width) => el.w(width),
                 None => el.w_full(),
             })
-            .pl(px(8.0))
-            .pr(px(24.0))
-            .flex()
-            .items_center()
-            .text_align_for(dir)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
-            .on_click(cx.listener(|this, _, window, cx| {
-                window.focus(&this.focus, cx);
-                this.state.update(cx, |st, cx| {
-                    if st.popup_open() {
-                        st.press_escape(cx);
-                    } else {
-                        st.open_all(cx);
-                    }
-                });
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                if this.state.popup_open {
+                    this.state.close();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }))
-            .child(div().flex_1().truncate().child(SharedString::from(text)))
-            .child({
-                let drawn_width = Rc::clone(&self.drawn_width);
-                canvas(
-                    move |bounds, _, _| drawn_width.set(bounds.size.width),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full()
-            })
             .child(
-                div()
+                canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {})
                     .absolute()
-                    .top(px(1.0))
-                    .bottom(px(1.0))
-                    .right(px(1.0))
-                    .w(px(CONTROL_HEIGHT - 2.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(IconBridge::try_global(cx).and_then(|bridge| {
-                        bridge.icon_element(
-                            "chevron-down",
-                            px(12.0),
-                            c.muted,
-                            c.muted,
-                            false,
-                            window,
-                        )
-                    })),
-            );
-        let mut root = div()
-            .relative()
-            .when(self.width.is_none(), |el| el.w_full())
-            .child(face);
-        if popup_open {
-            let mut list = div()
-                .id("font-family-box-popup")
-                .occlude()
-                .flex()
-                .flex_col()
-                .w(self.width.unwrap_or(self.drawn_width.get()))
-                .max_h(px(FAMILY_ROW_HEIGHT * FAMILY_ROWS_SHOWN as f32 + 2.0))
-                .overflow_y_scroll()
-                .p(px(1.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(rgba(c.line))
-                .bg(rgba(c.field))
-                .shadow_md();
-            if shown.is_empty() {
-                list = list.child(
-                    div()
-                        .id("font-family-box-no-match")
-                        .h(px(FAMILY_ROW_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .px(px(8.0))
-                        .text_color(muted)
-                        .child(SharedString::from(no_match)),
-                );
-            }
-            for (idx, family) in shown.into_iter().enumerate() {
-                let on = highlighted == Some(idx);
-                let (select, hover) = (rgba(c.select), rgba(c.hover));
-                let pick = state.clone();
-                let picked = family.clone();
-                list = list.child(
-                    div()
-                        .id(("font-family-box-item", idx))
-                        .h(px(FAMILY_ROW_HEIGHT))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .px(px(8.0))
-                        .text_size(px(15.0))
-                        .font_family(SharedString::from(family.clone()))
-                        .when(on, |el| el.bg(select))
-                        .hover(move |s| s.bg(hover))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            pick.update(cx, |st, cx| st.pick(picked.clone(), cx));
-                        })
-                        .child(SharedString::from(family)),
-                );
-            }
-            let dismiss = state.clone();
-            root = root.child(
-                deferred(
-                    anchored().snap_to_window_with_margin(px(8.0)).child(
-                        div()
-                            .pt(px(26.0))
-                            .on_mouse_down_out(move |_, _, cx| {
-                                dismiss.update(cx, |st, cx| st.press_escape(cx));
-                            })
-                            .child(list),
-                    ),
-                )
-                .with_priority(1),
-            );
-        }
-        root
+                    .size_full(),
+            )
+            .child(field)
+            .when(self.state.popup_open && !self.disabled, |el| {
+                el.child(self.popup(&c, window, cx))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_becomes_a_family_only_when_it_names_an_installed_one() {
+        let families = ["Arial", "Arial Narrow", "Noto Sans"].map(str::to_owned);
+        let mut state = FontFamilyBoxState::new(families.to_vec());
+        state.edited("ari");
+        assert_eq!(state.shown().len(), 2);
+        assert_eq!(state.chosen(), "Arial");
+        state.step(1);
+        assert_eq!(state.chosen(), "Arial Narrow");
+        assert_eq!(state.left(), None);
+        assert_eq!(state.text(), "ari");
+
+        state.edited("noto sans");
+        assert_eq!(state.left().as_deref(), Some("Noto Sans"));
+
+        state.pick("Arial");
+        assert_eq!(state.left(), None);
+        state.step(1);
+        assert_eq!((state.shown().len(), state.chosen().as_str()), (3, "Arial"));
     }
 }

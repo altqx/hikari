@@ -11,8 +11,9 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::{FooterRole, Segment, SegmentedButtons};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, command_window, next_shell_window,
-    shell_window_of,
+    Need, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, apply_unapplied_work,
+    command_window, commit_pending_edits, discard_unapplied_work, has_unapplied_work,
+    next_shell_window, shell_window_of,
 };
 use serde_json::{Value, json};
 
@@ -169,17 +170,35 @@ pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) ->
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
 
-pub(super) fn unsaved_documents(cx: &App) -> Vec<Unsaved> {
-    let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx)) else {
-        return Vec::new();
-    };
-    let unsaved: Vec<DocumentId> = ws
-        .open_documents()
-        .iter()
-        .copied()
-        .filter(|&id| ws.session(id, cx).is_some_and(|s| s.is_dirty()))
-        .collect();
-    describe(&unsaved, cx)
+/// The open documents Save all writes.
+pub(super) fn edited_documents(cx: &mut App) -> Vec<Unsaved> {
+    commit_pending_edits(cx);
+    describe(&open_documents_where(is_edited, cx), cx)
+}
+
+/// The open documents a close asks about.
+fn unsaved_documents(cx: &mut App) -> Vec<Unsaved> {
+    commit_pending_edits(cx);
+    describe(&open_documents_where(would_lose_work, cx), cx)
+}
+
+fn is_edited(id: DocumentId, cx: &App) -> bool {
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).session(id, cx))
+        .is_some_and(|session| session.is_dirty())
+}
+
+fn would_lose_work(id: DocumentId, cx: &App) -> bool {
+    is_edited(id, cx) || has_unapplied_work(id, cx)
+}
+
+fn open_documents_where(wanted: fn(DocumentId, &App) -> bool, cx: &App) -> Vec<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()
+        .map(|ws| ws.0.read(cx).open_documents().to_vec())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&id| wanted(id, cx))
+        .collect()
 }
 
 fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
@@ -228,6 +247,9 @@ pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
 fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
     let mut kept = Vec::new();
     for choice in choices.iter().filter(|c| c.save) {
+        if !apply_unapplied_work(choice.doc.id, cx) {
+            return Err(tr(cx, "documents-a-document-could-not-be"));
+        }
         match try_save_document(choice.doc.id, choice.path.clone(), cx) {
             Ok(_) => {}
             Err(SaveFailure::Refused(_)) => {
@@ -244,6 +266,17 @@ fn save_chosen(choices: &[Choice], cx: &mut App) -> Result<(), SharedString> {
         "documents-not-closed-because-saving-failed",
         &[("arg1", kept.join(", "))],
     ))
+}
+
+fn close_without_saving(
+    kind: CloseKind,
+    dropped: impl IntoIterator<Item = DocumentId>,
+    cx: &mut App,
+) {
+    for id in dropped {
+        discard_unapplied_work(id, cx);
+    }
+    finish_close(kind, cx);
 }
 
 fn finish_close(kind: CloseKind, cx: &mut App) {
@@ -397,7 +430,10 @@ fn resolve(kind: CloseKind, choices: Vec<Choice>, cx: &mut App) {
                     confirm_script_info(
                         saving,
                         Box::new(move |cx| match save_chosen(&choices, cx) {
-                            Ok(()) => finish_close(kind, cx),
+                            Ok(()) => {
+                                let dropped = choices.iter().filter(|c| !c.save).map(|c| c.doc.id);
+                                close_without_saving(kind, dropped, cx);
+                            }
                             Err(problem) => show_problem(kind, choices, problem, cx),
                         }),
                         Box::new(cancel_unless_reviewing),
@@ -473,6 +509,7 @@ impl Render for CloseQuestion {
 impl DialogContent for CloseQuestion {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let kind = self.kind;
+        let id = self.doc.id;
         let save_label = if self.doc.untitled {
             tr(cx, "documents-save-as-094d6161")
         } else {
@@ -498,7 +535,7 @@ impl DialogContent for CloseQuestion {
                     cx,
                     move |_, _, cx| {
                         super::dialog_window::accept(QUESTION, cx);
-                        finish_close(kind, cx);
+                        close_without_saving(kind, [id], cx);
                     },
                 )
                 .into_any_element(),
@@ -724,10 +761,11 @@ impl DialogContent for CloseReview {
             .unwrap_or_default();
         let w = words(self.kind, n, &first, cx);
         let kind = self.kind;
+        let ids: Vec<DocumentId> = self.choices.iter().map(|c| c.doc.id).collect();
         vec![
             danger_button("close-without-saving", w.discard, cx, move |_, _, cx| {
                 super::dialog_window::accept(REVIEW, cx);
-                finish_close(kind, cx);
+                close_without_saving(kind, ids.iter().copied(), cx);
             })
             .into_any_element(),
         ]
@@ -892,11 +930,20 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
         ) else {
             return true;
         };
-        let heir = next_shell_window(shell, cx);
-        match ws.update(cx, |ws, cx| ws.remove_window(shell, heir, cx)) {
-            Ok(_) => return true,
-            Err(unsaved) => (CloseKind::Window(shell), describe(&unsaved, cx)),
+        commit_pending_edits(cx);
+        let unsaved: Vec<DocumentId> = {
+            let ws = ws.read(cx);
+            ws.documents()
+                .into_iter()
+                .filter(|&id| ws.window_of(id) == Some(shell) && would_lose_work(id, cx))
+                .collect()
+        };
+        if unsaved.is_empty() {
+            let heir = next_shell_window(shell, cx);
+            ws.update(cx, |ws, cx| ws.discard_window(shell, heir, cx));
+            return true;
         }
+        (CloseKind::Window(shell), describe(&unsaved, cx))
     } else {
         (CloseKind::Quit, unsaved_documents(cx))
     };
@@ -924,6 +971,13 @@ pub(crate) fn register(cx: &mut App) {
         reg.register_handler("GLOBAL_CLOSE_PAGE", |_, window, cx| {
             request_close_active(CloseKind::Tab, window.as_deref(), cx)
         });
+        for id in [
+            "GLOBAL_SAVE_SUBS_AS",
+            "GLOBAL_SAVE_ALL_SUBS",
+            "GLOBAL_CLOSE_PAGE",
+        ] {
+            reg.set_needs(id, &[Need::Document]);
+        }
         reg.register_handler("GLOBAL_REMOVE_SUBS", |_, window, cx| {
             request_close_active(CloseKind::New, window.as_deref(), cx)
         });
@@ -962,4 +1016,184 @@ pub(crate) fn register(cx: &mut App) {
             review_close(args, cx)
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gpui::{Entity, TestAppContext};
+    use hikari_document::DocumentSession;
+    use hikari_shell::{
+        DocumentSessionEntity, I18nEntity, I18nHandle, UnappliedWork, WorkspaceEntity,
+        install_shell_globals, register_unapplied_work,
+    };
+
+    use super::*;
+
+    fn type_into_first_line(session: &mut DocumentSession, text: &[u8]) {
+        let line = session.document().lines().next().expect("a line").id;
+        assert!(session.edit_draft_text(line, text.to_vec()));
+    }
+
+    fn hold_edit(session: &Entity<DocumentSessionEntity>, cx: &mut App) {
+        let waiting = AtomicBool::new(true);
+        session.update(cx, |session, _| {
+            session.add_before_history_move_hook(Arc::new(move |session, _| {
+                if waiting.swap(false, Ordering::Relaxed) {
+                    type_into_first_line(session, b"late edit");
+                    assert!(session.commit_draft());
+                }
+            }))
+        });
+    }
+
+    #[gpui::test]
+    fn an_edit_still_on_its_way_is_asked_about_and_saved(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-late-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("saved.ass");
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            let run = |command: &str, cx: &mut App| {
+                CommandRegistry::dispatch_global(command, &Value::Null, None, cx).expect(command)
+            };
+            let open = |cx: &mut App| {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                (id, ws.read(cx).session_entity(id).expect("open"))
+            };
+
+            let (saved, session) = open(cx);
+            ws.update(cx, |ws, cx| {
+                ws.set_destination(saved, Some(path.clone()), cx)
+            });
+            hold_edit(&session, cx);
+            run("GLOBAL_SAVE_SUBS", cx);
+            let written = std::fs::read_to_string(&path).expect("saved");
+            assert!(written.contains("late edit"));
+
+            let (_, session) = open(cx);
+            hold_edit(&session, cx);
+            assert_eq!(run("GLOBAL_CLOSE_PAGE", cx)["unsaved"], 1);
+            assert_eq!(ws.read(cx).open_documents().len(), 2);
+
+            let (_, session) = open(cx);
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |s| type_into_first_line(s, b"unfinished"));
+            });
+            assert_eq!(run("GLOBAL_QUIT", cx)["unsaved"], 2);
+            assert!(
+                session.read(cx).draft_line().is_some(),
+                "the line stays unfinished until the answer"
+            );
+        });
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeTimer {
+        held: Rc<RefCell<BTreeSet<DocumentId>>>,
+        refuses: Rc<Cell<bool>>,
+    }
+
+    impl FakeTimer {
+        fn holds(&self, id: DocumentId) -> bool {
+            self.held.borrow().contains(&id)
+        }
+    }
+
+    impl UnappliedWork for FakeTimer {
+        fn has_pending(&self, document: DocumentId, _: &App) -> bool {
+            self.holds(document)
+        }
+
+        fn apply(&self, document: DocumentId, cx: &mut App) -> bool {
+            if self.refuses.get() {
+                return false;
+            }
+            let ws = cx.global::<WorkspaceHandle>().0.clone();
+            let session = ws.read(cx).session_entity(document).expect("open");
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |s| {
+                    type_into_first_line(s, b"timed");
+                    assert!(s.commit_draft());
+                });
+            });
+            self.held.borrow_mut().remove(&document)
+        }
+
+        fn discard(&self, document: DocumentId, _: &mut App) {
+            self.held.borrow_mut().remove(&document);
+        }
+    }
+
+    #[gpui::test]
+    fn unapplied_work_is_written_dropped_or_kept_as_the_close_is_answered(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-unapplied-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("timed.ass");
+        let timer = FakeTimer::default();
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register(cx);
+            register_unapplied_work(timer.clone(), cx);
+        });
+        let ask = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let id = ws.update(cx, |ws, cx| {
+                    let id = ws.create_new(cx);
+                    ws.set_destination(id, Some(path.clone()), cx);
+                    id
+                });
+                timer.held.borrow_mut().insert(id);
+                assert!(edited_documents(cx).is_empty(), "Save all leaves it alone");
+                let asked =
+                    CommandRegistry::dispatch_global("GLOBAL_CLOSE_PAGE", &Value::Null, None, cx);
+                assert_eq!(asked.expect("close")["unsaved"], 1);
+                id
+            })
+        };
+        let answer = |id: DocumentId, save: bool, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let doc = describe(&[id], cx).remove(0);
+                let choice = Choice {
+                    save,
+                    ..Choice::save(doc)
+                };
+                resolve(CloseKind::Tab(id), vec![choice], cx);
+            });
+            ws.read_with(cx, |ws, _| ws.open_documents().contains(&id))
+        };
+
+        let id = ask(cx);
+        assert!(!answer(id, false, cx) && !timer.holds(id));
+        assert!(!path.exists(), "Don't save writes nothing");
+
+        let id = ask(cx);
+        cx.update(cancel_close);
+        assert!(timer.holds(id), "Cancel keeps it");
+
+        timer.refuses.set(true);
+        assert!(answer(id, true, cx), "a refused apply closes nothing");
+        assert!(timer.holds(id) && !path.exists());
+
+        timer.refuses.set(false);
+        assert!(!answer(id, true, cx));
+        let written = std::fs::read_to_string(&path).expect("saved");
+        assert!(written.contains("timed"));
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
 }
