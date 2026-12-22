@@ -416,6 +416,11 @@ impl SpellingServiceEntity {
         }
     }
 
+    /// The shell window it checks for.
+    pub fn window(&self) -> WindowId {
+        self.window
+    }
+
     pub fn service_adapter(&self) -> Arc<dyn SeamsSpellChecker> {
         Arc::new(SpellingServiceAdapter::new(
             self.shared.clone(),
@@ -830,7 +835,10 @@ impl SpellingServiceEntity {
         if !self.parts.files_ready.get() {
             return false;
         }
-        let added = self.shared.with_lock(|c| c.add_word(word, tier));
+        let added = self.shared.with_lock(|c| match tier {
+            WordTier::Project => c.add_project_word(word),
+            WordTier::Mine => c.add_user_word(word),
+        });
         if added {
             cx.emit(SpellingUiEvent::WordsChanged(tier));
             cx.emit(SpellingUiEvent::SpellingChanged);
