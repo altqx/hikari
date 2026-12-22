@@ -2,19 +2,19 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render,
-    ScrollHandle, SharedString, Size, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle,
+    SharedString, Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
-use hikari_theme::UiFontStyled as _;
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use hikari_a11y::ControlA11yExt;
 
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
-    BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
+    ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
@@ -481,8 +481,7 @@ impl MessageBoxView {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .type_role(TypeRole::DIALOG_TITLE, cx)
                     .child(spec.text.clone()),
             );
         if let Some(detail) = spec.detail.clone().filter(|d| !d.is_empty()) {
@@ -1352,228 +1351,6 @@ impl InlineBarHost {
     }
 }
 
-/// Per-row resolution chosen in [`ClashReviewDialog`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ClashAction {
-    #[default]
-    Replace,
-    Skip,
-    Rename,
-}
-
-impl ClashAction {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Replace => "replace",
-            Self::Skip => "skip",
-            Self::Rename => "rename",
-        }
-    }
-}
-
-/// One conflicting item shown in [`ClashReviewDialog`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClashRow {
-    pub name: String,
-    pub difference: String,
-    pub suggestion: String,
-    pub action: ClashAction,
-    pub new_name: String,
-}
-
-impl ClashRow {
-    pub fn new(
-        name: impl Into<String>,
-        difference: impl Into<String>,
-        suggestion: impl Into<String>,
-    ) -> Self {
-        let suggestion = suggestion.into();
-        Self {
-            name: name.into(),
-            difference: difference.into(),
-            new_name: suggestion.clone(),
-            suggestion,
-            action: ClashAction::Replace,
-        }
-    }
-}
-
-/// Configuration for [`ClashReviewDialog::open`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClashReviewSpec {
-    pub title: String,
-    pub text: String,
-    pub rows: Vec<ClashRow>,
-    pub added: usize,
-    pub can_rename: bool,
-}
-
-/// Final per-row answer returned by [`ClashReviewDialog`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClashRowResult {
-    pub name: String,
-    pub action: ClashAction,
-    pub new_name: String,
-}
-
-pub type ClashReviewCallback = Box<dyn FnOnce(Option<Vec<ClashRowResult>>) + 'static>;
-
-/// Per-row clash resolution dialog supporting apply-all, comma-free rename validation, and Esc cancel.
-pub struct ClashReviewDialog {
-    visible: bool,
-    title: String,
-    text: String,
-    rows: Vec<ClashRow>,
-    added: usize,
-    can_rename: bool,
-    callback: Option<ClashReviewCallback>,
-}
-
-impl Default for ClashReviewDialog {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClashReviewDialog {
-    pub fn new() -> Self {
-        Self {
-            visible: false,
-            title: String::new(),
-            text: String::new(),
-            rows: Vec::new(),
-            added: 0,
-            can_rename: true,
-            callback: None,
-        }
-    }
-
-    pub const fn is_visible(&self) -> bool {
-        self.visible
-    }
-
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub fn rows(&self) -> &[ClashRow] {
-        &self.rows
-    }
-
-    pub const fn can_rename(&self) -> bool {
-        self.can_rename
-    }
-
-    pub fn open(
-        &mut self,
-        spec: ClashReviewSpec,
-        callback: Option<ClashReviewCallback>,
-        cx: &mut Context<Self>,
-    ) {
-        self.title = spec.title;
-        self.text = spec.text;
-        self.rows = spec.rows;
-        self.added = spec.added;
-        self.can_rename = spec.can_rename;
-        self.callback = callback;
-        self.visible = true;
-        cx.notify();
-    }
-
-    pub fn written_count(&self) -> usize {
-        self.added
-            + self
-                .rows
-                .iter()
-                .filter(|r| r.action != ClashAction::Skip)
-                .count()
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.rows
-            .iter()
-            .all(|r| r.action != ClashAction::Rename || !r.new_name.trim().is_empty())
-    }
-
-    pub fn set_all_action(&mut self, action: ClashAction, cx: &mut Context<Self>) {
-        if action == ClashAction::Rename && !self.can_rename {
-            return;
-        }
-        for row in &mut self.rows {
-            row.action = action;
-            if action == ClashAction::Rename && row.new_name.is_empty() {
-                row.new_name = row.suggestion.clone();
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn set_row_action(&mut self, index: usize, action: ClashAction, cx: &mut Context<Self>) {
-        if action == ClashAction::Rename && !self.can_rename {
-            return;
-        }
-        if let Some(row) = self.rows.get_mut(index) {
-            row.action = action;
-            if action == ClashAction::Rename && row.new_name.is_empty() {
-                row.new_name = row.suggestion.clone();
-            }
-            cx.notify();
-        }
-    }
-
-    /// Sets a row's rename value, stripping commas disallowed in ASS style names.
-    pub fn set_row_name(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get_mut(index) {
-            row.new_name = name.chars().filter(|&c| c != ',').collect();
-            cx.notify();
-        }
-    }
-
-    pub fn append_row_name(&mut self, index: usize, typed: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.get_mut(index) {
-            for ch in typed.chars() {
-                if ch != ',' {
-                    row.new_name.push(ch);
-                }
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn finish(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
-        if !self.visible {
-            return false;
-        }
-        if accept && !self.is_complete() {
-            return false;
-        }
-        self.visible = false;
-        let result = if accept {
-            Some(
-                self.rows
-                    .iter()
-                    .map(|r| ClashRowResult {
-                        name: r.name.clone(),
-                        action: r.action,
-                        new_name: r.new_name.clone(),
-                    })
-                    .collect(),
-            )
-        } else {
-            None
-        };
-        if let Some(cb) = self.callback.take() {
-            cb(result);
-        }
-        cx.notify();
-        true
-    }
-}
-
 /// Events emitted by [`ChooseStylesPopover`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChooseStylesEvent {
@@ -2078,8 +1855,7 @@ impl Render for ListChooser {
                 card = card.body(
                     div()
                         .mt(px(4.0))
-                        .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .type_role(TypeRole::DIALOG_TITLE, cx)
                         .child(text.clone()),
                 );
             }

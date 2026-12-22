@@ -3058,10 +3058,13 @@ impl EditorPanel {
                     self.input_for(role).update(cx, |view, cx| {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
-                } else if *reverse {
-                    window.focus_prev(cx);
                 } else {
-                    window.focus_next(cx);
+                    if *reverse {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    hikari_shell::controls::mark_focused_as_tab(window, cx);
                 }
             }
             AssTextInputEvent::Escape => {

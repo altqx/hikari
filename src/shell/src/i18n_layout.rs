@@ -1,6 +1,14 @@
-use gpui::Styled;
+use gpui::{App, Styled};
 
 use crate::overlays::SheetSide;
+use crate::seams_adapters::I18nHandle;
+
+/// The program language's direction; left-to-right before the languages load.
+pub fn program_direction(cx: &App) -> LayoutDirection {
+    cx.try_global::<I18nHandle>()
+        .map(|i18n| i18n.0.read(cx).direction())
+        .unwrap_or_default()
+}
 
 /// Horizontal reading and layout direction derived from the active locale.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

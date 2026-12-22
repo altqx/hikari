@@ -21,12 +21,11 @@ use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
-    HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged,
-    MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
+    CommandRegistry, EmptyStateView, HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle,
+    LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
     PanelRegistrationStore, SettingsChanged, SettingsHandle, ShellPreferences, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, WorkspaceHandle, active_theme,
-    colour_to_rgba, hotkey_id_of, keymap_data::HotkeyAnswer,
+    colour_to_rgba, open_shortcut_gesture,
 };
 use hikari_video::follow::{
     LineSelectionTrigger, VideoFollowDecision, VideoFollowPlaySpan, VideoFollowPolicy,
@@ -1322,89 +1321,18 @@ impl VideoPanelView {
         self.button_tooltip("video-stop", "VIDEO_STOP", cx)
     }
 
-    /// Handles a Shift+click shortcut-assignment gesture on a video button, opening the shared
-    /// [`HotkeyCapturePopup`] defaulted to [`HotkeyWindow::Video`]. Returns `true` if a gesture
+    /// Handles a Shift+click shortcut-assignment gesture on a video button, opening the
+    /// "Keys for" window on the command's own tab. Returns `true` if a gesture
     /// was handled (suppressing normal button activation).
     pub fn trigger_button_gesture(
         &mut self,
         action: &str,
         modifiers: Modifiers,
-        anchor: Point<Pixels>,
+        _anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !modifiers.shift {
-            return false;
-        }
-        let Some(command_id) = hotkey_id_of(action) else {
-            return false;
-        };
-        let Some(capture_handle) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone())
-        else {
-            return false;
-        };
-        let Some(keymap_handle) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) else {
-            return false;
-        };
-        let keymap_for_capture = keymap_handle.clone();
-        let keymap_for_clear = keymap_handle;
-        capture_handle.update(cx, |popup, cx| {
-            popup.capture_for_command(
-                command_id,
-                HotkeyWindow::Video,
-                true,
-                HotkeyCaptureMode::Anchored(anchor),
-                Box::new(move |accel, chosen_window, popup, cx| {
-                    if let Some(conflict) = keymap_for_capture.read(cx).map_gesture_conflict(
-                        command_id,
-                        &accel,
-                        chosen_window,
-                    ) {
-                        let keymap_for_answer = keymap_for_capture.clone();
-                        let accel_for_answer = accel.clone();
-                        popup.ask(
-                            HotkeyCaptureConflict::from(&conflict),
-                            Box::new(move |answer, cx| {
-                                keymap_for_answer.update(cx, |km, cx| {
-                                    let _ = km.map_gesture(
-                                        command_id,
-                                        &accel_for_answer,
-                                        chosen_window,
-                                        answer,
-                                        cx,
-                                    );
-                                });
-                            }),
-                            cx,
-                        );
-                    } else {
-                        keymap_for_capture.update(cx, |km, cx| {
-                            let _ = km.map_gesture(
-                                command_id,
-                                &accel,
-                                chosen_window,
-                                HotkeyAnswer::Cancel,
-                                cx,
-                            );
-                        });
-                    }
-                }),
-                Some(Box::new(move |cx| {
-                    keymap_for_clear.update(cx, |km, cx| {
-                        let _ = km.map_gesture(
-                            command_id,
-                            "",
-                            HotkeyWindow::Video,
-                            HotkeyAnswer::Cancel,
-                            cx,
-                        );
-                    });
-                })),
-                Some(window),
-                cx,
-            );
-        });
-        true
+        modifiers.shift && open_shortcut_gesture(action, window, cx)
     }
 
     pub fn set_zoom_preset(&mut self, preset: ZoomPreset, cx: &mut Context<Self>) {
