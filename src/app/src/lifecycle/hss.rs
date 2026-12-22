@@ -19,7 +19,8 @@ use hikari_workspace::nearest_project_root;
 
 use super::dialog_window::{tr, tr_args, tr_count};
 
-const LISTED_PROBLEMS: usize = 20;
+const LISTED_IN_LOG: usize = 20;
+const LISTED_IN_NOTICE: usize = 3;
 
 pub(crate) fn is_hss_extension(extension: &str) -> bool {
     extension.eq_ignore_ascii_case(HSS_EXTENSION)
@@ -63,6 +64,7 @@ pub(super) fn load_recovered(content: &RecoveryContent) -> Option<Loaded> {
     let source = IncludeSource {
         root_path: root.as_deref().unwrap_or(&content.title),
         resolver: &resolver,
+        unsaved: true,
     };
     Some(open_hss(&content.bytes, Some(source)))
 }
@@ -154,7 +156,11 @@ fn problem_text(
     }
 }
 
-fn problem_list(problems: &[UnsupportedEdit], document: &SubtitleDocument, cx: &App) -> String {
+fn problem_list(
+    problems: &[UnsupportedEdit],
+    document: &SubtitleDocument,
+    cx: &App,
+) -> Vec<String> {
     let opened = HssBinding::of(document);
     let row = |id: LineId| {
         let shown = document.row(id).map(|row| (row + 1).to_string());
@@ -162,16 +168,30 @@ fn problem_list(problems: &[UnsupportedEdit], document: &SubtitleDocument, cx: &
             .or_else(|| opened?.hss_id(id).map(|id| format!("@{id}")))
             .unwrap_or_default()
     };
-    let mut listed: Vec<String> = problems
-        .iter()
-        .take(LISTED_PROBLEMS)
+    let problems = problems.iter();
+    problems
         .map(|problem| problem_text(problem, &row, cx).to_string())
-        .collect();
-    let more = problems.len().saturating_sub(LISTED_PROBLEMS);
+        .collect()
+}
+
+fn first_of(list: &[String], count: usize, cx: &App) -> String {
+    let mut lines: Vec<String> = list.iter().take(count).cloned().collect();
+    let more = list.len().saturating_sub(count);
     if more > 0 {
-        listed.push(tr_count(cx, "hss-lost-more", more as i64, &[]).to_string());
+        lines.push(tr_count(cx, "hss-lost-more", more as i64, &[]).to_string());
     }
-    listed.join("\n")
+    lines.join("\n")
+}
+
+/// `text` with the first of `list` for a notice, and the details its entry in the Log adds.
+fn with_list(text: SharedString, list: &[String], cx: &App) -> (SharedString, String) {
+    let shown = format!("{text}\n{}", first_of(list, LISTED_IN_NOTICE, cx));
+    let details = if list.len() > LISTED_IN_NOTICE {
+        first_of(list, LISTED_IN_LOG, cx)
+    } else {
+        String::new()
+    };
+    (shown.into(), details)
 }
 
 fn notify(
@@ -213,10 +233,10 @@ pub(crate) fn tell_not_saved(
         NotSaved::Refused(HssSaveRefusal::ReadOnly(_)) => {
             (tr(cx, "hss-not-saved-read-only"), String::new())
         }
-        NotSaved::Refused(HssSaveRefusal::Unsupported(problems)) => (
-            tr(cx, "hss-not-saved"),
-            problem_list(problems, document, cx),
-        ),
+        NotSaved::Refused(HssSaveRefusal::Unsupported(problems)) => {
+            let list = problem_list(problems, document, cx);
+            with_list(tr(cx, "hss-not-saved"), &list, cx)
+        }
         NotSaved::Refused(
             refusal @ (HssSaveRefusal::Unreadable(_) | HssSaveRefusal::IdGeneration(_)),
         ) => (tr(cx, "hss-not-saved"), format!("{refusal:?}")),
@@ -248,8 +268,8 @@ pub(crate) fn tell_local_paths(
         .filter(|path| told.insert(path.clone()))
         .collect();
     if !new.is_empty() {
-        let text = tr(cx, "hss-path-not-in-file");
-        notify(id, target, LogSeverity::Warning, text, new.join("\n"), cx);
+        let (text, details) = with_list(tr(cx, "hss-path-not-in-file"), &new, cx);
+        notify(id, target, LogSeverity::Warning, text, details, cx);
     }
 }
 
@@ -445,7 +465,8 @@ style: Default
             assert!(matches!(status, AutosaveStatus::Written { .. }));
 
             let entry = store("now").leftovers(|_| true).remove(0);
-            let document = SubtitleDocument::new(load_recovered(&entry.latest).unwrap().document);
+            let mut document =
+                SubtitleDocument::new(load_recovered(&entry.latest).unwrap().document);
             let shown: Vec<&[u8]> = document.lines().map(|line| line.text.as_slice()).collect();
             assert_eq!(shown, [b"La la".as_slice(), b"Two"]);
             assert_eq!(attached_files(document.parts())[0].bytes, b"mine");
@@ -458,6 +479,20 @@ style: Default
                     .unwrap()
                     .contains("status: checked")
             );
+
+            let taken = opened.dir.join("fonts/Sign.ttf");
+            fs::create_dir_all(taken.parent().unwrap()).unwrap();
+            fs::write(&taken, b"someone else's").unwrap();
+            let copy = opened.dir.join("copy.hss");
+            for _ in 0..2 {
+                let save = encode_for_save(&document, &copy).unwrap().unwrap();
+                let read = SubtitleDocument::new(load_hss(&save.bytes, &copy).document);
+                assert_eq!(attached_files(read.parts())[0].bytes, b"mine");
+            }
+            assert_eq!(fs::read(&taken).unwrap(), b"someone else's");
+            assert!(document.remove_attachment(0));
+            let save = encode_for_save(&document, &copy).unwrap().unwrap();
+            assert!(!String::from_utf8(save.bytes).unwrap().contains("Sign"));
         });
     }
 }

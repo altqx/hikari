@@ -47,6 +47,7 @@ struct Loaded {
 pub(crate) struct Attachments {
     loaded: Vec<Loaded>,
     pub missing: Vec<MissingFile>,
+    unsaved: bool,
     sections: Vec<Arc<Section<SharedLine>>>,
 }
 
@@ -71,15 +72,20 @@ fn sections(document: &SubtitleDocument) -> impl Iterator<Item = &Arc<Section<Sh
 
 impl Attachments {
     /// Reads the files the header names, from where includes may come, and attaches them to `document`.
+    ///
+    /// When `source` is unsaved, their entries leave the header, so that a save writes them like any added file.
     pub(crate) fn load(
-        header: &HssHeader,
+        header: &mut HssHeader,
         source: Option<&IncludeSource<'_>>,
         document: &mut SubtitleDocument,
     ) -> Self {
-        let mut out = Self::default();
+        let mut out = Self {
+            unsaved: source.is_some_and(|source| source.unsaved),
+            ..Self::default()
+        };
         let mut room = MAX_TOTAL_INCLUDED_BYTES;
         for kind in KINDS {
-            for entry in entries(header, kind) {
+            for entry in entries(header, kind).clone() {
                 let bytes = match source {
                     Some(source) => source.resolver.load(&entry.path),
                     None => Err(IncludeError::NotFound(entry.path.clone())),
@@ -97,9 +103,14 @@ impl Attachments {
                     Ok(bytes) => {
                         let name = file_name(&entry.path).to_owned();
                         document.add_attachment(kind, name.as_bytes(), &bytes);
+                        if out.unsaved {
+                            entries_mut(header, kind).retain(|held| *held != entry);
+                            header.meta.edited = true;
+                            continue;
+                        }
                         out.loaded.push(Loaded {
                             kind,
-                            entry: entry.clone(),
+                            entry,
                             name,
                             sha256: attachment_file(kind, "", &bytes).sha256,
                         });
@@ -130,7 +141,7 @@ impl Attachments {
         document: &SubtitleDocument,
         on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Vec<AddedFile> {
-        if self.unchanged(document) {
+        if !self.unsaved && self.unchanged(document) {
             return Vec::new();
         }
         let mut kept = vec![false; self.loaded.len()];

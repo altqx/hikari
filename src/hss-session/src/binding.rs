@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub struct IncludeSource<'a> {
     pub root_path: &'a str,
     pub resolver: &'a dyn IncludeResolver,
+    /// The bytes aren't those of a file at `root_path`, so its fonts and graphics may not be on disk.
+    pub unsaved: bool,
 }
 
 /// Why a file's included Lines aren't in the Document.
@@ -109,11 +111,15 @@ pub struct HssSave {
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
 pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
-    let parsed = parse_hss(bytes);
+    let mut parsed = parse_hss(bytes);
     let (included, include_problem) = resolve(&parsed.document, includes.as_ref());
     let projection = project(&parsed.document, included.as_ref());
     let mut document = SubtitleDocument::new(projection.parts);
-    let attachments = Attachments::load(&parsed.document.header, includes.as_ref(), &mut document);
+    let attachments = Attachments::load(
+        &mut parsed.document.header,
+        includes.as_ref(),
+        &mut document,
+    );
     let media = Media::of(&document);
     let binding = HssBinding::new(
         parsed.document,
@@ -188,6 +194,7 @@ pub fn open_hss_file(bytes: &[u8], path: &Path, project: Option<&Path>) -> Loade
         Some(IncludeSource {
             root_path: &root,
             resolver: &FsIncludeResolver::new(path, project),
+            unsaved: false,
         }),
     )
 }
