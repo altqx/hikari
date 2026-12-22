@@ -899,7 +899,9 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
         let key = format!("project:{setting}");
-        if let Some(existing) = self.row_input(&key, current, window, cx) {
+        if let Some(existing) =
+            self.row_input_with_placeholder(&key, current, &placeholder, window, cx)
+        {
             return existing;
         }
         let initial = current.to_owned();

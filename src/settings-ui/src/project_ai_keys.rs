@@ -309,10 +309,12 @@ impl SettingsPanelView {
     ) -> Entity<InputState> {
         let key = field.key(&row.id);
         let stored = field.stored(row);
-        if let Some(existing) = self.row_input(&key, stored, window, cx) {
+        let placeholder = self.keys_tr("project-none", cx);
+        if let Some(existing) =
+            self.row_input_with_placeholder(&key, stored, &placeholder, window, cx)
+        {
             return existing;
         }
-        let placeholder = self.keys_tr("project-none", cx);
         let state = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(stored.to_owned())
