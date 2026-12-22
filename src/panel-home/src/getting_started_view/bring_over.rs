@@ -646,7 +646,7 @@ impl GettingStartedView {
                                     .bg(colour_to_rgba(roles.panel()))
                                     .border_1()
                                     .border_color(colour_to_rgba(chip_border))
-                                    .text_size(type_role_size(11.0))
+                                    .text_size(type_role_size(11.0, cx))
                                     .text_color(colour_to_rgba(chip_ink))
                                     .when(row.selectable, |d| d.font_weight(FontWeight::SEMIBOLD))
                                     .child(status_of(&row, cx)),

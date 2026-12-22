@@ -14,6 +14,11 @@ pub const POPUP_RADIUS: f32 = 6.0;
 pub const INDICATOR: f32 = 14.0;
 pub const LABEL_SPACING: f32 = 6.0;
 
+/// Qt's body text: the program font's size.
+pub fn body_text(cx: &App) -> Pixels {
+    UiFont::current(cx).size
+}
+
 /// Height of one line of control text, Qt's `QFontMetrics::height()`.
 pub fn label_height(_window: &Window, cx: &App) -> f32 {
     f32::from(UiFont::label_height(cx))

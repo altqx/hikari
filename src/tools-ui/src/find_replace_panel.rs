@@ -21,7 +21,7 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, EditorFocusHandle, I18nEntity, LocaleChanged,
     PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFontStyled as _, WorkspaceEntity,
+    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFont, UiFontStyled as _, WorkspaceEntity,
     WorkspaceHandle, active_theme, colour_to_rgba,
 };
 use hikari_tools::find_replace::{
@@ -734,7 +734,9 @@ impl FindReplacePanelView {
     }
 
     pub fn count_text_with(&self, i18n: &I18n) -> String {
-        if self.count.total == 0 {
+        if self.opts.find.is_empty() {
+            String::new()
+        } else if self.count.total == 0 {
             i18n.get("search-no-matches").into_owned()
         } else if self.count.current > 0 {
             let mut args = FluentArgs::new();
@@ -1372,13 +1374,15 @@ impl Render for FindReplacePanelView {
                 .id(id)
                 .role(gpui::accesskit::Role::CheckBox)
                 .aria_label(label)
-                .h(px(18.0))
-                .px(px(3.0))
+                .h(px(22.0))
+                .min_w(px(24.0))
+                .px(px(4.0))
                 .flex()
                 .items_center()
-                .rounded(px(3.0))
-                .text_size(crate::qt_controls::role_px(TypeRole::CAPTION, cx))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .justify_center()
+                .rounded(px(2.0))
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::BOLD)
                 .text_color(if on { text_colour } else { muted })
                 .when(on, |d| d.bg(select))
                 .hover(move |s| s.bg(hover))
@@ -1438,14 +1442,16 @@ impl Render for FindReplacePanelView {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_regex(cx))),
             );
+        let field_height = f32::from(UiFont::label_height(cx)) + 6.0;
         let mut find_tf = TextField::new("findInput", &find_field)
             .aria_label(get("search-find"))
             .error(!self.pattern_error.is_empty())
-            .trailing(find_toggles, 48.0);
+            .height(field_height)
+            .trailing(find_toggles, 56.0);
         if self.opts.regex {
             find_tf = find_tf.font(
                 crate::qt_controls::mono_font_family(cx),
-                hikari_shell::UiFont::current(cx).size.into(),
+                UiFont::current(cx).size.into(),
             );
         }
         let find_box = div().flex_1().min_w(px(120.0)).child(find_tf);
@@ -1530,7 +1536,7 @@ impl Render for FindReplacePanelView {
             if self.opts.regex {
                 replace_tf = replace_tf.font(
                     crate::qt_controls::mono_font_family(cx),
-                    hikari_shell::UiFont::current(cx).size.into(),
+                    UiFont::current(cx).size.into(),
                 );
             }
             controls = controls

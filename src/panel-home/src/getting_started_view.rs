@@ -31,8 +31,8 @@ use hikari_shell::{
     colour_to_rgba, open_dialog_window, set_active_theme, text_tooltip, type_role_size,
 };
 use hikari_theme::{
-    BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, UiFontStyled as _, accent_choice_for,
-    builtin_file, builtin_resolved, picks_from_settings,
+    BuiltinTheme, HikariTheme, ResolvedTheme, ThemeMetrics, TypeRole, UiFont, UiFontStyled as _,
+    accent_choice_for, builtin_file, builtin_resolved, picks_from_settings,
 };
 
 mod bring_over;
@@ -794,7 +794,7 @@ fn preview_language(tag: &str, cx: &mut App) {
 
 fn muted_text(text: impl Into<gpui::SharedString>, reference: f32, cx: &App) -> gpui::Div {
     div()
-        .text_size(type_role_size(reference))
+        .text_size(type_role_size(reference, cx))
         .text_color(colour_to_rgba(active_theme(cx).roles.muted()))
         .child(text.into())
 }
@@ -866,7 +866,7 @@ impl GettingStartedView {
                             .when(circle.is_none(), |d| {
                                 d.border_1().border_color(colour_to_rgba(roles.line()))
                             })
-                            .text_size(type_role_size(10.0))
+                            .text_size(type_role_size(10.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colour_to_rgba(circle_ink))
                             .child(if done {
@@ -1123,7 +1123,7 @@ impl GettingStartedView {
                                 .border_1()
                                 .border_color(colour_to_rgba(roles.accent()))
                                 .text_color(colour_to_rgba(roles.accent()))
-                                .text_size(type_role_size(11.0))
+                                .text_size(type_role_size(11.0, cx))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(badge),
                         )
@@ -2367,7 +2367,7 @@ impl FormLabel {
         }
     }
 
-    fn width(&self, window: &Window) -> f32 {
+    fn width(&self, window: &Window, cx: &App) -> f32 {
         let (text, size) = self.text();
         let run = TextRun {
             len: text.len(),
@@ -2377,7 +2377,7 @@ impl FormLabel {
         let line = SharedString::from(text.to_owned());
         let shaped = window
             .text_system()
-            .shape_line(line, type_role_size(size), &[run], None);
+            .shape_line(line, type_role_size(size, cx), &[run], None);
         f32::from(shaped.width).ceil()
     }
 
@@ -2393,7 +2393,7 @@ impl FormLabel {
 fn form_grid(rows: Vec<(FormLabel, AnyElement)>, window: &Window, cx: &App) -> AnyElement {
     let label_width = rows
         .iter()
-        .map(|(label, _)| label.width(window))
+        .map(|(label, _)| label.width(window, cx))
         .fold(0.0, f32::max);
     div()
         .flex()
@@ -2439,6 +2439,7 @@ fn know_row(
 
 fn keycap(text: String, cx: &App) -> AnyElement {
     let roles = active_theme(cx).roles;
+    let ui = UiFont::current(cx);
     div()
         .flex()
         .flex_row_for(direction(cx))
@@ -2452,7 +2453,7 @@ fn keycap(text: String, cx: &App) -> AnyElement {
         .border_1()
         .border_b_2()
         .border_color(colour_to_rgba(roles.control()))
-        .text_size(px((13.333_f32 * 0.8).round()))
+        .text_size(ui.role_size(TypeRole::pixel_factor(0.8, FontWeight::BOLD)))
         .font_weight(FontWeight::BOLD)
         .child(text)
         .into_any_element()
@@ -2480,7 +2481,7 @@ fn block(label: String, kind: u8, grow: f32, cx: &App) -> gpui::Div {
         .bg(fill)
         .border_1()
         .border_color(colour_to_rgba(roles.line()))
-        .text_size(type_role_size(9.0))
+        .text_size(type_role_size(9.0, cx))
         .text_color(ink)
         .overflow_hidden()
         .child(div().truncate().child(label))
@@ -2590,6 +2591,7 @@ impl Render for GettingStartedView {
             ),
             None => muted_text(tr(text, cx), 12.0, cx).into_any_element(),
         });
+        let ui = UiFont::current(cx);
         div()
             .id("getting-started")
             .w(px(BODY_WIDTH))
@@ -2600,9 +2602,9 @@ impl Render for GettingStartedView {
             .min_h_0()
             .flex()
             .flex_row_for(direction(cx))
-            .text_size(type_role_size(13.0))
+            .text_size(type_role_size(13.0, cx))
             .text_align_for(direction(cx))
-            .line_height(gpui::relative(1.15))
+            .line_height(gpui::relative(ui.line_height / ui.size))
             .child(self.render_steps(cx))
             .child(
                 div()
@@ -2619,7 +2621,7 @@ impl Render for GettingStartedView {
                             .id("getting-started-heading")
                             .role(Role::Heading)
                             .aria_label(title.clone())
-                            .text_size(type_role_size(19.0))
+                            .text_size(type_role_size(19.0, cx))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )

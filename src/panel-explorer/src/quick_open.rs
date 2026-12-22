@@ -1247,7 +1247,7 @@ impl Render for QuickOpenPopupView {
             .border_1()
             .border_color(line)
             .text_color(text)
-            .text_size(type_role_size(13.0))
+            .text_size(type_role_size(13.0, cx))
             .line_height(gpui::relative(1.15))
             .when(!high_contrast, |d| {
                 d.shadow(vec![gpui::BoxShadow {
