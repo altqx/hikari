@@ -28,8 +28,9 @@ use hikari_shell::controls::{
     Button, CheckBox, ComboBox, FieldError, Segment, SegmentedButtons, TextField,
 };
 use hikari_shell::{
-    DocumentSessionEntity, EditorFocusEntity, I18nHandle, LocaleChanged, SettingsEntity, TypeRole,
-    UiFont, WorkspaceEntity, active_theme, colour_to_rgba, commit_pending_edits,
+    DocumentSessionEntity, EditorFocusEntity, FileDialogOutcome, FileDialogRole, FileDialogService,
+    FileFilter, I18nHandle, LocaleChanged, SaveFileRequest, SettingsEntity, TypeRole, UiFont,
+    WorkspaceEntity, active_theme, all_files_filter, colour_to_rgba, commit_pending_edits,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, is_dialog_open, open_dialog_view};
@@ -2387,33 +2388,62 @@ impl ExportDialogView {
     }
 
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = cx
+            .try_global::<FileDialogService>()
+            .map(|service| Arc::clone(service.backend()))
+        else {
+            return;
+        };
         let path = PathBuf::from(&self.destination);
-        let folder = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        let picked = cx.prompt_for_new_path(&folder, name.as_deref());
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = picked.await else {
-                return;
-            };
-            let _ = cx.update(|window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.set_destination(path.to_string_lossy().into_owned(), cx);
-                    this.sync_text_widgets(window, cx);
-                    this.export_with(
-                        ExportConsent {
-                            replace: Some(path),
-                            ..ExportConsent::default()
-                        },
-                        cx,
-                    );
+        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let meta = format_meta(self.format);
+        let mut args = FluentArgs::new();
+        args.set("arg1", FluentValue::from(format_choice_label(meta, cx)));
+        args.set("arg2", FluentValue::from(meta.extension));
+        let files = crate::with_app_i18n(cx, |i| i.format("export-files", &args));
+        let request = SaveFileRequest {
+            role: FileDialogRole::Export,
+            prompt_ftl: "export-export-as".into(),
+            filters: vec![
+                FileFilter::labelled(files, [meta.extension]),
+                all_files_filter(),
+            ],
+            suggested_name: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            default_extension: Some(meta.extension.to_owned()),
+            initial_dir: Some(folder.clone()),
+        };
+        let title = crate::with_app_i18n(cx, |i| i.get("export-export-as").into_owned());
+        let view = cx.entity().downgrade();
+        let host = window.window_handle();
+        backend.save_file(
+            request,
+            folder,
+            title.into(),
+            cx,
+            Box::new(move |outcome, cx| {
+                let FileDialogOutcome::Selected(paths) = outcome else {
+                    return;
+                };
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                let _ = host.update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.set_destination(path.to_string_lossy().into_owned(), cx);
+                        this.sync_text_widgets(window, cx);
+                        this.export_with(
+                            ExportConsent {
+                                replace: Some(path),
+                                ..ExportConsent::default()
+                            },
+                            cx,
+                        );
+                    })
                 });
-            });
-        })
-        .detach();
+            }),
+        );
     }
 
     fn options_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {

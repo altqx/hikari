@@ -46,6 +46,7 @@ pub fn video_file_patterns() -> String {
 pub struct FileFilter {
     pub label_ftl: Cow<'static, str>,
     pub extensions: Vec<Cow<'static, str>>,
+    labelled: bool,
 }
 
 impl FileFilter {
@@ -56,6 +57,18 @@ impl FileFilter {
         Self {
             label_ftl: label_ftl.into(),
             extensions: extensions.into_iter().map(Into::into).collect(),
+            labelled: false,
+        }
+    }
+
+    /// A filter whose name is `label` itself, already translated.
+    pub fn labelled(
+        label: String,
+        extensions: impl IntoIterator<Item = impl Into<Cow<'static, str>>>,
+    ) -> Self {
+        Self {
+            labelled: true,
+            ..Self::new(label, extensions)
         }
     }
 
@@ -76,6 +89,9 @@ impl FileFilter {
     }
 
     pub fn localized_label<'a>(&'a self, i18n: &'a I18n) -> Cow<'a, str> {
+        if self.labelled {
+            return Cow::Borrowed(self.label_ftl.as_ref());
+        }
         i18n.get(self.label_ftl.as_ref())
     }
 
