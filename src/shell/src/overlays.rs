@@ -2800,7 +2800,7 @@ impl ContextMenuHost {
     pub fn is_open_below(&self, trigger: Bounds<Pixels>) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|menu| menu.anchor_bounds == Some(trigger))
+            .is_some_and(|menu| menu.anchor == MenuAnchor::Below(trigger))
     }
 
     pub fn highlighted_item(&self) -> Option<usize> {
