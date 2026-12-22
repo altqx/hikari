@@ -1707,10 +1707,16 @@ fn open_dialog_window_for(
             });
             false
         });
+        let i18n = view_host.read(cx).i18n.clone();
+        let keymap = cx
+            .try_global::<KeymapHandle>()
+            .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
+        let context_menu = cx.new(|_| ContextMenuHost::new(i18n, keymap));
         cx.new(|_| DialogWindow {
             host: view_host,
             serial,
             title,
+            context_menu,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1733,6 +1739,7 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
+    context_menu: Entity<ContextMenuHost>,
 }
 
 impl Render for DialogWindow {
@@ -1750,9 +1757,11 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
-            root.relative().children(resize_edges(window, cx))
-        })
+        dialog_window_root(content, follow_height, cx)
+            .when(!follow_height, |root| {
+                root.relative().children(resize_edges(window, cx))
+            })
+            .child(self.context_menu.clone())
     }
 }
 
