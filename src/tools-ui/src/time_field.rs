@@ -9,6 +9,7 @@ use hikari_editor_core::{
     TimeFieldState, backspace_time_field, begin_time_field_drag, drag_time_field,
     paste_into_time_field, to_utf8, to_utf16, type_into_time_field, wheel_time_field,
 };
+use hikari_shell::TextMenu;
 use hikari_shell::controls::TextField;
 
 const DRAG_DISTANCE: f64 = 10.0;
@@ -257,15 +258,20 @@ impl TimeField {
         }
     }
 
-    fn keep_menu_closed_after_drag(
+    fn open_menu_unless_dragged(
         &mut self,
         event: &MouseUpEvent,
-        _: &mut Window,
+        menu: &TextMenu<InputState>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.button == MouseButton::Right
-            && self.right_press.take().is_some_and(|press| press.moved)
-        {
+        if event.button != MouseButton::Right {
+            return;
+        }
+        if let Some(press) = self.right_press.take() {
+            if !press.moved {
+                menu.open(window, cx);
+            }
             cx.stop_propagation();
         }
     }
@@ -294,7 +300,11 @@ impl gpui::Focusable for TimeField {
 }
 
 impl Render for TimeField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = TextMenu::new(&self.input, window, cx);
+        let field = TextField::new("time-field-text", &self.input)
+            .aria_label(self.label.clone())
+            .text_menu(&menu);
         div()
             .id("time-field")
             .w_full()
@@ -310,8 +320,10 @@ impl Render for TimeField {
             }))
             .on_scroll(cx.listener(Self::on_wheel))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_press))
-            .capture_any_mouse_up(cx.listener(Self::keep_menu_closed_after_drag))
+            .capture_any_mouse_up(cx.listener(move |this, event, window, cx| {
+                this.open_menu_unless_dragged(event, &menu, window, cx);
+            }))
             .child(self.mouse_moves_anywhere_in_window(cx))
-            .child(TextField::new("time-field-text", &self.input).aria_label(self.label.clone()))
+            .child(field)
     }
 }
