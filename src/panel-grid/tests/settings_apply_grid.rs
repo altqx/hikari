@@ -10,9 +10,9 @@ use hikari_grid_core::{
 };
 use hikari_panel_grid::geometry::filter_field_width;
 use hikari_panel_grid::{
-    DEFAULT_ROW_HEIGHT, GridPanelView, GridView, PANEL_GRID, SplitEveryPreference,
-    format_column_widths, format_split_every, grid_font_size_px, grid_row_height_for_font_size,
-    grid_scroll_position, parse_column_tag_names, parse_column_widths, parse_split_every,
+    GridPanelView, GridView, PANEL_GRID, SplitEveryPreference, format_column_widths,
+    format_split_every, grid_row_height, grid_scroll_position, parse_column_tag_names,
+    parse_column_widths, parse_split_every,
 };
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
@@ -21,7 +21,7 @@ use hikari_shell::{
     SettingsEntity, WorkspaceEntity, WorkspaceHandle, install_shell_globals, panel_menu_rows,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
-use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
+use hikari_theme::{BuiltinTheme, ThemePicks, UiFont, builtin_resolved};
 
 fn load_doc(ass: &str) -> SubtitleDocument {
     Document::new(load_ass(ass.as_bytes()).document)
@@ -182,13 +182,7 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(g.auto_select_lines_from_last_tab());
         assert!(g.load_sorted_subs());
         assert!(g.dont_center_active_line());
-        assert_eq!(g.font_family(), "Inter");
-        assert_eq!(g.font_size_px(), grid_font_size_px(16));
-        assert_eq!(
-            g.layout.geometry.row_height,
-            grid_row_height_for_font_size(grid_font_size_px(16))
-        );
-        assert!(g.layout.geometry.row_height > DEFAULT_ROW_HEIGHT);
+        assert_eq!(g.row_height(), grid_row_height(cx));
 
         assert_eq!(
             g.layout.saved_widths().get(&GridColumn::Number),
@@ -302,7 +296,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
     cx.update(|cx| {
         settings.update(cx, |s, cx| {
             s.set(ids::GRID_SPLIT_EVERY, "not-valid-json", cx).unwrap();
-            s.set(ids::GRID_FONT_SIZE, 999i64, cx).unwrap();
         });
     });
     cx.run_until_parked();
@@ -310,7 +303,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
     cx.read(|cx| {
         let g = grid.read(cx);
         assert_eq!(g.split_every_preference(), SplitEveryPreference::default());
-        assert_eq!(g.font_size_px(), grid_font_size_px(72));
         assert_eq!(
             format_split_every(SplitEveryPreference {
                 count: 0,
@@ -330,7 +322,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
             g.set_size(800.0, 200.0);
         });
         settings.update(cx, |s, cx| {
-            s.set(ids::GRID_FONT_SIZE, 10i64, cx).unwrap();
             s.set(ids::GRID_DONT_CENTER_ACTIVE_LINE, false, cx).unwrap();
         });
     });
@@ -383,9 +374,6 @@ fn live_grid_settings_apply_and_reset_all_across_model_and_preferences(cx: &mut 
         assert!(!g.auto_select_lines_from_last_tab());
         assert!(!g.load_sorted_subs());
         assert!(!g.dont_center_active_line());
-        assert_eq!(g.font_family(), "Tahoma");
-        assert_eq!(g.font_size_px(), grid_font_size_px(10));
-        assert_eq!(g.layout.geometry.row_height, DEFAULT_ROW_HEIGHT);
         assert!(g.layout.saved_widths().is_empty());
         assert_eq!(g.preferences().effective_copy_columns(), 0);
         assert_eq!(g.preferences().effective_paste_columns(), 0);
@@ -454,7 +442,7 @@ fn grid_keyboard_navigation_extends_and_collapses_selection(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn a_theme_switch_shapes_every_cell_in_the_new_colours(cx: &mut TestAppContext) {
+fn cells_follow_a_theme_switch_and_rows_the_program_font(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         hikari_shell::install_shell_globals(cx);
@@ -481,6 +469,14 @@ fn a_theme_switch_shapes_every_cell_in_the_new_colours(cx: &mut TestAppContext) 
     assert_eq!(kept, first, "an unchanged theme keeps the cells");
     assert!(second > kept);
     assert_eq!(third - second, second - kept, "every cell, both ways");
+
+    let height = |cx: &gpui::VisualTestContext| cx.read(|cx| grid.read(cx).layout.geometry);
+    let before = height(cx);
+    cx.update(|_, cx| UiFont::install("Inter".into(), 20.0, cx));
+    cx.run_until_parked();
+    let after = height(cx);
+    assert!(after.row_height > before.row_height);
+    assert_eq!(after.header_height, after.row_height);
 }
 
 #[gpui::test]
@@ -824,14 +820,15 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
         });
         cx.run_until_parked();
     };
-    let row_y = |row: usize| DEFAULT_ROW_HEIGHT * (row as f32 + 1.5);
+    let row_height = cx.read(grid_row_height);
+    let row_y = |row: usize| row_height * (row as f32 + 1.5);
     let mark_x = 5.0;
     let start_x = 90.0;
 
     assert_eq!(shown(cx), [1, 2, 4, 6]);
-    press(mark_x, DEFAULT_ROW_HEIGHT + 2.0, false, cx);
+    press(mark_x, row_height + 2.0, false, cx);
     assert_eq!(shown(cx), [0, 1, 2, 4, 6]);
-    press(mark_x, DEFAULT_ROW_HEIGHT + 2.0, false, cx);
+    press(mark_x, row_height + 2.0, false, cx);
     assert_eq!(shown(cx), [1, 2, 4, 6]);
 
     press(start_x, row_y(1), false, cx);

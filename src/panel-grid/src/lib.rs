@@ -31,17 +31,16 @@ pub use commands::{grid_action_lines, register_grid_commands, update_grid_origin
 pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};
 pub use folds::GridToggleRequested;
 pub use geometry::{
-    ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,
-    MIN_TEXT_COLUMN_WIDTH, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH,
-    QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA, SCROLLBAR_ROOM, default_column_width,
+    ColumnLayout, GridGeometry, MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH, MINIMAP_MIN_PANEL_HEIGHT,
+    MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH, QC_GUTTER_EXTRA, ROW_MARKS_GUTTER_EXTRA,
+    SCROLLBAR_ROOM, default_column_width, grid_row_height,
 };
 pub use minimap::{MinimapState, ScrollbarMode};
 pub use settings::{
-    DEFAULT_GRID_FONT_SIZE_PT, DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences,
-    MAX_GRID_FONT_SIZE_PT, MAX_SAVED_COLUMN_WIDTH, MAX_SPLIT_EVERY_COUNT, MIN_GRID_FONT_SIZE_PT,
-    SplitEveryPreference, column_width_key, format_column_widths, format_split_every,
-    grid_font_size_px, grid_row_height_for_font_size, grid_tags_mode_from_i64,
-    parse_column_tag_names, parse_column_widths, parse_split_every,
+    DEFAULT_SPLIT_EVERY_COUNT, GridFilterChanged, GridPreferences, MAX_SAVED_COLUMN_WIDTH,
+    MAX_SPLIT_EVERY_COUNT, SplitEveryPreference, column_width_key, format_column_widths,
+    format_split_every, grid_tags_mode_from_i64, parse_column_tag_names, parse_column_widths,
+    parse_split_every,
 };
 pub use tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 pub use view::{

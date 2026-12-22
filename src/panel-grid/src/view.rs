@@ -42,7 +42,7 @@ use hikari_shell::{
     shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
-use hikari_theme::{Colour, ResolvedTheme, UiFont};
+use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use hikari_video::timing::lines_shown_on_video;
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ use crate::folds::{
 };
 use crate::geometry::{
     ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width, filter_field_width,
-    text_indent,
+    grid_row_height, text_indent,
 };
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
@@ -161,6 +161,7 @@ pub struct GridView {
     pub model: LineTableModel,
     pub filter: LineFilterModel,
     pub layout: ColumnLayout,
+    _program_font_sub: Subscription,
     pub minimap: MinimapState,
     pub cache: ShapeCache,
     has_document: bool,
@@ -230,7 +231,8 @@ impl GridView {
         Self {
             model,
             filter,
-            layout: ColumnLayout::new(),
+            layout: ColumnLayout::new(grid_row_height(cx)),
+            _program_font_sub: cx.observe_global::<UiFont>(Self::follow_program_font),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
             has_document: false,
@@ -336,12 +338,6 @@ impl GridView {
         if !was_folding {
             self.select_folded_whole(None, cx);
         }
-        let old_min = self.min_body_size();
-        self.layout.geometry.row_height = self.prefs.row_height_px();
-        self.layout.geometry.header_height = self.layout.geometry.row_height;
-        if self.min_body_size() != old_min {
-            cx.emit(GridMinBodySizeChanged(self.min_body_size()));
-        }
         if !was_managed || prev.column_widths != self.prefs.column_widths {
             self.layout
                 .load_saved_widths(self.prefs.parsed_column_widths());
@@ -426,14 +422,6 @@ impl GridView {
 
     pub fn dont_center_active_line(&self) -> bool {
         self.prefs.dont_center_active_line
-    }
-
-    pub fn font_family(&self) -> &str {
-        &self.prefs.font_family
-    }
-
-    pub fn font_size_px(&self) -> f32 {
-        self.prefs.font_size_px()
     }
 
     pub fn split_every_preference(&self) -> SplitEveryPreference {
@@ -780,6 +768,16 @@ impl GridView {
 
     pub fn row_height(&self) -> f32 {
         self.layout.geometry.row_height
+    }
+
+    fn follow_program_font(&mut self, cx: &mut Context<Self>) {
+        let height = grid_row_height(cx);
+        if self.row_height() != height {
+            self.layout.geometry = GridGeometry::new(height, height);
+            self.recompute_layout();
+            cx.emit(GridMinBodySizeChanged(self.min_body_size()));
+        }
+        cx.notify();
     }
 
     /// Least body size for the dock: three rows tall (the header counts as one), 240 px wide.
@@ -2232,22 +2230,17 @@ impl Element for SubtitleGridElement {
         let t_prepaint = std::time::Instant::now();
         let theme = active_theme(cx);
         let palette = GridPalette::from_theme(&theme);
-        let (font_family, font_size_px, muted_font_size, muted_columns, focused) = {
+        let (muted_columns, focused) = {
             let view = self.view.read(cx);
             (
-                view.prefs.font_family.clone(),
-                view.prefs.font_size_px(),
-                px(view.prefs.muted_font_size_px()),
                 view.muted_number_and_times,
                 view.focus_handle.is_focused(window),
             )
         };
-        let muted_font = font(UiFont::mono_family(cx));
-        let ui_font: Font = if font_family.trim().is_empty() {
-            font(UiFont::current(cx).family)
-        } else {
-            font(UiFont::resolve_family(font_family.into(), cx))
-        };
+        let program_font = UiFont::current(cx);
+        let muted_font = font(program_font.mono_family);
+        let muted_font_size = px(points_to_px((program_font.points * 12.0 / 13.0).max(8.0)));
+        let ui_font = font(program_font.family);
         let italic_ui_font = Font {
             style: FontStyle::Italic,
             ..ui_font.clone()
@@ -2256,7 +2249,7 @@ impl Element for SubtitleGridElement {
             weight: FontWeight::SEMIBOLD,
             ..ui_font.clone()
         };
-        let font_size = px(font_size_px);
+        let font_size = program_font.size;
 
         let vw_total = f32::from(bounds.size.width).max(1.0);
         let vh_total = f32::from(bounds.size.height).max(1.0);
@@ -2272,7 +2265,7 @@ impl Element for SubtitleGridElement {
                 theme,
                 font: ui_font.clone(),
                 muted_font: muted_font.clone(),
-                size_bits: font_size_px.to_bits(),
+                size_bits: f32::from(font_size).to_bits(),
             };
             if view.shaped_look.as_ref() != Some(&look) {
                 view.shaped_look = Some(look);
@@ -2281,7 +2274,7 @@ impl Element for SubtitleGridElement {
             let fit_key = HeaderFitKey {
                 headers: view.header_i18n_state,
                 font: ui_font.clone(),
-                size_bits: font_size_px.to_bits(),
+                size_bits: f32::from(font_size).to_bits(),
                 runs_folded: view.model.any_run_folded(),
             };
             if view.fitted_widths_key.as_ref() != Some(&fit_key) {
@@ -2611,7 +2604,7 @@ impl Element for SubtitleGridElement {
 
             GridPrepaint {
                 palette,
-                underline_offset: font_size_px * UNDERLINE_OFFSET_EM,
+                underline_offset: f32::from(font_size) * UNDERLINE_OFFSET_EM,
                 marks_gutter,
                 qc_gutter,
                 block_strip,

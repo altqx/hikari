@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use gpui::{App, Bounds, Pixels, Point, Size, point, px, size};
 use hikari_grid_core::{FoldState, GridColumn, LineFilterModel, LineTableModel};
+use hikari_theme::UiFont;
 
-pub const DEFAULT_HEADER_HEIGHT: f32 = 21.0;
-pub const DEFAULT_ROW_HEIGHT: f32 = 21.0;
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
 pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
@@ -32,13 +31,9 @@ pub struct GridGeometry {
     pub row_height: f32,
 }
 
-impl Default for GridGeometry {
-    fn default() -> Self {
-        Self {
-            header_height: DEFAULT_HEADER_HEIGHT,
-            row_height: DEFAULT_ROW_HEIGHT,
-        }
-    }
+/// Height of a Grid row and of the header: a line of the program font and 6 px.
+pub fn grid_row_height(cx: &App) -> f32 {
+    f32::from(UiFont::label_height(cx)).ceil() + 6.0
 }
 
 impl GridGeometry {
@@ -135,16 +130,10 @@ pub struct ColumnLayout {
     h_scroll_shown: bool,
 }
 
-impl Default for ColumnLayout {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ColumnLayout {
-    pub fn new() -> Self {
+    pub fn new(row_height: f32) -> Self {
         Self {
-            geometry: GridGeometry::default(),
+            geometry: GridGeometry::new(row_height, row_height),
             total_size: size(800.0, 400.0),
             content_x: 0.0,
             content_y: 0.0,
