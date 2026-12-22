@@ -1,0 +1,718 @@
+use super::*;
+
+impl EditorPanel {
+    fn label(&self, key: &str, cx: &App) -> impl IntoElement + use<> {
+        let roles = active_theme(cx).roles;
+        div()
+            .flex_none()
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(roles.muted()))
+            .child(self.tr(key, cx))
+    }
+
+    fn slot(&self, key: Option<&str>, id: &'static str, cx: &App) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex()
+            .flex_row_for(self.layout_dir)
+            .items_center()
+            .gap(px(LABEL_SPACING))
+            .children(key.map(|k| self.label(k, cx)))
+    }
+
+    fn time_box(
+        &self,
+        role: TimeFieldRole,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let roles = active_theme(cx).roles;
+        let enabled = self.state.editable()
+            && self.state.has_line()
+            && (role == TimeFieldRole::Start || self.state.has_end());
+        let input = self.time_inputs[role as usize].clone();
+        let focused = input.read(cx).is_focused(window);
+        let pending = self.field_pending(field);
+        let warning = match role {
+            TimeFieldRole::Start => self.state.start_warning(),
+            TimeFieldRole::End => self.state.end_warning(),
+            TimeFieldRole::Duration => self.state.duration_warning(),
+        };
+        let ink = if !enabled {
+            roles.disabled()
+        } else if warning || pending {
+            roles.warning()
+        } else {
+            roles.text()
+        };
+        let look = FieldLook {
+            enabled,
+            focused,
+            open: false,
+            pending,
+            hover_fill: false,
+        };
+        let tip = SharedString::from(self.field_tooltip(field, cx));
+        let el = field_background(field.name(), look, roles.field(), cx)
+            .px(px(FIELD_INSET))
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(ink))
+            .child(input)
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                this.wheel_on_time(role, event, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let column = this.time_inputs[role as usize]
+                        .read(cx)
+                        .utf16_at_window_point(event.position);
+                    this.right_press_time_field(
+                        role,
+                        column,
+                        f32::from(event.position.x) as i32,
+                        f32::from(event.position.y) as i32,
+                        cx,
+                    );
+                    this.time_inputs[role as usize].update(cx, |i, cx| i.focus(window, cx));
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Right) {
+                        this.right_move_time_field(
+                            role,
+                            f32::from(event.position.x) as i32,
+                            f32::from(event.position.y) as i32,
+                            cx,
+                        );
+                        this.mirror_field_inputs(window, cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+                    this.right_release_time_field(role, cx);
+                }),
+            );
+        with_tip(el, tip)
+    }
+
+    fn wheel_on_time(
+        &mut self,
+        role: TimeFieldRole,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notches = wheel_notches(event, &mut self.wheel_rest);
+        if notches == 0 {
+            return;
+        }
+        let column = self.time_inputs[role as usize]
+            .read(cx)
+            .utf16_at_window_point(event.position);
+        self.wheel_time_field(role, column, notches, cx);
+        self.mirror_field_inputs(window, cx);
+        cx.stop_propagation();
+    }
+
+    fn number_box(
+        &self,
+        n: usize,
+        field: EditorFocusField,
+        icon_role: Option<&str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let roles = active_theme(cx).roles;
+        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let input = self.number_inputs[n].clone();
+        let focused = input.read(cx).is_focused(window);
+        let pending = self.field_pending(field);
+        let slot = match field {
+            EditorFocusField::MarginLeft => Some(MarginSlot::Left),
+            EditorFocusField::MarginRight => Some(MarginSlot::Right),
+            EditorFocusField::MarginVertical => Some(MarginSlot::Vertical),
+            _ => None,
+        };
+        let hint = slot
+            .filter(|s| self.margin_hint_visible(*s))
+            .map(|s| SharedString::from(self.margin_hint(s).to_owned()));
+        let ink = if !enabled {
+            roles.disabled()
+        } else if hint.is_some() {
+            Colour::from_rgba(0, 0, 0, 0)
+        } else if pending {
+            roles.warning()
+        } else {
+            roles.text()
+        };
+        let look = FieldLook {
+            enabled,
+            focused,
+            open: false,
+            pending,
+            hover_fill: false,
+        };
+        let tip = SharedString::from(self.field_tooltip(field, cx));
+        let (left, right) = if icon_role.is_some() {
+            (4.0 + 16.0 + 2.0, 4.0)
+        } else {
+            (LAYER_INSET, LAYER_INSET)
+        };
+        let el = field_background(field.name(), look, roles.field(), cx)
+            .pl(px(left))
+            .pr(px(right))
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(ink))
+            .children(icon_role.map(|role| {
+                div()
+                    .absolute()
+                    .left(px(3.0))
+                    .top(px(3.0))
+                    .child(icon(role, 16.0, enabled, window, cx))
+            }))
+            .child(input)
+            .children(hint.map(|h| {
+                div()
+                    .absolute()
+                    .left(px(left - 1.0))
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .flex()
+                    .items_center()
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(h)
+            }))
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
+                let notches = wheel_notches(event, &mut this.wheel_rest);
+                if notches != 0 {
+                    this.wheel_number_field(n, notches, cx);
+                    this.mirror_field_inputs(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.right_press_number_field(
+                        n,
+                        f32::from(event.position.x) as i32,
+                        f32::from(event.position.y) as i32,
+                        cx,
+                    );
+                    this.number_inputs[n].update(cx, |i, cx| i.focus(window, cx));
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Right) {
+                        this.right_move_number_field(
+                            n,
+                            f32::from(event.position.x) as i32,
+                            f32::from(event.position.y) as i32,
+                            cx,
+                        );
+                        this.mirror_field_inputs(window, cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+                    this.right_release_number_field(n, cx);
+                }),
+            );
+        with_tip(el, tip)
+    }
+
+    fn style_combo(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let roles = active_theme(cx).roles;
+        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let focused = self.focused_field == EditorFocusField::StyleChoice
+            && tab_focused(&self.controls_focus, window, cx);
+        let look = FieldLook {
+            enabled,
+            focused: false,
+            open: self.open_dropdown == Some(EditorFocusField::StyleChoice),
+            pending: false,
+            hover_fill: true,
+        };
+        let label = self.tr("editor-style", cx);
+        let tip = self.tr("editor-line-style", cx);
+        let value = SharedString::from(self.state.style().to_owned());
+        let anchor = self.anchors.style.clone();
+        let el = field_background("styleChoice", look, roles.raised(), cx)
+            .flex_grow(1.0)
+            .min_w(px(STYLE_MINIMUM))
+            .map(|el| {
+                if self.layout_dir.is_rtl() {
+                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(STYLE_INSET))
+                } else {
+                    el.pl(px(STYLE_INSET)).pr(px(COMBO_RIGHT_PADDING))
+                }
+            })
+            .flex()
+            .items_center()
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
+            .a11y_combobox(label, value.clone(), false)
+            .when(focused, |el| {
+                el.child(focus_outline(
+                    ThemeMetrics::RADIUS,
+                    1.0,
+                    &ControlColours::active(cx),
+                ))
+            })
+            .child(div().truncate().child(value))
+            .child(
+                div()
+                    .absolute()
+                    .map(|el| {
+                        if self.layout_dir.is_rtl() {
+                            el.left(px(8.0))
+                        } else {
+                            el.right(px(8.0))
+                        }
+                    })
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .flex()
+                    .items_center()
+                    .child(chevron(if enabled {
+                        roles.muted()
+                    } else {
+                        roles.disabled()
+                    })),
+            )
+            .child(record_field_bounds(&anchor))
+            .when(enabled, |el| {
+                el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.focused_field = EditorFocusField::StyleChoice;
+                    this.open_list(EditorFocusField::StyleChoice, cx);
+                }))
+            });
+        if self.open_dropdown == Some(EditorFocusField::StyleChoice) {
+            return el;
+        }
+        with_tip(el, tip)
+    }
+
+    fn value_box(
+        &self,
+        field: EditorFocusField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let roles = active_theme(cx).roles;
+        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let (input, anchor, tip_key) = match field {
+            EditorFocusField::Actor => (
+                self.actor_input.clone(),
+                self.anchors.actor.clone(),
+                "editor-line-actor-label-does-not",
+            ),
+            _ => (
+                self.effect_input.clone(),
+                self.anchors.effect.clone(),
+                "editor-line-effect-used-to-mark",
+            ),
+        };
+        let focused = input.read(cx).is_focused(window);
+        let open = self.open_dropdown == Some(field);
+        let look = FieldLook {
+            enabled,
+            focused,
+            open,
+            pending: false,
+            hover_fill: false,
+        };
+        let el = field_background(field.name(), look, roles.field(), cx)
+            .flex_grow(1.0)
+            .min_w(px(VALUE_BOX_MINIMUM))
+            .map(|el| {
+                if self.layout_dir.is_rtl() {
+                    el.pl(px(COMBO_RIGHT_PADDING)).pr(px(EDITABLE_INSET))
+                } else {
+                    el.pl(px(EDITABLE_INSET)).pr(px(COMBO_RIGHT_PADDING))
+                }
+            })
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
+            .child(input)
+            .child(record_field_bounds(&anchor))
+            .child(
+                div()
+                    .id(SharedString::from(format!("{}Chevron", field.name())))
+                    .absolute()
+                    .map(|el| {
+                        if self.layout_dir.is_rtl() {
+                            el.left(px(0.0))
+                        } else {
+                            el.right(px(0.0))
+                        }
+                    })
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .w(px(COMBO_RIGHT_PADDING))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(chevron(if enabled {
+                        roles.muted()
+                    } else {
+                        roles.disabled()
+                    }))
+                    .when(enabled, |el| {
+                        el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_list(field, cx);
+                        }))
+                    }),
+            );
+        if open {
+            return el;
+        }
+        with_tip(el, self.tr(tip_key, cx))
+    }
+
+    fn comment_box(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let roles = active_theme(cx).roles;
+        let enabled = self.state.editable() && self.state.has_line() && self.state.ass_fields();
+        let on = self.state.comment();
+        let focused = self.focused_field == EditorFocusField::Comment
+            && tab_focused(&self.controls_focus, window, cx);
+        let fill = if on && enabled {
+            roles.accent()
+        } else {
+            roles.field()
+        };
+        let border = if !enabled {
+            roles.disabled()
+        } else if on {
+            roles.accent()
+        } else {
+            roles.control()
+        };
+        let ink = if enabled {
+            roles.on_accent()
+        } else {
+            roles.disabled()
+        };
+        let label = self.tr("editor-comment", cx);
+        let tip = self.tr("editor-sets-the-line-as-a", cx);
+        let hover = roles.hover();
+        let indicator = div()
+            .relative()
+            .flex_none()
+            .size(px(14.0))
+            .rounded(px(3.0))
+            .bg(colour_to_rgba(fill))
+            .border_1()
+            .border_color(colour_to_rgba(border))
+            .when(on, |el| el.child(check_mark(ink)))
+            .when(focused, |el| {
+                el.child(focus_outline(
+                    ThemeMetrics::RADIUS,
+                    1.0,
+                    &ControlColours::active(cx),
+                ))
+            });
+        let el = div()
+            .id("commentBox")
+            .flex()
+            .flex_row_for(self.layout_dir)
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(ThemeMetrics::CONTROL_HEIGHT))
+            .type_role(TypeRole::SMALL, cx)
+            .text_color(colour_to_rgba(if enabled {
+                roles.text()
+            } else {
+                roles.disabled()
+            }))
+            .a11y_checkbox(label.clone(), on)
+            .child(indicator)
+            .child(label)
+            .when(enabled, |el| {
+                el.group("commentBox")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.focused_field = EditorFocusField::Comment;
+                        window.focus(&this.controls_focus, cx);
+                        this.toggle_comment(cx);
+                    }))
+                    .hover(move |s| s.text_color(colour_to_rgba(roles.text())))
+                    .active(move |s| s.text_color(colour_to_rgba(hover)))
+            });
+        with_tip(el, tip)
+    }
+
+    pub(in crate::panel) fn render_inspector(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let layout = self.inspector_layout();
+        let wide = layout.step == InspectorStep::Wide;
+        let editable = self.state.editable() && self.state.has_line();
+
+        let start = self.slot(Some("editor-start"), "startSlot", cx).child(
+            self.time_box(TimeFieldRole::Start, EditorFocusField::Start, window, cx)
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
+        );
+        let end = self.slot(Some("editor-end"), "endSlot", cx).child(
+            self.time_box(TimeFieldRole::End, EditorFocusField::End, window, cx)
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
+        );
+        let duration = self
+            .slot(Some("editor-duration"), "durationSlot", cx)
+            .child(
+                self.time_box(
+                    TimeFieldRole::Duration,
+                    EditorFocusField::Duration,
+                    window,
+                    cx,
+                )
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
+            );
+        let edit_style = self.tr("editor-edit-style", cx);
+        let edit_tip = self.tr("editor-edits-the-current-line-s", cx);
+        let style = self.slot(Some("editor-style"), "styleSlot", cx).child(
+            div()
+                .flex()
+                .flex_row_for(self.layout_dir)
+                .flex_grow(1.0)
+                .items_center()
+                .gap(px(BOX_SPACING))
+                .child(self.style_combo(window, cx))
+                .child(
+                    tool_button(
+                        "styleEditButton",
+                        "edit",
+                        edit_style,
+                        edit_tip,
+                        ToolState {
+                            enabled: self.state.has_line() && self.state.ass_fields(),
+                            checked: false,
+                        },
+                        window,
+                        cx,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.request_edit_style(Some(window), cx);
+                        },
+                    )),
+                ),
+        );
+        let actor = self
+            .slot(Some("editor-actor"), "actorSlot", cx)
+            .child(self.value_box(EditorFocusField::Actor, window, cx));
+        let effect = self
+            .slot(Some("editor-effect"), "effectSlot", cx)
+            .child(self.value_box(EditorFocusField::Effect, window, cx));
+        let layer = self.slot(Some("editor-layer"), "layerSlot", cx).child(
+            self.number_box(0, EditorFocusField::Layer, None, window, cx)
+                .min_w(px(LAYER_MINIMUM))
+                .flex_grow(1.0)
+                .flex_basis(px(0.0)),
+        );
+        let mut margins = div()
+            .flex()
+            .flex_row_for(self.layout_dir)
+            .flex_grow(1.0)
+            .gap(px(BOX_SPACING));
+        for (n, field, role) in [
+            (1, EditorFocusField::MarginLeft, "margin-left"),
+            (2, EditorFocusField::MarginRight, "margin-right"),
+            (3, EditorFocusField::MarginVertical, "margin-vertical"),
+        ] {
+            margins = margins.child(
+                self.number_box(n, field, Some(role), window, cx)
+                    .min_w(px(MARGIN_MINIMUM))
+                    .flex_grow(1.0)
+                    .flex_basis(px(0.0)),
+            );
+        }
+        let margins = self
+            .slot(Some("editor-margins"), "marginsSlot", cx)
+            .child(margins);
+        let comment = self
+            .slot(None, "commentSlot", cx)
+            .child(self.comment_box(window, cx));
+        let _ = editable;
+
+        let mut slots: Vec<(InspectorSlot, Stateful<Div>)> = vec![
+            (InspectorSlot::Start, start),
+            (InspectorSlot::End, end),
+            (InspectorSlot::Duration, duration),
+            (InspectorSlot::Style, style),
+            (InspectorSlot::Actor, actor),
+            (InspectorSlot::Effect, effect),
+            (InspectorSlot::Layer, layer),
+            (InspectorSlot::Margins, margins),
+            (InspectorSlot::Comment, comment),
+        ];
+        let max_row = layout.placements.iter().map(|p| p.row).max().unwrap_or(0);
+        let row_width = (self.panel_width - 2.0 * (BODY_MARGIN + COLUMN_MARGIN_X)).max(0.0);
+        let mut column = div()
+            .id("lineInspector")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(6.0));
+        for row in 0..=max_row {
+            let mut placed: Vec<_> = layout.placements.iter().filter(|p| p.row == row).collect();
+            placed.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let sizes: Vec<SlotSize> = placed
+                .iter()
+                .map(|p| self.slot_size(p.slot, wide, window, cx))
+                .collect();
+            let widths = distribute_row(row_width, &sizes);
+            let mut line = div()
+                .flex()
+                .flex_row_for(self.layout_dir)
+                .items_center()
+                .w_full()
+                .gap(px(SLOT_SPACING));
+            for ((p, width), size) in placed.into_iter().zip(widths).zip(sizes) {
+                let Some(pos) = slots.iter().position(|(s, _)| *s == p.slot) else {
+                    continue;
+                };
+                let (_, el) = slots.remove(pos);
+                line = line.child(
+                    el.flex_grow(0.0)
+                        .flex_shrink(1.0)
+                        .flex_basis(px(width))
+                        .min_w(px(size.minimum)),
+                );
+            }
+            column = column.child(line);
+        }
+        column
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SlotSize {
+    minimum: f32,
+    preferred: f32,
+    stretch: f32,
+}
+
+fn distribute_row(available: f32, sizes: &[SlotSize]) -> Vec<f32> {
+    let gaps = sizes.len().saturating_sub(1) as f32 * SLOT_SPACING;
+    let room = (available - gaps).max(0.0);
+    let minimum: f32 = sizes.iter().map(|s| s.minimum).sum();
+    let preferred: f32 = sizes.iter().map(|s| s.preferred).sum();
+    if room <= minimum {
+        return sizes.iter().map(|s| s.minimum).collect();
+    }
+    if room <= preferred {
+        let share = (room - minimum) / (preferred - minimum).max(f32::EPSILON);
+        return sizes
+            .iter()
+            .map(|s| s.minimum + (s.preferred - s.minimum) * share)
+            .collect();
+    }
+    let stretch: f32 = sizes.iter().map(|s| s.stretch).sum();
+    sizes
+        .iter()
+        .map(|s| {
+            if stretch > 0.0 {
+                s.preferred + (room - preferred) * s.stretch / stretch
+            } else {
+                s.preferred
+            }
+        })
+        .collect()
+}
+
+impl EditorPanel {
+    fn slot_size(&self, slot: InspectorSlot, wide: bool, window: &Window, cx: &App) -> SlotSize {
+        let minimum = self.slot_minimum(slot, window, cx);
+        let label = |key: &str| {
+            text_width(
+                window,
+                &self.tr(key, cx),
+                small_size(cx),
+                FontWeight::NORMAL,
+            )
+            .ceil()
+                + LABEL_SPACING
+        };
+        let (preferred, stretch) = match slot {
+            InspectorSlot::Start | InspectorSlot::End | InspectorSlot::Duration => {
+                (minimum, if wide { 0.0 } else { 1.0 })
+            }
+            InspectorSlot::Style => (minimum, 4.0),
+            InspectorSlot::Actor | InspectorSlot::Effect => (minimum, 3.0),
+            InspectorSlot::Layer => (label("editor-layer") + LAYER_WIDTH, 0.0),
+            InspectorSlot::Margins => (
+                label("editor-margins") + 3.0 * MARGIN_WIDTH + 2.0 * BOX_SPACING,
+                if wide { 0.0 } else { 1.0 },
+            ),
+            InspectorSlot::Comment => (minimum, 0.0),
+        };
+        SlotSize {
+            minimum,
+            preferred: preferred.max(minimum),
+            stretch,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SLOT_SPACING, SlotSize, distribute_row};
+
+    #[test]
+    fn inspector_rows_shrink_toward_minimum_then_stretch_like_qt_layouts() {
+        let sizes = [
+            SlotSize {
+                minimum: 80.0,
+                preferred: 90.0,
+                stretch: 0.0,
+            },
+            SlotSize {
+                minimum: 100.0,
+                preferred: 100.0,
+                stretch: 3.0,
+            },
+            SlotSize {
+                minimum: 190.0,
+                preferred: 230.0,
+                stretch: 1.0,
+            },
+        ];
+        let gaps = 2.0 * SLOT_SPACING;
+        assert_eq!(
+            distribute_row(300.0 + gaps, &sizes),
+            vec![80.0, 100.0, 190.0]
+        );
+        assert_eq!(
+            distribute_row(395.0 + gaps, &sizes),
+            vec![85.0, 100.0, 210.0]
+        );
+        assert_eq!(
+            distribute_row(500.0 + gaps, &sizes),
+            vec![90.0, 160.0, 250.0]
+        );
+    }
+}

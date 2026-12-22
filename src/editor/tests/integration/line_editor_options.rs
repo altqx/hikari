@@ -13,12 +13,14 @@ use hikari_editor_core::{
     BlockScope, CleanupOptions, CycleTagKind, TagCleanupOptions, TagFamilies, TagFamily,
 };
 use hikari_seams::{EditorField, TextOffsetSpace};
-use hikari_settings::{Defaults, ids};
+use hikari_settings::{Defaults, WindowId, ids};
+use hikari_shell::keymap_data::HotkeyAnswer;
 use hikari_shell::{
-    EditorFocusEntity, EditorFocusHandle, I18nEntity, I18nHandle, InlineOverlayHandle,
-    InlineOverlayHost, MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
-    SharedSessionEntity, SharedSessionHandle, WorkspaceEntity, WorkspaceHandle,
-    install_shell_globals,
+    EditorFocusEntity, EditorFocusHandle, HotkeyWindow, I18nEntity, I18nHandle,
+    InlineOverlayHandle, InlineOverlayHost, KeymapHandle, LineSpan, LineText, MediaSessionEntity,
+    MediaSessionHandle, SettingsEntity, SettingsHandle, SharedSessionEntity, SharedSessionHandle,
+    WorkspaceEntity, WorkspaceHandle, edited_caret, install_shell_globals, line_selection,
+    select_in_line,
 };
 
 const TAGGED_ASS: &str = "\
@@ -434,5 +436,129 @@ fn b2_cycle_save_count_remove_options_and_languages_apply_live(cx: &mut TestAppC
             .read(cx)
             .text(ids::TAGS_REMOVE_OPTIONS, hikari_settings::WindowId(0));
         assert!(raw.contains("\"scope\":\"inline\""));
+    });
+}
+
+#[gpui::test]
+fn edited_caret_maps_raw_problem_spans_onto_the_shown_text(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    assert!(vcx.update(|window, cx| edited_caret(window, cx).is_none()));
+    open_sample_line(vcx, 0);
+    vcx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            if p.show_tags() {
+                p.toggle_show_tags(cx);
+            }
+        });
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            inp.select_utf8(2..2, Some(window), cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|window, cx| {
+        let caret = edited_caret(window, cx).expect("a line is open");
+        assert_eq!(caret.field, EditorField::Text);
+        assert_eq!(caret.raw_text, "{\\i1}Hi{\\i0} there");
+        assert_eq!(caret.offset_utf16, 2);
+        assert_eq!(caret.shown_span(5..7), 0..2);
+        assert_eq!(caret.window, window.window_handle());
+        assert!(caret.bounds.is_some_and(|b| b.size.height > gpui::px(0.0)));
+    });
+}
+
+#[gpui::test]
+fn moved_shortcuts_apply_in_the_line_text(cx: &mut TestAppContext) {
+    const ADD_LINE_WRAP: i32 = 3014;
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 1);
+    let press = |keys: &str, vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| {
+            let input = panel.read(cx).original_input().clone();
+            input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.select_utf16(2, 2, Some(window), cx);
+            });
+        });
+        vcx.simulate_keystrokes(keys);
+        vcx.update(|_, cx| panel.read(cx).state().text().to_owned())
+    };
+    assert_eq!(press("shift-enter", vcx), "si\\Ngn");
+    assert_eq!(press("ctrl-z", vcx), "sign");
+
+    vcx.update(|_, cx| {
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        keymap.update(cx, |keymap, cx| {
+            let (window, answer) = (HotkeyWindow::Editor, HotkeyAnswer::SetAnyway);
+            keymap.map_gesture(ADD_LINE_WRAP, "Ctrl-Home", window, answer, cx);
+        });
+    });
+    assert_eq!(press("shift-enter", vcx), "sign");
+    assert_eq!(press("ctrl-home", vcx), "si\\Ngn");
+}
+
+#[gpui::test]
+fn closing_the_last_document_empties_the_editor(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    open_sample_line(vcx, 0);
+    vcx.update(|window, cx| {
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        workspace.update(cx, |ws, cx| {
+            let document = ws.active_document().expect("open document");
+            assert!(ws.close(document, cx));
+        });
+        let input = panel.read(cx).original_input().clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+    vcx.simulate_input("typed");
+    vcx.update(|_, cx| {
+        let panel = panel.read(cx);
+        assert!(!panel.state().has_line());
+        assert_eq!(panel.state().style(), "");
+        assert_eq!(panel.original_input().read(cx).content(), "");
+    });
+}
+
+#[gpui::test]
+fn line_selection_follows_an_edit_and_keeps_raw_and_shown_offsets_apart(cx: &mut TestAppContext) {
+    let (panel, vcx) = build_panel(cx);
+    assert!(vcx.update(|_, cx| line_selection(WindowId(0), LineText::Edited, cx).is_none()));
+    open_sample_line(vcx, 0);
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            if p.show_tags() {
+                p.toggle_show_tags(cx);
+            }
+        });
+        let session = cx
+            .global::<WorkspaceHandle>()
+            .0
+            .read(cx)
+            .active_session_entity()
+            .expect("active session");
+        session.update(cx, |s, cx| {
+            let line = s.selection().active.expect("active line");
+            assert!(s.edit_draft_text(line, b"{\\i1}{\\b1}Hi{\\i0} there".to_vec(), cx));
+        });
+        select_in_line(WindowId(0), LineText::OnVideo, LineSpan::Raw(10..12), cx);
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        let selection = line_selection(WindowId(0), LineText::OnVideo, cx).expect("a line is open");
+        assert_eq!(selection.shown_utf16, 0..2);
+        assert_eq!(selection.raw_utf16, 10..12);
+        select_in_line(WindowId(0), LineText::Edited, LineSpan::Shown(3..900), cx);
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        let selection = line_selection(WindowId(0), LineText::Edited, cx).expect("a line is open");
+        assert_eq!(selection.shown_utf16, 3..8);
+        assert_eq!(selection.raw_utf16, 18..23);
     });
 }

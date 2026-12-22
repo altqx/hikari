@@ -17,6 +17,7 @@ pub mod dialog_frame;
 pub mod dialog_open;
 pub mod dynamic_menu;
 pub mod editbox_selection;
+pub mod edited_caret;
 pub mod file_dialog;
 pub mod focus;
 pub mod font_catalog_bar;
@@ -97,6 +98,10 @@ pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
+pub use edited_caret::{
+    EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection, LineSelectionPort, LineSpan,
+    LineText, ReadLineSelectionFn, SelectInLineFn, edited_caret, line_selection, select_in_line,
+};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -145,7 +150,7 @@ pub use inline_overlay::{
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
     RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context,
-    route_shell_keys,
+    menu_is_open, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,

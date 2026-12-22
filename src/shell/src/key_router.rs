@@ -95,7 +95,8 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
     }
 }
 
-pub(crate) fn menu_is_open(window: WindowId, cx: &App) -> bool {
+/// Whether a menu of `window` is open and takes the keys.
+pub fn menu_is_open(window: WindowId, cx: &App) -> bool {
     context_menu_for(window, cx).is_some_and(|menu| menu.read(cx).is_open())
         || menu_bar_for(window, cx).is_some_and(|bar| bar.read(cx).is_open())
 }

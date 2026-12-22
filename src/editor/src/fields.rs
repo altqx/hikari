@@ -512,7 +512,7 @@ impl InspectorSlot {
 const SLOT_SPACING: f32 = 6.0;
 const ROW_SPACING: f32 = 6.0;
 pub const INSPECTOR_CONTROL_HEIGHT: f32 = 24.0;
-pub const INSPECTOR_CHROME_X: f32 = 16.0;
+pub const INSPECTOR_CHROME_X: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotPlacement {
@@ -535,10 +535,10 @@ pub struct InspectorLayout {
     pub height: f32,
 }
 
-fn rows_minimum(rows: &[&[InspectorSlot]]) -> f32 {
+fn rows_minimum(rows: &[&[InspectorSlot]], smallest: &impl Fn(InspectorSlot) -> f32) -> f32 {
     rows.iter()
         .map(|row| {
-            let sum: f32 = row.iter().map(|s| s.smallest_width()).sum();
+            let sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             sum + (row.len().saturating_sub(1) as f32) * SLOT_SPACING
         })
         .fold(0.0_f32, f32::max)
@@ -566,14 +566,11 @@ const MEDIUM_ROWS: &[&[InspectorSlot]] = &[
         InspectorSlot::End,
         InspectorSlot::Duration,
     ],
+    &[InspectorSlot::Style, InspectorSlot::Actor],
     &[
-        InspectorSlot::Style,
         InspectorSlot::Layer,
-        InspectorSlot::Comment,
-    ],
-    &[
-        InspectorSlot::Actor,
         InspectorSlot::Effect,
+        InspectorSlot::Comment,
         InspectorSlot::Margins,
     ],
 ];
@@ -595,9 +592,14 @@ const NARROW_ROWS: &[&[InspectorSlot]] = &[
 
 impl InspectorLayout {
     pub fn compute(available_width: f32) -> Self {
-        let wide_minimum = rows_minimum(WIDE_ROWS);
-        let medium_minimum = rows_minimum(MEDIUM_ROWS);
-        let narrow_minimum = rows_minimum(NARROW_ROWS);
+        Self::compute_with(available_width, InspectorSlot::smallest_width)
+    }
+
+    /// Lays out the inspector for `available_width` with each slot's measured minimum width.
+    pub fn compute_with(available_width: f32, smallest: impl Fn(InspectorSlot) -> f32) -> Self {
+        let wide_minimum = rows_minimum(WIDE_ROWS, &smallest);
+        let medium_minimum = rows_minimum(MEDIUM_ROWS, &smallest);
+        let narrow_minimum = rows_minimum(NARROW_ROWS, &smallest);
         let step = if available_width >= wide_minimum {
             InspectorStep::Wide
         } else if available_width >= medium_minimum {
@@ -614,7 +616,7 @@ impl InspectorLayout {
         let mut placements = Vec::with_capacity(9);
         for (row_idx, row) in rows.iter().enumerate() {
             let y = row_idx as f32 * (INSPECTOR_CONTROL_HEIGHT + ROW_SPACING);
-            let min_sum: f32 = row.iter().map(|s| s.smallest_width()).sum();
+            let min_sum: f32 = row.iter().map(|&s| smallest(s)).sum();
             let gaps = (row.len().saturating_sub(1) as f32) * SLOT_SPACING;
             let extra = (row_width - min_sum - gaps).max(0.0);
             let stretch_count = row
@@ -628,7 +630,7 @@ impl InspectorLayout {
                 .count();
             let mut x = 0.0_f32;
             for &slot in *row {
-                let mut w = slot.smallest_width();
+                let mut w = smallest(slot);
                 if stretch_count > 0
                     && matches!(
                         slot,
@@ -790,12 +792,12 @@ impl EditorFocusField {
 
 pub fn editor_tab_order(
     translation_mode: bool,
-    hide_original: bool,
+    original_shown: bool,
     ass_fields: bool,
     has_end: bool,
 ) -> Vec<EditorFocusField> {
     let mut order = Vec::with_capacity(14);
-    if !hide_original {
+    if !original_shown {
         order.push(EditorFocusField::LineText);
     }
     if translation_mode {
@@ -809,10 +811,10 @@ pub fn editor_tab_order(
     if ass_fields {
         order.push(EditorFocusField::StyleChoice);
         order.push(EditorFocusField::StyleEdit);
-        order.push(EditorFocusField::Comment);
-        order.push(EditorFocusField::Layer);
         order.push(EditorFocusField::Actor);
+        order.push(EditorFocusField::Layer);
         order.push(EditorFocusField::Effect);
+        order.push(EditorFocusField::Comment);
         order.push(EditorFocusField::MarginLeft);
         order.push(EditorFocusField::MarginRight);
         order.push(EditorFocusField::MarginVertical);
