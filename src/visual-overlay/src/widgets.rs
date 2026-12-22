@@ -163,7 +163,7 @@ pub(crate) type BoundsCell = Rc<Cell<Bounds<Pixels>>>;
 
 pub(crate) fn bounds_probe(cell: BoundsCell, notify: Option<EntityId>) -> impl IntoElement {
     canvas(
-        move |bounds, _window, cx| {
+        move |bounds, window, _cx| {
             let before = cell.get();
             cell.set(bounds);
             let moved = (f32::from(before.size.width) - f32::from(bounds.size.width)).abs() > 0.5
@@ -171,7 +171,7 @@ pub(crate) fn bounds_probe(cell: BoundsCell, notify: Option<EntityId>) -> impl I
             if let Some(entity) = notify
                 && moved
             {
-                cx.notify(entity);
+                window.on_next_frame(move |_, cx| cx.notify(entity));
             }
         },
         |_, _, _, _| {},
