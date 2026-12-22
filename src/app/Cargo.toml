@@ -81,7 +81,6 @@ hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
 hikari-video = { path = "../video" }
-hikari-vsfiltermod = { path = "../vsfiltermod" }
 image.workspace = true
 smallvec.workspace = true
 hikari-visual-overlay.workspace = true

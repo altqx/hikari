@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,11 +8,10 @@ use gpui::{
     AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, Global, Image,
     ImageFormat, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds,
-    WindowControlArea, WindowOptions, canvas, div, img, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, WeakEntity, Window, WindowControlArea, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use hikari_dock::{DockWorkspace, SideBarEdge, SideBarFrameState};
-use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{
     QuickOpenController, QuickOpenOutcome, QuickOpenPopupView, QuickOpenShortcut,
@@ -27,19 +25,16 @@ use hikari_panel_tabs::{DocumentTabBar, DocumentTabBarEvent};
 use hikari_settings::{OutputDeviceChoice, UserFolder, UserFolderEnv, WindowId, ids};
 use hikari_shell::menu_bar::MenuItem;
 use hikari_shell::widgets::icon;
-use hikari_shell::window_frame::{
-    FrameMode, current_desktop, frame_mode, granted_frame, resize_edges,
-};
+use hikari_shell::window_frame::{FrameMode, current_desktop, granted_frame, resize_edges};
 use hikari_shell::{
-    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogButton,
-    DialogButtonRole, DialogHost, DialogSpec, I18nHandle, KeymapHandle, LAYOUT_PRESETS,
-    LayoutDirection, LocaleDirectionExt as _, MenuBarEvent, MenuBarHost, SettingsHandle,
-    ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged, WorkspaceHandle, active_theme,
-    colour_to_rgba, icon_tool_button, layout_menu_items, text_tooltip, type_role_size,
+    CommandError, CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogHost, I18nHandle,
+    KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
+    MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
+    WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, layout_menu_items,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
-use hikari_workspace::{RecentFiles, RecentKind};
 use serde_json::{Value, json};
 
 static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -52,26 +47,8 @@ const SWITCHER_GAP: f32 = 8.0;
 const TAB_GAP: f32 = 8.0;
 const LAYOUT_MENU_WIDTH: f32 = 220.0;
 
-fn custom_frame(cx: &App) -> bool {
-    frame_mode(cx) == FrameMode::Custom
-}
-
 fn draws_own_frame(window: &Window, cx: &App) -> bool {
     granted_frame(window, cx) == FrameMode::Custom
-}
-
-pub fn main_window_options(bounds: Bounds<Pixels>, cx: &App) -> WindowOptions {
-    let custom = custom_frame(cx);
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("HikariSub".into()),
-            appears_transparent: custom,
-            ..Default::default()
-        }),
-        window_decorations: Some(frame_mode(cx).decorations()),
-        ..Default::default()
-    }
 }
 
 const HOME_STYLE_CATALOGUE: &str = "home.styleCatalogue";
@@ -95,18 +72,6 @@ impl Global for ChromeHandle {}
 pub(crate) fn dialog_host(cx: &App) -> Option<Entity<DialogHost>> {
     let chrome = cx.try_global::<ChromeHandle>()?.0.upgrade()?;
     Some(chrome.read(cx).dialogs.clone())
-}
-
-fn with_chrome(
-    cx: &mut App,
-    f: impl FnOnce(&mut WindowChrome, &mut Context<WindowChrome>),
-) -> Result<Value, CommandError> {
-    let chrome = cx
-        .try_global::<ChromeHandle>()
-        .and_then(|h| h.0.upgrade())
-        .ok_or_else(|| CommandError::Execution("the main window is not open".into()))?;
-    chrome.update(cx, f);
-    Ok(Value::Null)
 }
 
 fn logical_edge(sidebars: &SideBarFrameState, visual: SideBarEdge) -> SideBarEdge {
@@ -188,13 +153,6 @@ fn register_chrome_commands(cx: &mut App) {
             let window = window.ok_or_else(|| CommandError::Execution("no window".into()))?;
             show_getting_started(false, window, cx);
             Ok(Value::Null)
-        });
-        reg.register_handler("GLOBAL_CLOSE_PAGE", |_, _, cx| {
-            let active = cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|h| h.0.read(cx).active_document())
-                .ok_or_else(|| CommandError::Execution("no active tab to close".into()))?;
-            with_chrome(cx, |chrome, cx| chrome.request_close(active, cx))
         });
     });
     crate::tab_menu::register_tab_menu_commands(cx);
@@ -339,32 +297,6 @@ fn dispatch(command: &str, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn remember_recent(id: DocumentId, cx: &mut App) {
-    let Some(path) = cx
-        .try_global::<WorkspaceHandle>()
-        .and_then(|ws| ws.0.read(cx).destination(id).map(|p| p.to_path_buf()))
-    else {
-        return;
-    };
-    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let mut recent = RecentFiles::new();
-    recent.load_from_hub(settings.read(cx).hub(), WindowId(0), RecentKind::Subtitles);
-    let opened = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .ok();
-    recent.add(path.display().to_string(), opened);
-    let kind = RecentKind::Subtitles;
-    let paths = recent.entries().to_vec();
-    let records = recent.opened_records();
-    settings.update(cx, |s, cx| {
-        let _ = s.set(kind.paths_setting_id(), paths, cx);
-        let _ = s.set(kind.opened_setting_id(), records, cx);
-    });
-}
-
 const NODE_EFFECTS: &str = "GLOBAL_NODE_EFFECTS";
 const LEFT_SIDE_BAR: &str = "GLOBAL_TOGGLE_LEFT_SIDE_BAR";
 const RIGHT_SIDE_BAR: &str = "GLOBAL_TOGGLE_RIGHT_SIDE_BAR";
@@ -417,7 +349,7 @@ impl WindowChrome {
         let quick_open = cx.new(|cx| QuickOpenPopupView::new(new_quick_open_controller(cx), cx));
         let mut subscriptions = vec![
             cx.subscribe(&tabs, |this, _, event, cx| match event {
-                DocumentTabBarEvent::CloseRequested(id) => this.request_close(*id, cx),
+                DocumentTabBarEvent::CloseRequested(id) => crate::tab_menu::close_tab(*id, cx),
                 DocumentTabBarEvent::MenuRequested { tab, position } => {
                     let spec =
                         ContextMenuSpec::new(*position, crate::tab_menu::tab_menu_items(*tab, cx));
@@ -440,13 +372,7 @@ impl WindowChrome {
             cx.observe(&menu_bar, |_, _, cx| cx.notify()),
         ];
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-            subscriptions.push(cx.subscribe(&ws, |this, _, change: &WorkspaceChanged, cx| {
-                match change {
-                    WorkspaceChanged::Opened(id) | WorkspaceChanged::Saved(id) => {
-                        remember_recent(*id, cx);
-                    }
-                    _ => {}
-                }
+            subscriptions.push(cx.subscribe(&ws, |this, _, _: &WorkspaceChanged, cx| {
                 this.sync_home(cx);
                 cx.notify();
             }));
@@ -605,65 +531,6 @@ impl WindowChrome {
         let overlay = shown.then(|| self.home.clone()).flatten();
         self.dock
             .update(cx, |dock, cx| dock.set_center_overlay(overlay, cx));
-    }
-
-    pub fn request_close(&mut self, id: DocumentId, cx: &mut Context<Self>) {
-        let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
-            return;
-        };
-        let (dirty, untitled, name) = {
-            let ws = ws.read(cx);
-            let dirty = ws.session(id, cx).is_some_and(|s| s.is_dirty());
-            let destination = ws.destination(id);
-            let name = destination
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Untitled".to_owned());
-            (dirty, destination.is_none(), name)
-        };
-        if !dirty {
-            close_document(id, cx);
-            return;
-        }
-        let i18n = cx.global::<I18nHandle>().0.read(cx);
-        let mut args = FluentArgs::new();
-        args.set("arg1", name);
-        let message = format!(
-            "{}\n{}",
-            i18n.format("documents-save-the-changes-to-before-395937c7", &args),
-            i18n.get("documents-changes-you-don-t-save"),
-        );
-        let save_label = if untitled {
-            "documents-save-as-094d6161"
-        } else {
-            "tabs-save"
-        };
-        let spec = DialogSpec::new("closeQuestion", "documents-close-tab")
-            .message(message)
-            .buttons(vec![
-                DialogButton {
-                    id: Cow::Borrowed("cancel"),
-                    label_ftl: Cow::Borrowed("documents-cancel"),
-                    role: DialogButtonRole::Cancel,
-                },
-                DialogButton {
-                    id: Cow::Borrowed("discard"),
-                    label_ftl: Cow::Borrowed("documents-don-t-save"),
-                    role: DialogButtonRole::Danger,
-                },
-                DialogButton {
-                    id: Cow::Borrowed("save"),
-                    label_ftl: Cow::Borrowed(save_label),
-                    role: DialogButtonRole::Primary,
-                },
-            ])
-            .on_close(move |button, cx| match button {
-                Some("discard") => close_document(id, cx),
-                Some("save") => save_then_close(id, untitled, cx),
-                _ => {}
-            });
-        self.dialogs
-            .update(cx, |dialogs, cx| dialogs.open(spec, cx));
     }
 
     fn open_layout_menu(&mut self, cx: &mut Context<Self>) {
@@ -955,35 +822,6 @@ fn run_quick_open_outcome(outcome: &QuickOpenOutcome, window: &mut Window, cx: &
     };
     if let Err(err) = result {
         eprintln!("quick open: {err}");
-    }
-}
-
-fn close_document(id: DocumentId, cx: &mut App) {
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws.update(cx, |ws, cx| ws.close(id, cx));
-    }
-}
-
-fn save_then_close(id: DocumentId, untitled: bool, cx: &mut App) {
-    if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws.update(cx, |ws, cx| ws.set_active(id, cx));
-    }
-    let command = if untitled {
-        "GLOBAL_SAVE_SUBS_AS"
-    } else {
-        "GLOBAL_SAVE_SUBS"
-    };
-    match CommandRegistry::dispatch_global(command, &Value::Null, None, cx) {
-        Ok(_) => {
-            let clean = cx
-                .try_global::<WorkspaceHandle>()
-                .and_then(|ws| ws.0.read(cx).session(id, cx).map(|s| !s.is_dirty()))
-                .unwrap_or(false);
-            if clean {
-                close_document(id, cx);
-            }
-        }
-        Err(err) => eprintln!("{command}: {err}"),
     }
 }
 

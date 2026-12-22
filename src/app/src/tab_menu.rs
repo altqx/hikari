@@ -94,6 +94,13 @@ fn start_tab_close(
     )
 }
 
+/// The tab's own close button and middle click.
+pub fn close_tab(id: DocumentId, cx: &mut App) {
+    if let Err(err) = start_tab_close(vec![id], "tab", None, cx) {
+        eprintln!("{CLOSE_CMD}: {err}");
+    }
+}
+
 fn confirm_close_all(cx: &mut App) -> Result<Value, CommandError> {
     let count = workspace(cx)?.read(cx).open_documents().len();
     if count == 0 {

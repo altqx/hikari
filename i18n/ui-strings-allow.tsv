@@ -2,7 +2,6 @@
 # Every entry requires a concrete reason and fails CI once stale (no longer present in code).
 path	literal	reason
 src/app/src/lifecycle/help_dialogs.rs	HikariSub	application brand name heading in About, untranslated as in qt-final AboutDialog.qml
-src/app/src/chrome.rs	HikariSub	application brand name in main window title bar
 src/app/src/banners.rs	{}-action-{i}	element id of an inline bar action, never shown
 src/panel-home/src/getting_started_view.rs	accent-{key}	element id of an accent swatch, never shown
 src/panel-home/src/getting_started_view.rs	libass	name of the subtitle renderer library
