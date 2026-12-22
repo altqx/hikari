@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ use hikari_workspace::project_keys::{KeyName, KeySource, resolve_project_key};
 use serde_json::Value;
 
 use crate::panel::SettingsPanelView;
-use crate::qt_page::RowInput;
+use crate::qt_page::{RowInput, SaveTyped};
 
 const WINDOW: WindowId = WindowId(0);
 const TYPING_PAUSE: Duration = Duration::from_millis(500);
@@ -343,7 +344,9 @@ impl SettingsPanelView {
             },
         );
         self.input_subscriptions.push(sub);
-        self.inputs.insert(key, RowInput::new(&state, stored));
+        let id = row.id.clone();
+        let save: SaveTyped = Rc::new(move |this, _, cx| this.apply_typed_names(&id, cx));
+        self.inputs.insert(key, RowInput::new(&state, stored, save));
         state
     }
 

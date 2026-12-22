@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -20,7 +22,7 @@ use hikari_shell::{
 use hikari_theme::UiFont;
 
 use crate::panel::SettingsPanelView;
-use crate::qt_page::{RowInput, body_text_px, input_look, sized_input};
+use crate::qt_page::{RowInput, SaveTyped, body_text_px, input_look, sized_input};
 
 /// qt-final ProjectSettingsPages, in the Project tab's sidebar order.
 pub(crate) const PROJECT_PAGE_IDS: [&str; 6] = [
@@ -901,27 +903,32 @@ impl SettingsPanelView {
         });
         let id = setting.to_owned();
         let shown_key = key.clone();
+        let save: SaveTyped = Rc::new(move |this, raw, cx| {
+            this.show_stored_value(&shown_key);
+            let text = if trim { raw.trim() } else { raw };
+            let before = project_values(WINDOW, cx)
+                .map(|v| text_of(v.values.get(id.as_str())))
+                .unwrap_or_default();
+            if before != text {
+                let value = SettingValue::Text(text.to_owned());
+                let _ = put_project_setting(WINDOW, &id, Some(value), cx);
+            }
+            cx.notify();
+        });
+        let on_leave = Rc::clone(&save);
         let sub = cx.subscribe_in(
             &state,
             window,
             move |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.show_stored_value(&shown_key);
-                    let raw = state.read(cx).value().to_string();
-                    let text = if trim { raw.trim().to_owned() } else { raw };
-                    let before = project_values(WINDOW, cx)
-                        .map(|v| text_of(v.values.get(id.as_str())))
-                        .unwrap_or_default();
-                    if before != text {
-                        let _ =
-                            put_project_setting(WINDOW, &id, Some(SettingValue::Text(text)), cx);
-                    }
-                    cx.notify();
+                    let raw = state.read(cx).value();
+                    on_leave(this, &raw, cx);
                 }
             },
         );
         self.input_subscriptions.push(sub);
-        self.inputs.insert(key, RowInput::new(&state, current));
+        self.inputs
+            .insert(key, RowInput::new(&state, current, save));
         state
     }
 }
