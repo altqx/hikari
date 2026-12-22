@@ -14,6 +14,7 @@ mod background_open;
 mod banners;
 mod chapters_wiring;
 mod chrome;
+mod comparison;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
@@ -687,7 +688,7 @@ fn install_standard_globals(
     if !cx.has_global::<I18nHandle>() {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let i18n = cx.new(|cx| {
-            let mut entity = I18nEntity::bundled();
+            let mut entity = I18nEntity::bundled_from_env();
             entity.bind_settings(&settings, WindowId(0), cx);
             entity
         });
@@ -1385,6 +1386,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

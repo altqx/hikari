@@ -1,10 +1,11 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, RenderOnce,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, accesskit,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Task, Window, accesskit, anchored, canvas, deferred,
+    div, point, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -1097,8 +1098,22 @@ enum SpinArrow {
 
 type SpinFormat = Box<dyn Fn(&str) -> String>;
 
+impl SpinArrow {
+    const fn steps(self) -> i64 {
+        match self {
+            Self::Up => 1,
+            Self::Down => -1,
+        }
+    }
+}
+
+struct HeldArrow {
+    repeated: bool,
+    _repeat: Task<()>,
+}
+
 /// qt-final's `SpinBox`: centred digits between an 8 px left inset and two 12 × 10 step
-/// arrows 4 px from the right edge; Up/Down and the wheel step it, typing commits on Enter
+/// arrows 4 px from the right edge; Up/Down step it, typing commits on Enter
 /// or when focus leaves.
 pub struct SpinBox {
     input: Entity<InputState>,
@@ -1111,6 +1126,7 @@ pub struct SpinBox {
     aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
     format: Option<SpinFormat>,
+    held: Option<HeldArrow>,
     _input_sub: Subscription,
 }
 
@@ -1152,6 +1168,7 @@ impl SpinBox {
             aria_label: None,
             hovered: None,
             format: None,
+            held: None,
             _input_sub: sub,
         }
     }
@@ -1247,6 +1264,43 @@ impl SpinBox {
         parse_value(&self.input.read(cx).value(), self.decimals)
     }
 
+    /// Presses a step arrow: takes the focus, so typing goes to this box, and starts QtQuick's
+    /// auto-repeat, 300 ms before the first repeat and 100 ms between them.
+    fn hold(&mut self, arrow: SpinArrow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.commit_text(window, cx);
+        let focus = self.input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let repeat = cx.spawn_in(window, async move |this, cx| {
+            let mut wait = Duration::from_millis(300);
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = Duration::from_millis(100);
+                let stepped = this.update_in(cx, |this, window, cx| {
+                    if let Some(held) = &mut this.held {
+                        held.repeated = true;
+                    }
+                    this.step_by(arrow.steps(), window, cx);
+                });
+                if stepped.is_err() {
+                    return;
+                }
+            }
+        });
+        self.held = Some(HeldArrow {
+            repeated: false,
+            _repeat: repeat,
+        });
+    }
+
+    fn release(&mut self, arrow: SpinArrow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held.take().is_none_or(|held| !held.repeated) {
+            self.step_by(arrow.steps(), window, cx);
+        }
+    }
+
     fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.parse_text(cx).unwrap_or(self.value);
         self.set_value(value, window, cx);
@@ -1282,10 +1336,18 @@ impl SpinBox {
                 this.hovered = hovered.then_some(which);
                 cx.notify();
             }))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.step_by(if up { 1 } else { -1 }, window, cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    window.prevent_default();
+                    this.hold(which, window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.held = None),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.release(which, window, cx)))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -1339,29 +1401,18 @@ impl Render for SpinBox {
         if let Some(label) = self.aria_label.clone() {
             frame = frame.aria_label(label);
         }
-        frame = frame
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let steps = match event.keystroke.key.as_str() {
-                    "up" => 1,
-                    "down" => -1,
-                    "pageup" => 10,
-                    "pagedown" => -10,
-                    _ => return,
-                };
-                this.commit_text(window, cx);
-                this.step_by(steps, window, cx);
-                cx.stop_propagation();
-            }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                let dy = match event.delta {
-                    ScrollDelta::Lines(lines) => lines.y,
-                    ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
-                };
-                if dy.abs() >= 0.5 {
-                    this.step_by(dy.signum() as i64, window, cx);
-                    cx.stop_propagation();
-                }
-            }));
+        frame = frame.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            let steps = match event.keystroke.key.as_str() {
+                "up" => 1,
+                "down" => -1,
+                "pageup" => 10,
+                "pagedown" => -10,
+                _ => return,
+            };
+            this.commit_text(window, cx);
+            this.step_by(steps, window, cx);
+            cx.stop_propagation();
+        }));
         if !self.disabled {
             frame = frame
                 .child(self.arrow(SpinArrow::Up, height, &c, cx))

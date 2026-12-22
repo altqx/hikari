@@ -1,11 +1,15 @@
+use std::sync::Arc;
+
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, ClipboardItem, Entity,
     FocusHandle, Focusable as _, Pixels, Point, SharedString, Window,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_document::Selection;
+use hikari_grid_core::LineComparison;
 use hikari_panel_grid::{
     GridActiveLineEvent, GridClickEvent, GridView, ScrollbarMode, copy_selected_lines,
+    grid_comparison,
 };
 use hikari_panel_reference::{
     ReferenceAction, ReferenceMenuItem, ReferencePanel, also_in, context_menu,
@@ -49,9 +53,10 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
                     ev.diff.draft.then(|| s.draft_record()),
                 )
             };
+            let comparison = reference_marks(cx);
             grid.update(cx, |g, cx| {
                 if let Some(doc) = doc {
-                    g.set_document(doc, None, cx);
+                    g.set_document(doc, comparison.as_deref(), cx);
                 }
                 if let Some(sel) = sel {
                     let anchor = sel.anchor;
@@ -78,9 +83,10 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
                 )
             };
             let anchor = sel.anchor;
+            let comparison = reference_marks(cx);
             grid.update(cx, |g, cx| {
                 g.reset_original_columns();
-                g.set_document(doc, None, cx);
+                g.set_document(doc, comparison.as_deref(), cx);
                 g.set_selection(sel, anchor, cx);
                 g.set_draft(draft, cx);
                 g.reveal_active_row(cx);
@@ -89,6 +95,25 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
         None => {
             grid.update(cx, |g, cx| g.clear_document(cx));
         }
+    }
+}
+
+fn reference_marks(cx: &App) -> Option<Arc<[LineComparison]>> {
+    let reference = workspace_entity(cx)?.read(cx).reference();
+    grid_comparison(reference, cx)
+}
+
+/// Repaints the reference's difference marks after a comparison started, changed or ended.
+pub(super) fn refresh_reference_marks(cx: &mut App) {
+    let grid = cx
+        .try_global::<ReferenceState>()
+        .and_then(|state| state.grid.as_ref()?.upgrade());
+    if let (Some(grid), Some(session)) = (grid, reference_session_entity(cx)) {
+        let document = session.read(cx).document().clone();
+        let comparison = reference_marks(cx);
+        grid.update(cx, |g, cx| {
+            g.set_document(document, comparison.as_deref(), cx);
+        });
     }
 }
 

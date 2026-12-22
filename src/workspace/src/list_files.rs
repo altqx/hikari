@@ -1151,7 +1151,7 @@ impl ListFile {
             match step {
                 Step::WaitBg(queue) => queue.finish_writes(),
                 Step::RunSync(disk, items, meta, previous) => {
-                    if self.run_sync_attempt(disk, items, meta, previous) == ListWrite::Waiting {
+                    if self.run_sync_attempt(disk, items, meta, previous) != ListWrite::Written {
                         return false;
                     }
                 }
