@@ -33,15 +33,21 @@ pub enum CompileFailure {
 }
 
 impl Problem {
-    pub(crate) fn in_file(root: &Path, diagnostic: HssDiagnostic) -> Self {
+    pub(crate) fn in_file(root: &Path, source: &[u8], diagnostic: HssDiagnostic) -> Self {
         let file = match &diagnostic.kind {
             HssDiagnosticKind::IncludePlayResMismatch { file }
             | HssDiagnosticKind::IncludeChaptersDropped { file } => root.with_file_name(file),
             _ => root.to_path_buf(),
         };
+        let line = match &diagnostic.kind {
+            HssDiagnosticKind::ScriptPathDoesNotFitAss { path } => {
+                field_line(source, "automation", path)
+            }
+            _ => diagnostic.pos.line.max(1),
+        };
         Self {
             file,
-            line: diagnostic.pos.line.max(1),
+            line,
             column: diagnostic.pos.column.max(1),
             kind: ProblemKind::Source(diagnostic.kind),
         }
