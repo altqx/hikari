@@ -49,6 +49,7 @@ const WIDE: f32 = 640.0;
 const WIDE_FORM: f32 = 420.0;
 const LEAST_FORM: f32 = 160.0;
 const LEAST_PREVIEW: f32 = 200.0;
+const PREVIEW_WITHOUT_ROWS: f32 = 76.0;
 
 fn first_frame_ms(media: &MediaSessionEntity) -> Option<i64> {
     let tl = media.timeline();
@@ -748,10 +749,27 @@ impl Render for ShiftTimesPanel {
             .child(self.footer(cx));
         let form = self.form(window, cx);
         let body = div().size_full().flex();
+        let has_rows = self
+            .preview
+            .as_ref()
+            .is_ok_and(|preview| !preview.rows.is_empty());
         let body = if wide {
             body.child(form.w(px(WIDE_FORM)).h_full().flex_shrink_0())
                 .child(div().w(px(1.0)).h_full().flex_shrink_0().bg(rgba(c.line)))
-                .child(preview.h_full())
+                .child(
+                    preview
+                        .h_full()
+                        .when(!has_rows, |preview| preview.justify_center()),
+                )
+        } else if !has_rows {
+            let (above, between, below) =
+                free_space_as_qt_grid_shares_it(f32::from(self.form_scroll.bounds().size.height));
+            body.flex_col()
+                .child(free_space(above))
+                .child(form.w_full().min_h(px(LEAST_FORM)))
+                .child(free_space(between))
+                .child(preview.flex_none().w_full())
+                .child(free_space(below))
         } else {
             body.flex_col()
                 .child(form.w_full().min_h(px(LEAST_FORM)))
@@ -768,6 +786,20 @@ impl Render for ShiftTimesPanel {
             .child(measure_width(&self.width, cx))
             .child(body)
     }
+}
+
+fn free_space_as_qt_grid_shares_it(form: f32) -> (f32, f32, f32) {
+    let form = form.max(LEAST_FORM);
+    let above = form / (form + PREVIEW_WITHOUT_ROWS) / 2.0;
+    (above, 0.5, 0.5 - above)
+}
+
+fn free_space(share: f32) -> gpui::Div {
+    div()
+        .flex_none()
+        .flex_basis(px(0.0))
+        .flex_grow(share)
+        .min_h(px((LEAST_PREVIEW - PREVIEW_WITHOUT_ROWS) * share))
 }
 
 pub struct ShiftTimesPanelRegistration;

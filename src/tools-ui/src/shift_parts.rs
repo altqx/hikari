@@ -974,6 +974,7 @@ pub fn shift_preview(
         .flat_map(|p| &p.rows)
         .map(|row| preview_row(tool, row, width - 2.0 * GAP, window, cx))
         .collect();
+    let fills_pane = tool == ShiftTool::Postprocessor || !rows.is_empty();
     let more = preview.filter(|p| p.more > 0).map(|p| {
         div().m(px(GAP)).text_color(rgba(c.muted)).child(count_text(
             "time-shift-more-line-s-change",
@@ -982,8 +983,7 @@ pub fn shift_preview(
         ))
     });
     div()
-        .flex_1()
-        .min_h_0()
+        .when(fills_pane, |pane| pane.flex_1().min_h_0())
         .flex()
         .flex_col()
         .child(rule_line(cx))
