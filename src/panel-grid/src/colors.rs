@@ -4,7 +4,8 @@ use std::sync::Arc;
 use gpui::{Hsla, Rgba};
 use hikari_grid_core::{ComparisonKind, MarkColour, Rgb, RowMark, SpellMarksFn};
 use hikari_seams::{
-    ProblemMarkersSnapshot, ProblemSeverity, RowMarkKind, RowMarksSnapshot, SpellChecker, SpellMark,
+    MarkColour as SeamMarkColour, ProblemMarkersSnapshot, ProblemSeverity, RowMarkKind,
+    RowMarksSnapshot, SpellChecker, SpellMark,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use hikari_theme::{Colour, ResolvedTheme, Roles, SyntaxRole};
@@ -233,6 +234,7 @@ pub fn collect_gutter_row_marks(
                     RowMarkKind::ReviewThread { thread_id } => {
                         (MarkColour::Accent, format!("Review thread {thread_id}"))
                     }
+                    RowMarkKind::Noted { colour, note } => (noted_colour(*colour), note.clone()),
                 };
                 out.entry(line_id)
                     .or_default()
@@ -242,6 +244,16 @@ pub fn collect_gutter_row_marks(
     }
 
     out
+}
+
+const fn noted_colour(colour: SeamMarkColour) -> MarkColour {
+    match colour {
+        SeamMarkColour::Accent => MarkColour::Accent,
+        SeamMarkColour::Warning => MarkColour::Warning,
+        SeamMarkColour::Danger => MarkColour::Danger,
+        SeamMarkColour::Success => MarkColour::Success,
+        SeamMarkColour::Muted => MarkColour::Muted,
+    }
 }
 
 /// Bridges `hikari-seams` [`SpellChecker`] into [`hikari_grid_core::LineTableModel::set_spelling`].
