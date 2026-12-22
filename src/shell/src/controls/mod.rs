@@ -42,7 +42,7 @@ pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
 pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
-pub use quick_frame::QuickPlace;
+pub use quick_frame::{QuickPlace, replace_open};
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
@@ -51,7 +51,7 @@ pub use range::{
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,
-    RADIUS, button_height, darker, focus_outline, label_height, over, paint_check_mark,
+    RADIUS, body_text, button_height, darker, focus_outline, label_height, over, paint_check_mark,
     paint_chevron, popover_shadow, qt_uniform_cells, rgba, with_opacity,
 };
 pub use surface::{

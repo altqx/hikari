@@ -1090,7 +1090,7 @@ impl Render for WindowChrome {
             .w_full()
             .h(px(height))
             .bg(colour_to_rgba(roles.background()))
-            .text_size(type_role_size(13.0))
+            .text_size(type_role_size(13.0, cx))
             .text_color(colour_to_rgba(roles.text()))
             .when(theme.theme_type.is_high_contrast(), |d| {
                 d.border_b_1().border_color(colour_to_rgba(roles.line()))

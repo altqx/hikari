@@ -2453,7 +2453,7 @@ impl Render for ToastHost {
         let mut stack = div()
             .absolute()
             .bottom(px(
-                ThemeMetrics::STATUS_BAR_HEIGHT + ThemeMetrics::SPACING[2]
+                crate::status_bar::status_bar_height(cx) + ThemeMetrics::SPACING[2]
             ))
             .w(px(TOAST_WIDTH))
             .flex()

@@ -19,8 +19,8 @@ use crate::text_menu::TextMenu;
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::range::requested_number;
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
-    offset_shadow, over, paint_chevron, rgba,
+    CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, body_text, button_height, focus_outline,
+    label_height, offset_shadow, over, paint_chevron, rgba,
 };
 use super::tier_chip::TierChip;
 use super::tooltip::with_tooltip;
@@ -254,7 +254,7 @@ impl TextField {
         self
     }
 
-    /// Overrides the 24 px frame height, for fields qt-final sizes explicitly.
+    /// Overrides the frame height, for fields qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -284,7 +284,7 @@ impl RenderOnce for TextField {
         }
         let (family, size) = match self.font {
             Some((family, size)) => (Some(family), size),
-            None => (None, BODY_TEXT),
+            None => (None, f32::from(body_text(cx))),
         };
         let mut input = Input::new(&self.state)
             .appearance(false)
@@ -327,12 +327,11 @@ impl RenderOnce for TextField {
                 menu.attach(frame, cx)
             };
         }
-        if let Some(height) = self.height {
-            frame = frame.h(px(height));
-        }
+        let height = self.height.unwrap_or_else(|| button_height(window, cx));
         let mut frame = frame
             .id(self.id)
             .relative()
+            .h(px(height))
             .pl(px(self.left_padding))
             .pr(px(self.right_padding))
             .child(input);
@@ -456,7 +455,7 @@ impl RenderOnce for TextArea {
         };
         let (family, size) = match self.font {
             Some((family, size)) => (Some(family), size),
-            None => (None, BODY_TEXT),
+            None => (None, f32::from(body_text(cx))),
         };
         let mut input = padded_text_area(Textarea::new(&self.state))
             .appearance(false)
@@ -934,7 +933,7 @@ impl EditableComboBox {
         self
     }
 
-    /// Overrides the 24 px frame height, for boxes qt-final sizes explicitly.
+    /// Overrides the frame height, for boxes qt-final sizes explicitly.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
         self
@@ -982,7 +981,11 @@ impl RenderOnce for EditableComboBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(self.font.as_ref().map_or(BODY_TEXT, |(_, size)| *size)))
+            .text_size(
+                self.font
+                    .as_ref()
+                    .map_or(body_text(cx), |(_, size)| px(*size)),
+            )
             .text_color(rgba(if enabled { c.text } else { c.disabled }));
         if let Some((family, _)) = self.font {
             input = input.font_family(family);
@@ -1637,7 +1640,7 @@ impl Render for SpinBox {
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
-            .text_size(px(BODY_TEXT))
+            .text_size(body_text(cx))
             .text_center()
             .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
         let shown = |value| shown_number(value, self.decimals);

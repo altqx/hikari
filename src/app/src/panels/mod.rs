@@ -196,15 +196,15 @@ fn default_side_bars(project: bool, window_width: f32, cx: &App) -> SideBarFrame
     state
 }
 
-fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32) -> Area {
+fn middle_area(window: &Window, sidebars: &SideBarFrameState, middle_min: f32, cx: &App) -> Area {
     let size = window.bounds().size;
     let (left, _, right) = sidebars.resolved_widths(f32::from(size.width), middle_min);
     Area {
         width: (f32::from(size.width) - left - right).max(320.0),
         height: (f32::from(size.height)
             - ThemeMetrics::TITLE_BAR_HEIGHT
-            - ThemeMetrics::STATUS_BAR_HEIGHT)
-            .max(240.0),
+            - hikari_shell::status_bar::status_bar_height(cx))
+        .max(240.0),
         editor_natural: EDITOR_NATURAL_HEIGHT,
     }
 }
@@ -347,7 +347,7 @@ pub(crate) fn build_dock(
     let default_side_bars = default_side_bars(false, window_width, cx);
     let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
     sidebars.rtl = rtl;
-    let area = middle_area(window, &sidebars, 0.0);
+    let area = middle_area(window, &sidebars, 0.0, cx);
     let preset = saved
         .as_ref()
         .and_then(|(arrangement, _)| arrangement.preset())
@@ -976,7 +976,7 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
     }
     let sidebars = dock.read(cx).sidebars().clone();
     let middle_min = dock.read(cx).middle_least_width(cx);
-    let area_size = middle_area(window, &sidebars, middle_min);
+    let area_size = middle_area(window, &sidebars, middle_min, cx);
     let panel = |name: &str| catalog.get(name).map(|e| e.panel_view());
     let Some(tree) = preset_layout(tree_for, area_size, &panel, cx) else {
         return;

@@ -11,7 +11,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_document::{LoadHandle, LoadPhase, LoadProgress};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
 use crate::commands::CommandRegistry;
@@ -1050,7 +1050,11 @@ impl StatusBarHost {
     }
 }
 
-const STATUS_FONT_SIZE: f32 = 11.0;
+/// qt-final's `StatusBar.implicitHeight`: 24 px, or taller when the program font needs it.
+pub fn status_bar_height(cx: &App) -> f32 {
+    let line = UiFont::current(cx).role_line_height(TypeRole::CAPTION);
+    ThemeMetrics::STATUS_BAR_HEIGHT.max(f32::from(line))
+}
 const STATUS_MARGIN: f32 = 12.0;
 const STATUS_FIELD_SPACING: f32 = 16.0;
 const LABEL_SENTINEL: &str = "\u{E000}";
@@ -1363,14 +1367,14 @@ impl Render for StatusBarHost {
             .flex_row_for(dir)
             .items_center()
             .justify_between()
-            .h(px(ThemeMetrics::STATUS_BAR_HEIGHT))
+            .h(px(status_bar_height(cx)))
             .w_full()
             .px(px(STATUS_MARGIN))
             .gap(px(STATUS_FIELD_SPACING))
             .bg(bg)
             .border_t_1()
             .border_color(border)
-            .text_size(px(STATUS_FONT_SIZE))
+            .type_role(TypeRole::CAPTION, cx)
             .text_color(text)
             .on_mouse_down(
                 MouseButton::Right,
