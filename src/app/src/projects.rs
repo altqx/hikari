@@ -37,6 +37,7 @@ const REVIEW_CLOSE: &str = "documents.review_close";
 const LAST_TABS: &str = "project.last_tabs";
 const REOPEN_TABS: &str = "project.reopen_tabs";
 const TRUST: &str = "project.trust";
+const RELOAD: &str = "project.reload";
 const TRUST_NOT_NOW: &str = "project.trust_not_now";
 const KEY_VALUES_SETTINGS: &str = "project.key_values_settings";
 const KEY_VALUES_CLOSE: &str = "project.key_values_close";
@@ -236,13 +237,28 @@ fn bind(window: WindowId, root: &Path, cx: &mut App) {
     }
     if let Some(file) = load_project_tier(window, cx) {
         post_file_notices(&file, cx);
-        let trust = trust_text(root, &file, cx);
-        let key_values = file.ai_key_names().values_found;
-        update_bars(window, cx, |bars| {
-            bars.trust = trust;
-            bars.key_values = key_values;
-            bars.offer = None;
-        });
+        update_bars(window, cx, |bars| bars.offer = None);
+        refresh_bars(window, root, &file, cx);
+    }
+}
+
+fn refresh_bars(window: WindowId, root: &Path, file: &ProjectFile, cx: &mut App) {
+    let trust = trust_text(root, file, cx);
+    let key_values = file.ai_key_names().values_found;
+    update_bars(window, cx, |bars| {
+        bars.trust = trust;
+        bars.key_values = key_values;
+    });
+}
+
+/// Reads the project's files again after an edit.
+fn reload(window: WindowId, cx: &mut App) {
+    let Some(root) = projects(cx).and_then(|p| p.read(cx).root(window).map(Path::to_path_buf))
+    else {
+        return;
+    };
+    if let Some(file) = load_project_tier(window, cx) {
+        refresh_bars(window, &root, &file, cx);
     }
 }
 
@@ -630,6 +646,11 @@ fn register_commands(cx: &mut App) {
         reg.register_handler(TRUST, |_, window, cx| {
             let target = command_window(window, cx);
             trust_window(target, cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler(RELOAD, |_, window, cx| {
+            let target = command_window(window, cx);
+            reload(target, cx);
             Ok(Value::Null)
         });
         reg.register_handler(TRUST_NOT_NOW, |_, window, cx| {
