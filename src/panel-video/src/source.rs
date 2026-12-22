@@ -152,6 +152,16 @@ pub trait VideoFrameSource: Send + Sync + 'static {
         false
     }
 
+    /// The frame that could not be decoded, until the next seek or Play.
+    fn failed_frame(&self) -> Option<i64> {
+        None
+    }
+
+    /// Whether playback reached the end of the video, until the next seek or Play.
+    fn ended(&self) -> bool {
+        false
+    }
+
     /// The frame the source last presented, for sources that play on their own clock.
     fn presented_frame(&self) -> Option<i64> {
         None

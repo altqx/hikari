@@ -217,6 +217,7 @@ impl Loader {
                 extradata: self.extradata,
                 next_line_id: self.next_line_id,
                 frame_rate: None,
+                native: None,
             },
             diagnostics: self.diagnostics,
         }

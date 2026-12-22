@@ -26,6 +26,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
+use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{
@@ -116,6 +117,7 @@ pub struct SettingsPanelView {
     pub(crate) style_choices: Option<crate::own_rows::StyleChoices>,
     pub(crate) output_devices: crate::output_devices::OutputDevices,
     pub(crate) content_scroll: ScrollHandle,
+    pub(crate) project_keys: Option<ProjectKeysPage>,
     search_query: String,
     search_result: Option<CatalogueSearchResult>,
     plugin_rows: Vec<PluginCatalogueRow>,
@@ -200,6 +202,7 @@ impl SettingsPanelView {
             style_choices: None,
             output_devices: crate::output_devices::OutputDevices::default(),
             content_scroll: ScrollHandle::new(),
+            project_keys: None,
             search_query: String::new(),
             search_result: None,
             plugin_rows: Vec::new(),
@@ -529,6 +532,7 @@ impl SettingsPanelView {
             &self.expanded_pages,
             self.search_result.as_ref(),
             &crate::project_pages::extra_project_pages(cx),
+            &|page| self.project_section_keys(page, cx),
         )
     }
 
@@ -847,6 +851,10 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
                 HotkeyWindow::Global,
             ));
             reg.register_handler(SETTINGS_COMMAND_ID, |args, _window, cx| {
+                if let Some(page) = args.get("page").and_then(|v| v.as_str()) {
+                    crate::dialog::open_settings_page(page, false, cx);
+                    return Ok(json!({ "dialog": crate::dialog::SETTINGS_DIALOG_ID }));
+                }
                 let link = args
                     .get("link")
                     .and_then(|v| v.as_str())

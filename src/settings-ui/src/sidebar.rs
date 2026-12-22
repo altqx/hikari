@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use hikari_i18n::I18n;
 use hikari_settings::{
     CATALOGUE_PAGES, CATALOGUE_SECTIONS, CatalogueSearchResult, catalogue_pages,
+    catalogue_section_title,
 };
 use hikari_shell::{SettingsPageId, SettingsPageMeta, SettingsTab};
 
@@ -130,6 +131,7 @@ pub fn build_sidebar_entries(
     expanded_pages: &BTreeSet<String>,
     search: Option<&CatalogueSearchResult>,
     extra_project_pages: &[SettingsPageId],
+    project_sections: &dyn Fn(&str) -> Option<Vec<&'static str>>,
 ) -> Vec<SidebarEntry> {
     let tr = |id: &'static str| i18n.get(id);
     let mut merged: Vec<MergedPage> = Vec::new();
@@ -232,8 +234,22 @@ pub fn build_sidebar_entries(
             continue;
         }
 
-        let visible_sections: Vec<&MergedSection> = page
-            .sections
+        let sections = match (tab == SettingsTab::Project)
+            .then(|| project_sections(&page.id))
+            .flatten()
+        {
+            Some(keys) => keys
+                .into_iter()
+                .map(|key| MergedSection {
+                    id: key.to_owned(),
+                    title: catalogue_section_title(key, &tr),
+                    project: true,
+                    yours: false,
+                })
+                .collect(),
+            None => page.sections,
+        };
+        let visible_sections: Vec<&MergedSection> = sections
             .iter()
             .filter(|sec| match tab {
                 SettingsTab::Yours => sec.yours,

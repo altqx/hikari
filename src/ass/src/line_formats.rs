@@ -311,6 +311,7 @@ pub fn load_line_formats(bytes: &[u8]) -> Loaded {
             extradata: Vec::new(),
             next_line_id,
             frame_rate: None,
+            native: None,
         },
         diagnostics,
     }
