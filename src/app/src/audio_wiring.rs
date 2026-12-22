@@ -21,7 +21,8 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 use crate::audio_open::{
-    AudioOpen, AudioSources, AudioStep, cache_settings, open_and_wait, open_in_background,
+    AudioOpen, AudioSources, AudioStep, cache_settings, dismiss_track_question, open_and_wait,
+    open_in_background,
 };
 use crate::media_tabs::{audio_of_video, audio_settled};
 use crate::panels::{PRESET_TIMING, current_preset};
@@ -220,6 +221,7 @@ pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
 pub(crate) fn cancel_audio_open(cx: &mut App) {
     if cx.has_global::<AppAudioHandle>() {
         cx.global_mut::<AppAudioHandle>().opening = None;
+        dismiss_track_question(cx);
         show_audio_loading(None, cx);
     }
 }
@@ -361,9 +363,11 @@ pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: 
                 install_in_main_window(&path, &audio, cx);
             }
         }
-        AudioStep::Failed => {
+        AudioStep::Failed { declined } => {
             close_audio(cx);
-            on_failure(cx);
+            if !declined {
+                on_failure(cx);
+            }
             audio_settled(cx);
         }
     };

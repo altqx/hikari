@@ -6,10 +6,15 @@ use futures::{FutureExt, StreamExt};
 use gpui::{App, Task};
 use hikari_audio_core::{
     AudioBox, AudioBoxState, AudioCacheSettings, DisplayAudio, HelperAudioClient, LogLevel,
-    delete_old_audio_cache, legacy_accepted_streams,
+    audio_box::ChooserAnswerFn, delete_old_audio_cache, legacy_accepted_streams,
 };
 use hikari_settings::{WindowId, ids};
-use hikari_shell::{I18nHandle, LogSeverity, SettingsHandle, log_notice};
+use hikari_shell::{
+    I18nHandle, LogSeverity, PickRequest, QuickPickItem, SettingsHandle, dismiss_from, log_notice,
+    pick_from,
+};
+
+const TRACK_QUESTION: &str = "audio-track";
 
 /// Where audio is read and kept: the media helper program, and the user's cache folders.
 #[derive(Clone, Default)]
@@ -33,12 +38,13 @@ pub(crate) enum AudioStep {
     Indexing { percent: i64 },
     Reading(Arc<DisplayAudio>, f32),
     Ready(Arc<DisplayAudio>),
-    Failed,
+    Failed { declined: bool },
 }
 
 enum BoxEvent {
     Changed,
     Log(String, LogLevel),
+    ChooseTrack(Vec<String>, ChooserAnswerFn),
 }
 
 pub(crate) fn cache_settings(folders: Option<&AudioFolders>, cx: &App) -> AudioCacheSettings {
@@ -88,12 +94,15 @@ pub(crate) fn open_in_background(
 ) -> AudioOpen {
     let audio_box = Arc::new(new_box(helper, &settings));
     let (events, mut heard) = unbounded();
-    let log = events.clone();
+    let (log, ask) = (events.clone(), events.clone());
     audio_box.set_observer(Some(Arc::new(move || {
         let _ = events.unbounded_send(BoxEvent::Changed);
     })));
     audio_box.set_log(Some(Arc::new(move |text, level| {
         let _ = log.unbounded_send(BoxEvent::Log(text.to_owned(), level));
+    })));
+    audio_box.set_chooser(Some(Arc::new(move |rows, answer| {
+        let _ = ask.unbounded_send(BoxEvent::ChooseTrack(rows, answer));
     })));
     let (opened, path) = (Arc::clone(&audio_box), path.to_string_lossy().into_owned());
     cx.background_executor()
@@ -105,6 +114,10 @@ pub(crate) fn open_in_background(
                 None => return,
                 Some(BoxEvent::Log(text, level)) => {
                     cx.update(|cx| report(text, level, cx));
+                    continue;
+                }
+                Some(BoxEvent::ChooseTrack(rows, answer)) => {
+                    cx.update(|cx| choose_track(rows, answer, cx));
                     continue;
                 }
                 Some(BoxEvent::Changed) => audio_box.state(),
@@ -122,7 +135,9 @@ pub(crate) fn open_in_background(
                 (AudioBoxState::Loading, None) => continue,
                 (AudioBoxState::Ready, Some(audio)) => break AudioStep::Ready(audio),
                 (AudioBoxState::Ready, None) | (AudioBoxState::Closed, _) => {
-                    break AudioStep::Failed;
+                    break AudioStep::Failed {
+                        declined: audio_box.declined(),
+                    };
                 }
             };
             cx.update(|cx| on_step(step, cx));
@@ -181,9 +196,35 @@ fn report(text: String, level: LogLevel, cx: &mut App) {
         LogLevel::Warning => LogSeverity::Warning,
         LogLevel::Debug => return,
     };
-    let title = cx.try_global::<I18nHandle>().map(|h| {
-        let i18n = h.0.read(cx);
-        i18n.get("main-window-open-audio-ad926a47").into_owned()
-    });
-    log_notice(cx, severity, title.unwrap_or_default(), text);
+    let title = translated("main-window-open-audio-ad926a47", cx);
+    log_notice(cx, severity, title, text);
+}
+
+fn translated(id: &str, cx: &App) -> String {
+    cx.try_global::<I18nHandle>()
+        .map(|h| h.0.read(cx).get(id).into_owned())
+        .unwrap_or_default()
+}
+
+fn choose_track(rows: Vec<String>, answer: ChooserAnswerFn, cx: &mut App) {
+    let items = rows
+        .into_iter()
+        .enumerate()
+        .map(|(row, label)| QuickPickItem::new(row.to_string(), label))
+        .collect();
+    let request = PickRequest {
+        asker: TRACK_QUESTION,
+        title: translated("audio-choose-the-audio-track", cx),
+        items,
+        ..PickRequest::default()
+    };
+    pick_from(
+        request,
+        |row, _| answer(row.and_then(|row| row.parse().ok())),
+        cx,
+    );
+}
+
+pub(crate) fn dismiss_track_question(cx: &mut App) {
+    dismiss_from(TRACK_QUESTION, cx);
 }
