@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FontWeight, KeyDownEvent, Pixels, SharedString, Window,
-    canvas, div, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, KeyDownEvent, Pixels,
+    SharedString, Window, canvas, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_shell::controls::{
@@ -73,6 +73,13 @@ fn index_of<T: PartialEq>(choices: &[(T, &str)], value: &T) -> usize {
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
+}
+
+// GPUI clicks a focused button on Enter; Qt's buttons pass Enter on to the panel.
+fn leave_enter_to_the_panel(event: &KeyDownEvent, window: &mut Window, _: &mut App) {
+    if event.keystroke.key == "enter" {
+        window.prevent_default();
+    }
 }
 
 impl FindReplacePanelView {
@@ -227,7 +234,11 @@ impl FindReplacePanelView {
                     .border_color(rgba(colours.accent))
             })
             .when(!on, |d| d.hover(move |s| s.bg(raised)))
-            .on_click(cx.listener(move |this, _, _, cx| set(this, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !event.is_keyboard() {
+                    set(this, cx);
+                }
+            }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
                     cx.stop_propagation();
@@ -870,6 +881,7 @@ impl Render for FindReplacePanelView {
         div()
             .id("search-tool")
             .track_focus(&self.focus_handle)
+            .capture_key_down(leave_enter_to_the_panel)
             .on_key_down(cx.listener(Self::handle_key))
             .relative()
             .flex()
