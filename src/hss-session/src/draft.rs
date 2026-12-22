@@ -47,6 +47,19 @@ impl<'a> Draft<'a> {
         }
     }
 
+    /// Adds `added`, blocks of one kind, after the last of that kind, or where the kind goes when there is none.
+    pub(crate) fn insert_in_order(&mut self, added: Vec<DraftBlock<'a>>) {
+        let Some(order) = added.first().map(|block| block.canonical_order()) else {
+            return;
+        };
+        let at = self
+            .blocks
+            .iter()
+            .rposition(|block| block.canonical_order() <= order)
+            .map_or(0, |last| last + 1);
+        self.blocks.splice(at..at, added);
+    }
+
     pub(crate) fn encode(&self) -> Vec<u8> {
         encode_with_blocks(
             self.opened,

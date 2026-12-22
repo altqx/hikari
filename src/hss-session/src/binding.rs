@@ -1,6 +1,7 @@
+use crate::attachments::{AddedFile, Attachments, MissingFile, lost_files};
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
-use crate::info::{InfoPair, lost_info, reconcile_info};
+use crate::info::{InfoPair, reconcile_info};
 use crate::media::{LocalPath, Media, unheld_sections};
 use crate::project::{
     IncludedContent, Origin, OriginKind, Projection, effective_styles, info_pairs, line_data,
@@ -13,13 +14,14 @@ use crate::reconcile::{
 use crate::rows::LockReason;
 use crate::save_as::HSS_EXTENSION;
 use crate::styles::{lost_styles, reconcile_styles};
+use crate::tool_info::{NewNote, ToolInfo, reconcile_notes, reconcile_srv3};
 use hikari_document::{ImportHookFn, Loaded, SubtitleDocument};
 use hikari_hss::{
-    HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError, IncludeLimits,
-    IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
+    BlockMeta, GroupBlock, HssBlock, HssDiagnostic, HssDocument, HssId, IdError, IncludeError,
+    IncludeLimits, IncludeResolver, ReadOnlyReason, encode_block, parse_hss, resolve_includes,
 };
 use hikari_subtitle::{
-    DocumentParts, Line, LineId, NativeSource, Record, SectionKind, StyleRecord,
+    DocumentParts, GroupMarker, Line, LineId, NativeSource, Record, SectionKind, StyleRecord,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -83,36 +85,48 @@ pub struct HssBinding {
     baseline_info: Vec<InfoPair>,
     baseline_styles: Vec<StyleRecord>,
     baseline_media: Media,
+    attachments: Attachments,
     include_problem: Option<IncludeProblem>,
     diagnostics: Vec<HssDiagnostic>,
-    ids_of_new_lines: Mutex<HashMap<LineId, HssId>>,
+    new_ids: Mutex<NewIds>,
 }
 
-/// The bytes to write, and the paths they leave out.
+/// The ids given to what was added since the file was opened, so every save writes the same ones.
+#[derive(Debug, Default)]
+struct NewIds {
+    lines: HashMap<LineId, HssId>,
+    notes: HashMap<NewNote, HssId>,
+}
+
+/// The bytes to write, the paths they leave out, and the files to write beside them.
 #[derive(Debug, Clone)]
 pub struct HssSave {
     pub bytes: Vec<u8>,
     pub local_paths: Vec<LocalPath>,
+    pub added_files: Vec<AddedFile>,
 }
 
 /// Opens `.hss` bytes as a Document that carries its [`HssBinding`]. Errors in the file open it read-only, as the format says, so this never fails.
 pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
     let parsed = parse_hss(bytes);
-    let (included, include_problem) = resolve(&parsed.document, includes);
+    let (included, include_problem) = resolve(&parsed.document, includes.as_ref());
     let projection = project(&parsed.document, included.as_ref());
-    let media = Media::of(&SubtitleDocument::new(projection.parts.clone()));
+    let mut document = SubtitleDocument::new(projection.parts);
+    let attachments = Attachments::load(&parsed.document.header, includes.as_ref(), &mut document);
+    let media = Media::of(&document);
     let binding = HssBinding::new(
         parsed.document,
         included,
         projection.origins,
         media,
+        attachments,
         include_problem,
         parsed.diagnostics,
     );
     Loaded {
         document: DocumentParts {
             native: Some(NativeSource::new(binding)),
-            ..projection.parts
+            ..document.parts().clone()
         },
         diagnostics: Vec::new(),
     }
@@ -120,7 +134,7 @@ pub fn open_hss(bytes: &[u8], includes: Option<IncludeSource<'_>>) -> Loaded {
 
 fn resolve(
     doc: &HssDocument,
-    includes: Option<IncludeSource<'_>>,
+    includes: Option<&IncludeSource<'_>>,
 ) -> (Option<IncludedContent>, Option<IncludeProblem>) {
     if doc.header.includes.is_empty() {
         return (None, None);
@@ -217,22 +231,25 @@ impl HssBinding {
         included: Option<IncludedContent>,
         origins: HashMap<LineId, Origin>,
         baseline_media: Media,
+        attachments: Attachments,
         include_problem: Option<IncludeProblem>,
         mut diagnostics: Vec<HssDiagnostic>,
     ) -> Self {
         if let Some(included) = &included {
             diagnostics.extend(included.diagnostics.iter().cloned());
         }
+        let styles = effective_styles(&hss, included.as_ref());
         Self {
-            baseline_info: info_pairs(&hss),
-            baseline_styles: style_records(&effective_styles(&hss, included.as_ref())),
+            baseline_info: info_pairs(&hss, &styles),
+            baseline_styles: style_records(&styles),
             baseline_media,
+            attachments,
             hss,
             included,
             origins,
             include_problem,
             diagnostics,
-            ids_of_new_lines: Mutex::default(),
+            new_ids: Mutex::default(),
         }
     }
 
@@ -253,6 +270,11 @@ impl HssBinding {
         self.include_problem.as_ref()
     }
 
+    /// The fonts and graphics the file names that couldn't be read.
+    pub fn missing_files(&self) -> &[MissingFile] {
+        &self.attachments.missing
+    }
+
     pub fn read_only(&self) -> &[ReadOnlyReason] {
         &self.hss.read_only
     }
@@ -263,39 +285,81 @@ impl HssBinding {
     pub fn hss_id(&self, line: LineId) -> Option<HssId> {
         match self.origins.get(&line) {
             Some(origin) => Some(origin.id.clone()),
-            None => self.new_line_ids().get(&line).cloned(),
+            None => self.new_ids().lines.get(&line).cloned(),
         }
     }
 
-    fn new_line_ids(&self) -> MutexGuard<'_, HashMap<LineId, HssId>> {
-        self.ids_of_new_lines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn new_ids(&self) -> MutexGuard<'_, NewIds> {
+        self.new_ids.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn line_of(&self, id: &HssId) -> Option<LineId> {
-        self.origins
-            .iter()
-            .filter(|(_, origin)| {
-                origin.id == *id && !matches!(origin.kind, OriginKind::KaraokePart(_))
-            })
-            .map(|(line, _)| *line)
-            .min()
+    /// The Lines the blocks with these ids show in, the first one of each block.
+    pub(crate) fn lines_of<'a>(&self, ids: HashSet<&'a HssId>) -> HashMap<LineId, &'a HssId> {
+        let mut first: HashMap<&'a HssId, LineId> = HashMap::with_capacity(ids.len());
+        if !ids.is_empty() {
+            for (line, origin) in &self.origins {
+                if let Some(&id) = ids.get(&origin.id)
+                    && !matches!(origin.kind, OriginKind::KaraokePart(_))
+                {
+                    let known = first.entry(id).or_insert(*line);
+                    *known = (*known).min(*line);
+                }
+            }
+        }
+        first.into_iter().map(|(id, line)| (line, id)).collect()
     }
 
     pub(crate) fn lock_of(origin: &Origin) -> Option<LockReason> {
         match origin.kind {
-            OriginKind::Own { .. } => None,
+            OriginKind::Own { .. } | OriginKind::Group { .. } => None,
             OriginKind::Karaoke { .. } => Some(LockReason::Karaoke),
             OriginKind::KaraokePart(_) => Some(LockReason::KaraokePart),
             OriginKind::Included { .. } => Some(LockReason::Included),
         }
     }
 
-    fn ids_in_use(&self, new: &HashMap<LineId, HssId>) -> HashSet<HssId> {
+    fn ids_in_use(&self, new: &NewIds) -> HashSet<HssId> {
         let read = self.hss.blocks.iter().filter_map(HssBlock::id);
         let shown = self.origins.values().map(|origin| &origin.id);
-        read.chain(shown).chain(new.values()).cloned().collect()
+        let new = new.lines.values().chain(new.notes.values());
+        read.chain(shown).chain(new).cloned().collect()
+    }
+
+    fn ids_of_new_lines(
+        &self,
+        document: &SubtitleDocument,
+    ) -> Result<HashMap<LineId, HssId>, IdError> {
+        let new: Vec<LineId> = document
+            .lines()
+            .map(|line| line.id)
+            .filter(|line| !self.origins.contains_key(line))
+            .collect();
+        let mut ids = self.new_ids();
+        let mut used = None;
+        let mut out = HashMap::with_capacity(new.len());
+        for line in new {
+            let id = match ids.lines.get(&line) {
+                Some(id) => id.clone(),
+                None => {
+                    let used = used.get_or_insert_with(|| self.ids_in_use(&ids));
+                    let id = unused_id(used)?;
+                    ids.lines.insert(line, id.clone());
+                    id
+                }
+            };
+            out.insert(line, id);
+        }
+        Ok(out)
+    }
+
+    fn id_of_new_note(&self, note: NewNote) -> Result<HssId, IdError> {
+        let mut ids = self.new_ids();
+        if let Some(id) = ids.notes.get(&note) {
+            return Ok(id.clone());
+        }
+        let id = unused_id(&mut self.ids_in_use(&ids))?;
+        ids.notes.insert(note, id.clone());
+        Ok(id)
     }
 
     fn removed_lines(&self, document: &SubtitleDocument) -> Vec<(LineId, &Origin)> {
@@ -316,8 +380,7 @@ impl HssBinding {
             return Err(HssSaveRefusal::ReadOnly(self.hss.read_only.clone()));
         }
         let mut hss = Draft::of(&self.hss);
-        let mut new_line_ids = self.new_line_ids();
-        let mut ids_in_use = None;
+        let new_line_ids = self.ids_of_new_lines(document)?;
         let mut problems = Vec::new();
         let mut order = Vec::new();
         let mut unread = UnreadLines::default();
@@ -332,48 +395,105 @@ impl HssBinding {
         let data_before = line_data(self.hss.blocks.iter());
         let mut data = data_before.clone();
         let mut known_lines = 0;
+        let mut open_groups: Vec<Option<HssId>> = Vec::new();
+        let mut named_groups = Vec::new();
+        let mut new_groups = Vec::new();
+        let mut karaoke_group = None;
 
         for shared in document.lines() {
             let line: &Line = shared;
-            let Some(origin) = self.origins.get(&line.id) else {
-                let id = match new_line_ids.get(&line.id) {
-                    Some(known) => known.clone(),
-                    None => {
-                        let used = ids_in_use.get_or_insert_with(|| self.ids_in_use(&new_line_ids));
-                        let id = unused_id(used)?;
-                        new_line_ids.insert(line.id, id.clone());
-                        id
-                    }
-                };
-                unread.own.push(line);
+            let origin = self.origins.get(&line.id);
+            let names_group = line.group == GroupMarker::Description;
+            open_groups.resize(line.group_depth(), None);
+            let group = open_groups.last().cloned().flatten();
+            let orphan = group.is_none() && !open_groups.is_empty();
+            let was_group = |origin: &Origin| matches!(origin.kind, OriginKind::Group { .. });
+            if orphan || origin.is_some_and(|origin| was_group(origin) != names_group) {
+                problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
+            }
+            let Some(origin) = origin else {
+                let id = new_line_ids[&line.id].clone();
                 unread.changed.insert(id.clone(), line.id);
-                let block = new_line_block(id, line, &names, &mut data, &mut problems);
-                order.push(Slot::New(block.into()));
+                if names_group {
+                    let block = GroupBlock {
+                        id: id.clone(),
+                        name: group_name(line),
+                        parent: group,
+                        meta: BlockMeta::edited_default(),
+                    };
+                    unread.groups.push((line.id, block.clone()));
+                    new_groups.push(HssBlock::Group(block).into());
+                    named_groups.push(id.clone());
+                    open_groups.push(Some(id));
+                } else {
+                    unread.own.push((line, group.clone()));
+                    let block = new_line_block(id, group, line, &names, &mut data);
+                    order.push(Slot::New(block.into()));
+                }
                 continue;
             };
             known_lines += 1;
             let shown = &*origin.shown;
             let unchanged = Arc::ptr_eq(shared.as_arc(), &origin.shown) || same_line(shown, line);
+            let regrouped = group != origin.group;
             match origin.kind {
+                OriginKind::Group { block: at } => {
+                    if (regrouped || line.text != shown.text)
+                        && let HssBlock::Group(read) = &self.hss.blocks[at]
+                    {
+                        let mut block = read.clone();
+                        block.name = group_name(line);
+                        block.parent = group;
+                        block.meta.edited = true;
+                        unread.groups.push((line.id, block.clone()));
+                        unread.changed.insert(origin.id.clone(), line.id);
+                        hss.blocks[at] = HssBlock::Group(block).into();
+                    }
+                    named_groups.push(origin.id.clone());
+                    open_groups.push(Some(origin.id.clone()));
+                    continue;
+                }
                 OriginKind::Own { block: at } => {
-                    if !unchanged && let HssBlock::Line(read) = &self.hss.blocks[at] {
+                    if (regrouped || !unchanged)
+                        && let HssBlock::Line(read) = &self.hss.blocks[at]
+                    {
                         if shown.style != line.style {
                             moved_lines.insert(text(&line.style), text(&shown.style));
                         }
                         let mut block = read.clone();
-                        apply_line(&mut block, shown, line, &names, &mut data, &mut problems);
+                        apply_line(&mut block, shown, line, &names, &mut data);
+                        if regrouped {
+                            block.group.clone_from(&group);
+                        }
                         hss.blocks[at] = block.into();
-                        unread.own.push(line);
+                        unread.own.push((line, group));
                         unread.changed.insert(origin.id.clone(), line.id);
                     }
                     order.push(Slot::Existing(at));
                 }
                 OriginKind::Karaoke { block: at } => {
                     order.push(Slot::Existing(at));
-                    unread.own.push(line);
+                    if regrouped && let HssBlock::Karaoke(read) = &self.hss.blocks[at] {
+                        let mut block = read.clone();
+                        block.group.clone_from(&group);
+                        block.meta.edited = true;
+                        hss.blocks[at] = HssBlock::Karaoke(block).into();
+                    }
+                    karaoke_group.clone_from(&group);
+                    unread.own.push((line, group));
                 }
-                OriginKind::KaraokePart(_) => unread.own.push(line),
-                OriginKind::Included { .. } => unread.included.push(line),
+                OriginKind::KaraokePart(_) => {
+                    if group != karaoke_group {
+                        problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
+                    }
+                    unread.own.push((line, group));
+                }
+                OriginKind::Included { .. } => {
+                    if regrouped {
+                        problems.push(UnsupportedEdit::GroupMarkers { line: line.id });
+                    }
+                    unread.included.push(line);
+                }
             }
             if !unchanged && let Some(lock) = Self::lock_of(origin) {
                 problems.push(UnsupportedEdit::LockedLineEdited {
@@ -382,11 +502,19 @@ impl HssBinding {
                 });
             }
         }
+        let mut removed_groups = Vec::new();
         if known_lines < self.origins.len() {
             for (line, origin) in self.removed_lines(document) {
-                match Self::lock_of(origin) {
-                    Some(lock) => problems.push(UnsupportedEdit::LockedLineRemoved { line, lock }),
-                    None => {
+                match (Self::lock_of(origin), &origin.kind) {
+                    (Some(lock), _) => {
+                        problems.push(UnsupportedEdit::LockedLineRemoved { line, lock });
+                    }
+                    (None, OriginKind::Group { .. }) => {
+                        if !named_groups.contains(&origin.id) {
+                            removed_groups.push(&origin.id);
+                        }
+                    }
+                    (None, _) => {
                         data.insert(origin.id.clone(), Vec::new());
                     }
                 }
@@ -394,8 +522,14 @@ impl HssBinding {
         }
 
         hss.blocks = arrange_line_blocks(hss.blocks, order);
+        if !removed_groups.is_empty() {
+            hss.blocks.retain(
+                |block| !matches!(&**block, HssBlock::Group(g) if removed_groups.contains(&&g.id)),
+            );
+        }
+        hss.insert_in_order(new_groups);
         let styles = document_styles(document);
-        reconcile_styles(
+        let renames = reconcile_styles(
             &mut hss,
             &styles,
             &self.baseline_styles,
@@ -405,11 +539,22 @@ impl HssBinding {
         );
         reconcile_data(&mut hss, &data_before, data);
         let info = document_info(document);
+        let tools = ToolInfo::of(
+            &info,
+            styles.iter().copied(),
+            &self.baseline_styles,
+            &renames,
+        );
         if info != self.baseline_info {
-            reconcile_info(&mut hss, &info);
+            reconcile_info(&mut hss, &tools.other);
+            reconcile_notes(&mut hss, tools.notes.clone(), |note| {
+                self.id_of_new_note(note)
+            })?;
         }
+        reconcile_srv3(&mut hss, &tools.srv3);
         let (media, local_paths) = Media::of(document).split_local();
         media.apply(&self.baseline_media, &mut hss.header);
+        let added_files = self.attachments.reconcile(&mut hss, document);
         problems.extend(unheld_sections(document));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
@@ -425,12 +570,20 @@ impl HssBinding {
             });
         }
         let Projection { parts, origins } = project(&read.document, self.included.as_ref());
+        problems.extend(lost_files(&hss.header, &read.document.header));
+        let read_blocks = read.document.blocks;
         let read = SubtitleDocument::new(parts);
         let read_media = Media::of(&read);
         let read_styles: Vec<StyleRecord> = document_styles(&read).into_iter().cloned().collect();
-        problems.extend(unread.lost(&read, &origins));
+        problems.extend(unread.lost(&read, &origins, &read_blocks));
         problems.extend(lost_styles(&styles, &read_styles));
-        problems.extend(lost_info(&info, &document_info(&read)));
+        let read_tools = ToolInfo::of(
+            &document_info(&read),
+            read_styles.iter(),
+            &[],
+            &HashMap::new(),
+        );
+        problems.extend(tools.lost(&read_tools));
         problems.extend(media.lost(&read_media));
         if !problems.is_empty() {
             return Err(HssSaveRefusal::Unsupported(problems));
@@ -439,6 +592,7 @@ impl HssBinding {
         Ok(HssSave {
             bytes: hss.encode(),
             local_paths,
+            added_files,
         })
     }
 }
@@ -458,6 +612,9 @@ fn unreadable_edits(hss: &Draft, changed: &HashMap<HssId, LineId>) -> Vec<Unsupp
             HssBlock::Line(line) => changed
                 .get(&line.id)
                 .map(|line| UnsupportedEdit::LineNotKept { line: *line }),
+            HssBlock::Group(group) => changed
+                .get(&group.id)
+                .map(|line| UnsupportedEdit::LineNotKept { line: *line }),
             HssBlock::Style(style) => Some(UnsupportedEdit::StyleNotKept {
                 name: style.name.clone(),
             }),
@@ -466,11 +623,18 @@ fn unreadable_edits(hss: &Draft, changed: &HashMap<HssId, LineId>) -> Vec<Unsupp
         .collect()
 }
 
+fn group_name(line: &Line) -> String {
+    text(&line.text).trim().to_owned()
+}
+
 /// The Lines of a Document that don't simply keep the bytes they were read from, in Document order.
 #[derive(Default)]
 struct UnreadLines<'a> {
-    own: Vec<&'a Line>,
+    /// With the innermost group each is in.
+    own: Vec<(&'a Line, Option<HssId>)>,
     included: Vec<&'a Line>,
+    /// The new and changed groups, with the Line that names each.
+    groups: Vec<(LineId, GroupBlock)>,
     changed: HashMap<HssId, LineId>,
 }
 
@@ -480,22 +644,42 @@ impl UnreadLines<'_> {
         &self,
         read: &SubtitleDocument,
         origins: &HashMap<LineId, Origin>,
+        read_blocks: &[HssBlock],
     ) -> Vec<UnsupportedEdit> {
-        let (included, own): (Vec<&Line>, Vec<&Line>) = read
-            .lines()
-            .map(|line| -> &Line { line })
-            .partition(|line| {
-                origins
-                    .get(&line.id)
-                    .is_some_and(|origin| matches!(origin.kind, OriginKind::Included { .. }))
-            });
+        let mut included = Vec::new();
+        let mut own = Vec::new();
+        for line in read.lines() {
+            let line: &Line = line;
+            match origins.get(&line.id) {
+                Some(origin) if matches!(origin.kind, OriginKind::Included { .. }) => {
+                    included.push(line);
+                }
+                Some(origin) if matches!(origin.kind, OriginKind::Group { .. }) => {}
+                origin => own.push((line, origin.and_then(|origin| origin.group.as_ref()))),
+            }
+        }
         let mut lost: Vec<UnsupportedEdit> = self
             .own
             .iter()
             .enumerate()
-            .filter(|(i, line)| !own.get(*i).is_some_and(|read| kept_line(line, read)))
-            .map(|(_, line)| UnsupportedEdit::LineNotKept { line: line.id })
+            .filter(|(i, (line, group))| {
+                !own.get(*i)
+                    .is_some_and(|(read, held)| kept_line(line, read) && group.as_ref() == *held)
+            })
+            .map(|(_, (line, _))| UnsupportedEdit::LineNotKept { line: line.id })
             .collect();
+        let held = |group: &GroupBlock| {
+            read_blocks.iter().any(|block| {
+                matches!(block, HssBlock::Group(read)
+                    if read.id == group.id && read.name == group.name && read.parent == group.parent)
+            })
+        };
+        lost.extend(
+            self.groups
+                .iter()
+                .filter(|(_, group)| !held(group))
+                .map(|(line, _)| UnsupportedEdit::LineNotKept { line: *line }),
+        );
         let in_place = self.included.len() == included.len()
             && self
                 .included
