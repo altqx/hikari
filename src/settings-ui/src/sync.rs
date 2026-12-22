@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use gpui::{App, Entity, Global, SharedString, Subscription, WindowAppearance};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
