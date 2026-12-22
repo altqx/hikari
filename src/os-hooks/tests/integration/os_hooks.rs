@@ -89,7 +89,7 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
 fn attach_to_monitor(socket: &Path) -> CrashGuard {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        match CrashGuard::attach_to_server(socket, None) {
+        match CrashGuard::attach_to_server(socket) {
             Ok(guard) => return guard,
             Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
             Err(err) => panic!("failed to attach to crash monitor: {err}"),
