@@ -5,7 +5,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, command_id_of};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
@@ -129,16 +129,17 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 
 fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let Some(id) = resolve(&event.keystroke, key_ctx, cx) else {
+    let Some(action) = resolve(&event.keystroke, key_ctx, cx) else {
         return false;
     };
+    let id = command_id_of(&action);
     if !cx
         .try_global::<CommandRegistry>()
-        .is_some_and(|reg| reg.has_handler(&id))
+        .is_some_and(|reg| reg.has_handler(id))
     {
         return false;
     }
-    let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);
+    let _ = CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx);
     true
 }
 
