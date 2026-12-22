@@ -127,7 +127,7 @@ pub fn register_automation_runtime(
     runtime
 }
 
-fn show_notice(notice: MacroNotice, cx: &mut App) {
+fn show_notice(mut notice: MacroNotice, cx: &mut App) {
     if !notice.error {
         if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
             toasts.update(cx, |host, cx| {
@@ -136,7 +136,16 @@ fn show_notice(notice: MacroNotice, cx: &mut App) {
         }
         return;
     }
-    let edit_after = notice.edit.and_then(|path| edit_in_set_editor(path, cx));
+    let Some(window) = cx.active_window().or_else(|| shell_window(WindowId(0), cx)) else {
+        return;
+    };
+    let busy = window.update(cx, |_, window, cx| is_question_open(window, cx));
+    if busy.unwrap_or(true) {
+        ask_again_later(cx, move |cx| show_notice(notice, cx));
+        return;
+    }
+    notice.edit = notice.edit.and_then(|path| edit_in_set_editor(path, cx));
+    let again = notice.clone();
     let ok = tr(cx, "automation-ok", &[]);
     let spec = MessageBoxSpec {
         title: notice.title,
@@ -151,12 +160,11 @@ fn show_notice(notice: MacroNotice, cx: &mut App) {
         )],
         ..MessageBoxSpec::default()
     };
-    let Some(window) = cx.active_window().or_else(|| shell_window(WindowId(0), cx)) else {
-        return;
-    };
     let _ = window.update(cx, |_, window, cx| {
-        ask_message(spec, window, cx, move |_, cx| {
-            if let Some(path) = edit_after {
+        ask_message(spec, window, cx, move |choice, cx| {
+            if choice.is_none() {
+                show_notice(again, cx);
+            } else if let Some(path) = notice.edit {
                 edit_script(&path, false, cx);
             }
         });
@@ -300,12 +308,16 @@ pub(crate) fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
         return;
     }
     let runtime = runtime.clone();
+    ask_again_later(cx, move |cx| {
+        cx.remove_global::<AskingUser>();
+        show_question(&runtime, cx);
+    });
+}
+
+fn ask_again_later(cx: &mut App, ask: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(ASK_AGAIN).await;
-        cx.update(|cx| {
-            cx.remove_global::<AskingUser>();
-            show_question(&runtime, cx);
-        });
+        cx.update(ask);
     })
     .detach();
 }
