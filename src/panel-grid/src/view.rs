@@ -58,10 +58,9 @@ use crate::colors::{
     rgb_to_colour, rgb_to_hsla, spell_marks_adapter,
 };
 use crate::comparison_source::{GridComparisonTables, grid_comparison};
-use crate::context_menu::{
-    self, GridMenuToggles, GroupDescriptionEditor, grid_group_menu, grid_row_menu,
-};
+use crate::context_menu::{self, GridMenuToggles, grid_group_menu, grid_row_menu};
 use crate::geometry::{ColumnLayout, GridGeometry, SCROLLBAR_ROOM, default_column_width};
+use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
 use crate::settings::{
@@ -156,7 +155,7 @@ pub struct GridView {
     pub minimap: MinimapState,
     pub cache: ShapeCache,
     has_document: bool,
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     current_column: usize,
     current_column_kind: GridColumn,
     resizing: Option<ColumnResizeDrag>,
@@ -183,6 +182,7 @@ pub struct GridView {
     muted_number_and_times: bool,
     a11y_state: Entity<VirtualTableA11yState>,
     a11y_strings: Option<GridA11yStrings>,
+    pub(crate) group_description: Option<GroupDescriptionEdit>,
     announcements: Option<Entity<AnnouncementHost>>,
     prefs: GridPreferences,
     original_columns: OriginalColumns,
@@ -250,6 +250,7 @@ impl GridView {
             muted_number_and_times: false,
             a11y_state,
             a11y_strings: None,
+            group_description: None,
             announcements: None,
             prefs: GridPreferences::default(),
             original_columns: OriginalColumns::new(),
@@ -1561,7 +1562,7 @@ impl GridView {
         cx.stop_propagation();
     }
 
-    fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+    pub(crate) fn with_menu_i18n<R>(&self, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
         match &self.i18n {
             Some(entity) => f(entity.read(cx).runtime()),
             None => with_bundled_i18n(f),
@@ -1605,7 +1606,7 @@ impl GridView {
         show_context_menu(window, cx, spec);
     }
 
-    fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+    pub(crate) fn active_session(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
         cx.try_global::<WorkspaceHandle>()
             .and_then(|ws| ws.0.read(cx).active_session_entity())
     }
@@ -1632,10 +1633,7 @@ impl GridView {
     ) {
         let selected = self.selected_count();
         let has_folds = Self::active_has_aegisub_folds(cx);
-        let can_rename = cx.has_global::<GroupDescriptionEditor>();
-        let items = self.with_menu_i18n(cx, |i18n| {
-            grid_group_menu(i18n, selected, has_folds, can_rename)
-        });
+        let items = self.with_menu_i18n(cx, |i18n| grid_group_menu(i18n, selected, has_folds));
         let weak = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items).on_activate(move |id, _, window, cx| {
             weak.update(cx, |grid, cx| {
@@ -1675,9 +1673,7 @@ impl GridView {
                 ));
             }
             context_menu::GROUP_RENAME => {
-                if let Some(editor) = cx.try_global::<GroupDescriptionEditor>().cloned() {
-                    (editor.0)(description, anchor, window, cx);
-                }
+                self.edit_group_description(description, anchor, window, cx);
             }
             _ => return false,
         }
@@ -1968,6 +1964,16 @@ impl Focusable for GridView {
 
 impl Render for GridView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let popover = self.group_description_popover(window, cx);
+        div()
+            .size_full()
+            .child(self.render_rows(window, cx))
+            .children(popover)
+    }
+}
+
+impl GridView {
+    fn render_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if !self.has_document || self.row_count() == 0 {
             let (title_id, detail_id) = if !self.has_document {
                 (
@@ -3762,6 +3768,9 @@ impl GridPanelView {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid.read(cx).editing_group_description() {
+            return;
+        }
         let ks = &event.keystroke;
         let m = ks.modifiers;
         if m.control && !m.shift && !m.alt && !m.platform {

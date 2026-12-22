@@ -8,6 +8,7 @@ pub mod commands;
 pub mod comparison_source;
 pub mod context_menu;
 pub mod geometry;
+mod group_description;
 pub mod minimap;
 mod run_marks;
 pub mod settings;
@@ -29,7 +30,6 @@ pub use commands::{
     update_grid_original_columns,
 };
 pub use comparison_source::{GridComparisonTables, grid_comparison, set_grid_comparison};
-pub use context_menu::{EditGroupDescription, GroupDescriptionEditor};
 pub use geometry::{
     ColumnLayout, DEFAULT_HEADER_HEIGHT, DEFAULT_ROW_HEIGHT, GridGeometry, MIN_COLUMN_WIDTH,
     MIN_TEXT_COLUMN_WIDTH, MINIMAP_MIN_PANEL_HEIGHT, MINIMAP_MIN_PANEL_WIDTH, MINIMAP_WIDTH,
