@@ -44,12 +44,39 @@ const NUMBER_WIDTH: f32 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
     Number(NumberSpec),
+    Percent(NumberSpec),
     Text,
+}
+
+/// What a row draws around its controls.
+pub(crate) struct RowFrame {
+    pub(crate) key: String,
+    pub(crate) label: SharedString,
+    pub(crate) note: SharedString,
+    /// The settings "Changed" and its reset button stand for.
+    pub(crate) settings: Vec<String>,
+    /// A check box in the label's place.
+    pub(crate) inline: Option<AnyElement>,
+    pub(crate) under: Vec<AnyElement>,
+}
+
+impl RowFrame {
+    pub(crate) fn plain(key: impl Into<String>, label: SharedString) -> Self {
+        Self {
+            key: key.into(),
+            label,
+            note: SharedString::default(),
+            settings: Vec::new(),
+            inline: None,
+            under: Vec::new(),
+        }
+    }
 }
 
 pub(crate) enum RowControl {
     Check,
     Number(NumberSpec),
+    Percent,
     Choice {
         items: Vec<SharedString>,
         values: Option<Vec<String>>,
@@ -127,6 +154,34 @@ impl SettingsPanelView {
                 items,
                 values: Some(values),
             };
+        }
+        if row.id == ids::VIDEO_ZOOM_PERCENT {
+            return RowControl::Percent;
+        }
+        if let Some(choices) = &self.style_choices {
+            let names = |names: &[String]| {
+                (
+                    names.to_vec(),
+                    names.iter().map(|n| n.clone().into()).collect(),
+                )
+            };
+            let offered: Option<(Vec<String>, Vec<SharedString>)> = match row.id.as_str() {
+                ids::CONVERT_STYLE_CATALOG => Some(names(&choices.catalogues)),
+                ids::CONVERT_STYLE => Some(names(&choices.styles)),
+                ids::NEW_STYLE_CATALOG => {
+                    let (mut values, mut items) = names(&choices.catalogues);
+                    values.insert(0, String::new());
+                    items.insert(0, self.tr("options-built-in-default", cx));
+                    Some((values, items))
+                }
+                _ => None,
+            };
+            if let Some((values, items)) = offered {
+                return RowControl::Choice {
+                    items,
+                    values: Some(values),
+                };
+            }
         }
         match (binding.map(|b| b.control), &row.value) {
             (Some(OptionsControl::Language), _) => {
@@ -241,7 +296,7 @@ impl SettingsPanelView {
     fn commit_input(&mut self, setting: &str, kind: InputKind, text: &str, cx: &mut Context<Self>) {
         self.show_stored_value(setting);
         let value = match kind {
-            InputKind::Number(spec) => {
+            InputKind::Number(spec) | InputKind::Percent(spec) => {
                 let digits: String = text
                     .chars()
                     .filter(|c| c.is_ascii_digit() || *c == '-')
@@ -417,6 +472,7 @@ impl SettingsPanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = ControlColours::active(cx);
+        self.load_style_choices(cx);
         let page_id = self.active_page.clone();
         let title = self.active_page_title(cx);
         let heading = div()
@@ -517,130 +573,41 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let c = ControlColours::active(cx);
         let control = self.row_control(&row, cx);
-        let id = row.id.clone();
-        let (changed_label, reset_tip) = {
-            let i18n = self.i18n.read(cx);
-            (
-                i18n.get("options-changed").into_owned(),
-                i18n.get("options-reset-to-the-default").into_owned(),
-            )
-        };
-        let reset_id = id.clone();
-        let changed = row.is_modified.then(|| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().text_color(rgba(c.muted)).child(changed_label))
-                .child(
-                    ToolButton::new(
-                        format!("settings-reset-{reset_id}"),
-                        "restore-default",
-                        reset_tip,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.reset_setting(&reset_id, cx);
-                    })),
-                )
-        });
-        let note = (!row.description.is_empty()).then(|| {
-            div()
-                .text_size(px(12.0))
-                .line_height(px(NOTE_LINE))
-                .text_color(rgba(c.muted))
-                .child(row.description.clone())
-        });
-        let set_in_project = self.yours_elsewhere(&row.id, cx);
-        let notice = row
-            .apply_notice_ftl
-            .map(|ftl| self.i18n.read(cx).get(ftl).into_owned())
-            .map(|text| {
+        let mut frame = RowFrame::plain(row.id.clone(), row.label.clone().into());
+        frame.settings = vec![row.id.clone()];
+        frame.note = self.row_note(&row, cx);
+        frame.under.extend(self.yours_elsewhere(&row.id, cx));
+        if let Some(ftl) = row.apply_notice_ftl {
+            let c = ControlColours::active(cx);
+            frame.under.push(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(NOTE_LINE))
                     .text_color(rgba(c.muted))
-                    .child(text)
-            });
-
-        let header = |inline: AnyElement| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(inline)
-                .children(changed)
-        };
-
-        let body = match control {
-            RowControl::Check => {
-                let checked = matches!(row.value, SettingValue::Bool(true));
-                let toggle_id = id.clone();
-                let panel = cx.entity().downgrade();
-                let check = CheckBox::new(format!("setting-{id}"), row.label.clone())
+                    .child(self.tr(ftl, cx))
+                    .into_any_element(),
+            );
+        }
+        if matches!(control, RowControl::Check) {
+            let checked = matches!(row.value, SettingValue::Bool(true));
+            let toggled = row.id.clone();
+            let panel = cx.entity().downgrade();
+            frame.inline = Some(
+                CheckBox::new(format!("setting-{}", row.id), row.label.clone())
                     .checked(checked)
                     .on_toggle(move |on, _, cx| {
                         let _ = panel.update(cx, |this, cx| {
-                            let _ = this.set_setting(&toggle_id, SettingValue::Bool(on), cx);
+                            let _ = this.set_setting(&toggled, SettingValue::Bool(on), cx);
                         });
-                    });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(header(check.into_any_element()))
-                    .children(note)
-                    .children(set_in_project)
-                    .children(notice)
-            }
-            other => {
-                let label = div()
-                    .line_height(px(LABEL_LINE))
-                    .text_color(rgba(c.text))
-                    .child(row.label.clone())
-                    .into_any_element();
-                let control_el = self.render_control(&id, &row.value, other, window, cx);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(header(label))
-                    .children(note)
-                    .children(set_in_project)
-                    .children(notice)
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.0))
-                            .child(control_el),
-                    )
-            }
-        };
-        div()
-            .id(SharedString::from(format!("setting-row-{id}")))
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .bottom(px(-4.0))
-                    .left(px(-8.0))
-                    .right(px(-8.0))
-                    .rounded(px(2.0))
-                    .when(self.hovered_row.as_deref() == Some(id.as_str()), |el| {
-                        el.bg(rgba(c.raised))
-                    }),
-            )
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                this.set_hovered_row(hovering.then(|| id.clone()), cx);
-            }))
-            .child(body)
-            .into_any_element()
+                    })
+                    .into_any_element(),
+            );
+            return self.render_frame(frame, Vec::new(), cx);
+        }
+        let mut controls = vec![self.render_control(&row.id, &row.value, control, window, cx)];
+        controls.extend(self.row_extras(&row.id, cx));
+        self.render_frame(frame, controls, cx)
     }
 
     pub(crate) fn render_control(
@@ -688,6 +655,27 @@ impl SettingsPanelView {
                     })
                     .into_any_element()
             }
+            RowControl::Percent => {
+                let spec = NumberSpec {
+                    min: 0,
+                    max: i64::from(i32::MAX),
+                    unit_ftl: None,
+                };
+                let current = number_of(value).to_string();
+                let input = self.input_for(id, InputKind::Percent(spec), &current, window, cx);
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        field_frame(input_look(&input, false, window, cx), &c)
+                            .w(px(NUMBER_WIDTH))
+                            .child(sized_input(&input, font_px)),
+                    )
+                    .child(div().text_color(rgba(c.muted)).child("%"))
+                    .into_any_element()
+            }
             RowControl::Text => {
                 let current = match value {
                     SettingValue::Text(t) => t.clone(),
@@ -695,7 +683,11 @@ impl SettingsPanelView {
                 };
                 let input = self.input_for(id, InputKind::Text, &current, window, cx);
                 field_frame(input_look(&input, false, window, cx), &c)
-                    .w(px(TEXT_FIELD_WIDTH))
+                    .w(px(if id == ids::GRID_TAGS_SWAP_CHARACTER {
+                        NUMBER_WIDTH
+                    } else {
+                        TEXT_FIELD_WIDTH
+                    }))
                     .child(sized_input(&input, font_px))
                     .into_any_element()
             }
@@ -703,7 +695,10 @@ impl SettingsPanelView {
                 let current = match (value, &values) {
                     (SettingValue::Int(n), None) => usize::try_from(*n).ok(),
                     (SettingValue::Text(t), Some(values)) => {
-                        Some(values.iter().position(|v| v == t).unwrap_or(0))
+                        values.iter().position(|v| v == t).or_else(|| {
+                            (!matches!(id, ids::CONVERT_STYLE_CATALOG | ids::CONVERT_STYLE))
+                                .then_some(0)
+                        })
                     }
                     _ => None,
                 };
@@ -712,18 +707,19 @@ impl SettingsPanelView {
                 div()
                     .w(px(TEXT_FIELD_WIDTH))
                     .child(
-                        ComboBox::new(format!("setting-{id}"), items, current).on_select(
-                            move |index, _window, cx| {
+                        ComboBox::new(format!("setting-{id}"), items, current)
+                            .disabled(!self.row_enabled(id, cx))
+                            .on_select(move |index, _window, cx| {
                                 let value = match &values {
                                     Some(values) => SettingValue::Text(values[index].clone()),
                                     None => SettingValue::Int(index as i64),
                                 };
                                 let _ = panel.update(cx, |this, cx| {
                                     let _ = this.set_setting(&pick_id, value, cx);
+                                    this.picked(&pick_id, cx);
                                     cx.notify();
                                 });
-                            },
-                        ),
+                            }),
                     )
                     .into_any_element()
             }

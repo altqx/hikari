@@ -5,18 +5,33 @@ use crate::panel::{SettingsPanelView, VisibleSettingRow};
 use crate::sidebar::parent_page_of;
 
 /// Sections [`SettingsPanelView::section_view`] draws, also when they have no setting rows.
-const OWN_SECTIONS: &[&str] = &[];
+const OWN_SECTIONS: &[&str] = &["general.trustedFolders", "automation.keptAnswersAndPresets"];
 
 impl SettingsPanelView {
     /// The section's own controls under its title, or `None` for one row per setting.
     pub(crate) fn section_view(
         &mut self,
-        _section: &str,
-        _rows: &[VisibleSettingRow],
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        section: &str,
+        rows: &[VisibleSettingRow],
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        None
+        Some(match section {
+            "general.notices" => self.notices_section(rows, window, cx),
+            "general.folders" => self.folders_section(rows, window, cx),
+            "general.trustedFolders" => self.trusted_folders_section(cx),
+            "video.view" => self.video_view_section(rows, window, cx),
+            "video.scriptResolution" => self.script_resolution_section(rows, window, cx),
+            "audio.playback" => self.playback_section(rows, window, cx),
+            "conversion.timing" => self.conversion_timing_section(rows, window, cx),
+            "conversion.ass" => self.conversion_ass_section(rows, window, cx),
+            "subtitleProperties.credits" => self.credits_section(rows, window, cx),
+            "automation.keptAnswersAndPresets" => self.kept_answers_section(cx),
+            "updates.checking" => self.update_checks_section(rows, window, cx),
+            "updates.installing" => self.update_installs_section(rows, window, cx),
+            "updates.privacy" => self.privacy_section(rows, window, cx),
+            _ => return None,
+        })
     }
 
     /// Whether the page leaves the section out, title included; the page list still shows it.

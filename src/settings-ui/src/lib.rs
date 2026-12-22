@@ -3,6 +3,7 @@
 mod control_specs;
 pub mod dialog;
 mod file_notices;
+mod own_rows;
 pub mod panel;
 mod project_pages;
 mod qt_page;
