@@ -757,21 +757,12 @@ pub fn render_menu_popups<V: MenuPopupHost>(
         );
         let placed = if level == 0 {
             match props.anchor {
-                MenuAnchor::Point(at) => anchored().attach(
-                    Bounds {
-                        origin: at,
-                        size: Default::default(),
-                    },
-                    Anchor::BottomRight,
-                ),
-                MenuAnchor::Below(title) => anchored().attach(
-                    title,
-                    if props.direction.is_rtl() {
-                        Anchor::BottomRight
-                    } else {
-                        Anchor::BottomLeft
-                    },
-                ),
+                MenuAnchor::Point(at) => anchored().position(at),
+                MenuAnchor::Below(title) => anchored().position(if props.direction.is_rtl() {
+                    title.bottom_right()
+                } else {
+                    title.bottom_left()
+                }),
             }
             .anchor(if props.direction.is_rtl() {
                 Anchor::TopRight

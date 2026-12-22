@@ -440,6 +440,23 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         clicked.lock().unwrap().take()
     };
 
+    let in_the_corner = clicked.clone();
+    vcx.update(|window, cx| {
+        let spec = ContextMenuSpec::new(point(px(580.0), px(380.0)), (0..=2).map(row).collect())
+            .on_activate(move |id, _, _, _| {
+                *in_the_corner.lock().unwrap() = Some(id.to_owned());
+                true
+            });
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_click(point(px(590.0), px(390.0)), Modifiers::default());
+    assert_eq!(
+        clicked.lock().unwrap().take().as_deref(),
+        Some("ROW_2"),
+        "a menu that doesn't fit slides back into the window instead of flipping"
+    );
+
     let (top, bottom) = (6.0, 394.0);
     assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
     assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
