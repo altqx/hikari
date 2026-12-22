@@ -14,7 +14,7 @@ use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, KeymapHandle, LayoutDirection, LocaleChanged,
     LocaleDirectionExt as _, PushButtonKind, SettingsHandle, ToolButtonState, active_theme,
-    colour_to_rgba, icon_tool_button, push_button, text_tooltip, type_role_size,
+    colour_to_rgba, icon_text_button, icon_tool_button, push_button, text_tooltip, type_role_size,
 };
 use hikari_theme::ThemeMetrics;
 use serde_json::Value;
@@ -759,11 +759,13 @@ impl HomePageView {
             .when(summary.marketplace, |d| {
                 d.child(
                     div().flex().flex_row_for(direction(cx)).child(
-                        push_button(
+                        icon_text_button(
                             "home-plugins-marketplace",
-                            "",
+                            "marketplace",
+                            tr("home-marketplace", cx),
                             PushButtonKind::Flat,
                             true,
+                            window,
                             cx,
                         )
                         .when(summary.installed == 0 && !direction(cx).is_rtl(), |d| {
@@ -772,16 +774,6 @@ impl HomePageView {
                         .when(summary.installed == 0 && direction(cx).is_rtl(), |d| {
                             d.mr(px(-12.0))
                         })
-                        .gap(px(6.0))
-                        .children(icon(
-                            "marketplace",
-                            16.0,
-                            roles.text(),
-                            roles.accent(),
-                            window,
-                            cx,
-                        ))
-                        .child(tr("home-marketplace", cx))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Plugins))),
                     ),
                 )
@@ -849,8 +841,9 @@ impl HomePageView {
                 .h(px(NARROW_NEWS_HEIGHT))
                 .children(cards.into_iter().map(|card| {
                     div()
-                        .flex()
-                        .flex_col()
+                        .grid()
+                        .grid_cols(1)
+                        .grid_rows(1)
                         .flex_1()
                         .flex_basis(px(1.0))
                         .min_w_0()
@@ -928,7 +921,9 @@ impl Render for HomePageView {
                         let width = f32::from(bounds.size.width);
                         if (width_slot.get() - width).abs() > 0.5 {
                             width_slot.set(width);
-                            let _ = entity.update(cx, |_, cx| cx.notify());
+                            cx.defer(move |cx| {
+                                let _ = entity.update(cx, |_, cx| cx.notify());
+                            });
                         }
                     },
                     |_, _, _, _| {},
