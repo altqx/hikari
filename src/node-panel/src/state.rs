@@ -55,6 +55,7 @@ pub struct NodeEffects {
     timed_edits: u64,
     poll_task: Option<Task<()>>,
     preview_pushed: bool,
+    comparison_shown: bool,
     attached: Attached,
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
@@ -119,7 +120,10 @@ impl NodeEffects {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
-            cx.observe_self(Self::drop_stale_pick),
+            cx.observe_self(|this, cx| {
+                this.drop_stale_pick(cx);
+                this.follow_comparison(cx);
+            }),
             cx.on_release(|this, cx| this.end_pick(cx)),
         ];
         let mut this = Self {
@@ -132,6 +136,7 @@ impl NodeEffects {
             timed_edits: 0,
             poll_task: None,
             preview_pushed: false,
+            comparison_shown: false,
             attached: Attached::default(),
             _subscriptions: subscriptions,
             _session_sub: None,
@@ -616,6 +621,14 @@ impl NodeEffects {
             cx.notify();
         }
         busy
+    }
+
+    fn follow_comparison(&mut self, cx: &mut Context<Self>) {
+        let comparing = self.controller.comparing_source();
+        if self.comparison_shown != comparing {
+            self.comparison_shown = comparing;
+            self.push_video_preview(cx);
+        }
     }
 
     fn push_video_preview(&mut self, cx: &mut Context<Self>) {

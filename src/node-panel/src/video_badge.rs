@@ -1,41 +1,139 @@
-use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, SharedString, StyledText, Window, accesskit, div,
-    prelude::*, px,
-};
-use hikari_shell::HotkeyWindow;
-use hikari_shell::controls::{ControlColours, over, rgba, with_tooltip};
+use std::rc::Rc;
 
+use gpui::{
+    AnyElement, AnyView, App, BorrowAppContext as _, ClickEvent, Context, Entity, FontWeight,
+    Render, SharedString, StyledText, Subscription, Window, WindowId, accesskit, div, prelude::*,
+    px,
+};
+use hikari_shell::controls::{ControlColours, over, rgba, with_tooltip};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, CompareKey, HotkeyWindow, VideoCover, VideoCoverHandle,
+};
+
+use crate::controller::NodeEffectsController;
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{shortcut_text, tr, tr_args};
 use crate::widgets::{CONTROL_HEIGHT, Pal};
 
-/// What the video panel shows for Node effects over the picture (`VideoNodeBadge.qml` and the
-/// `videoNodeDim` rectangle in Qt's `Main.qml`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct VideoNodeOverlay {
-    /// Show the badge 10 px in from the picture's top-left corner (only while a video is open).
-    pub badge: bool,
-    /// Cover the picture with black at 40 % opacity under the badge.
-    pub dim: bool,
-}
+const COMMAND_COMPARE_SOURCE: &str = "VIDEO_COMPARE_SOURCE";
+const DIM: u32 = 0x0000_0066;
+const BADGE_INSET: f32 = 10.0;
+const TEXT_GAP: f32 = 12.0;
 
-/// Whether the video panel shows the badge and the dim now.
-pub fn video_node_overlay(cx: &App) -> VideoNodeOverlay {
-    let Some(effects) = NodeEffects::try_global(cx) else {
-        return VideoNodeOverlay {
-            badge: false,
-            dim: false,
-        };
+/// Shows Node effects over the Video panel's picture and connects its compare key and command.
+pub fn install_video_node_cover(cx: &mut App) {
+    cx.set_global(VideoCoverHandle(Rc::new(NodeCover)));
+    if !cx.has_global::<CommandRegistry>() {
+        return;
+    }
+    let can_compare = |cx: &App| {
+        NodeEffects::try_global(cx).is_some_and(|e| e.read(cx).controller().video_preview())
     };
-    let c = effects.read(cx).controller();
-    let badge = c.video_preview() || !c.preview_blocked().is_empty();
-    let comparing = c.video_preview() && c.comparing_source();
-    let dim = badge && !comparing && (c.preview_kept() || c.preview_blocked() == "problems");
-    VideoNodeOverlay { badge, dim }
+    cx.update_global::<CommandRegistry, _>(|registry, _| {
+        registry.register_handler(COMMAND_COMPARE_SOURCE, |_, _, cx| {
+            if let Some(effects) = NodeEffects::try_global(cx) {
+                toggle_comparing(&effects, cx);
+            }
+            Ok(serde_json::Value::Null)
+        });
+        registry.set_availability(COMMAND_COMPARE_SOURCE, move |cx| {
+            if can_compare(cx) {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
+    });
 }
 
-/// The badge itself; the video panel places it absolutely over the picture.
-pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
+fn change_comparing(
+    effects: &Entity<NodeEffects>,
+    cx: &mut App,
+    change: impl FnOnce(&mut NodeEffectsController),
+) {
+    effects.update(cx, |e, cx| {
+        change(e.controller_mut(cx));
+        e.request(NodeEffectsEvent::Changed, cx);
+    });
+}
+
+fn toggle_comparing(effects: &Entity<NodeEffects>, cx: &mut App) {
+    change_comparing(effects, cx, |c| {
+        c.set_comparing_source(!c.comparing_source())
+    });
+}
+
+struct NodeCover;
+
+impl VideoCover for NodeCover {
+    fn view(&self, _: WindowId, cx: &mut App) -> AnyView {
+        let effects = NodeEffects::global(cx);
+        cx.new(|cx| NodeCoverView {
+            _changed: cx.observe(&effects, |_, _, cx| cx.notify()),
+        })
+        .into()
+    }
+
+    fn text_top(&self, _: WindowId, cx: &App) -> Option<f32> {
+        shows_badge(cx).then_some(CONTROL_HEIGHT + TEXT_GAP)
+    }
+
+    fn compare_key(&self, key: CompareKey, _: WindowId, cx: &mut App) -> bool {
+        let Some(effects) = NodeEffects::try_global(cx) else {
+            return false;
+        };
+        if !effects.read(cx).controller().video_preview() {
+            return false;
+        }
+        change_comparing(&effects, cx, |c| match key {
+            CompareKey::Pressed => c.compare_key_pressed(false),
+            CompareKey::Released => c.compare_key_released(false),
+            CompareKey::Cancelled => c.cancel_compare_hold(),
+        });
+        true
+    }
+}
+
+struct NodeCoverView {
+    _changed: Subscription,
+}
+
+impl Render for NodeCoverView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cover = div().size_full().relative();
+        if !shows_badge(cx) {
+            return cover;
+        }
+        cover
+            .when(dims_picture(cx), |d| {
+                d.child(div().absolute().inset_0().bg(gpui::rgba(DIM)))
+            })
+            .children(video_node_badge(window, cx).map(|badge| {
+                div()
+                    .absolute()
+                    .top(px(BADGE_INSET))
+                    .left(px(BADGE_INSET))
+                    .child(badge)
+            }))
+    }
+}
+
+fn shows_badge(cx: &App) -> bool {
+    NodeEffects::try_global(cx).is_some_and(|e| {
+        let c = e.read(cx).controller();
+        c.video_preview() || !c.preview_blocked().is_empty()
+    })
+}
+
+fn dims_picture(cx: &App) -> bool {
+    NodeEffects::try_global(cx).is_some_and(|e| {
+        let c = e.read(cx).controller();
+        let comparing = c.video_preview() && c.comparing_source();
+        !comparing && (c.preview_kept() || c.preview_blocked() == "problems")
+    })
+}
+
+fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
     let effects = NodeEffects::try_global(cx)?;
     let pal = Pal::of(cx);
     let e = effects.read(cx);
@@ -89,7 +187,7 @@ pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
     let key = {
         let k = shortcut_text(cx, "NODE_GRAPH_COMPARE_SOURCE", HotkeyWindow::NodeGraph);
         if k.is_empty() {
-            shortcut_text(cx, "VIDEO_COMPARE_SOURCE", HotkeyWindow::Video)
+            shortcut_text(cx, COMMAND_COMPARE_SOURCE, HotkeyWindow::Video)
         } else {
             k
         }
@@ -158,14 +256,8 @@ pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(down))
-                .on_click(move |_: &ClickEvent, _, cx| {
-                    effects.update(cx, |e, cx| {
-                        let c = e.controller_mut(cx);
-                        let on = !c.comparing_source();
-                        c.set_comparing_source(on);
-                        e.request(NodeEffectsEvent::Changed, cx);
-                    });
-                })
+                .occlude()
+                .on_click(move |_: &ClickEvent, _, cx| toggle_comparing(&effects, cx))
         })
         .child(div().size(px(8.0)).rounded(px(4.0)).bg(dot))
         .child(StyledText::new(SharedString::from(text)).with_runs(runs));

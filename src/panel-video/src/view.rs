@@ -75,6 +75,7 @@ use crate::transport::{
     VOLUME_SLIDER_WIDTH, icon, icon_button, slider, tool_separator,
 };
 
+mod cover;
 mod fullscreen_strip;
 mod fullscreen_window;
 mod jump_to;
@@ -410,6 +411,7 @@ pub struct VideoPanelView {
     vsync_driver: Option<gpui::WindowId>,
     released: bool,
     tool_chrome: Option<VideoToolChrome>,
+    cover: cover::CoverState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -640,6 +642,7 @@ impl VideoPanelView {
             vsync_driver: None,
             released: false,
             tool_chrome: None,
+            cover: cover::CoverState::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -2757,6 +2760,10 @@ impl VideoPanelView {
                 .map(str::to_owned)
         };
         if let Some(action) = resolved {
+            if action == cover::COMPARE_ACTION && self.compare_key_down(ev, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if self.execute_video_action(&action, Some(window), cx) {
                 cx.stop_propagation();
                 return;
@@ -2788,6 +2795,10 @@ impl VideoPanelView {
     }
 
     pub fn handle_key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compare_key_up(ev, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let viewport = self.viewport();
         if cx.has_global::<VideoOverlayRegistry>() {
             let outcome = cx.update_global::<VideoOverlayRegistry, _>(|reg, cx| {
@@ -3034,13 +3045,16 @@ impl VideoPanelView {
         if has_video && let Some(chrome) = self.tool_chrome(cx) {
             stage_wrap = stage_wrap.child(chrome.stage);
         }
+        if has_video && let Some(cover) = self.cover_view(cx) {
+            stage_wrap = stage_wrap.child(div().absolute().inset_0().child(cover));
+        }
         if show_render_cost {
             let hud_text = SharedString::from(self.render_cost_text(cx));
             stage_wrap = stage_wrap.child(
                 div()
                     .id("video-render-cost-hud")
                     .absolute()
-                    .top(px(8.0))
+                    .top(px(self.corner_text_top(cx)))
                     .left(px(8.0))
                     .px_2()
                     .py_0p5()

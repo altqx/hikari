@@ -9,7 +9,7 @@ use hikari_dock::DockWorkspace;
 use hikari_node_panel::{
     NodeEffects, NodeEffectsEvent, NodeGraphRegistration, NodeInspectorRegistration,
     NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_SOURCES,
-    open_library_dialog,
+    install_video_node_cover, open_library_dialog,
 };
 use hikari_shell::{I18nHandle, PanelRegistrationStore};
 
@@ -27,6 +27,7 @@ pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
         }
     })
     .detach();
+    install_video_node_cover(cx);
     let library = user_folder.map(|f| f.join("node-effects"));
     let effects = NodeEffects::global(cx);
     effects.update(cx, |e, cx| {

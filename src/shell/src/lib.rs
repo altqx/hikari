@@ -67,6 +67,7 @@ pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
 pub mod unapplied_work;
+pub mod video_cover;
 pub mod video_overlay;
 mod video_preview;
 pub mod wheel_scroll;
@@ -298,6 +299,7 @@ pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
+pub use video_cover::{CompareKey, VideoCover, VideoCoverHandle};
 pub use video_overlay::{
     FullscreenTypesettingChrome, PointPickCallback, PointPickRequest, VideoFullscreenControl,
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,

@@ -1,0 +1,155 @@
+use gpui::{AnyView, WindowId};
+use hikari_shell::{CompareKey, VideoCover, VideoCoverHandle};
+
+use super::*;
+
+pub(super) const COMPARE_ACTION: &str = "VIDEO_COMPARE_SOURCE";
+const TEXT_TOP: f32 = 8.0;
+
+#[derive(Default)]
+pub(super) struct CoverState {
+    view: Option<AnyView>,
+    held: Option<HeldKey>,
+}
+
+struct HeldKey {
+    key: String,
+    _blur: Option<Subscription>,
+}
+
+impl VideoPanelView {
+    fn installed_cover(&self, cx: &App) -> Option<(Rc<dyn VideoCover>, WindowId)> {
+        let cover = cx.try_global::<VideoCoverHandle>()?.0.clone();
+        Some((cover, self.main_window?.window_id()))
+    }
+
+    pub(super) fn cover_view(&mut self, cx: &mut Context<Self>) -> Option<AnyView> {
+        if self.cover.view.is_none() {
+            let (cover, window) = self.installed_cover(cx)?;
+            self.cover.view = Some(cover.view(window, cx));
+        }
+        self.cover.view.clone()
+    }
+
+    pub(super) fn corner_text_top(&self, cx: &App) -> f32 {
+        self.installed_cover(cx)
+            .and_then(|(cover, window)| cover.text_top(window, cx))
+            .unwrap_or(TEXT_TOP)
+    }
+
+    fn send_compare_key(&self, key: CompareKey, cx: &mut Context<Self>) -> bool {
+        self.installed_cover(cx)
+            .is_some_and(|(cover, window)| cover.compare_key(key, window, cx))
+    }
+
+    pub(super) fn compare_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.cover.held.is_some() {
+            return true;
+        }
+        if ev.is_held || !self.send_compare_key(CompareKey::Pressed, cx) {
+            return ev.is_held;
+        }
+        let blur = window.focused(cx).map(|focus| {
+            cx.on_blur(&focus, window, |this, _, cx| {
+                if this.cover.held.take().is_some() {
+                    this.send_compare_key(CompareKey::Cancelled, cx);
+                }
+            })
+        });
+        self.cover.held = Some(HeldKey {
+            key: ev.keystroke.key.clone(),
+            _blur: blur,
+        });
+        true
+    }
+
+    pub(super) fn compare_key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) -> bool {
+        if self
+            .cover
+            .held
+            .take_if(|held| held.key == ev.keystroke.key)
+            .is_none()
+        {
+            return false;
+        }
+        self.send_compare_key(CompareKey::Released, cx);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, Keystroke, TestAppContext};
+    use hikari_settings::Defaults;
+    use hikari_shell::{I18nHandle, SettingsEntity, install_shell_globals};
+
+    use super::*;
+
+    struct Recorded(Rc<RefCell<Vec<CompareKey>>>);
+
+    impl VideoCover for Recorded {
+        fn view(&self, _: WindowId, cx: &mut App) -> AnyView {
+            cx.new(|_| Empty).into()
+        }
+
+        fn text_top(&self, _: WindowId, _: &App) -> Option<f32> {
+            None
+        }
+
+        fn compare_key(&self, key: CompareKey, _: WindowId, _: &mut App) -> bool {
+            self.0.borrow_mut().push(key);
+            true
+        }
+    }
+
+    #[gpui::test]
+    fn the_compare_key_ends_with_its_release_or_when_the_keyboard_leaves(cx: &mut TestAppContext) {
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let i18n = cx.update(|cx| {
+            install_shell_globals(cx);
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(SettingsHandle(settings));
+            cx.set_global(I18nHandle(i18n.clone()));
+            cx.set_global(VideoCoverHandle(Rc::new(Recorded(Rc::clone(&sent)))));
+            i18n
+        });
+        let (view, vcx) = cx.add_window_view(|_, cx| VideoPanelView::new(i18n, cx));
+        let keystroke = Keystroke::parse("\\").expect("a key");
+        let press = |is_held: bool, vcx: &mut gpui::VisualTestContext| {
+            let ev = KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held,
+                prefer_character_input: false,
+                numpad: false,
+            };
+            view.update_in(vcx, |v, window, cx| {
+                assert!(v.compare_key_down(&ev, window, cx));
+            });
+        };
+        view.update_in(vcx, |v, window, cx| {
+            window.activate_window();
+            window.focus(&v.focus_handle, cx);
+        });
+        vcx.run_until_parked();
+
+        press(false, vcx);
+        press(true, vcx);
+        let ev = KeyUpEvent {
+            keystroke: keystroke.clone(),
+        };
+        let released = view.update(vcx, |v, cx| [(); 2].map(|()| v.compare_key_up(&ev, cx)));
+        assert_eq!(released, [true, false]);
+
+        press(false, vcx);
+        vcx.update(|window, cx| window.blur(cx));
+        vcx.run_until_parked();
+        use CompareKey::{Cancelled, Pressed, Released};
+        assert_eq!(*sent.borrow(), [Pressed, Released, Pressed, Cancelled]);
+    }
+}
