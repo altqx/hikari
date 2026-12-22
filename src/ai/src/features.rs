@@ -1886,6 +1886,17 @@ impl AiFeatures {
         self.emit_agents_changed();
     }
 
+    /// Drops the agents whose program is inside a Project folder that is now open, and offers them
+    /// again once it's closed.
+    pub fn projects_changed(&self) {
+        let offered = self.acp_agents();
+        self.rebuild_agent_cache();
+        if self.acp_agents() != offered {
+            self.sync_acp_agents();
+            self.emit_agents_changed();
+        }
+    }
+
     pub fn acp_refusal(&self, program: &str) -> String {
         if program.is_empty() {
             return String::new();

@@ -5,6 +5,7 @@
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
 mod agent_host;
+mod ai_agents;
 mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
@@ -456,6 +457,7 @@ fn install_ai_runtime(
         });
     }
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    ai_agents::keep_out_of_projects(&features, cx);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
     }
