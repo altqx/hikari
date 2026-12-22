@@ -293,7 +293,41 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     vcx.simulate_keystrokes("enter");
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
-    bar.update(vcx, |b, cx| b.set_trailing_stops(0, cx));
+
+    bar.update(vcx, |b, cx| b.set_available_width(px(0.0), cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f10 right");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.keyboard_trailing_stop()),
+        Some(0),
+        "More is the only stop before the title-row stops when every menu folds"
+    );
+    vcx.simulate_keystrokes("left down");
+    assert!(bar.read_with(vcx, |b, _| b.is_more_open()));
+    vcx.simulate_keystrokes("right down enter");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "Enter in More opens the folded menu"
+    );
+    vcx.simulate_keystrokes("right up");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(0),
+        "a menu opened at More stays open on Right and Up, as qt-final's"
+    );
+    vcx.simulate_keystrokes("escape alt-e");
+    assert_eq!(
+        bar.read_with(vcx, |b, _| b.open_menu_index()),
+        Some(1),
+        "Alt+letter opens a folded menu"
+    );
+    vcx.simulate_keystrokes("escape");
+    bar.update(vcx, |b, cx| {
+        b.set_available_width(px(10_000.0), cx);
+        b.set_trailing_stops(0, cx);
+    });
+    vcx.run_until_parked();
 
     i18n.update(vcx, |i18n, cx| i18n.set_pseudo(Pseudo::RightToLeft, cx));
     vcx.simulate_keystrokes("f10 down left");
