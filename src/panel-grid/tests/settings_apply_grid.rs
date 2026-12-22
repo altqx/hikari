@@ -565,3 +565,26 @@ fn hidden_lines_leave_the_grid_and_what_commands_act_on(cx: &mut TestAppContext)
         assert!(!grid.action_lines().contains(&second));
     });
 }
+
+#[gpui::test]
+fn turning_translation_mode_off_hides_the_original_column_after_a_paste(cx: &mut TestAppContext) {
+    let after_paste = "[Script Info]\nScriptType: v4.00+\nTLMode: Yes\nTLMode Showtl: Yes\n";
+    let turned_off = load_doc(&after_paste.replace("TLMode: Yes\n", ""));
+    cx.update(|cx| {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        cx.new(|cx| {
+            let mut view = GridView::new(cx);
+            view.bind_settings(settings, WindowId(0), cx);
+            view.set_document(load_doc(after_paste), None, cx);
+            assert!(view.model.show_original());
+            view.update_original_columns(
+                &turned_off,
+                |columns, document, _| columns.turned_off(document),
+                cx,
+            );
+            view.set_document(turned_off, None, cx);
+            assert!(!view.model.show_original());
+            view
+        })
+    });
+}

@@ -26,7 +26,9 @@ use hikari_theme::UiFont;
 use hikari_tools::translation_mode::{TranslationMove, move_translation, paste_translation};
 use serde_json::json;
 
-use crate::translation_panel::translation_mode_available;
+use crate::translation_panel::{
+    TranslationModeChange, translation_mode_available, translation_mode_changed,
+};
 
 pub const PASTE_TRANSLATION_COMMAND_ID: &str = "GRID_PASTE_TRANSLATION";
 pub const TRANSLATION_MATCHING_COMMAND_ID: &str = "GRID_TRANSLATION_DIALOG";
@@ -101,12 +103,16 @@ pub fn paste_translation_file(path: &Path, cx: &mut App) -> bool {
         .map(|e| e.to_string_lossy().into_owned())
         .unwrap_or_default();
     let visible = shown_lines(cx).map(|lines| move |id: LineId| lines.contains(&id));
-    session.update(cx, |doc, cx| {
+    let pasted = session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| {
             let visible = visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool);
             paste_translation(s, text.as_bytes(), extension.as_bytes(), visible).is_ok()
         })
-    })
+    });
+    if pasted {
+        translation_mode_changed(TranslationModeChange::Pasted, cx);
+    }
+    pasted
 }
 
 pub fn shift_translation(mv: TranslationMove, cx: &mut App) -> bool {
