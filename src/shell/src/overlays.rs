@@ -28,7 +28,6 @@ use crate::dialog_frame::{
 };
 use crate::dynamic_menu::fill_open_submenus;
 use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
-use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
@@ -2841,9 +2840,10 @@ impl ContextMenuHost {
                 self.close(cx);
             }
             MenuKeyOutcome::Unhandled => return false,
-            MenuKeyOutcome::Handled | MenuKeyOutcome::NextMenu | MenuKeyOutcome::PreviousMenu => {
-                cx.notify()
-            }
+            MenuKeyOutcome::Handled
+            | MenuKeyOutcome::PastFirstRow
+            | MenuKeyOutcome::NextMenu
+            | MenuKeyOutcome::PreviousMenu => cx.notify(),
         }
         true
     }
@@ -2863,14 +2863,7 @@ impl ContextMenuHost {
     ) {
         if shift_held {
             self.close(cx);
-            let _ = open_shortcut_gesture(
-                &command_id,
-                None,
-                true,
-                HotkeyCaptureMode::Compact,
-                Some(window),
-                cx,
-            );
+            let _ = open_shortcut_gesture(&command_id, window, cx);
             return;
         }
         self.trigger(command_id, JsonValue::Null, window, cx);
