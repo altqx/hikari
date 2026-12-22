@@ -41,7 +41,7 @@ fn shared_menu_items(name: &str, cx: &App) -> Vec<MenuItem> {
     } else {
         dock.tab_position(name, cx).map_or(0, |(_, count)| count)
     };
-    let floating = dock.floating_host().read(cx).is_floating(name);
+    let floating = dock.floating_host().read(cx).floats_alone(name);
 
     let mut items = vec![MenuItem::command(
         PANEL_MENU_MOVE,
