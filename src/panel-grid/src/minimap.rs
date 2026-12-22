@@ -264,6 +264,8 @@ impl MinimapState {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use hikari_ass::load_ass;
     use hikari_document::{DocumentSession, DraftChange, SubtitleDocument};
     use hikari_grid_core::{LineFilterModel, LineTableModel};
@@ -307,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn a_committed_edit_rebuilds_the_minimap_for_times_but_not_for_text() {
+    fn the_minimap_rebuilds_for_new_times_and_notes_but_not_for_text() {
         let script = "[Events]\n\
             Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,first\n\
             Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,second\n";
@@ -343,5 +345,11 @@ mod tests {
             assert_eq!(minimap.ensure_synced(&model, &filter, 0, 200.0), rebuilds);
         }
         assert!(minimap.projection().buckets.iter().any(|b| b.has_overlap));
+
+        for rebuilds in [true, false] {
+            model.set_qc_marks(HashMap::from([(second, vec!["note".to_owned()])]), None);
+            assert_eq!(minimap.ensure_synced(&model, &filter, 0, 200.0), rebuilds);
+        }
+        assert!(minimap.projection().buckets.iter().any(|b| b.has_qc_note));
     }
 }

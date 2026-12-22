@@ -647,7 +647,7 @@ impl LineTableModel {
         self.minimap_gen
     }
 
-    /// Changes when a line's times, comment or bookmark do, but not for an edit of its text.
+    /// Changes when a line's times, comment, bookmark, notes or row marks do, but not for an edit of its text.
     pub fn minimap_marks_generation(&self) -> u64 {
         self.minimap_marks_gen
     }
@@ -881,6 +881,7 @@ impl LineTableModel {
     }
 
     pub fn set_qc_marks(&mut self, marks: HashMap<LineId, Vec<String>>, current: Option<LineId>) {
+        self.minimap_marks_gen += u64::from(self.qc_marks != marks);
         self.qc_marks = marks;
         self.qc_current = current;
     }
@@ -894,6 +895,7 @@ impl LineTableModel {
     }
 
     pub fn set_row_marks(&mut self, marks: HashMap<LineId, Vec<RowMark>>) {
+        self.minimap_marks_gen += u64::from(self.row_marks != marks);
         self.row_marks = marks;
     }
 
