@@ -1,8 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hikari_vcs::{
     FileStatusKind, GitEngine, GitLimits, MIN_GIT_VERSION, TrustMode, VcsPort, VcsProblem,
@@ -339,6 +338,8 @@ pub fn commit_file(engine: &GitEngine, repo: &Path, text: &str, message: &str) {
 #[test]
 fn cancelling_a_commit_ends_its_hook_and_leaves_no_lock() {
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     let tmp = TempDir::new("cancel");
     let repo = tmp.path.join("repo");
