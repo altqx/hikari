@@ -28,7 +28,7 @@ use hikari_plugin_protocol::manifest::{
 };
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, project_settings};
 use hikari_plugin_runtime::confinement::ProgramConfinement;
-use hikari_plugin_runtime::net::UreqTransport;
+use hikari_plugin_runtime::net::{PluginHttpRelay, UreqTransport};
 use hikari_plugin_runtime::process::ProcessState;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
@@ -178,6 +178,7 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         programs_root.clone(),
         transport.clone(),
     ));
+    let relay = Arc::new(PluginHttpRelay::new(transport.clone()));
     let resolver = Arc::clone(&installed);
     let downloads = Arc::new(Mutex::new(PluginProgramDownloads::new(
         programs_root,
@@ -274,6 +275,7 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let plugin_api = plugin_api::AppPluginApi {
         shared: global.shared.clone(),
         programs: global.programs.clone(),
+        relay,
         news: api_news,
     };
     cx.default_global::<PluginApiFallback>()
@@ -384,6 +386,11 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
     out
 }
 
+fn plugins_may_connect(cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_some_and(|s| s.0.read(cx).boolean(ids::PLUGINS_NETWORK, WindowId(0)))
+}
+
 fn tell_plugin_news(shared: &Shared, news: PluginNews, cx: &mut App) {
     match news {
         PluginNews::Line(plugin, line) => {
@@ -434,9 +441,7 @@ fn program_error_text(err: &ProgramError) -> String {
 }
 
 fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
-    let network = cx
-        .try_global::<SettingsHandle>()
-        .is_some_and(|s| s.0.read(cx).boolean(ids::PLUGINS_NETWORK, WindowId(0)));
+    let network = plugins_may_connect(cx);
     global
         .shared
         .network_allowed

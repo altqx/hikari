@@ -498,6 +498,13 @@ fn api_call(
     if let Some((kind, verb)) = popup_operation(&operation) {
         return popup_call(call, kind, verb, &params_json, cx);
     }
+    if operation == "net.fetch" {
+        let request = ServiceCall::NetCall {
+            operation,
+            params_json,
+        };
+        return PluginApiFallback::answer(cx, call, request);
+    }
     if operation.starts_with("dialogs.") {
         return match parsed(&params_json) {
             Ok(params) => serve_dialog(call, &operation, &params, cx),
@@ -636,12 +643,12 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
         ServiceCall::SettingSet { id, value_json } => {
             save_own_setting(&plugin, &id, &value_json, cx)
         }
-        request @ (ServiceCall::FilesCall { .. } | ServiceCall::SettingGet { .. }) => {
-            match PluginApiFallback::answer(cx, &call, request) {
-                Some(reply) => reply,
-                None => return,
-            }
-        }
+        request @ (ServiceCall::FilesCall { .. }
+        | ServiceCall::NetCall { .. }
+        | ServiceCall::SettingGet { .. }) => match PluginApiFallback::answer(cx, &call, request) {
+            Some(reply) => reply,
+            None => return,
+        },
         _ => ServiceReply::refused(PluginRpcError::unknown_operation("host service")),
     };
     answer_plugin(&call, &reply, cx);

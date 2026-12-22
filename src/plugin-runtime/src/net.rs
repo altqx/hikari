@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hikari_net_sys::{SystemProxy, client_config, send_through, system_proxy_for};
+use hikari_plugin_protocol::rpc::PluginRpcError;
 use serde_json::{Map, Value, json};
 use ureq::unversioned::resolver::{ArrayVec, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::NextTimeout;
@@ -13,9 +14,24 @@ use url::Url;
 
 pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const TIMEOUT_MS: u64 = 30_000;
-pub const MAX_REDIRECTS: usize = 10;
+pub const MAX_REDIRECTS: usize = 5;
+const MAX_HEADERS: usize = 64;
+const MAX_HEADER_BYTES: usize = 8192;
 
 const ALLOWED_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+/// The headers a plugin can't set, besides `proxy-…`.
+const APP_HEADERS: &[&str] = &[
+    "host",
+    "cookie",
+    "connection",
+    "content-length",
+    "transfer-encoding",
+    "upgrade",
+    "te",
+    "trailer",
+    "keep-alive",
+    "expect",
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BodyEncoding {
@@ -45,7 +61,7 @@ pub struct HttpResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetError {
-    NotGranted(String),
+    NotGranted { host: String },
     InvalidParams(String),
     Refused { reason: String, message: String },
     Cancelled,
@@ -59,9 +75,27 @@ impl NetError {
         }
     }
 
+    pub fn into_rpc_error(self) -> PluginRpcError {
+        match self {
+            Self::NotGranted { host } => PluginRpcError {
+                data: Some(Box::new(json!({ "host": host }))),
+                ..PluginRpcError::refused(
+                    "not_granted",
+                    format!("“{host}” isn't a host the plugin declared"),
+                )
+            },
+            Self::InvalidParams(message) => PluginRpcError::invalid_params(message),
+            Self::Refused { reason, message } => {
+                PluginRpcError::refused("refused", message).with_reason(&reason)
+            }
+            Self::Cancelled => PluginRpcError::refused("refused", "the request was dropped")
+                .with_reason("cancelled"),
+        }
+    }
+
     pub fn code_label(&self) -> String {
         match self {
-            Self::NotGranted(_) => "not_granted".to_owned(),
+            Self::NotGranted { .. } => "not_granted".to_owned(),
             Self::InvalidParams(_) => "invalid_params".to_owned(),
             Self::Refused { reason, .. } => format!("refused {reason}"),
             Self::Cancelled => "cancelled".to_owned(),
@@ -180,6 +214,10 @@ pub fn validate_target_url(url: &str, allowed_hosts: &[String]) -> Result<String
             "only https URLs are permitted",
         ));
     }
+    let port = Url::parse(url).map_err(|_| bad_param("not a URL"))?.port();
+    if port.is_some() {
+        return Err(NetError::refused("port", "plugins reach port 443 only"));
+    }
     if is_blocked_host(&host) {
         return Err(NetError::refused(
             "blocked_host",
@@ -187,82 +225,100 @@ pub fn validate_target_url(url: &str, allowed_hosts: &[String]) -> Result<String
         ));
     }
     if !host_matches_allowlist(&host, allowed_hosts) {
-        return Err(NetError::NotGranted(format!(
-            "host {host} is not in manifest network.hosts"
-        )));
+        return Err(NetError::NotGranted { host });
     }
     Ok(host)
 }
 
-pub fn parse_api_request(params: &Value) -> Result<HttpRequest, NetError> {
-    let Some(obj) = params.as_object() else {
-        return Err(NetError::InvalidParams(
-            "params must be an object".to_owned(),
-        ));
-    };
-    let Some(url) = obj.get("url").and_then(Value::as_str) else {
-        return Err(NetError::InvalidParams("missing url".to_owned()));
-    };
-    let method = obj
-        .get("method")
-        .and_then(Value::as_str)
-        .unwrap_or("GET")
-        .to_ascii_uppercase();
-    if !ALLOWED_METHODS.contains(&method.as_str()) {
-        return Err(NetError::InvalidParams(format!(
-            "unsupported HTTP method {method}"
-        )));
+fn bad_param(message: impl Into<String>) -> NetError {
+    NetError::InvalidParams(message.into())
+}
+
+fn request_header(name: &str, value: &Value) -> Result<String, NetError> {
+    let is_token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    if name.is_empty() || !name.bytes().all(is_token) {
+        return Err(bad_param(format!("“{name}” isn't a header name")));
     }
-    let encoding = match obj.get("encoding").and_then(Value::as_str) {
-        None | Some("text") => BodyEncoding::Text,
-        Some("base64") => BodyEncoding::Base64,
-        Some(other) => {
-            return Err(NetError::InvalidParams(format!(
-                "unsupported encoding {other}"
-            )));
-        }
-    };
-    let mut headers = BTreeMap::new();
-    if let Some(hdrs) = obj.get("headers") {
-        let Some(hobj) = hdrs.as_object() else {
-            return Err(NetError::InvalidParams(
-                "headers must be an object".to_owned(),
-            ));
-        };
-        for (k, v) in hobj {
-            let Some(vs) = v.as_str() else {
-                return Err(NetError::InvalidParams(
-                    "header values must be strings".to_owned(),
-                ));
-            };
-            headers.insert(k.clone(), vs.to_owned());
-        }
+    let lower = name.to_ascii_lowercase();
+    if APP_HEADERS.contains(&lower.as_str()) || lower.starts_with("proxy-") {
+        return Err(bad_param(format!("HikariSub sets “{name}” itself")));
     }
-    let body = match obj.get("body") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::String(s)) => match encoding {
-            BodyEncoding::Text => s.as_bytes().to_vec(),
-            BodyEncoding::Base64 => hikari_base64::decode(s.as_bytes())
-                .ok_or_else(|| NetError::InvalidParams("body is not valid base64".to_owned()))?,
-        },
-        _ => return Err(NetError::InvalidParams("body must be a string".to_owned())),
+    value
+        .as_str()
+        .filter(|value| value.len() <= MAX_HEADER_BYTES && !value.contains(['\r', '\n', '\0']))
+        .map(str::to_owned)
+        .ok_or_else(|| bad_param("a header value is one line of text"))
+}
+
+fn request_body(
+    given: Option<&Value>,
+    method: &str,
+    encoding: BodyEncoding,
+) -> Result<Vec<u8>, NetError> {
+    let Some(given) = given else {
+        return Ok(Vec::new());
+    };
+    let text = given
+        .as_str()
+        .ok_or_else(|| bad_param("the body must be a string"))?;
+    if matches!(method, "GET" | "HEAD") {
+        return Err(bad_param(format!("{method} requests carry no body")));
+    }
+    let body = match encoding {
+        BodyEncoding::Text => text.as_bytes().to_vec(),
+        BodyEncoding::Base64 => hikari_base64::decode(text.as_bytes())
+            .ok_or_else(|| bad_param("the body isn't base64"))?,
     };
     if body.len() > MAX_BODY_BYTES {
-        return Err(NetError::refused("too_large", "request body is too large"));
+        return Err(NetError::refused(
+            "too_large",
+            "the body is larger than 16 MiB",
+        ));
     }
-    let max_response_bytes = obj
-        .get("max_bytes")
-        .and_then(Value::as_u64)
-        .map(|n| (n as usize).min(MAX_BODY_BYTES))
-        .filter(|&n| n > 0)
-        .unwrap_or(MAX_BODY_BYTES);
+    Ok(body)
+}
+
+pub fn parse_api_request(params: &Value) -> Result<HttpRequest, NetError> {
+    let fields = params
+        .as_object()
+        .ok_or_else(|| bad_param("the request must be a table"))?;
+    let known = ["url", "method", "headers", "body", "encoding"];
+    if let Some(key) = fields.keys().find(|key| !known.contains(&key.as_str())) {
+        return Err(bad_param(format!("“{key}” isn't part of a request")));
+    }
+    let url = fields
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad_param("needs a url"))?;
+    let method = fields
+        .get("method")
+        .map_or(Some("GET"), Value::as_str)
+        .filter(|method| ALLOWED_METHODS.contains(method))
+        .ok_or_else(|| bad_param("the method is GET, HEAD, POST, PUT, PATCH or DELETE"))?;
+    let encoding = match fields.get("encoding").map(Value::as_str) {
+        None | Some(Some("utf8")) => BodyEncoding::Text,
+        Some(Some("base64")) => BodyEncoding::Base64,
+        _ => return Err(bad_param("the encoding is utf8 or base64")),
+    };
+    let headers = match fields.get("headers") {
+        None => BTreeMap::new(),
+        Some(given) => given
+            .as_object()
+            .filter(|headers| headers.len() <= MAX_HEADERS)
+            .ok_or_else(|| {
+                bad_param("headers must be a table of at most 64 names and text values")
+            })?
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), request_header(name, value)?)))
+            .collect::<Result<_, NetError>>()?,
+    };
     Ok(HttpRequest {
         url: url.to_owned(),
-        method,
+        method: method.to_owned(),
         headers,
-        body,
+        body: request_body(fields.get("body"), method, encoding)?,
         encoding,
-        max_response_bytes,
+        max_response_bytes: MAX_BODY_BYTES,
         timeout_ms: TIMEOUT_MS,
     })
 }
@@ -398,7 +454,15 @@ impl HttpTransport for UreqTransport {
         let mut headers = BTreeMap::new();
         for (name, value) in response.headers() {
             if let Ok(s) = value.to_str() {
-                headers.insert(name.as_str().to_ascii_lowercase(), s.to_owned());
+                let name = name.as_str().to_ascii_lowercase();
+                let joint = if name == "set-cookie" { "\n" } else { ", " };
+                headers
+                    .entry(name)
+                    .and_modify(|kept: &mut String| {
+                        kept.push_str(joint);
+                        kept.push_str(s);
+                    })
+                    .or_insert_with(|| s.to_owned());
             }
         }
         let limit = request.max_response_bytes;
@@ -446,6 +510,13 @@ impl PluginHttpRelay {
             .or_default()
             .push(Arc::clone(&token));
         token
+    }
+
+    fn forget_token(&self, plugin_id: &str, token: &Arc<AtomicBool>) {
+        let mut map = self.cancellations.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tokens) = map.get_mut(plugin_id) {
+            tokens.retain(|known| !Arc::ptr_eq(known, token));
+        }
     }
 
     pub fn cancel(&self, plugin_id: &str) {
@@ -540,10 +611,16 @@ impl PluginHttpRelay {
         let req = parse_api_request(params)?;
         let encoding = req.encoding;
         let token = self.register_token(plugin_id);
-        let resp = self.fetch_with_token(allowed_hosts, req, Some(&token))?;
+        let resp = self.fetch_with_token(allowed_hosts, req, Some(&token));
+        self.forget_token(plugin_id, &token);
+        let resp = resp?;
         let body_str = match encoding {
-            BodyEncoding::Text => String::from_utf8(resp.body)
-                .map_err(|_| NetError::refused("not_text", "response body is not valid UTF-8"))?,
+            BodyEncoding::Text => String::from_utf8(resp.body).map_err(|_| {
+                NetError::refused(
+                    "not_text",
+                    "the response is not UTF-8 text; fetch it with encoding base64",
+                )
+            })?,
             BodyEncoding::Base64 => hikari_base64::encode(&resp.body),
         };
         let mut hdr_map = Map::new();
@@ -554,6 +631,10 @@ impl PluginHttpRelay {
             "status": resp.status,
             "url": resp.url,
             "headers": Value::Object(hdr_map),
+            "encoding": match encoding {
+                BodyEncoding::Text => "utf8",
+                BodyEncoding::Base64 => "base64",
+            },
             "body": body_str,
         }))
     }
@@ -632,6 +713,39 @@ mod tests {
             asked.starts_with("CONNECT plugin.example.invalid:443 "),
             "{asked}"
         );
+    }
+
+    #[test]
+    fn a_plugin_cant_reach_or_forge_more_than_its_manifest_allows() {
+        let relay = PluginHttpRelay::new(Arc::new(RecordingTransport {
+            seen: Mutex::default(),
+            responses: Mutex::default(),
+        }));
+        let hosts = ["a.example".to_owned()];
+        let url = "https://a.example/";
+        for (request, code) in [
+            (json!({ "url": "http://a.example/" }), "refused not_https"),
+            (json!({ "url": "https://a.example:8443/" }), "refused port"),
+            (json!({ "url": "https://b.example/" }), "not_granted"),
+            (json!({ "url": "https://u:p@a.example/" }), "invalid_params"),
+            (
+                json!({ "url": url, "headers": { "Host": "b.example" } }),
+                "invalid_params",
+            ),
+            (
+                json!({ "url": url, "headers": { "Proxy-Authorization": "x" } }),
+                "invalid_params",
+            ),
+            (
+                json!({ "url": url, "headers": { "a": "x\r\nHost: b.example" } }),
+                "invalid_params",
+            ),
+            (json!({ "url": url, "body": "x" }), "invalid_params"),
+            (json!({ "url": url, "proxy": "x" }), "invalid_params"),
+        ] {
+            let error = relay.fetch_api("p", &hosts, &request).unwrap_err();
+            assert_eq!(error.code_label(), code, "{request}");
+        }
     }
 
     #[test]

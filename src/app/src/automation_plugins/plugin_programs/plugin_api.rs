@@ -16,12 +16,13 @@ use hikari_document::DocumentId;
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{PLUGIN_EVENTS, ServiceCall, ServiceReply};
 use hikari_plugin_runtime::api_hosts::{file_in_place, plugin_caller};
+use hikari_plugin_runtime::net::PluginHttpRelay;
 use hikari_plugin_runtime::programs::PluginPrograms;
 use hikari_plugins_ui::{PluginApi, PluginCall, PluginMarks, answer_plugin};
 use hikari_shell::WorkspaceHandle;
 use serde_json::{Value, json};
 
-use super::{PluginEntry, PluginNews, Shared, lock};
+use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
     marks_of_caller, subscribe_caller, with_api_host,
@@ -55,6 +56,7 @@ fn caller_id(plugin: &str) -> String {
 pub(super) struct AppPluginApi {
     pub shared: Arc<Shared>,
     pub programs: Arc<PluginPrograms>,
+    pub relay: Arc<PluginHttpRelay>,
     pub news: UnboundedSender<PluginNews>,
 }
 
@@ -78,6 +80,10 @@ impl PluginApi for AppPluginApi {
                 cx.defer(move |cx| api.call(call, &operation, &params_json, cx));
                 None
             }
+            ServiceCall::NetCall {
+                operation,
+                params_json,
+            } => self.fetch(call, &operation, &params_json, cx),
             ServiceCall::SettingGet { id } => {
                 let plugins = lock(&self.shared.plugins);
                 let value = plugins
@@ -132,6 +138,7 @@ impl PluginApi for AppPluginApi {
     }
 
     fn stopped(&self, plugin: &str, cx: &mut App) {
+        self.relay.cancel(plugin);
         clear_problems(&self.shared, plugin, &Value::Null);
         let caller = caller_id(plugin);
         cx.defer(move |cx| forget_caller(&caller, cx));
@@ -139,6 +146,41 @@ impl PluginApi for AppPluginApi {
 }
 
 impl AppPluginApi {
+    fn fetch(
+        &self,
+        call: &PluginCall,
+        operation: &str,
+        params_json: &str,
+        cx: &mut App,
+    ) -> Option<ServiceReply> {
+        if operation != "net.fetch" {
+            let unknown = PluginRpcError::unknown_operation(operation);
+            return Some(ServiceReply::refused(unknown));
+        }
+        let Ok(params) = serde_json::from_str::<Value>(params_json) else {
+            return Some(refusal("invalid_params", "params aren't JSON"));
+        };
+        let plugin = call.plugin().to_owned();
+        let hosts = lock(&self.shared.plugins)
+            .get(&plugin)
+            .map(|entry| entry.manifest.permissions.network_hosts.clone());
+        let Some(hosts) = hosts else {
+            return Some(refusal("unavailable", "Plugin is not running."));
+        };
+        if !plugins_may_connect(cx) {
+            let message = "plugin network access is turned off in Settings";
+            let refused = PluginRpcError::refused("refused", message).with_reason("network_off");
+            return Some(ServiceReply::refused(refused));
+        }
+        let relay = Arc::clone(&self.relay);
+        let send = move || match relay.fetch_api(&plugin, &hosts, &params) {
+            Ok(response) => answer(&response),
+            Err(error) => ServiceReply::refused(error.into_rpc_error()),
+        };
+        answer_later(call.clone(), send, cx);
+        None
+    }
+
     fn call(&self, call: PluginCall, operation: &str, params_json: &str, cx: &mut App) {
         let entry = lock(&self.shared.plugins).get(call.plugin()).cloned();
         let reply = match (entry, serde_json::from_str::<Value>(params_json)) {
@@ -150,7 +192,9 @@ impl AppPluginApi {
             (Some(entry), Ok(params)) => {
                 match self.call_api(call.plugin(), &entry, operation, params, cx) {
                     PluginAnswer::Now(result) => answer_of(result),
-                    PluginAnswer::Later(work) => return answer_later(call, work, cx),
+                    PluginAnswer::Later(work) => {
+                        return answer_later(call, move || answer_of(work()), cx);
+                    }
                 }
             }
         };
@@ -216,10 +260,15 @@ fn open_file(entry: &PluginEntry, params: &Value, cx: &mut App) -> ServiceReply 
     }
 }
 
-fn answer_later(call: PluginCall, work: Box<dyn FnOnce() -> ApiResult + Send>, cx: &mut App) {
+/// Answers `call` with what `work` returns, which may block and so runs on its own thread.
+fn answer_later(
+    call: PluginCall,
+    work: impl FnOnce() -> ServiceReply + Send + 'static,
+    cx: &mut App,
+) {
     let (done, ended) = oneshot::channel();
     thread::spawn(move || {
-        let _ = done.send(answer_of(work()));
+        let _ = done.send(work());
     });
     cx.spawn(async move |cx| {
         if let Ok(reply) = ended.await {
