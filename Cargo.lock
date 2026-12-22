@@ -3919,6 +3919,7 @@ dependencies = [
  "realfft",
  "rustfft",
  "serde_json",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 
@@ -4615,6 +4616,7 @@ name = "hikari-panel-home"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-crash-report",
  "hikari-document",
  "hikari-i18n",

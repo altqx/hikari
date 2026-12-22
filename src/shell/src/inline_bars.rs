@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{App, Global};
+use gpui::{App, ElementId, Global};
 use serde_json::Value;
 
+use crate::controls::{Button, ButtonKind};
 use crate::widgets::{InlineBarSeverity, PushButtonKind};
 
 /// Where each bar of qt-final's `Main.qml` header sits in the strip under the title row.
@@ -50,6 +51,23 @@ pub struct InlineBarAction {
     /// Drawn disabled and never dispatches when `false`.
     pub enabled: bool,
     pub command: BarCommand,
+}
+
+impl InlineBarAction {
+    /// The action's button; the caller adds what a click does.
+    pub fn button(&self, id: impl Into<ElementId>) -> Button {
+        let button = Button::new(id, self.label.clone())
+            .kind(match self.kind {
+                PushButtonKind::Normal => ButtonKind::Normal,
+                PushButtonKind::Flat => ButtonKind::Flat,
+                PushButtonKind::Primary => ButtonKind::Primary,
+            })
+            .disabled(!self.enabled);
+        match &self.icon_role {
+            Some(role) => button.icon(role.clone()).min_width(0.0),
+            None => button,
+        }
+    }
 }
 
 /// One Qt `InlineBar`: `close` is `None` when the bar is not closable.
