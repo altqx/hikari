@@ -4864,6 +4864,7 @@ dependencies = [
  "notify",
  "serde",
  "serde_json",
+ "sys-locale",
 ]
 
 [[package]]
