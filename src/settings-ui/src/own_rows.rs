@@ -382,7 +382,6 @@ impl SettingsPanelView {
                 has_stable_only_option(PACKAGE.kind, PACKAGE.aur_channel)
             }
             ids::UPDATER_AUTO_INSTALL => PACKAGE.kind.installs_updates(),
-            ids::AUDIO_OUTPUT_HOST_API => cfg!(windows),
             _ => true,
         }
     }
