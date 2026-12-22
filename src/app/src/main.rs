@@ -645,6 +645,17 @@ fn webview_ledger_path(user_folder: Option<&Path>) -> PathBuf {
     }
 }
 
+struct RunningInstance(SingleInstanceServer);
+
+impl Global for RunningInstance {}
+
+/// Lets the next start of HikariSub become the running instance while this one installs an update.
+pub(crate) fn give_up_running_instance(cx: &mut App) {
+    if cx.has_global::<RunningInstance>() {
+        cx.remove_global::<RunningInstance>();
+    }
+}
+
 struct SettingsLiveSyncGuard(#[allow(dead_code)] Subscription);
 
 impl Global for SettingsLiveSyncGuard {}
@@ -1400,13 +1411,17 @@ fn main() -> ExitCode {
             }
 
             if let Some((server, mut wake_rx)) = single_instance {
+                cx.set_global(RunningInstance(server));
                 cx.spawn(async move |cx: &mut AsyncApp| {
                     while wake_rx.next().await.is_some() {
-                        let incoming = server.drain();
-                        if incoming.is_empty() {
-                            continue;
-                        }
                         cx.update(|cx| {
+                            let incoming = cx
+                                .try_global::<RunningInstance>()
+                                .map(|running| running.0.drain())
+                                .unwrap_or_default();
+                            if incoming.is_empty() {
+                                return;
+                            }
                             windows::take_forwarded(
                                 incoming.into_iter().map(payload_to_forwarded).collect(),
                                 cx,
