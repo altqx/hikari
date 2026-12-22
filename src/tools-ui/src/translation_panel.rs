@@ -7,6 +7,7 @@ use gpui::{
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
+use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
@@ -66,9 +67,17 @@ pub fn turn_on_translation_mode(cx: &mut App) -> bool {
 }
 
 pub fn turn_off_translation_mode_now(cx: &mut App) -> bool {
-    let Some(session) = active_session(cx) else {
-        return false;
-    };
+    active_session(cx).is_some_and(|session| turn_off(&session, cx))
+}
+
+pub fn turn_off_translation_mode_of(document: DocumentId, cx: &mut App) -> bool {
+    let session = cx
+        .try_global::<WorkspaceHandle>()
+        .and_then(|ws| ws.0.read(cx).session_entity(document));
+    session.is_some_and(|session| turn_off(&session, cx))
+}
+
+fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
     session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| turn_off_translation_mode(s).is_ok())
     })
