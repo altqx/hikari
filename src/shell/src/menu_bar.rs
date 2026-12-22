@@ -428,7 +428,6 @@ pub enum MenuBarEvent {
 
 const TITLE_HEIGHT: f32 = 26.0;
 const TITLE_PADDING_X: f32 = 8.0;
-const BAR_INSET: f32 = 2.0;
 const MORE_WIDTH: f32 = 24.0;
 const MORE_ICON_SIZE: f32 = 14.0;
 
@@ -472,7 +471,7 @@ pub struct MenuBarHost {
     open: Option<OpenMenu>,
     nav: MenuNav,
     keyboard_stop: Option<KeyboardStop>,
-    available_width: Option<Pixels>,
+    room: Option<Pixels>,
     unfolded: usize,
     trailing_stops: usize,
     show_mnemonics: bool,
@@ -500,7 +499,7 @@ impl MenuBarHost {
             open: None,
             nav: MenuNav::default(),
             keyboard_stop: None,
-            available_width: None,
+            room: None,
             unfolded,
             trailing_stops: 0,
             show_mnemonics: false,
@@ -726,10 +725,10 @@ impl MenuBarHost {
     }
 
     /// Sets the room for the titles and the More button; the last menus that don't fit fold into
-    /// More. Until this is called, every title shows.
-    pub fn set_available_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
-        if self.available_width != Some(width) {
-            self.available_width = Some(width);
+    /// More. With `None`, the default, every title shows.
+    pub fn set_room(&mut self, room: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.room != room {
+            self.room = room;
             cx.notify();
         }
     }
@@ -946,7 +945,7 @@ impl MenuBarHost {
 
     fn fold_titles(&mut self, window: &Window, cx: &mut Context<Self>) {
         let count = self.cached_top_labels.len();
-        self.unfolded = self.available_width.map_or(count, |room| {
+        self.unfolded = self.room.map_or(count, |room| {
             let role = TypeRole::BODY;
             let size = UiFont::current(cx).role_size(role);
             let mut font = window.text_style().font();
@@ -1072,7 +1071,7 @@ impl MenuBarHost {
 fn estimated_dropdown_bounds(anchor: Option<Bounds<Pixels>>, rows: usize) -> Bounds<Pixels> {
     let origin = anchor.map_or(
         Point {
-            x: px(BAR_INSET),
+            x: px(0.0),
             y: px(ThemeMetrics::HEADER_HEIGHT),
         },
         |b| b.bottom_left(),
@@ -1200,7 +1199,6 @@ impl Render for MenuBarHost {
             .items_center()
             .h(px(ThemeMetrics::HEADER_HEIGHT))
             .w_full()
-            .px(px(BAR_INSET))
             .type_role(TypeRole::BODY, cx)
             .text_color(text);
 
@@ -1304,7 +1302,7 @@ impl Render for MenuBarHost {
             };
             let anchor = anchor.unwrap_or(Bounds {
                 origin: Point {
-                    x: px(BAR_INSET),
+                    x: px(0.0),
                     y: px(2.0),
                 },
                 size: Size {

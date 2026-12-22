@@ -294,7 +294,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     vcx.simulate_keystrokes("enter");
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
 
-    bar.update(vcx, |b, cx| b.set_available_width(px(0.0), cx));
+    bar.update(vcx, |b, cx| b.set_room(Some(px(0.0)), cx));
     vcx.run_until_parked();
     vcx.simulate_keystrokes("f10 right");
     assert_eq!(
@@ -324,7 +324,7 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     vcx.simulate_keystrokes("escape");
     bar.update(vcx, |b, cx| {
-        b.set_available_width(px(10_000.0), cx);
+        b.set_room(None, cx);
         b.set_trailing_stops(0, cx);
     });
     vcx.run_until_parked();
