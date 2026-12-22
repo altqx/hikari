@@ -268,6 +268,15 @@ impl MenuNav {
         true
     }
 
+    fn enter_submenu(&mut self, root: &[MenuItem], level: usize, idx: usize, cx: &App) {
+        self.hover(root, level, idx, cx);
+        if self.path.get(level) == Some(&idx) {
+            self.path.truncate(level + 1);
+            self.levels.truncate(level + 2);
+            self.set_deepest(root, |items| step_selectable(items, None, 1, cx));
+        }
+    }
+
     fn accepts_hover(&mut self, pointer: Point<Pixels>) -> bool {
         self.hover_guard
             .as_mut()
@@ -667,7 +676,7 @@ fn click_row<V: MenuPopupHost>(
         };
         if matches!(item, MenuItem::Submenu { .. }) {
             nav.hover_guard = None;
-            nav.hover(&root, level, idx, cx);
+            nav.enter_submenu(&root, level, idx, cx);
             None
         } else if row_state(&item, cx).enabled {
             Some(item)

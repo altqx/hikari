@@ -505,6 +505,55 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
     assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
 }
 
+#[gpui::test]
+fn keys_continue_in_a_submenu_opened_by_a_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        cx.set_global(CommandRegistry::with_builtin_actions());
+    });
+    let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+    let (_, vcx) = cx.add_window_view(|window, cx| {
+        let model = MenuBarModel::new(Vec::new());
+        let bar = cx.new(|_| MenuBarHost::new(model, i18n.clone(), Keymap::with_defaults()));
+        let menu = cx.new(|_| ContextMenuHost::new(i18n.clone(), Keymap::with_defaults()));
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Root {
+            bar,
+            menu,
+            focus,
+            panel_keys: Arc::default(),
+            recording: false,
+        }
+    });
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ran_cb = ran.clone();
+    vcx.update(|window, cx| {
+        let row = |id: &'static str, enabled| LiteralMenuItem::new(id, id).enabled(enabled).into();
+        let items = vec![MenuItem::submenu(
+            "join",
+            "video-chapters",
+            vec![row("OFF", false), row("FIRST", true), row("SECOND", true)],
+        )];
+        let spec = ContextMenuSpec::new(point(px(10.0), px(10.0)), items).on_activate(
+            move |id, _, _, _| {
+                ran_cb.lock().unwrap().push(id.to_owned());
+                true
+            },
+        );
+        hikari_shell::show_context_menu(window, cx, spec);
+    });
+    vcx.run_until_parked();
+
+    let submenu_row = point(px(40.0), px(22.0));
+    vcx.simulate_mouse_move(submenu_row, None, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_click(submenu_row, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("right enter");
+    assert_eq!(*ran.lock().unwrap(), ["FIRST"]);
+}
+
 impl DialogContent for Note {}
 
 struct DialogOpener(Entity<DialogHost>);
