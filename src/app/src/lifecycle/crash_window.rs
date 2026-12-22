@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui::{Entity, Focusable as _, Subscription};
 use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
+use hikari_a11y::ControlA11yExt as _;
 use hikari_crash_report::{
     CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink, record_of_minidump,
     write_crash_record,
@@ -860,6 +861,14 @@ impl Render for CrashReportWindow {
                                 .overflow_y_scroll()
                                 .font_family("monospace")
                                 .text_size(px(BODY_TEXT_PX))
+                                .a11y_text_field(
+                                    tr(cx, "reports-report-text"),
+                                    report_text.clone(),
+                                    true,
+                                )
+                                .a11y_synthetic_children(|builder| {
+                                    builder.parent_node().set_read_only();
+                                })
                                 .child(SharedString::from(report_text)),
                         )
                         .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
