@@ -144,12 +144,15 @@ impl DecodeThread {
 
     /// Everything decoded since the last call, waiting up to `patience` for the first of it.
     pub fn collect(&self, patience: Duration) -> VecDeque<Finished> {
-        let desk = lock(&self.shared);
-        let (mut desk, _) = self
-            .shared
-            .1
-            .wait_timeout_while(desk, patience, |desk| desk.finished.is_empty())
-            .unwrap_or_else(|e| e.into_inner());
+        let mut desk = lock(&self.shared);
+        if !patience.is_zero() {
+            desk = self
+                .shared
+                .1
+                .wait_timeout_while(desk, patience, |desk| desk.finished.is_empty())
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
         desk.room = desk.room.saturating_sub(desk.finished.len());
         std::mem::take(&mut desk.finished)
     }

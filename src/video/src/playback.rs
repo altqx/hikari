@@ -1,5 +1,7 @@
 use crate::decode_thread::{DecodeThread, DecoderSeat, Finished, Order};
-use crate::frame::{FramePool, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame};
+use crate::frame::{
+    CpuPlanes, FramePool, FrameStorage, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame,
+};
 use crate::overlay::{
     FontLease, OverlayFrame, OverlaySize, RenderSnapshot, ScreenView, overlay_size_for,
 };
@@ -1329,6 +1331,24 @@ impl VideoSession {
                 self.failed_frame = Some(target);
                 Err(e)
             }
+        }
+    }
+
+    /// Hands over the memory of the presented picture, which the session then no longer has.
+    /// Bring it back with [`Self::give_back`].
+    pub fn take_picture(&mut self) -> Option<CpuPlanes> {
+        match &mut self.current_presented.as_mut()?.frame.storage {
+            FrameStorage::Cpu(picture) if picture.planes[0].is_some() => {
+                Some(std::mem::take(picture))
+            }
+            FrameStorage::Cpu(_) => None,
+            FrameStorage::Gpu(_) => None,
+        }
+    }
+
+    pub fn give_back(&mut self, buffers: impl IntoIterator<Item = Vec<u8>>) {
+        for buffer in buffers {
+            self.pool.recycle_vec(buffer);
         }
     }
 

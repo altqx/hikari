@@ -427,16 +427,15 @@ fn effective_color(
 
 fn cpu_planes_to_gpui(
     frame: &VideoFrame,
-    cpu: &CpuPlanes,
+    mut cpu: CpuPlanes,
     generation: u64,
     matrix: VideoColorMatrix,
     range: VideoColorRange,
-    pool: &mut GpuiPlanePool,
 ) -> Option<Arc<VideoFrameData>> {
     let mut plane_of = |idx: usize| -> Option<VideoPlane> {
-        cpu.planes[idx].as_ref().map(|p| VideoPlane {
-            bytes: pool.take_copy(&p.bytes),
+        cpu.planes[idx].take().map(|p| VideoPlane {
             stride: p.stride as u32,
+            bytes: Arc::unwrap_or_clone(p.bytes),
         })
     };
     let (format, planes) = match frame.format {
@@ -473,22 +472,11 @@ fn cpu_planes_to_gpui(
             [plane_of(0), plane_of(1), plane_of(2)],
         ),
         PixelFormat::Bgra8 => {
-            let src = cpu.planes[0].as_ref()?;
-            let mut rgba = pool.take_copy(&src.bytes);
-            for px in rgba.as_chunks_mut::<4>().0 {
+            let mut rgba = plane_of(0)?;
+            for px in rgba.bytes.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
-            (
-                VideoPixelFormat::Rgba8Premul,
-                [
-                    Some(VideoPlane {
-                        bytes: rgba,
-                        stride: src.stride as u32,
-                    }),
-                    None,
-                    None,
-                ],
-            )
+            (VideoPixelFormat::Rgba8Premul, [Some(rgba), None, None])
         }
     };
     planes[0].as_ref()?;
@@ -632,6 +620,7 @@ struct LiveState {
     seek_throttle: SeekThrottle,
     frame_pool: FramePool,
     gpui_pool: GpuiPlanePool,
+    shown_pictures: GpuiPlanePool,
     subtitle_pool: Arc<Mutex<SubtitlePoolState>>,
     video_generation: u64,
     last_presented_gen: u64,
@@ -660,6 +649,7 @@ impl LiveState {
             seek_throttle: SeekThrottle::default(),
             frame_pool: FramePool::default(),
             gpui_pool: GpuiPlanePool::default(),
+            shown_pictures: GpuiPlanePool::default(),
             subtitle_pool: Arc::new(Mutex::new(SubtitlePoolState::default())),
             video_generation: 0,
             last_presented_gen: 0,
@@ -750,42 +740,78 @@ impl LiveState {
         });
     }
 
+    fn show_presented_picture(&mut self) {
+        let taken = self.session.take_picture();
+        let Some(presented) = self.session.current_presented() else {
+            return;
+        };
+        let frame = &presented.frame;
+        let picture = match &frame.storage {
+            FrameStorage::Cpu(_) => taken,
+            FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
+        };
+        let Some(picture) = picture else {
+            return self.recolor_picture();
+        };
+        let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
+        self.video_generation = self.video_generation.saturating_add(1);
+        let shown = cpu_planes_to_gpui(frame, picture, self.video_generation, matrix, range);
+        let previous = std::mem::replace(&mut self.cached_video, shown);
+        self.retire_picture(previous);
+    }
+
+    /// The same picture again, read with the colours that hold now.
+    fn recolor_picture(&mut self) {
+        let Some(shown) = self.cached_video.take() else {
+            return;
+        };
+        let Some(presented) = self.session.current_presented() else {
+            return;
+        };
+        let (color_matrix, color_range) =
+            self.shown_color(presented.frame.color_space, presented.frame.color_range);
+        self.video_generation = self.video_generation.saturating_add(1);
+        self.cached_video = Some(Arc::new(VideoFrameData {
+            generation: self.video_generation,
+            width: shown.width,
+            height: shown.height,
+            format: shown.format,
+            color_matrix,
+            color_range,
+            planes: shown.planes.each_ref().map(|plane| {
+                plane.as_ref().map(|p| VideoPlane {
+                    bytes: p.bytes.clone(),
+                    stride: p.stride,
+                })
+            }),
+            dirty_rect: None,
+        }));
+        self.retire_picture(Some(shown));
+    }
+
+    /// The decoder fills the memory of pictures that are no longer drawn.
+    fn retire_picture(&mut self, picture: Option<Arc<VideoFrameData>>) {
+        self.shown_pictures.retire(picture);
+        self.session.give_back(self.shown_pictures.free.drain(..));
+    }
+
     fn sync_cached_frames(&mut self, force_video_rebuild: bool) {
         let Some(presented) = self.session.current_presented() else {
-            let prev_v = self.cached_video.take();
+            self.cached_video = None;
+            self.shown_pictures.clear();
             let prev_s = self.cached_subtitle.take();
-            self.gpui_pool.retire(prev_v);
             self.gpui_pool.retire(prev_s);
             return;
         };
         let presented_gen = presented.generation;
-        let frame_clone = if force_video_rebuild || presented_gen != self.last_presented_gen {
-            Some(presented.frame.clone())
-        } else {
-            None
-        };
+        let new_picture = presented_gen != self.last_presented_gen;
         let overlay_clone = presented.overlay.clone();
 
-        if let Some(frame) = frame_clone {
-            let (matrix, range) = self.shown_color(frame.color_space, frame.color_range);
-            let cpu_planes = match &frame.storage {
-                FrameStorage::Cpu(cpu) => Some(cpu.clone()),
-                FrameStorage::Gpu(lease) => lease.download_cpu_planes(&mut self.frame_pool).ok(),
-            };
-            self.video_generation = self.video_generation.saturating_add(1);
+        if new_picture {
             self.last_presented_gen = presented_gen;
-            let prev_v = self.cached_video.take();
-            self.gpui_pool.retire(prev_v);
-            self.cached_video = cpu_planes.and_then(|cpu| {
-                cpu_planes_to_gpui(
-                    &frame,
-                    &cpu,
-                    self.video_generation,
-                    matrix,
-                    range,
-                    &mut self.gpui_pool,
-                )
-            });
+            self.show_presented_picture();
+        } else if force_video_rebuild {
+            self.recolor_picture();
         }
 
         match overlay_clone {
@@ -1191,6 +1217,7 @@ impl LiveVideoFrameSource {
         s.cached_video = None;
         s.cached_subtitle = None;
         s.gpui_pool.clear();
+        s.shown_pictures.clear();
         s.subtitle_pool
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -2119,6 +2146,7 @@ mod tests {
         let guard = source.inner.lock().unwrap_or_else(|e| e.into_inner());
         assert!(guard.gpui_pool.free.is_empty());
         assert!(guard.gpui_pool.retiring.is_empty());
+        assert!(guard.shown_pictures.retiring.is_empty());
         let sub_pool = guard
             .subtitle_pool
             .lock()
@@ -2126,6 +2154,66 @@ mod tests {
         assert!(sub_pool.in_flight.is_empty());
         assert!(sub_pool.last_overlay.is_none());
         assert!(sub_pool.last_drawn_bounds.is_none());
+    }
+
+    #[test]
+    fn a_picture_goes_back_to_the_decoder_only_when_no_window_draws_it() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::new(AtomicUsize::new(0)),
+            }),
+        );
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let luma = |picture: &VideoFrameData| picture.planes[0].as_ref().unwrap().bytes.clone();
+        let open = |now| {
+            source
+                .open_decoder(Box::new(FakeDecoder::new(240, false)), "windows.mkv", now)
+                .expect("open decoder");
+        };
+
+        open(t0);
+        let first_window = source.current_video_frame().expect("frame 0");
+        let second_window = Arc::clone(&first_window);
+        let shown = Arc::downgrade(&first_window);
+        let drawn = luma(&first_window);
+        for step in 1..12_u64 {
+            source.seek_at(step as i64 * 3, at(step * 80));
+            assert_ne!(luma(&source.current_video_frame().unwrap()), drawn);
+            assert_eq!(luma(&second_window), drawn, "drawn over by seek {step}");
+        }
+        drop(first_window);
+        source.seek_at(50, at(1_000));
+        assert_eq!(luma(&second_window), drawn);
+        drop(second_window);
+        source.seek_at(60, at(1_100));
+        source.seek_at(70, at(1_200));
+        assert!(shown.upgrade().is_none(), "kept after the last window");
+
+        let mut unseen = Vec::new();
+        for tick in 0..100_u64 {
+            source.poll_vsync(at(2_000 + tick * 40), 0, true);
+            unseen.push(Arc::downgrade(&source.current_video_frame().unwrap()));
+        }
+        unseen.dedup_by(|a, b| a.ptr_eq(b));
+        assert!(unseen.len() > 50, "only {} pictures played", unseen.len());
+        let kept = unseen.iter().filter(|p| p.strong_count() > 0).count();
+        assert!(kept <= 2, "{kept} pictures kept while no window draws");
+
+        for ending in ["another file", "close"] {
+            let window = source.current_video_frame().expect("a picture");
+            let shown = Arc::downgrade(&window);
+            let drawn = luma(&window);
+            if ending == "close" {
+                source.close(at(8_000));
+            } else {
+                open(at(7_000));
+            }
+            assert_eq!(luma(&window), drawn, "{ending}");
+            drop(window);
+            assert!(shown.upgrade().is_none(), "kept after {ending}");
+        }
     }
 
     #[test]
