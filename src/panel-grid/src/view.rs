@@ -38,9 +38,8 @@ use hikari_shell::{
     MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
     SearchHitsGlobal, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
     ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowDocumentChanged,
-    WindowSpelling, WorkspaceHandle, active_theme,
-    controls::{BODY_TEXT, TextField},
-    shell_window_of, show_context_menu, shown_lines_changed, window_spell_checker,
+    WindowSpelling, WorkspaceHandle, active_theme, controls::TextField, shell_window_of,
+    show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont, points_to_px};
@@ -4187,13 +4186,14 @@ impl Panel for GridPanelView {
             })
         };
         let tabular_digits = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+        let program_font = UiFont::current(cx);
         let progress_room = progress.as_ref().map_or(0.0, |(text, color)| {
             let ui_font = Font {
                 features: tabular_digits.clone(),
-                ..font(UiFont::current(cx).family)
+                ..font(program_font.family.clone())
             };
             let text_system = window.text_system();
-            let shaped = shape_one_line(text_system, text, &ui_font, *color, px(BODY_TEXT));
+            let shaped = shape_one_line(text_system, text, &ui_font, *color, program_font.size);
             f32::from(shaped.width).ceil() + HEADER_TOOLS_GAP
         });
         let header_room = cx
@@ -4225,7 +4225,7 @@ impl Panel for GridPanelView {
                             .id("grid-translation-progress")
                             .flex_shrink_0()
                             .whitespace_nowrap()
-                            .text_size(px(BODY_TEXT))
+                            .text_size(program_font.size)
                             .text_color(color)
                             .font_features(tabular_digits)
                             .child(text),
