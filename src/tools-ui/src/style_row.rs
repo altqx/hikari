@@ -1,0 +1,319 @@
+use gpui::{
+    AnyElement, App, ClickEvent, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, accesskit, div, prelude::*, px,
+};
+use hikari_i18n::{FluentArgs, FluentValue};
+use hikari_shell::{I18nEntity, TypeRole, UiFont, active_theme, colour_to_rgba};
+use hikari_subtitle::{Colour as StyleColour, StyleValues};
+
+use crate::qt_controls::{
+    RADIUS, icon, resolve_font_family, role_px, substitute_family, text_width_at, ui_font_family,
+};
+
+const SAMPLE_WIDTH: f32 = 64.0;
+const SAMPLE_HEIGHT: f32 = 34.0;
+
+#[derive(Clone, Copy)]
+pub(crate) struct RowMarks {
+    pub chosen: bool,
+    pub unapplied: bool,
+    pub marked: bool,
+    pub focused: bool,
+}
+
+pub(crate) struct RowData {
+    pub style: StyleValues,
+    pub lines: Option<usize>,
+    pub missing: Option<String>,
+}
+
+pub(crate) struct StyleRowOptions<'a> {
+    pub id: SharedString,
+    pub row: &'a RowData,
+    pub marks: RowMarks,
+    pub sample: &'a str,
+    pub trailing_count: bool,
+    pub i18n: &'a Entity<I18nEntity>,
+}
+
+fn label_height(size: gpui::Pixels, window: &Window, cx: &App) -> gpui::Pixels {
+    let font = gpui::font(ui_font_family(cx));
+    let text = window.text_system();
+    let font = text.resolve_font(&font);
+    (text.ascent(font, size) + text.descent(font, size).abs()).ceil()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+pub(crate) fn rgb(colour: StyleColour) -> gpui::Rgba {
+    gpui::Rgba {
+        r: colour.r.clamp(0, 255) as f32 / 255.0,
+        g: colour.g.clamp(0, 255) as f32 / 255.0,
+        b: colour.b.clamp(0, 255) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+pub(crate) fn missing_font(style: &StyleValues, cx: &mut App) -> Option<String> {
+    substitute_family(&text(&style.fontname), cx).map(|shown| shown.to_string())
+}
+
+pub(crate) fn sample_thumbnail(
+    row: &RowData,
+    sample: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let family = resolve_font_family(&text(&row.style.fontname), cx);
+    let weight = if row.style.bold {
+        FontWeight::BOLD
+    } else {
+        FontWeight::NORMAL
+    };
+    let shown: SharedString = sample.to_owned().into();
+    let natural = text_width_at(&shown, weight, px(19.0), window, cx);
+    let fit = if natural > px(SAMPLE_WIDTH - 6.0) {
+        (19.0 * (SAMPLE_WIDTH - 6.0) / f32::from(natural)).max(9.0)
+    } else {
+        19.0
+    };
+    let layer = |colour: gpui::Rgba, dx: f32, dy: f32| {
+        let shown = shown.clone();
+        let family = family.clone();
+        div()
+            .absolute()
+            .inset_0()
+            .left(px(dx))
+            .top(px(dy))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .font_family(family)
+                    .font_weight(weight)
+                    .when(row.style.italic, |d| d.italic())
+                    .text_size(px(fit))
+                    .text_color(colour)
+                    .child(shown),
+            )
+    };
+    let cells = (0..32).map(|i| {
+        let col = i % 8;
+        let line = i / 8;
+        div()
+            .absolute()
+            .left(px(col as f32 * 8.0))
+            .top(px(line as f32 * 8.5))
+            .w(px(8.0))
+            .h(px(8.5))
+            .bg(if (i + line) % 2 == 0 {
+                gpui::rgb(0x6b6b6b)
+            } else {
+                gpui::rgb(0x8a8a8a)
+            })
+    });
+    let outline = rgb(row.style.outline);
+    let mut thumb = div()
+        .relative()
+        .flex_none()
+        .w(px(SAMPLE_WIDTH))
+        .h(px(SAMPLE_HEIGHT))
+        .rounded(px(RADIUS))
+        .overflow_hidden()
+        .bg(gpui::rgb(0x6b6b6b))
+        .children(cells);
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        thumb = thumb.child(layer(outline, dx, dy));
+    }
+    thumb
+        .child(layer(rgb(row.style.primary), 0.0, 0.0))
+        .into_any_element()
+}
+
+pub(crate) fn style_row(
+    opts: StyleRowOptions<'_>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let RowMarks {
+        chosen,
+        unapplied,
+        marked,
+        focused,
+    } = opts.marks;
+    let row = opts.row;
+    let roles = active_theme(cx).roles;
+    let muted = colour_to_rgba(roles.muted());
+    let name = text(&row.style.name);
+    let family = text(&row.style.fontname);
+    let size = text(&row.style.fontsize);
+    let (lines_text, missing, current_line_label) = {
+        let i18n = opts.i18n.read(cx);
+        let lines_text = row.lines.map(|lines| {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(lines as i64));
+            i18n.format("styles-line-s-664cf0ab", &args)
+        });
+        let missing = row.missing.as_ref().map(|shown| {
+            let mut args = FluentArgs::new();
+            args.set("arg1", FluentValue::from(shown.clone()));
+            SharedString::from(i18n.format("styles-font-not-installed-shown-in", &args))
+        });
+        let current_line_label =
+            marked.then(|| i18n.get("styles-the-current-line-s-style").into_owned());
+        (lines_text, missing, current_line_label)
+    };
+    let details = match (&lines_text, opts.trailing_count) {
+        (Some(lines_text), false) => format!("{family} · {size} · {lines_text}"),
+        _ => format!("{family} · {size}"),
+    };
+    let mut a11y_name = format!("{name}, {family} {size}");
+    if let Some(lines_text) = &lines_text {
+        a11y_name.push_str(", ");
+        a11y_name.push_str(lines_text);
+    }
+    if let Some(label) = &current_line_label {
+        a11y_name.push_str(", ");
+        a11y_name.push_str(label);
+    }
+    if let Some(missing) = &missing {
+        a11y_name.push_str(", ");
+        a11y_name.push_str(missing);
+    }
+    let name_line = label_height(UiFont::current(cx).size, window, cx);
+    let small_line = label_height(role_px(TypeRole::SMALL, cx), window, cx);
+    let thumb = sample_thumbnail(row, opts.sample, window, cx);
+    let warning = colour_to_rgba(roles.warning());
+    let mut column = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .line_height(name_line)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(name),
+                )
+                .when(marked, |d| {
+                    d.child(
+                        div()
+                            .size(px(6.0))
+                            .rounded(px(3.0))
+                            .bg(colour_to_rgba(roles.accent())),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .text_size(role_px(TypeRole::SMALL, cx))
+                .line_height(small_line)
+                .text_color(muted)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(details),
+        );
+    if let Some(missing) = missing {
+        column = column.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .text_size(role_px(TypeRole::SMALL, cx))
+                .line_height(small_line)
+                .text_color(warning)
+                .child(icon("notice-warning", 12.0, roles.warning()))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(missing),
+                ),
+        );
+    }
+    let unapplied_dot = unapplied.then(|| {
+        div()
+            .flex_none()
+            .size(px(6.0))
+            .rounded(px(3.0))
+            .bg(colour_to_rgba(roles.accent()))
+    });
+    let count = row.lines.filter(|_| opts.trailing_count).map(|lines| {
+        div()
+            .flex_none()
+            .text_size(role_px(TypeRole::SMALL, cx))
+            .text_color(colour_to_rgba(if lines > 0 {
+                roles.muted()
+            } else {
+                roles.disabled()
+            }))
+            .child(lines.to_string())
+    });
+    let hover = colour_to_rgba(roles.hover());
+    div()
+        .id(opts.id)
+        .role(accesskit::Role::ListItem)
+        .aria_label(a11y_name)
+        .aria_selected(chosen)
+        .relative()
+        .w_full()
+        .min_h(px(SAMPLE_HEIGHT + 12.0))
+        .py(px(6.0))
+        .pl(px(8.0))
+        .pr(px(12.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .when(chosen, |d| d.bg(colour_to_rgba(roles.select())))
+        .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
+        .when(chosen, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.0))
+                    .bg(colour_to_rgba(roles.accent())),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(1.0))
+                .bg(colour_to_rgba(roles.line())),
+        )
+        .child(thumb)
+        .child(column)
+        .children(unapplied_dot)
+        .children(count)
+        .when(focused, |d| {
+            d.child(hikari_shell::controls::row_focus_frame(
+                &hikari_shell::controls::ControlColours::active(cx),
+            ))
+        })
+        .on_click(on_click)
+        .into_any_element()
+}

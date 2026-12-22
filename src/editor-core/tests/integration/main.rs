@@ -3,6 +3,7 @@ mod editor_fields;
 mod editor_font_colour;
 mod line_editor_state;
 mod snippet;
+mod split_at_cursor;
 mod syntax;
 mod tag_buttons;
 mod tag_cleanup;

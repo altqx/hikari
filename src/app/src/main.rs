@@ -15,6 +15,7 @@ mod banners;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod crash_monitor_log;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
@@ -47,6 +48,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
+use futures::channel::oneshot;
 use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
@@ -71,7 +73,7 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
     app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
@@ -105,7 +107,7 @@ use hikari_spelling::{
 };
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
-    SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
+    SpellingServiceEntity, SpellingServiceHandle, load_dictionaries, register_spelling_ui,
 };
 use hikari_task_pool::{TaskPool, default_workers};
 use hikari_theme::{HikariAssets, UiFontResolver, UiFontStyled as _};
@@ -762,9 +764,6 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
-        if let Some(folder) = settings_folder {
-            merge_old_dictionary_folder(folder);
-        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -1165,6 +1164,7 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
@@ -1266,19 +1266,20 @@ fn app_version() -> String {
     )
 }
 
-fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
+fn setup_crash_capture(
+    user_folder: &Path,
+    monitor_failed: oneshot::Sender<CrashError>,
+) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
     install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
-    let exe = env::current_exe().ok()?;
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    match CrashGuard::spawn_monitor_and_attach(&exe, &socket, &crash_dir) {
-        Ok(guard) => Some(guard),
-        Err(err) => {
+    CrashGuard::start(&socket, &crash_dir, move |settled| {
+        if let Err(err) = settled {
             eprintln!("crash monitor disabled: {err}");
-            None
+            let _ = monitor_failed.send(err);
         }
-    }
+    })
 }
 
 fn main() -> ExitCode {
@@ -1375,8 +1376,9 @@ fn main() -> ExitCode {
         }
     }
 
+    let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
-        setup_crash_capture(&user_folder)
+        setup_crash_capture(&user_folder, monitor_failed)
     } else {
         None
     };
@@ -1401,6 +1403,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
@@ -1444,11 +1447,20 @@ fn main() -> ExitCode {
             let bounds =
                 lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
+            let old_dictionaries_in = settings_folder.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
                     lifecycle::first_frame(cx);
+                    load_dictionaries(
+                        move || {
+                            if let Some(folder) = &old_dictionaries_in {
+                                merge_old_dictionary_folder(folder);
+                            }
+                        },
+                        cx,
+                    );
                     if let Some(health) = &health_file {
                         UpdateInstaller::new(UpdateEnvironment::current(), app_version())
                             .report_healthy(&health.to_string_lossy());
