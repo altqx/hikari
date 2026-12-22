@@ -299,7 +299,7 @@ impl SettingsPanelView {
         let line = px(label_height(window, cx));
         let panel = cx.entity().downgrade();
         let (card, ring) = drawn_radio(
-            SharedString::from(format!("appearance-theme-{}", theme.id())),
+            format!("appearance-theme-{}", theme.id()),
             title.clone(),
             checked,
             move |_, cx| {
@@ -416,7 +416,7 @@ impl SettingsPanelView {
             let panel = cx.entity().downgrade();
             let key = accent.id.clone();
             let (swatch, ring) = drawn_radio(
-                SharedString::from(format!("appearance-accent-{}", accent.id)),
+                format!("appearance-accent-{}", accent.id),
                 title,
                 checked,
                 move |_, cx| {
@@ -477,7 +477,7 @@ impl SettingsPanelView {
             let drawn = Rc::clone(&bounds);
             let popover_title = title.clone();
             let choose = Button::new(
-                SharedString::from(format!("appearance-choose-{}", role.name())),
+                format!("appearance-choose-{}", role.name()),
                 self.tr("options-choose-f13a012b", cx),
             )
             .aria_label(choose_name)

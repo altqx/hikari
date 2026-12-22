@@ -133,14 +133,16 @@ impl SettingsPanelView {
             let themes = IconBridge::try_global(cx)
                 .map(|bridge| bridge.plugin_themes())
                 .unwrap_or_default();
-            let (values, items) =
-                std::iter::once(("hikarisub".to_owned(), SharedString::from("HikariSub")))
-                    .chain(
-                        themes
-                            .into_iter()
-                            .map(|(id, title, plugin)| (id, format!("{title} — {plugin}").into())),
-                    )
-                    .unzip();
+            let (values, items) = std::iter::once((
+                "hikarisub".to_owned(),
+                SharedString::new_static("HikariSub"),
+            ))
+            .chain(
+                themes
+                    .into_iter()
+                    .map(|(id, title, plugin)| (id, format!("{title} — {plugin}").into())),
+            )
+            .unzip();
             return RowControl::Choice {
                 items,
                 values: Some(values),
