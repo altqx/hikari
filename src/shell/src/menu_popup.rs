@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::Entity;
 use gpui::{
-    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, FontWeight, HighlightStyle,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, ClickEvent, Context, FontWeight,
+    HighlightStyle, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
     Pixels, Point, Rgba, ScrollHandle, SharedString, StyledText, UnderlineStyle, Window, accesskit,
     anchored, canvas, deferred, div, hsla, point, prelude::*, px,
 };
@@ -1347,12 +1347,9 @@ fn render_row<V: MenuPopupHost>(
         hover_row(this, level, idx, ev.position, cx);
         set_menu_help(window.window_handle().window_id(), help.clone(), cx);
     }))
-    .on_mouse_up(
-        MouseButton::Left,
-        cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
-            click_row(this, level, idx, ev.modifiers, window, cx);
-        }),
-    )
+    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+        click_row(this, level, idx, ev.modifiers(), window, cx);
+    }))
     .into_any_element()
 }
 

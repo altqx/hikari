@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, Keystroke, Modifiers, ParentElement, Render, Styled, Subscription, TestAppContext,
-    VisualTestContext, Window, actions, div, point, px, size,
+    KeyBinding, Keystroke, Modifiers, MouseButton, ParentElement, Render, Styled, Subscription,
+    TestAppContext, VisualTestContext, Window, actions, div, point, px, size,
 };
 use hikari_dock::{
     DockWorkspace, FloatingWindowConfig, PanelCatalog, SideBarFrameState, WorkspaceEnvelope,
@@ -453,7 +453,7 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             .into()
     };
     let clicked = Arc::new(std::sync::Mutex::new(None));
-    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+    let open = |vcx: &mut VisualTestContext| {
         let clicked_cb = clicked.clone();
         let items = (0..=40).map(row).collect();
         vcx.update(|window, cx| {
@@ -466,6 +466,9 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
             hikari_shell::show_context_menu(window, cx, spec);
         });
         vcx.run_until_parked();
+    };
+    let row_at = |vcx: &mut VisualTestContext, keys: &str, y: f32| {
+        open(vcx);
         vcx.simulate_keystrokes(keys);
         vcx.run_until_parked();
         vcx.simulate_click(point(px(40.0), px(y)), Modifiers::default());
@@ -486,6 +489,19 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
         Some("ROW_29"),
         "Down scrolls only as far as the highlighted row"
     );
+
+    let on_first_row = point(px(40.0), px(top));
+    vcx.simulate_mouse_down(on_first_row, MouseButton::Left, Modifiers::default());
+    open(vcx);
+    vcx.simulate_mouse_up(on_first_row, MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    assert_eq!(
+        clicked.lock().unwrap().take(),
+        None,
+        "releasing the press that opened the menu runs nothing"
+    );
+    vcx.simulate_click(on_first_row, Modifiers::default());
+    assert_eq!(clicked.lock().unwrap().take().as_deref(), Some("ROW_0"));
 }
 
 impl DialogContent for Note {}
