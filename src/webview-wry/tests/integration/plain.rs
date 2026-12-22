@@ -97,6 +97,10 @@ impl WebViewHandle for PlainView {
         Ok(())
     }
 
+    fn set_scale(&mut self, _scale: f32) -> Result<(), String> {
+        Ok(())
+    }
+
     fn cut_out(&mut self, _places: &[LogicalRect]) -> Result<(), String> {
         Ok(())
     }

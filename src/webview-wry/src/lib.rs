@@ -86,7 +86,7 @@ impl WebViewBackend for WryWebViewBackend {
         let on_blocked_popup = callbacks.on_blocked_popup;
 
         let builder = WebViewBuilder::new()
-            .with_bounds(to_wry_rect(config.initial_bounds))
+            .with_bounds(to_wry_rect(config.initial_bounds, 1.0))
             .with_visible(true)
             .with_focused(false)
             .with_custom_protocol(PLUGIN_SCHEME.to_string(), move |_id, req| {
@@ -193,6 +193,7 @@ impl WebViewBackend for WryWebViewBackend {
         Ok(Box::new(WryWebViewHandle {
             webview: Some(webview),
             last_bounds: config.initial_bounds,
+            zoom: 1.0,
             #[cfg(target_os = "linux")]
             page_window,
             #[cfg(target_os = "windows")]
@@ -257,6 +258,8 @@ fn windows_browser_args() -> String {
 struct WryWebViewHandle {
     webview: Option<WebView>,
     last_bounds: LogicalRect,
+    /// How much larger the app draws than the web view would.
+    zoom: f64,
     #[cfg(target_os = "linux")]
     page_window: std::rc::Rc<page_window::PageWindow>,
     #[cfg(target_os = "windows")]
@@ -277,7 +280,7 @@ impl WebViewHandle for WryWebViewHandle {
     fn set_bounds(&mut self, rect: LogicalRect) -> Result<(), String> {
         self.last_bounds = rect;
         self.inner()?
-            .set_bounds(to_wry_rect(rect))
+            .set_bounds(to_wry_rect(rect, self.zoom))
             .map_err(|e| e.to_string())
     }
 
@@ -289,8 +292,24 @@ impl WebViewHandle for WryWebViewHandle {
 
     fn park_offscreen(&mut self, rect: LogicalRect) -> Result<(), String> {
         self.inner()?
-            .set_bounds(to_wry_rect(rect.parked_offscreen()))
+            .set_bounds(to_wry_rect(rect.parked_offscreen(), self.zoom))
             .map_err(|e| e.to_string())
+    }
+
+    fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt as _;
+            use wry::WebViewExtUnix as _;
+
+            let webview = self.inner()?;
+            let zoom = f64::from(scale) / f64::from(webview.webview().scale_factor());
+            webview.zoom(zoom).map_err(|e| e.to_string())?;
+            self.zoom = zoom;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = scale;
+        Ok(())
     }
 
     fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
@@ -381,14 +400,13 @@ impl Drop for WryWebViewHandle {
     }
 }
 
-fn to_wry_rect(bounds: LogicalRect) -> Rect {
+fn to_wry_rect(bounds: LogicalRect, zoom: f64) -> Rect {
+    let [x, y] = [bounds.x, bounds.y].map(|start| f64::from(start) * zoom);
+    let [width, height] =
+        [bounds.width, bounds.height].map(|length| f64::from(length.max(1.0)) * zoom);
     Rect {
-        position: dpi::LogicalPosition::new(f64::from(bounds.x), f64::from(bounds.y)).into(),
-        size: dpi::LogicalSize::new(
-            f64::from(bounds.width.max(1.0)),
-            f64::from(bounds.height.max(1.0)),
-        )
-        .into(),
+        position: dpi::LogicalPosition::new(x, y).into(),
+        size: dpi::LogicalSize::new(width, height).into(),
     }
 }
 

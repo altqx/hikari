@@ -102,6 +102,7 @@ pub struct WebViewPanelSession {
     limits: Option<LimitsToken>,
     last_bounds: Option<LogicalRect>,
     cut_out: Vec<LogicalRect>,
+    scale: f32,
     parked: bool,
     warnings: PanelWarningLimiter,
     theme: ThemeTokens,
@@ -143,6 +144,7 @@ impl WebViewPanelSession {
             limits: None,
             last_bounds: None,
             cut_out: Vec::new(),
+            scale: 1.0,
             parked: false,
             warnings: PanelWarningLimiter::new(),
             theme,
@@ -350,11 +352,12 @@ impl WebViewPanelSession {
 
     fn page_opens_in(
         &mut self,
-        handle: Box<dyn WebViewHandle>,
+        mut handle: Box<dyn WebViewHandle>,
         limits: LimitsToken,
         bridge: &dyn PluginApiBridge,
         ledger: Option<&mut LoadedPanelsLedger>,
     ) -> Option<String> {
+        let _ = handle.set_scale(self.scale);
         self.handle = Some(handle);
         self.limits = Some(limits);
         self.parked = false;
@@ -507,6 +510,21 @@ impl WebViewPanelSession {
         {
             handle.set_bounds(bounds)?;
             handle.cut_out(&self.cut_out)?;
+        }
+        Ok(())
+    }
+
+    pub fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        if self.scale == scale {
+            return Ok(());
+        }
+        self.scale = scale;
+        let (Some(handle), Some(bounds)) = (self.handle.as_mut(), self.last_bounds) else {
+            return Ok(());
+        };
+        handle.set_scale(scale)?;
+        if self.page_opened && !self.parked {
+            handle.set_bounds(bounds)?;
         }
         Ok(())
     }

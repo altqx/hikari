@@ -359,6 +359,14 @@ unsafe extern "C" fn cut_out_trampoline(
     run_handle_op_mut(handle, err, |c| c.handle_mut()?.cut_out(&places))
 }
 
+unsafe extern "C" fn set_scale_trampoline(
+    handle: *mut c_void,
+    scale: f32,
+    err: HikariErrSink,
+) -> u8 {
+    run_handle_op_mut(handle, err, |c| c.handle_mut()?.set_scale(scale))
+}
+
 unsafe extern "C" fn evaluate_script_trampoline(
     handle: *mut c_void,
     js: HikariSlice,
@@ -463,6 +471,7 @@ pub fn export_backend_v1<B: WebViewBackend + Default + 'static>() -> *const Hika
         close: Some(close_trampoline),
         pump_events: Some(pump_events_trampoline::<B>),
         cut_out: Some(cut_out_trampoline),
+        set_scale: Some(set_scale_trampoline),
     });
     let ptr = Box::into_raw(table) as *const HikariWebViewAbiV1;
     guard.insert(key, ptr as usize);

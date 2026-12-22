@@ -326,6 +326,13 @@ impl WebViewHandle for DynamicWebViewHandle {
         self.check_op(ok, err)
     }
 
+    fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+        let mut err = String::new();
+        // SAFETY: `self.raw` is a live handle and `self.addon` keeps the vtable mapped.
+        let ok = unsafe { (self.addon.vtable.set_scale)(self.raw, scale, error_sink(&mut err)) };
+        self.check_op(ok, err)
+    }
+
     fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
         let places: Vec<HikariRect> = places.iter().copied().map(from_logical_rect).collect();
         let mut err = String::new();

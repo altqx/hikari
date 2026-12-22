@@ -173,6 +173,12 @@ mod tests {
             Ok(())
         }
 
+        fn set_scale(&mut self, scale: f32) -> Result<(), String> {
+            let event = format!("scale:{scale}");
+            test_state().events.lock().unwrap().push(event);
+            Ok(())
+        }
+
         fn cut_out(&mut self, places: &[LogicalRect]) -> Result<(), String> {
             let widths: Vec<f32> = places.iter().map(|place| place.width).collect();
             let event = format!("cut_out:{widths:?}");
@@ -354,6 +360,7 @@ mod tests {
             .cut_out(&[5.0, 7.0].map(|width| LogicalRect::new(0.0, 0.0, width, 1.0)))
             .unwrap();
         handle.cut_out(&[]).unwrap();
+        handle.set_scale(1.5).unwrap();
         handle
             .load_url("hikari-plugin://demo-plugin/next.html")
             .unwrap();

@@ -960,6 +960,7 @@ impl Panel for WebViewPanelView {
 impl Render for WebViewPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale_factor = window.scale_factor();
+        let _ = self.session.set_scale(self.scale_factor);
         self.window = gpui::Window::window_handle(window);
         self.note_drawn(window, cx);
         let resolved_theme = active_theme(cx);
@@ -1250,6 +1251,7 @@ mod tests {
             }
             let page = backend.0.records().pop().unwrap();
             let page = page.lock().unwrap();
+            assert_eq!(page.scale, 2.0);
             (page.parked, page.cut_out.len())
         };
         assert_eq!(show(cx, Shown::Panel), (false, 0));
