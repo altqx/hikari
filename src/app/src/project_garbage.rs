@@ -1,35 +1,20 @@
-use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use gpui::{App, Global};
+use gpui::App;
 use hikari_document::DocumentId;
 use hikari_document::document_files::{ProjectGarbageEdit, aegisub_decimal, aspect_garbage};
+use hikari_panel_grid::grid_scroll_position;
 use hikari_panel_video::active_video_panel;
 use hikari_shell::WorkspaceHandle;
 use hikari_tools_ui::export_filters_to_save;
-use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY, is_dummy_video};
+use hikari_video::sources::{KEYFRAMES_FILE_KEY, TIMECODES_FILE_KEY};
 
-use crate::audio_wiring::AppAudioHandle;
-use crate::media_commands::{keyframes_file, timecodes_file};
-use crate::video_wiring::LiveVideoHandle;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MediaFile {
-    Audio,
-    Video,
-    Keyframes,
-    Timecodes,
-}
-
-#[derive(Default)]
-struct DroppedMedia(HashMap<DocumentId, Vec<MediaFile>>);
-
-impl Global for DroppedMedia {}
+use crate::media_tabs::is_dummy_media;
+use crate::tab_media::{MediaFile, tab_media};
 
 /// Installs the save-time source of qt-final's `[Aegisub Project Garbage]` media rows.
 pub fn install_project_garbage(cx: &mut App) {
-    cx.set_global(DroppedMedia::default());
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
@@ -44,76 +29,34 @@ pub fn install_project_garbage(cx: &mut App) {
     });
 }
 
-/// Records that the user closed the active document's `kind` file, so its row is removed on save.
-pub fn media_dropped(kind: MediaFile, cx: &mut App) {
-    let Some(document) = active_document(cx) else {
-        return;
-    };
-    if open_media_path(kind, cx).is_none() || !cx.has_global::<DroppedMedia>() {
-        return;
-    }
-    let dropped = cx
-        .global_mut::<DroppedMedia>()
-        .0
-        .entry(document)
-        .or_default();
-    if !dropped.contains(&kind) {
-        dropped.push(kind);
-    }
-}
-
-fn open_media_path(kind: MediaFile, cx: &App) -> Option<String> {
-    let path = match kind {
-        MediaFile::Audio => cx.try_global::<AppAudioHandle>()?.path.clone()?,
-        MediaFile::Video => cx.try_global::<LiveVideoHandle>()?.0.path()?,
-        MediaFile::Keyframes => keyframes_file(cx)?,
-        MediaFile::Timecodes => timecodes_file(cx)?,
-    };
-    let text = path.to_string_lossy().into_owned();
-    if is_dummy(&text) {
-        return Some(text);
-    }
-    Some(
-        std::path::absolute(&path)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .into_owned(),
-    )
-}
-
-fn active_document(cx: &App) -> Option<DocumentId> {
-    cx.try_global::<WorkspaceHandle>()?
-        .0
-        .read(cx)
-        .active_document()
-}
-
 fn media_file_garbage(
     document: DocumentId,
     destination: &Path,
     shown: bool,
     cx: &App,
 ) -> Vec<ProjectGarbageEdit> {
-    let dropped = cx
-        .try_global::<DroppedMedia>()
-        .and_then(|d| d.0.get(&document))
-        .map_or(&[][..], Vec::as_slice);
+    let Some(media) = tab_media(document, cx) else {
+        return Vec::new();
+    };
     let folder = destination.parent().unwrap_or(Path::new(""));
     let mut edits = Vec::new();
-    for (key, kind) in [
-        (&b"Audio File"[..], MediaFile::Audio),
-        (b"Video File", MediaFile::Video),
-        (TIMECODES_FILE_KEY, MediaFile::Timecodes),
-        (KEYFRAMES_FILE_KEY, MediaFile::Keyframes),
+    for (key, kind, file) in [
+        (&b"Audio File"[..], MediaFile::Audio, &media.opened_audio),
+        (b"Video File", MediaFile::Video, &media.video),
+        (TIMECODES_FILE_KEY, MediaFile::Timecodes, &media.timecodes),
+        (KEYFRAMES_FILE_KEY, MediaFile::Keyframes, &media.keyframes),
     ] {
-        match shown.then(|| open_media_path(kind, cx)).flatten() {
-            Some(path) => edits.push(edit(key, Some(garbage_path(&path, folder).into_bytes()))),
-            None if dropped.contains(&kind) => edits.push(edit(key, None)),
-            None => {}
+        if !file.is_empty() {
+            edits.push(edit(key, Some(garbage_path(file, folder).into_bytes())));
+        } else if media.dropped.contains(&kind) {
+            edits.push(edit(key, None));
         }
     }
     if let Some(scroll) = grid_scroll_position(document, cx) {
-        edits.push(count(b"Scroll Position", i64::from(scroll)));
+        edits.push(count(
+            b"Scroll Position",
+            i64::try_from(scroll).unwrap_or(i64::MAX),
+        ));
     }
     if !shown {
         return edits;
@@ -131,11 +74,6 @@ fn media_file_garbage(
     edits
 }
 
-// MUST KILL: always None until W4's grid exposes its top row; the file's Scroll Position is kept as loaded.
-fn grid_scroll_position(_document: DocumentId, _cx: &App) -> Option<i32> {
-    None
-}
-
 fn edit(key: &[u8], value: Option<Vec<u8>>) -> ProjectGarbageEdit {
     ProjectGarbageEdit {
         key: key.to_vec(),
@@ -147,12 +85,8 @@ fn count(key: &[u8], value: i64) -> ProjectGarbageEdit {
     edit(key, (value > 0).then(|| value.to_string().into_bytes()))
 }
 
-fn is_dummy(path: &str) -> bool {
-    is_dummy_video(path) || path.starts_with("dummy-audio:")
-}
-
 fn garbage_path(path: &str, folder: &Path) -> String {
-    if is_dummy(path) {
+    if is_dummy_media(path) {
         return path.to_owned();
     }
     let file = Path::new(path);
