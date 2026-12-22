@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    RenderOnce, SharedString, Window, accesskit, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, RenderOnce, SharedString, Window, accesskit, div, prelude::*, px, size,
 };
 
 use super::button::{ClickHandler, icon_element};
@@ -215,6 +215,7 @@ pub struct DialogCard {
     dir: LayoutDirection,
     custom_frame: bool,
     windowed: bool,
+    grows: bool,
     flush: bool,
 }
 
@@ -236,11 +237,19 @@ impl DialogCard {
             dir: LayoutDirection::Ltr,
             custom_frame: true,
             windowed: false,
+            grows: false,
             flush: false,
         }
     }
 
     /// qt-final's `flush`: the body fills the card without the 24 px side and top margins.
+    /// Makes a resizable window taller when its body no longer fits, as qt-final's `minimumHeight`
+    /// follows `naturalHeight`.
+    pub fn grows(mut self, grows: bool) -> Self {
+        self.grows = grows;
+        self
+    }
+
     pub fn flush(mut self, flush: bool) -> Self {
         self.flush = flush;
         self
@@ -325,6 +334,24 @@ impl DialogCard {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.title_button("window-close", label, handler)
+    }
+}
+
+fn grow_to_fit(children: &[Bounds<Pixels>], window: &mut Window, cx: &App) {
+    let [room, .., last] = children else {
+        return;
+    };
+    let missing = last.bottom() - room.bottom();
+    if missing < px(1.0) || window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let now = window.viewport_size();
+    let tallest = window
+        .display(cx)
+        .map_or(now.height, |display| display.visible_bounds().size.height);
+    let height = (now.height + missing).min(tallest);
+    if height > now.height {
+        window.resize(size(now.width, height));
     }
 }
 
@@ -465,6 +492,12 @@ impl RenderOnce for DialogCard {
                     .when(!self.flush, |body| {
                         body.px(px(24.0))
                             .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+                    })
+                    .when(self.grows, |body| {
+                        body.child(div().absolute().inset_0())
+                            .on_children_prepainted(|children, window, cx| {
+                                grow_to_fit(&children, window, cx)
+                            })
                     })
                     .children(self.body),
             );

@@ -1223,6 +1223,7 @@ impl DialogHost {
         )
         .windowed(frame)
         .direction(self.i18n.read(cx).direction())
+        .grows(facts.resizable && facts.smallest_height.is_none())
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);

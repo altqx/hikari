@@ -219,6 +219,11 @@ impl Render for ControlGallery {
                             }),
                     ),
             )
+            .child(
+                Button::new("g-menu-button", ok.clone())
+                    .primary()
+                    .menu(t("main-window-details"), |_, _, _| {}),
+            )
             .child(Button::new("g-danger", t("main-window-dismiss")).danger())
             .child(
                 Button::new("g-danger-off", t("main-window-dismiss"))
