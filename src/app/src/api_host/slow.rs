@@ -17,23 +17,51 @@ use hikari_seams::{
     SubtitleSurface,
 };
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
+use hikari_video::overlay::FontLease;
+use hikari_video::properties::MatrixInput;
+
+/// The renderer the video's subtitles are drawn with, and its fonts besides the installed ones.
+#[derive(Clone)]
+pub(super) struct TitleLook {
+    pub(super) renderers: Arc<dyn SubtitleRendererFactory>,
+    pub(super) fonts: Vec<FontLease>,
+}
+
+impl PartialEq for TitleLook {
+    fn eq(&self, other: &Self) -> bool {
+        let same_font = |(font, other): (&FontLease, &FontLease)| {
+            font.family == other.family && Arc::ptr_eq(&font.bytes, &other.bytes)
+        };
+        Arc::ptr_eq(&self.renderers, &other.renderers)
+            && self.fonts.len() == other.fonts.len()
+            && self.fonts.iter().zip(&other.fonts).all(same_font)
+    }
+}
 
 /// A script drawn over frames, with each frame's start time in milliseconds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Titles {
     pub(super) script: Arc<[u8]>,
     pub(super) times_ms: Vec<i64>,
+    pub(super) look: TitleLook,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+/// A video file, read with the colours playback reads it with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct VideoFile {
+    pub(super) path: PathBuf,
+    pub(super) matrix: Option<MatrixInput>,
+}
+
+#[derive(Clone, PartialEq)]
 pub(super) enum VideoWork {
     Picture {
-        video: PathBuf,
+        video: VideoFile,
         frame: u64,
         titles: Option<Titles>,
     },
     Small {
-        video: PathBuf,
+        video: VideoFile,
         request: VideoFrameRequest,
         titles: Option<Titles>,
     },
@@ -119,17 +147,13 @@ pub(super) struct Studio {
 }
 
 impl Studio {
-    pub(super) fn start(
-        decoders: Arc<dyn VideoDecoderFactory>,
-        renderers: Arc<dyn SubtitleRendererFactory>,
-    ) -> std::io::Result<Self> {
+    pub(super) fn start(decoders: Arc<dyn VideoDecoderFactory>) -> std::io::Result<Self> {
         let (video, jobs) = mpsc::channel::<VideoJob>();
         std::thread::Builder::new()
             .name("api-frames".to_owned())
             .spawn(move || {
                 let mut desk = Desk {
                     decoders,
-                    renderers,
                     video: None,
                     titles: None,
                 };
@@ -233,20 +257,20 @@ fn align(request: AlignRequest, audio: Option<Arc<DisplayAudio>>) -> AlignResult
 
 struct PreparedTitles {
     script: Arc<[u8]>,
+    look: TitleLook,
     renderer: Box<dyn SubtitleRenderer>,
     drawn: Option<OverlayFrame>,
 }
 
 struct Desk {
     decoders: Arc<dyn VideoDecoderFactory>,
-    renderers: Arc<dyn SubtitleRendererFactory>,
-    video: Option<(PathBuf, Box<dyn VideoDecoder>)>,
+    video: Option<(VideoFile, Box<dyn VideoDecoder>)>,
     titles: Option<PreparedTitles>,
 }
 
 impl Desk {
     fn keep_only(&mut self, video: Option<&Path>) {
-        if self.video.as_ref().map(|(open, _)| open.as_path()) != video {
+        if self.video.as_ref().map(|(open, _)| open.path.as_path()) != video {
             self.video = None;
             self.titles = None;
         }
@@ -274,16 +298,12 @@ impl Desk {
 
     fn picture(
         &mut self,
-        video: &Path,
+        video: &VideoFile,
         frame: u64,
         titles: Option<&Titles>,
         nth: usize,
     ) -> Option<VideoFrameData> {
-        if self.video.as_ref().is_none_or(|(open, _)| open != video) {
-            self.video = None;
-            self.video = Some((video.to_path_buf(), self.decoders.open(video).ok()?));
-        }
-        let (_, decoder) = self.video.as_mut()?;
+        let decoder = self.decoder(video)?;
         let mut rows = Vec::new();
         let (width, height, stride) = decoder
             .decode_bgra(i64::try_from(frame).ok()?, &mut rows)
@@ -300,9 +320,32 @@ impl Desk {
         })
     }
 
+    /// The decoder for `video`; it is opened again to go back to the file's own colours.
+    fn decoder(&mut self, video: &VideoFile) -> Option<&mut dyn VideoDecoder> {
+        let usable = |open: &VideoFile| {
+            open.path == video.path && (video.matrix.is_some() || open.matrix.is_none())
+        };
+        if !self.video.as_ref().is_some_and(|(open, _)| usable(open)) {
+            self.video = None;
+            let opened = VideoFile {
+                path: video.path.clone(),
+                matrix: None,
+            };
+            self.video = Some((opened, self.decoders.open(&video.path).ok()?));
+        }
+        let (open, decoder) = self.video.as_mut()?;
+        if let Some(matrix) = video.matrix.filter(|_| open.matrix != video.matrix) {
+            decoder
+                .set_input_matrix(matrix.color_space, matrix.color_range)
+                .ok()?;
+            open.matrix = video.matrix;
+        }
+        Some(decoder.as_mut())
+    }
+
     fn small(
         &mut self,
-        video: &Path,
+        video: &VideoFile,
         request: VideoFrameRequest,
         titles: Option<&Titles>,
     ) -> Result<SmallFrames, u64> {
@@ -336,15 +379,24 @@ impl Desk {
         height: u32,
     ) -> Option<OverlayFrame> {
         let prepared = match self.titles.take() {
-            Some(prepared) if prepared.script == titles.script => prepared,
+            Some(prepared) if prepared.script == titles.script && prepared.look == titles.look => {
+                prepared
+            }
             earlier => {
                 let mut renderer = match earlier {
-                    Some(earlier) => earlier.renderer,
-                    None => self.renderers.create().ok()?,
+                    Some(earlier) if earlier.look == titles.look => earlier.renderer,
+                    _ => {
+                        let mut renderer = titles.look.renderers.create().ok()?;
+                        for font in &titles.look.fonts {
+                            renderer.add_memory_font(&font.family, &font.bytes);
+                        }
+                        renderer
+                    }
                 };
                 renderer.set_script(&titles.script).ok()?;
                 PreparedTitles {
                     script: Arc::clone(&titles.script),
+                    look: titles.look.clone(),
                     renderer,
                     drawn: None,
                 }

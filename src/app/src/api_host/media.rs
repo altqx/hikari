@@ -1,10 +1,10 @@
 use std::cell::{OnceCell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hikari_api::{
-    AudioInfo, AudioPeaks, AudioPeaksError, MediaHost, OverlayFrame, RenderHost, SmallFrames,
-    VideoFrameData, VideoFrameRequest,
+    AudioInfo, AudioPeaks, AudioPeaksError, KeyframesHost, MediaHost, OverlayFrame, RenderHost,
+    SmallFrames, VideoFrameData, VideoFrameRequest,
 };
 use hikari_ass::{SaveOptions, encode_ass};
 use hikari_audio_core::SharedAudioPeaks;
@@ -12,7 +12,10 @@ use hikari_document::{DocumentId, SubtitleDocument};
 use hikari_panel_video::{VideoFrameSource as _, VideoSourceMeta};
 use hikari_seams::{AudioPeaksError as SeamPeaksError, AudioPeaksPort as _};
 
-use super::slow::{Done, SlowWork, Titles, VideoWork, Wanted};
+use super::ports::AppCell;
+use super::slow::{Done, SlowWork, TitleLook, Titles, VideoFile, VideoWork, Wanted};
+use super::with_i18n;
+use crate::media_commands::{ReplaceKeyframesError, replace_keyframes};
 use crate::video_source::LiveVideoFrameSource;
 
 /// The open video, as API operations read it.
@@ -32,6 +35,13 @@ impl OpenVideo {
         })
     }
 
+    fn file(&self) -> VideoFile {
+        VideoFile {
+            path: self.path.clone(),
+            matrix: self.live.input_matrix(),
+        }
+    }
+
     fn start_ms(&self, frame: u64) -> Option<i64> {
         let last = u64::try_from(self.meta.frame_count).ok()?.checked_sub(1)?;
         self.live
@@ -44,7 +54,33 @@ impl OpenVideo {
             times_ms: frames
                 .map(|frame| self.start_ms(frame).unwrap_or_default())
                 .collect(),
+            look: TitleLook {
+                renderers: self.live.active_subtitle_factory(),
+                fonts: self.live.subtitle_fonts(),
+            },
         }
+    }
+}
+
+pub(super) struct KeyframesPort<'a, 'b>(pub(super) AppCell<'a, 'b>);
+
+impl KeyframesHost for KeyframesPort<'_, '_> {
+    fn set_keyframes(&mut self, frames: &[i64], file: Option<&str>) -> Result<(), String> {
+        let frames: Vec<i32> = frames
+            .iter()
+            .map(|&frame| i32::try_from(frame).unwrap_or(i32::MAX))
+            .collect();
+        self.0
+            .update(|cx| replace_keyframes(&frames, file.map(Path::new), cx))
+            .map_err(|error| {
+                let message = match error {
+                    ReplaceKeyframesError::NoVideo => "video-no-video-is-open",
+                    ReplaceKeyframesError::NotWritten => "video-the-keyframes-file-could-not",
+                    ReplaceKeyframesError::NotOpened => "video-invalid-keyframes-format",
+                };
+                self.0
+                    .read(|cx| with_i18n(cx, |i18n| i18n.get(message).into_owned()))
+            })
     }
 }
 
@@ -142,7 +178,7 @@ impl MediaHost for MediaPort<'_> {
     }
 
     fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData> {
-        let video = self.video.as_ref()?.path.clone();
+        let video = self.video.as_ref()?.file();
         let titles = with_subtitles
             .then(|| self.drawn_titles(std::iter::once(frame)))
             .flatten();
@@ -162,7 +198,7 @@ impl MediaHost for MediaPort<'_> {
         request: VideoFrameRequest,
         with_subtitles: bool,
     ) -> Option<Result<SmallFrames, u64>> {
-        let video = self.video.as_ref()?.path.clone();
+        let video = self.video.as_ref()?.file();
         let titles = with_subtitles
             .then(|| self.drawn_titles(request.frames()))
             .flatten();

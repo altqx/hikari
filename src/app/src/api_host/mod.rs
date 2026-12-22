@@ -45,7 +45,7 @@ use commands::{CommandsPort, RanCommands, watch_commands};
 use effects::EffectsPort;
 use grid::ShownInGrid;
 use karaoke::KaraokePort;
-use media::{MediaPort, OpenVideo, RenderPort};
+use media::{KeyframesPort, MediaPort, OpenVideo, RenderPort};
 use panels::{PanelsPort, watch_panels};
 use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
 use slow::{SlowWork, Studio};
@@ -244,6 +244,7 @@ fn with_slow_work<R>(
         let mut files_port = FilesPort(app);
         let project_port = ProjectPort(app);
         let translation_port = TranslationPort { cx: app, paths };
+        let mut keyframes_port = KeyframesPort(app);
         let mut commands_port = CommandsPort {
             cx: app,
             after: Rc::clone(&after),
@@ -275,6 +276,7 @@ fn with_slow_work<R>(
                 .map(|services| services.regex_engine().as_ref()),
             media: Some(&mut media_port),
             render: Some(&mut render_port),
+            keyframes: Some(&mut keyframes_port),
             karaoke: Some(&mut karaoke_port),
             effects: Some(&effects_port),
             typeset: Some(&effects_port),
@@ -555,11 +557,7 @@ fn studio(cx: &mut App) -> Option<Rc<Studio>> {
         return Some(Rc::clone(studio));
     }
     let decoders = cx.try_global::<ApiVideoDecoders>()?.0.clone();
-    let renderers = Arc::clone(
-        cx.try_global::<ServiceRegistryGlobal>()?
-            .subtitle_renderer(),
-    );
-    let studio = Rc::new(Studio::start(decoders, renderers).ok()?);
+    let studio = Rc::new(Studio::start(decoders).ok()?);
     cx.global_mut::<AppApi>().studio = Some(Rc::clone(&studio));
     Some(studio)
 }
