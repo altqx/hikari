@@ -15,7 +15,7 @@ use hikari_shell::{
         Button, CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame,
         paint_chevron, rgba,
     },
-    dialog_body, dialog_window_handle, post_notice, show_dialog_window,
+    dialog_body, dialog_window_handle, post_notice, show_dialog_window, with_text_menu,
 };
 
 use crate::catalog_window::FontsFromSubtitlesState;
@@ -147,10 +147,10 @@ impl Render for FontsFromSubtitlesView {
             };
             let muted = rgba(c.muted);
             let hover = rgba(c.hover);
-            let face = field_frame(look, &c)
+            let face = with_text_menu(field_frame(look, &c), &self.catalogue, window, cx)
                 .w(px(FIELD_WIDTH))
                 .pl(px(4.0))
-                .child(div().flex_1().child(body_input(&self.catalogue)))
+                .child(div().flex_1().child(body_input(&self.catalogue, cx)))
                 .child(
                     div()
                         .id("fonts-from-subtitles-open")
