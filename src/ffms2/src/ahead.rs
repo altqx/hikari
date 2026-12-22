@@ -396,6 +396,10 @@ fn run<S: PictureSource>(
         }
         shared.changed.notify_all();
     }
+    if LEAVING.load(Ordering::Acquire) {
+        // Closing would enter the driver while exit handlers may run; the process frees it anyway.
+        std::mem::forget(source);
+    }
     Ok(())
 }
 
