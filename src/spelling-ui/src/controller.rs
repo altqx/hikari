@@ -29,6 +29,8 @@ pub const SPELL_CHECK_COMMAND_ID: &str = "GLOBAL_OPEN_SPELLCHECKER";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellingUiEvent {
     SpellingChanged,
+    /// Words were added to or removed from a dictionary other windows may be using.
+    WordsChanged(WordTier),
     SpellCheckerRestarted,
     DictionaryMissingLogged(String),
 }
@@ -285,8 +287,18 @@ impl SeamsSpellChecker for SpellingServiceAdapter {
     }
 }
 
+/// What every window's [`SpellingServiceEntity`] is built from.
+#[derive(Clone)]
+pub(crate) struct SpellingParts {
+    settings: Entity<SettingsEntity>,
+    folders: Vec<PathBuf>,
+    loader: Option<SpellingBackendLoader>,
+    pool: Arc<TaskPool>,
+}
+
 /// Live GPUI spelling service coordinating `hikari-spelling`, `SettingsEntity` (`#1793`), and `SpellCheckWalk`.
 pub struct SpellingServiceEntity {
+    parts: SpellingParts,
     settings: Entity<SettingsEntity>,
     window: WindowId,
     shared: SharedSpellChecker,
@@ -317,15 +329,40 @@ impl SpellingServiceEntity {
         pool: Arc<TaskPool>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let parts = SpellingParts {
+            settings,
+            folders,
+            loader,
+            pool,
+        };
+        Self::for_window(parts, WindowId(0), cx)
+    }
+
+    pub(crate) fn parts(&self) -> SpellingParts {
+        self.parts.clone()
+    }
+
+    /// The service of one shell window, which reads that window's settings.
+    pub(crate) fn for_window(
+        parts: SpellingParts,
+        window: WindowId,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let SpellingParts {
+            settings,
+            folders,
+            loader,
+            pool,
+        } = parts.clone();
         let has_backend = loader.is_some();
         let spelling_text = legacy_spelling_text(true);
         let mut checker = SpellChecker::new(folders, loader).with_task_pool(Arc::clone(&pool));
         let (enabled, language, double_click) = {
             let s = settings.read(cx);
             (
-                s.boolean(ids::EDITOR_SPELLCHECKER, WindowId(0)),
-                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, WindowId(0)),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, WindowId(0)),
+                s.boolean(ids::EDITOR_SPELLCHECKER, window),
+                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window),
+                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
             )
         };
         let _ = checker.set_enabled(enabled);
@@ -333,8 +370,9 @@ impl SpellingServiceEntity {
         let enabled_flag = Arc::new(Mutex::new(enabled));
         let sub = cx.subscribe(&settings, Self::on_settings_changed);
         let mut entity = Self {
+            parts,
             settings,
-            window: WindowId(0),
+            window,
             shared,
             spelling_text: spelling_text.clone(),
             has_backend,
@@ -432,63 +470,31 @@ impl SpellingServiceEntity {
         cx.notify();
     }
 
+    /// Checks with the words of the project at `root`; the dictionaries load again to take them in.
     pub fn set_project_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.project_root = root.clone();
         let file = root
+            .as_ref()
             .map(|r| r.join(".hikari").join("dictionary.txt"))
             .unwrap_or_default();
+        self.project_root = root;
         self.shared.with_lock(|c| c.set_project_words(file));
-        cx.emit(SpellingUiEvent::SpellingChanged);
-        cx.notify();
+        self.reload_words(cx);
+    }
+
+    /// Loads the dictionaries again, with the words other windows have added or removed since.
+    pub(crate) fn reload_words(&mut self, cx: &mut Context<Self>) {
+        if self.last_enabled && self.has_backend {
+            let language = self.last_language.clone();
+            self.restart_dictionary(&language, cx);
+        } else {
+            self.shared.with_lock(|c| c.clear());
+            cx.emit(SpellingUiEvent::SpellingChanged);
+            cx.notify();
+        }
     }
 
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
-    }
-
-    pub fn set_active_window(&mut self, window: WindowId, cx: &mut Context<Self>) {
-        if self.window == window {
-            return;
-        }
-        self.window = window;
-        let (enabled, language, double_click) = {
-            let s = self.settings.read(cx);
-            (
-                s.boolean(ids::EDITOR_SPELLCHECKER, window),
-                s.text(ids::EDITOR_DICTIONARY_LANGUAGE, window),
-                s.boolean(ids::EDITOR_SUGGESTIONS_ON_DOUBLE_CLICK, window),
-            )
-        };
-        let mut changed = false;
-        if enabled != self.last_enabled {
-            self.last_enabled = enabled;
-            if let Ok(mut g) = self.enabled_flag.lock() {
-                *g = enabled;
-            }
-            self.shared.with_lock(|c| {
-                let _ = c.set_enabled(enabled);
-            });
-            changed = true;
-        }
-        if language != self.last_language {
-            self.last_language = language.clone();
-            if self.has_backend && self.last_enabled {
-                let _ = self.shared.with_lock(|c| c.initialize(&language));
-            } else {
-                self.shared.with_lock(|c| {
-                    let _ = c.set_language(&language);
-                });
-            }
-            changed = true;
-        }
-        if double_click != self.last_double_click {
-            self.last_double_click = double_click;
-            changed = true;
-        }
-        if changed {
-            cx.emit(SpellingUiEvent::SpellingChanged);
-            cx.notify();
-        }
     }
 
     pub fn set_spelling_on(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -833,6 +839,7 @@ impl SpellingServiceEntity {
     pub fn add_word(&mut self, word: &str, tier: WordTier, cx: &mut Context<Self>) -> bool {
         let added = self.shared.with_lock(|c| c.add_word(word, tier));
         if added {
+            cx.emit(SpellingUiEvent::WordsChanged(tier));
             cx.emit(SpellingUiEvent::SpellingChanged);
             cx.notify();
         }
@@ -842,6 +849,7 @@ impl SpellingServiceEntity {
     pub fn remove_words(&mut self, words: &[String], cx: &mut Context<Self>) -> bool {
         let removed = self.shared.with_lock(|c| c.remove_words(words));
         if removed {
+            cx.emit(SpellingUiEvent::WordsChanged(WordTier::Mine));
             cx.emit(SpellingUiEvent::SpellingChanged);
             cx.notify();
         }
@@ -1051,6 +1059,7 @@ impl SpellingServiceEntity {
                 self.walk_active_doc_id = Some(doc_id);
                 self.walk_started = true;
                 if live {
+                    session.commit_draft();
                     self.shared.with_lock(|c| {
                         self.walk.next(c, session, options);
                     });
@@ -1060,6 +1069,7 @@ impl SpellingServiceEntity {
             WalkOp::Activated => {
                 let other = self.walk_active_doc_id != Some(doc_id);
                 self.walk_active_doc_id = Some(doc_id);
+                session.commit_draft();
                 let restarted = live
                     && self
                         .shared
@@ -1067,7 +1077,7 @@ impl SpellingServiceEntity {
                 (
                     Ok(WalkStep {
                         restarted,
-                        unchanged: false,
+                        unchanged: !restarted,
                     }),
                     false,
                 )

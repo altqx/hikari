@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog_bar_view;
+mod catalog_notices;
 pub mod catalog_window;
 pub mod catalog_window_view;
 pub mod catalogs;
@@ -8,6 +9,7 @@ pub mod collector;
 pub mod collector_view;
 pub mod from_subtitles_view;
 pub mod picker;
+mod tiered_catalogs;
 mod widgets;
 
 use std::path::PathBuf;
@@ -33,8 +35,9 @@ pub use catalog_window_view::{
     FONT_CATALOGS_DIALOG_ID, FontCatalogWindowView, open_font_catalogs, start_new_font_catalog,
 };
 pub use catalogs::{
-    CatalogAutosaveState, CatalogLoadClash, CatalogLoadPreview, FolderFonts, FontCatalogsEntity,
-    FontCatalogsEvent, FontCatalogsSettings, FontScanProgress, FontsFromSubtitlesOutcome,
+    CatalogAutosaveState, CatalogLoadClash, CatalogLoadCounts, CatalogLoadPreview, FolderFonts,
+    FontCatalogsEntity, FontCatalogsEvent, FontCatalogsSettings, FontScanProgress,
+    FontsFromSubtitlesOutcome,
 };
 pub use collector::{
     CollectorRowView, CollectorStage, FontCollectorEntity, FontCollectorEvent,
@@ -48,6 +51,7 @@ pub use picker::{
     FONT_PICKER_DIALOG_ID, FontPickerEvent, FontPickerSampleSource, FontPickerState,
     FontPickerView, open_font_picker,
 };
+pub use tiered_catalogs::{CatalogClash, CatalogKey, CatalogRow};
 
 pub const EDITBOX_CHANGE_FONT: &str = "EDITBOX_CHANGE_FONT";
 
