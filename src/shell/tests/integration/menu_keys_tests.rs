@@ -6,13 +6,14 @@ use gpui::{
     KeyBinding, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, Styled, TestAppContext,
     VisualTestContext, Window, actions, div, point, px, size,
 };
+use gpui_component::input::InputState;
 use hikari_dock::{
     DockWorkspace, FloatingWindowConfig, PanelCatalog, SideBarFrameState, WorkspaceEnvelope,
 };
 use hikari_hotkeys::HotkeyAnswer;
 use hikari_i18n::{I18n, Pseudo};
 use hikari_settings::Tier;
-use hikari_shell::controls::{TierTransfer, tier_transfer_menu};
+use hikari_shell::controls::{TextField, TierTransfer, tier_transfer_menu};
 use hikari_shell::{
     CommandRegistry, ContextMenuHost, ContextMenuSpec, DialogContent, DialogHost, DialogWindowSpec,
     GRID_KEY_CONTEXT, HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCaptureRequest, HotkeyWindow,
@@ -629,4 +630,50 @@ fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
             assert_eq!(runs.load(Ordering::SeqCst), before + 1, "main Enter");
         }
     }
+}
+
+struct FieldRoot {
+    field: Entity<InputState>,
+}
+
+impl Render for FieldRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        route_shell_keys(div().size_full()).child(TextField::new("field", &self.field))
+    }
+}
+
+#[gpui::test]
+fn a_number_pad_key_with_a_shortcut_still_types_into_a_text_field(cx: &mut TestAppContext) {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_cb = runs.clone();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        ensure_theme_initialized(cx);
+        let mut reg = CommandRegistry::with_builtin_actions();
+        reg.register_handler("GLOBAL_SAVE_SUBS", move |_, _, _| {
+            runs_cb.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::Value::Null)
+        });
+        cx.set_global(reg);
+        install_shell_globals(cx);
+        let save = hotkey_id_of("GLOBAL_SAVE_SUBS").expect("Save has a hotkey id");
+        let keymap = cx.global::<KeymapHandle>().0.clone();
+        keymap.update(cx, |keymap, cx| {
+            keymap.map_gesture(
+                save,
+                "Num *",
+                HotkeyWindow::Global,
+                HotkeyAnswer::Cancel,
+                cx,
+            );
+        });
+    });
+    let (root, vcx) = cx.add_window_view(|window, cx| {
+        let field = cx.new(|cx| InputState::new(window, cx));
+        field.update(cx, |field, cx| field.focus(window, cx));
+        FieldRoot { field }
+    });
+    vcx.simulate_keystrokes("numpad*");
+    let typed = root.read_with(vcx, |root, cx| root.field.read(cx).value().to_string());
+    assert_eq!((typed.as_str(), runs.load(Ordering::SeqCst)), ("*", 0));
 }
