@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Bounds, Context, DispatchPhase,
@@ -94,6 +94,7 @@ const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 const MIN_ZOOM: f64 = 0.125;
 const MAX_ZOOM: f64 = 10.0;
 const RECENT_FILES_SHOWN: usize = 20;
+const PICTURE_POLL_INTERVAL: Duration = Duration::from_millis(8);
 
 /// Selectable zoom presets exposed in the Video panel chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -393,6 +394,7 @@ pub struct VideoPanelView {
     media_frame_seen: Option<i64>,
     media_playing_seen: Option<bool>,
     seek_settle: Option<Task<()>>,
+    picture_wait: Option<Task<()>>,
     pts_ms: i64,
     volume: f32,
     volume_steps: i32,
@@ -559,7 +561,10 @@ impl VideoPanelView {
             ));
         }
 
-        subscriptions.push(cx.observe_self(|this, cx| this.report_shown_frame(cx)));
+        subscriptions.push(cx.observe_self(|this, cx| {
+            this.report_shown_frame(cx);
+            this.await_picture(cx);
+        }));
 
         let entity = cx.entity();
         let entity_id = entity.entity_id();
@@ -617,6 +622,7 @@ impl VideoPanelView {
             media_frame_seen: None,
             media_playing_seen: None,
             seek_settle: None,
+            picture_wait: None,
             pts_ms: 0,
             volume: video_volume_gain(initial_volume_steps) as f32,
             volume_steps: initial_volume_steps,
@@ -2082,7 +2088,37 @@ impl VideoPanelView {
         true
     }
 
+    fn is_seeking(&self, cx: &App) -> bool {
+        self.active_source(cx).is_some_and(|s| s.is_seeking())
+    }
+
+    /// Collects the picture of a seek while no playback does, also when the panel is not drawn.
+    fn await_picture(&mut self, cx: &mut Context<Self>) {
+        if self.picture_wait.is_some() || self.playing || !self.is_seeking(cx) {
+            return;
+        }
+        self.picture_wait = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PICTURE_POLL_INTERVAL).await;
+                let waiting = this.update(cx, |view, cx| {
+                    view.poll_vsync_now(cx);
+                    let waiting = !view.playing && view.is_seeking(cx);
+                    if !waiting {
+                        view.picture_wait = None;
+                    }
+                    waiting
+                });
+                if !waiting.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
+    }
+
     fn adopt_presented_frame(&mut self, cx: &App) {
+        if self.is_seeking(cx) {
+            return;
+        }
         if let Some(frame) = self.active_source(cx).and_then(|s| s.presented_frame())
             && frame != self.current_frame
         {
@@ -2139,7 +2175,9 @@ impl VideoPanelView {
     }
 
     fn report_shown_frame(&mut self, cx: &mut Context<Self>) {
-        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id()) {
+        if active_video_panel(cx).is_none_or(|active| active.entity_id() != cx.entity_id())
+            || self.is_seeking(cx)
+        {
             return;
         }
         let Some(frame) = self.shown_frame(cx) else {
@@ -2227,6 +2265,7 @@ impl VideoPanelView {
             .and_then(|frame| self.frame_pts_ms(frame + 1, cx))
             .unwrap_or(pts_us / 1_000);
         if let Some(end_ms) = self.play_until_ms
+            && !self.is_seeking(cx)
             && next_frame_ms >= end_ms
         {
             self.play_until_ms = None;
@@ -3773,6 +3812,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
+    use std::time::Instant;
 
     use gpui::{
         AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
@@ -3795,6 +3835,13 @@ mod tests {
         volumes: Mutex<Vec<f32>>,
         play_toggles: Mutex<usize>,
         failed: Mutex<Option<i64>>,
+        picture: Mutex<Option<SlowPicture>>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct SlowPicture {
+        shown: i64,
+        seeking: bool,
     }
 
     impl RecordingSource {
@@ -3808,7 +3855,17 @@ mod tests {
                 volumes: Mutex::new(Vec::new()),
                 play_toggles: Mutex::new(0),
                 failed: Mutex::new(None),
+                picture: Mutex::new(None),
             }
+        }
+
+        fn show_slowly(&self, shown: i64, seeking: bool) {
+            *self.picture.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(SlowPicture { shown, seeking });
+        }
+
+        fn picture(&self) -> Option<SlowPicture> {
+            *self.picture.lock().unwrap_or_else(|e| e.into_inner())
         }
     }
 
@@ -3827,6 +3884,18 @@ mod tests {
 
         fn failed_frame(&self) -> Option<i64> {
             *self.failed.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        fn poll_vsync(&self, _now: Instant, _pts_us: i64, _playing: bool) -> bool {
+            self.picture().is_some_and(|p| !p.seeking)
+        }
+
+        fn is_seeking(&self) -> bool {
+            self.picture().is_some_and(|p| p.seeking)
+        }
+
+        fn presented_frame(&self) -> Option<i64> {
+            self.picture().map(|p| p.shown)
         }
 
         fn on_seek_requested(&self, frame: i64) {
@@ -3921,6 +3990,47 @@ mod tests {
             assert_eq!(v.current_frame(), 7);
             assert!(!v.is_playing());
         });
+    }
+
+    #[gpui::test]
+    fn a_played_line_and_the_media_session_wait_for_the_picture_of_a_seek(cx: &mut TestAppContext) {
+        let media = cx.update(|cx| {
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media.clone()));
+            media
+        });
+        let (_, view, vcx) = setup_video_panel_window(cx);
+        let source = Arc::new(RecordingSource::new());
+        let poll = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            view.update(vcx, |v, cx| {
+                v.poll_vsync_now(cx);
+                v.is_playing()
+            })
+        };
+
+        source.show_slowly(900, true);
+        view.update(vcx, |v, cx| {
+            v.set_frame_source(Some(Arc::clone(&source) as _), cx);
+            assert!(v.play_span(4_000, 4_200, None, cx));
+        });
+        assert!(poll(vcx), "frame 900 is not part of the line");
+        source.show_slowly(100, false);
+        assert!(poll(vcx));
+        source.show_slowly(104, false);
+        assert!(!poll(vcx), "the line ends after frame 104");
+
+        source.show_slowly(104, true);
+        view.update(vcx, |v, cx| v.seek_to_frame(10, cx));
+        vcx.run_until_parked();
+        let session_frame =
+            |vcx: &mut VisualTestContext| media.read_with(vcx, |media, _| media.current_frame());
+        assert_eq!(session_frame(vcx), Some(104));
+        source.show_slowly(10, false);
+        vcx.executor().advance_clock(super::PICTURE_POLL_INTERVAL);
+        vcx.run_until_parked();
+        assert_eq!(session_frame(vcx), Some(10));
+        view.read_with(vcx, |v, _| assert!(v.picture_wait.is_none()));
     }
 
     #[gpui::test]

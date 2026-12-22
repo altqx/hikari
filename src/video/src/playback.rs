@@ -1,3 +1,4 @@
+use crate::decode_thread::{DecodeThread, DecoderSeat, Finished, Order};
 use crate::frame::{FramePool, IndexedFrame, VideoDecodeError, VideoDecoder, VideoFrame};
 use crate::overlay::{
     FontLease, OverlayFrame, OverlaySize, RenderSnapshot, ScreenView, overlay_size_for,
@@ -14,7 +15,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct ReadySlot {
@@ -630,6 +631,11 @@ pub enum SessionState {
     Failed,
 }
 
+/// How long a seek may hold the caller, so a quick one shows its picture at once.
+const SEEK_PATIENCE: Duration = Duration::from_millis(8);
+/// The next frame takes one decode, any other one everything since its keyframe.
+const NEXT_FRAME_PATIENCE: Duration = Duration::from_millis(25);
+
 #[derive(Clone, Debug)]
 pub struct PresentedFrame {
     pub generation: u64,
@@ -641,7 +647,10 @@ pub struct PresentedFrame {
 pub struct VideoSession {
     state: SessionState,
     last_error: Option<String>,
-    decoder: Option<Box<dyn VideoDecoder>>,
+    decoder: Option<DecoderSeat>,
+    seeking: Option<i64>,
+    reading_ahead: bool,
+    unreadable_ahead: Option<(i64, VideoDecodeError)>,
     renderer: Option<Box<dyn SubtitleRendererPort>>,
     clock: PlaybackClock,
     presenter: VsyncPresenter,
@@ -677,6 +686,9 @@ impl VideoSession {
             state: SessionState::Closed,
             last_error: None,
             decoder: None,
+            seeking: None,
+            reading_ahead: false,
+            unreadable_ahead: None,
             renderer: None,
             clock: PlaybackClock::new(now),
             presenter: VsyncPresenter::new(),
@@ -708,7 +720,7 @@ impl VideoSession {
     }
 
     pub fn set_renderer(&mut self, renderer: Box<dyn SubtitleRendererPort>) {
-        self.ring.clear(&mut self.pool);
+        self.forget_ahead();
         self.renderer = Some(renderer);
         if !self.ass_bytes.is_empty() {
             let _ = self.prepare_subtitles();
@@ -745,8 +757,18 @@ impl VideoSession {
         self.clock.is_playing()
     }
 
+    /// The frame on screen, or the one a running seek asked for.
     pub fn current_frame(&self) -> i64 {
+        self.seeking.unwrap_or(self.current_frame)
+    }
+
+    pub fn shown_frame(&self) -> i64 {
         self.current_frame
+    }
+
+    /// Whether a seek still waits for its picture.
+    pub fn is_seeking(&self) -> bool {
+        self.seeking.is_some()
     }
 
     pub fn current_presented(&self) -> Option<&PresentedFrame> {
@@ -1016,10 +1038,25 @@ impl VideoSession {
         &mut self,
         decoder: Box<dyn VideoDecoder>,
         now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    ) -> Result<(), VideoDecodeError> {
+        self.open_seat(DecoderSeat::Here(decoder), now)
+    }
+
+    /// Opens `decoder` on a thread of its own. Pictures then arrive through [`Self::receive`] and [`Self::on_vsync`].
+    pub fn open_threaded_decoder(
+        &mut self,
+        decoder: Box<dyn VideoDecoder>,
+        now: Instant,
+    ) -> Result<(), VideoDecodeError> {
+        let thread =
+            DecodeThread::start(decoder).map_err(|e| VideoDecodeError::Backend(e.to_string()))?;
+        self.open_seat(DecoderSeat::Thread(thread), now)
+    }
+
+    fn open_seat(&mut self, seat: DecoderSeat, now: Instant) -> Result<(), VideoDecodeError> {
         let pending = self.pending_seek_frame.take();
         self.close(now);
-        self.decoder = Some(decoder);
+        self.decoder = Some(seat);
         self.state = SessionState::Ready;
         self.last_error = None;
         self.failed_frame = None;
@@ -1041,7 +1078,8 @@ impl VideoSession {
         self.play_epoch = self.play_epoch.wrapping_add(1);
         self.seek_generation = self.seek_generation.wrapping_add(1);
         self.presenter.reset();
-        self.ring.clear(&mut self.pool);
+        self.seeking = None;
+        self.forget_ahead();
         if let Some(prev) = self.current_presented.take() {
             self.pool.recycle_frame(prev.frame);
         }
@@ -1060,6 +1098,7 @@ impl VideoSession {
         self.failed_frame = None;
         self.ended = false;
         self.clock.resume(now);
+        self.start_reading_ahead();
         true
     }
 
@@ -1146,11 +1185,7 @@ impl VideoSession {
         tc.frame_at_ms_for(end_ms, true)
     }
 
-    pub fn seek_to_end_ms(
-        &mut self,
-        end_ms: i64,
-        now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    pub fn seek_to_end_ms(&mut self, end_ms: i64, now: Instant) -> Result<(), VideoDecodeError> {
         let target = self
             .frame_before_end_ms(end_ms)
             .ok_or(VideoDecodeError::NotOpen)?;
@@ -1174,18 +1209,14 @@ impl VideoSession {
     }
 
     /// Jumps by `delta` frames from the current playing frame while continuing playback.
-    pub fn jump_while_playing(
-        &mut self,
-        delta: i64,
-        now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    pub fn jump_while_playing(&mut self, delta: i64, now: Instant) -> Result<(), VideoDecodeError> {
         let was_playing = self.is_playing();
-        let target = self.current_frame.saturating_add(delta);
-        let _ = self.seek_frame(target, now)?;
+        let target = self.current_frame().saturating_add(delta);
+        self.seek_frame(target, now)?;
         if was_playing {
             self.clock.resume(now);
         }
-        Ok(self.current_presented.as_ref().expect("installed"))
+        Ok(())
     }
 
     pub fn seek_chapter(
@@ -1195,7 +1226,7 @@ impl VideoSession {
         forward: bool,
         now: Instant,
     ) -> Option<i64> {
-        let cur_ms = (self.frame_start_us(self.current_frame)? / 1_000) as i32;
+        let cur_ms = (self.frame_start_us(self.current_frame())? / 1_000) as i32;
         let next_idx = if forward {
             next_chapter(chapters_ms, cur_ms, prev_chap)
         } else {
@@ -1208,7 +1239,7 @@ impl VideoSession {
     }
 
     pub fn current_chapter_index(&self, chapters_ms: &[i32]) -> Option<usize> {
-        let cur_ms = (self.frame_start_us(self.current_frame)? / 1_000) as i32;
+        let cur_ms = (self.frame_start_us(self.current_frame())? / 1_000) as i32;
         let idx = current_chapter(chapters_ms, cur_ms);
         usize::try_from(idx).ok()
     }
@@ -1258,12 +1289,18 @@ impl VideoSession {
         true
     }
 
-    /// Seeks immediately to `frame` (clamped to `[0, frame_count - 1]`), or queues it while closed/loading.
-    pub fn seek_frame(
+    /// Seeks to `frame` (clamped to `[0, frame_count - 1]`), or queues it while closed/loading.
+    /// On a decoder thread the picture may come later; the newest seek replaces the ones before it.
+    pub fn seek_frame(&mut self, frame: i64, now: Instant) -> Result<(), VideoDecodeError> {
+        self.seek_frame_within(SEEK_PATIENCE, frame, now)
+    }
+
+    fn seek_frame_within(
         &mut self,
+        patience: Duration,
         frame: i64,
         now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    ) -> Result<(), VideoDecodeError> {
         let count = self.frame_count();
         if count <= 0 {
             self.pending_seek_frame = Some(frame.max(0));
@@ -1272,14 +1309,21 @@ impl VideoSession {
         let target = frame.clamp(0, count - 1);
         let target_us = self.video_frame_start_us(target).unwrap_or(0);
         self.clock.seek_us(target_us, now);
-        self.ring.clear(&mut self.pool);
+        self.forget_ahead();
         self.seek_generation = self.seek_generation.wrapping_add(1);
+        if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
+            thread.seek(target);
+            self.seeking = Some(target);
+            self.failed_frame = None;
+            self.ended = false;
+            return self.receive_within(patience);
+        }
         match self.decode_and_render(target) {
             Ok((frame, overlay)) => {
                 self.failed_frame = None;
                 self.ended = false;
                 self.install_presented(frame, overlay);
-                Ok(self.current_presented.as_ref().expect("installed"))
+                Ok(())
             }
             Err(e) => {
                 self.failed_frame = Some(target);
@@ -1288,35 +1332,111 @@ impl VideoSession {
         }
     }
 
-    pub fn seek_us(
-        &mut self,
-        time_us: i64,
-        now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    /// Takes in what the decoder thread finished. Fails when it could not decode the frame a seek asked for.
+    pub fn receive(&mut self) -> Result<(), VideoDecodeError> {
+        self.receive_within(Duration::ZERO)
+    }
+
+    fn receive_within(&mut self, patience: Duration) -> Result<(), VideoDecodeError> {
+        let Some(DecoderSeat::Thread(thread)) = &self.decoder else {
+            return Ok(());
+        };
+        let mut result = Ok(());
+        for finished in thread.collect(patience) {
+            let Finished {
+                order,
+                frame: index,
+                decoded,
+            } = finished;
+            match (order, decoded) {
+                (Order::Seek, Ok(frame)) => {
+                    self.seeking = None;
+                    let overlay = self.frame_overlay(&frame);
+                    self.install_presented(frame, overlay);
+                }
+                (Order::Seek, Err(error)) => {
+                    self.seeking = None;
+                    self.failed_frame = Some(index);
+                    result = Err(error);
+                }
+                (Order::Ahead(_), Ok(frame)) => {
+                    let overlay = self.frame_overlay(&frame);
+                    let slot = ReadySlot {
+                        frame,
+                        overlay,
+                        subtitle_generation: self.subtitle_generation,
+                    };
+                    self.ring.push(slot, &mut self.pool);
+                }
+                (Order::Ahead(_), Err(error)) => self.unreadable_ahead = Some((index, error)),
+            }
+        }
+        self.return_buffers();
+        result
+    }
+
+    /// The decoder thread fills the memory of pictures that are no longer shown.
+    fn return_buffers(&mut self) {
+        if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
+            let room = self.ring.capacity().saturating_sub(self.ring.len());
+            thread.make_room(room, self.pool.take_all());
+        }
+    }
+
+    fn forget_ahead(&mut self) {
+        self.ring.clear(&mut self.pool);
+        self.reading_ahead = false;
+        self.unreadable_ahead = None;
+        if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
+            thread.stop_reading_ahead();
+        }
+        self.return_buffers();
+    }
+
+    fn start_reading_ahead(&mut self) {
+        if self.seeking.is_none() && !self.reading_ahead {
+            self.read_ahead_from(self.current_frame + 1);
+        }
+    }
+
+    fn read_ahead_from(&mut self, frame: i64) {
+        let count = self.frame_count();
+        if let Some(DecoderSeat::Thread(thread)) = &self.decoder {
+            thread.read_ahead(frame, count);
+            self.reading_ahead = true;
+        }
+    }
+
+    /// Whether playback went back to an earlier part, not just a frame or two to meet the sound.
+    fn jumped_back(&self, previous_target: Option<i64>, target: i64) -> bool {
+        let back = previous_target.map_or(0, |previous| previous - target);
+        let looping = self.clock.loop_range_us().is_some();
+        back > self.ring.capacity() as i64 || (looping && back > 0)
+    }
+
+    pub fn seek_us(&mut self, time_us: i64, now: Instant) -> Result<(), VideoDecodeError> {
         let target = self.frame_at_us(time_us).ok_or(VideoDecodeError::NotOpen)?;
         self.seek_frame(target, now)
     }
 
-    pub fn step_frames(
-        &mut self,
-        delta: i64,
-        now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    pub fn step_frames(&mut self, delta: i64, now: Instant) -> Result<(), VideoDecodeError> {
         self.clock.pause(now);
-        self.seek_frame(self.current_frame.saturating_add(delta), now)
+        let target = self.current_frame().saturating_add(delta);
+        let patience = if delta == 1 {
+            NEXT_FRAME_PATIENCE
+        } else {
+            SEEK_PATIENCE
+        };
+        self.seek_frame_within(patience, target, now)
     }
 
     /// Steps to the next or previous keyframe relative to `current_frame`.
-    pub fn step_keyframe(
-        &mut self,
-        forward: bool,
-        now: Instant,
-    ) -> Result<&PresentedFrame, VideoDecodeError> {
+    pub fn step_keyframe(&mut self, forward: bool, now: Instant) -> Result<(), VideoDecodeError> {
         let kfs = self.keyframes();
         if kfs.is_empty() {
             return self.step_frames(if forward { 1 } else { -1 }, now);
         }
-        let cur = self.current_frame;
+        let cur = self.current_frame();
         let target = if forward {
             kfs.iter()
                 .copied()
@@ -1333,6 +1453,10 @@ impl VideoSession {
     pub fn fill_lookahead(&mut self) -> Result<usize, VideoDecodeError> {
         let count = self.frame_count();
         if count <= 0 {
+            return Ok(0);
+        }
+        if matches!(self.decoder, Some(DecoderSeat::Thread(_))) {
+            self.start_reading_ahead();
             return Ok(0);
         }
         let mut added = 0;
@@ -1363,6 +1487,7 @@ impl VideoSession {
         if self.state != SessionState::Ready {
             return Ok(None);
         }
+        let previous_target = self.presenter.last_frame();
         let decision = {
             let dec = self.decoder.as_ref().ok_or(VideoDecodeError::NotOpen)?;
             self.presenter.tick(&self.clock, dec.timecodes(), now)
@@ -1370,6 +1495,9 @@ impl VideoSession {
         let Some(decision) = decision else {
             return Ok(None);
         };
+        if matches!(self.decoder, Some(DecoderSeat::Thread(_))) {
+            return self.present_from_thread(decision, previous_target, now);
+        }
         let shown = self.current_presented.as_ref().map(|p| p.frame.index);
         if shown.is_none() || (decision.frame_changed && shown != Some(decision.target_frame)) {
             if let Some(slot) = self
@@ -1377,12 +1505,7 @@ impl VideoSession {
                 .take_for_frame(decision.target_frame, &mut self.pool)
                 && slot.frame.index == decision.target_frame
             {
-                let overlay = if slot.subtitle_generation == self.subtitle_generation {
-                    slot.overlay
-                } else {
-                    self.frame_overlay(&slot.frame)
-                };
-                self.install_presented(slot.frame, overlay);
+                self.install_slot(slot);
             } else if let Err(error) = self.present_frame(decision.target_frame) {
                 self.failed_frame = Some(decision.target_frame);
                 return Err(error);
@@ -1395,12 +1518,75 @@ impl VideoSession {
         Ok(Some(decision))
     }
 
+    /// Shows the newest finished picture that is due. A late one leaves the picture before it on screen.
+    fn present_from_thread(
+        &mut self,
+        decision: VsyncDecision,
+        previous_target: Option<i64>,
+        now: Instant,
+    ) -> Result<Option<VsyncDecision>, VideoDecodeError> {
+        self.receive()?;
+        if self.is_seeking() {
+            return Ok(Some(decision));
+        }
+        let target = decision.target_frame;
+        if target != self.current_frame && self.jumped_back(previous_target, target) {
+            self.forget_ahead();
+            self.read_ahead_from(target);
+        }
+        self.start_reading_ahead();
+        if let Some(slot) = self.ring.take_for_frame(target, &mut self.pool) {
+            self.install_slot(slot);
+        }
+        if let Some((frame, error)) = self.unreadable_ahead.take_if(|(frame, _)| *frame <= target) {
+            self.reading_ahead = false;
+            self.failed_frame = Some(frame);
+            return Err(error);
+        }
+        self.catch_up_with(target);
+        self.return_buffers();
+        if decision.at_end
+            && self.current_frame == target
+            && self.clock.is_playing()
+            && self.clock.loop_range_us().is_none()
+        {
+            self.clock.pause(now);
+            self.ended = true;
+        }
+        Ok(Some(decision))
+    }
+
+    /// Only a keyframe saves work: every other picture that is late has to be decoded anyway, so it is shown.
+    fn catch_up_with(&self, target: i64) {
+        let Some(DecoderSeat::Thread(thread)) = &self.decoder else {
+            return;
+        };
+        let keyframes = thread.keyframes();
+        let reached = keyframes.partition_point(|&k| k <= target);
+        if let Some(&keyframe) = keyframes[..reached].last()
+            && keyframe > self.current_frame
+        {
+            thread.skip_to(keyframe);
+        }
+    }
+
+    fn install_slot(&mut self, slot: ReadySlot) {
+        let overlay = if slot.subtitle_generation == self.subtitle_generation {
+            slot.overlay
+        } else {
+            self.frame_overlay(&slot.frame)
+        };
+        self.install_presented(slot.frame, overlay);
+    }
+
     fn decode_and_render(
         &mut self,
         frame_index: i64,
     ) -> Result<(VideoFrame, Option<OverlayFrame>), VideoDecodeError> {
-        let dec = self.decoder.as_mut().ok_or(VideoDecodeError::NotOpen)?;
-        let frame = dec.decode_frame(frame_index, &mut self.pool)?;
+        let Some(DecoderSeat::Here(decoder)) = &mut self.decoder else {
+            return Err(VideoDecodeError::NotOpen);
+        };
+        let frame = decoder.decode_frame(frame_index, &mut self.pool)?;
         let overlay = self.frame_overlay(&frame);
         Ok((frame, overlay))
     }
@@ -1414,10 +1600,10 @@ impl VideoSession {
         render_overlay(self.renderer.as_mut()?.as_mut(), time_us, size).ok()
     }
 
-    fn present_frame(&mut self, frame_index: i64) -> Result<&PresentedFrame, VideoDecodeError> {
+    fn present_frame(&mut self, frame_index: i64) -> Result<(), VideoDecodeError> {
         let (frame, overlay) = self.decode_and_render(frame_index)?;
         self.install_presented(frame, overlay);
-        Ok(self.current_presented.as_ref().expect("installed"))
+        Ok(())
     }
 
     fn install_presented(&mut self, frame: VideoFrame, overlay: Option<OverlayFrame>) {

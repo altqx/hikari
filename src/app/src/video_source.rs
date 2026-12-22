@@ -642,6 +642,7 @@ struct LiveState {
     cached_meta: Option<VideoSourceMeta>,
     last_polled_video_gen: u64,
     last_polled_sub_gen: u64,
+    last_polled_seeking: bool,
     last_pts_us: Option<i64>,
     metrics: PlaybackMetrics,
 }
@@ -669,6 +670,7 @@ impl LiveState {
             cached_meta: None,
             last_polled_video_gen: 0,
             last_polled_sub_gen: 0,
+            last_polled_seeking: false,
             last_pts_us: None,
             metrics: PlaybackMetrics::default(),
         }
@@ -993,8 +995,7 @@ impl LiveVideoFrameSource {
         s.ensure_renderer(&self.active_subtitle_factory());
         s.path = Some(path.to_path_buf());
         s.path_label = label;
-        let _ = s.session.open_decoder(decoder, now)?;
-        let _ = s.session.fill_lookahead();
+        s.session.open_threaded_decoder(decoder, now)?;
         s.last_pts_us = None;
         s.metrics.reset();
         s.refresh_meta();
@@ -1013,7 +1014,7 @@ impl LiveVideoFrameSource {
         s.ensure_renderer(&self.active_subtitle_factory());
         s.path = None;
         s.path_label = path_label.into();
-        let _ = s.session.open_decoder(decoder, now)?;
+        s.session.open_decoder(decoder, now)?;
         let _ = s.session.fill_lookahead();
         s.last_pts_us = None;
         s.metrics.reset();
@@ -1293,6 +1294,7 @@ impl VideoFrameSource for LiveVideoFrameSource {
             if s.session.is_playing() {
                 s.session.pause(now);
             }
+            let _ = s.session.receive();
             s.last_pts_us = None;
             s.metrics.on_paused();
         }
@@ -1302,7 +1304,9 @@ impl VideoFrameSource for LiveVideoFrameSource {
             s.metrics.record_presented(idx, now);
         }
         let changed = s.video_generation != s.last_polled_video_gen
-            || s.subtitle_generation != s.last_polled_sub_gen;
+            || s.subtitle_generation != s.last_polled_sub_gen
+            || s.session.is_seeking() != s.last_polled_seeking;
+        s.last_polled_seeking = s.session.is_seeking();
         s.last_polled_video_gen = s.video_generation;
         s.last_polled_sub_gen = s.subtitle_generation;
         let ended = s.session.ended() && !had_ended;
@@ -1328,7 +1332,12 @@ impl VideoFrameSource for LiveVideoFrameSource {
 
     fn presented_frame(&self) -> Option<i64> {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        s.session.metadata().map(|_| s.session.current_frame())
+        s.session.metadata().map(|_| s.session.shown_frame())
+    }
+
+    fn is_seeking(&self) -> bool {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.is_seeking()
     }
 
     fn frame_time_ms(&self, frame: i64) -> Option<i64> {

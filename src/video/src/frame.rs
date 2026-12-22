@@ -496,6 +496,10 @@ impl FramePool {
         }
     }
 
+    pub(crate) fn take_all(&mut self) -> VecDeque<Vec<u8>> {
+        std::mem::take(&mut self.free)
+    }
+
     pub fn clear(&mut self) {
         self.free.clear();
     }
