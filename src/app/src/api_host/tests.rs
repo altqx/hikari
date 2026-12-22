@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::{env, fs, process};
+use std::{env, fs, process, thread};
 
 use gpui::{AppContext as _, TestAppContext};
 use hikari_ai::ApiCaller;
@@ -377,7 +377,7 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         }
     });
     fs::write(dir.join("user/plugins.json"), registry.to_string()).unwrap();
-    let _host = cx.update(|cx| install_api_host(Some(&dir.join("user")), cx));
+    let app_host = cx.update(|cx| install_api_host(Some(&dir.join("user")), cx));
     let home = dir.join("home").to_string_lossy().into_owned();
     let set_folders = |config: Option<String>, cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -474,6 +474,18 @@ fn plugins_write_only_where_the_app_reads_no_settings_or_code(cx: &mut TestAppCo
         "linked.txt",
     ] {
         write_as(&plugin, path, cx).expect(path);
+    }
+    for (path, holds) in [
+        ("user/automation/new.lua", true),
+        ("episode/ep01.ass", false),
+    ] {
+        let (host, asked) = (Arc::clone(&app_host), dir.join(path));
+        let answer = thread::spawn(move || host.holds_code_or_settings(&asked.to_string_lossy()));
+        while !answer.is_finished() {
+            cx.run_until_parked();
+            thread::yield_now();
+        }
+        assert_eq!(answer.join().unwrap(), holds, "{path}");
     }
     assert_eq!(fs::read_to_string(&settings).unwrap(), "kept");
     let _ = fs::remove_dir_all(&dir);
