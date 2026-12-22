@@ -284,6 +284,7 @@ pub struct SegmentedButtons {
     id: ElementId,
     segments: Vec<Segment>,
     current: usize,
+    label: SharedString,
     disabled: bool,
     on_activate: Option<IndexHandler>,
 }
@@ -294,9 +295,15 @@ impl SegmentedButtons {
             id: id.into(),
             segments,
             current,
+            label: SharedString::default(),
             disabled: false,
             on_activate: None,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -319,6 +326,7 @@ impl RenderOnce for SegmentedButtons {
         let mut strip = div()
             .id(self.id.clone())
             .role(accesskit::Role::RadioGroup)
+            .aria_label(self.label.clone())
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
