@@ -9,8 +9,7 @@ use gpui::{App, AsyncApp, Entity, Global, Subscription, Window};
 use hikari_crash_report::{ReportEvents, TelemetrySink};
 use hikari_dock::{DockWorkspace, DockWorkspaceEvent};
 use hikari_settings::{
-    Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder,
-    UserFolderEnv, WindowId,
+    Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder, WindowId,
 };
 use hikari_shell::{CommandVia, SettingsChanged, SettingsHandle, on_command_use};
 use hikari_telemetry::{
@@ -157,9 +156,7 @@ fn os_version() -> String {
 }
 
 fn queue_file() -> PathBuf {
-    UserFolder::locate(&UserFolderEnv::current(false, None))
-        .cache()
-        .join("analytics-queue.json")
+    UserFolder::current().cache().join("analytics-queue.json")
 }
 
 pub(crate) fn install(version: &str, cx: &mut App) {

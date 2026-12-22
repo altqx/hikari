@@ -1,6 +1,6 @@
 use gpui::{App, AsyncApp};
 use hikari_os_hooks::portal_look::{PreferredLook, follow_preferred_look};
-use hikari_settings::{UserFolder, UserFolderEnv};
+use hikari_settings::UserFolder;
 use hikari_settings_ui::SystemColorScheme as SystemLook;
 use hikari_theme::{SystemColorScheme, ThemeType, read_cached_scheme, write_cached_scheme};
 
@@ -20,9 +20,7 @@ pub fn install(user_session: bool, cx: &mut App) {
     if !user_session {
         return;
     }
-    let cache_file = UserFolder::locate(&UserFolderEnv::current(false, None))
-        .cache()
-        .join("portal-scheme.txt");
+    let cache_file = UserFolder::current().cache().join("portal-scheme.txt");
     let mut shown = read_cached_scheme(&cache_file);
     publish(theme_type(shown), cx);
     cx.spawn(async move |cx: &mut AsyncApp| {
