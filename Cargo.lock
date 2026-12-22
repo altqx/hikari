@@ -3727,6 +3727,7 @@ dependencies = [
  "hikari-base64",
  "hikari-document",
  "hikari-line-measures",
+ "hikari-net-sys",
  "hikari-perf",
  "hikari-settings",
  "hikari-subtitle",
@@ -3822,6 +3823,7 @@ dependencies = [
  "hikari-mecab",
  "hikari-minisign",
  "hikari-mkv-panel",
+ "hikari-net-sys",
  "hikari-node-panel",
  "hikari-onboarding",
  "hikari-os-hooks",
@@ -3866,7 +3868,6 @@ dependencies = [
  "icu_datetime",
  "icu_locale_core",
  "image",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -4438,6 +4439,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hikari-net-sys"
+version = "0.1.0"
+dependencies = [
+ "hikari-base64",
+ "rustls-native-certs",
+ "ureq",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "hikari-node-effects"
 version = "0.1.0"
 dependencies = [
@@ -4748,14 +4760,15 @@ dependencies = [
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-minisign",
+ "hikari-net-sys",
  "hikari-plugin-protocol",
  "hikari-seams",
  "regex",
  "ring",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "ureq",
+ "url",
 ]
 
 [[package]]
