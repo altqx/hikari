@@ -194,10 +194,11 @@ fn playback_that_loops_reads_ahead_from_the_start_of_the_loop() {
 fn a_picture_of_any_frame_leaves_playback_and_the_screen_alone() {
     let t0 = Instant::now();
     let (mut video, gate) = opened(None, t0);
-    let _starts = gate.open();
     assert!(video.play(t0));
+    let ordered = video.order_picture(20, false).expect("order");
+    let _starts = gate.open();
     play_until_shown(&mut video, 2, t0 + frame_time(2));
-    let taken = video.picture(20, false).expect("picture").0;
+    let taken = ordered.wait().expect("picture");
     assert_eq!((taken.width, taken.height, taken.bgra[0]), (64, 48, 20));
     assert!(video.is_playing() && !video.is_seeking());
     assert_eq!((video.current_frame(), on_screen(&video)), (2, Some(2)));
@@ -226,6 +227,7 @@ fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
     let (mut video, stuck) = opened(None, t0);
     video.seek_frame(20, t0).expect("seek");
     assert_eq!(stuck.started.recv(), Ok(20));
+    let ordered = video.order_picture(5, false).expect("order");
 
     let (decoder, gate) = gated(None);
     let _starts = gate.open();
@@ -233,6 +235,7 @@ fn closing_does_not_wait_for_a_running_decode_or_show_it_later() {
     finish_seek(&mut video);
     let released = stuck.open();
     assert!(released.recv().is_err(), "the old decoder is dropped");
+    assert_eq!(ordered.wait(), Err(VideoDecodeError::NotOpen));
     video.receive().expect("nothing to show");
     assert_eq!(on_screen(&video), Some(0));
 }

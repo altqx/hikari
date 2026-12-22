@@ -7,7 +7,7 @@ use gpui::{
     RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     TextRun, Window, accesskit, div, img, prelude::FluentBuilder as _, px,
 };
-use hikari_panel_video::{SnapshotPixels, VideoSnapshot};
+use hikari_panel_video::{SnapshotPicture, SnapshotPixels, VideoSnapshot};
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
 use hikari_shell::{DialogContent, DialogWindowSpec, Modality, active_theme};
 use hikari_theme::UiFont;
@@ -135,8 +135,12 @@ fn pictures_of(
 ) -> Vec<(ResolutionChoice, Arc<RenderImage>)> {
     let picture = picture.and_then(|shot| {
         let size = picture_size(CARD_PICTURE, sizes.video);
-        let (width, height) = (shot.width, shot.height);
-        let mut image = match shot.into_pixels() {
+        let SnapshotPicture {
+            width,
+            height,
+            pixels,
+        } = shot.draw().ok()?;
+        let mut image = match pixels {
             SnapshotPixels::Rgb(rgb) => {
                 DynamicImage::from(RgbImage::from_raw(width, height, rgb)?).into_rgba8()
             }

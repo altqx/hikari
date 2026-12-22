@@ -292,14 +292,14 @@ impl DecoderSeat {
         }
     }
 
-    /// Decodes `frame` for the caller, who waits for it.
-    pub fn picture(&mut self, frame: i64) -> Result<BgraPicture, VideoDecodeError> {
+    pub fn picture(&mut self, frame: i64) -> Receiver<Result<BgraPicture, VideoDecodeError>> {
         match self {
-            Self::Here(decoder) => decode_picture(decoder.as_mut(), frame),
-            Self::Thread(thread) => thread
-                .picture(frame)
-                .recv()
-                .unwrap_or(Err(VideoDecodeError::NotOpen)),
+            Self::Here(decoder) => {
+                let (answer, picture) = channel();
+                let _ = answer.send(decode_picture(decoder.as_mut(), frame));
+                picture
+            }
+            Self::Thread(thread) => thread.picture(frame),
         }
     }
 

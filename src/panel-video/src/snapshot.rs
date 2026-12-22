@@ -19,19 +19,24 @@ pub enum SnapshotPixels {
     Rgba(Vec<u8>),
 }
 
-/// The shown frame, at the video's own size. Its picture is drawn by whoever takes the pixels, so
-/// that a large one doesn't hold up the window.
+pub struct SnapshotPicture {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: SnapshotPixels,
+}
+
+/// The shown frame, at the video's own size. Drawing it may wait for the decoder.
 pub struct VideoSnapshot {
     pub width: u32,
     pub height: u32,
-    draw: Box<dyn FnOnce() -> SnapshotPixels + Send>,
+    draw: Box<dyn FnOnce() -> Result<SnapshotPicture, String> + Send>,
 }
 
 impl VideoSnapshot {
     pub fn new(
         width: u32,
         height: u32,
-        draw: impl FnOnce() -> SnapshotPixels + Send + 'static,
+        draw: impl FnOnce() -> Result<SnapshotPicture, String> + Send + 'static,
     ) -> Self {
         Self {
             width,
@@ -40,20 +45,19 @@ impl VideoSnapshot {
         }
     }
 
-    pub fn into_pixels(self) -> SnapshotPixels {
+    pub fn draw(self) -> Result<SnapshotPicture, String> {
         (self.draw)()
     }
 
     pub fn encode_png(self) -> Result<Vec<u8>, String> {
-        let (width, height) = (self.width, self.height);
-        let pixels = self.into_pixels();
-        let (pixels, colour) = match &pixels {
+        let picture = self.draw()?;
+        let (pixels, colour) = match &picture.pixels {
             SnapshotPixels::Rgb(pixels) => (pixels, ColorType::Rgb8),
             SnapshotPixels::Rgba(pixels) => (pixels, ColorType::Rgba8),
         };
         let mut png = Vec::new();
         PngEncoder::new(&mut png)
-            .write_image(pixels, width, height, colour.into())
+            .write_image(pixels, picture.width, picture.height, colour.into())
             .map_err(|e| format!("PNG encode failed: {e}"))?;
         Ok(png)
     }

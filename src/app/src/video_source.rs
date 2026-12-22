@@ -7,8 +7,8 @@ use gpui::{VideoColorMatrix, VideoColorRange, VideoFrameData, VideoPixelFormat, 
 use hikari_audio_core::DisplayAudio;
 use hikari_audio_panel::AudioOutputControl;
 use hikari_panel_video::{
-    SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot, VideoSnapshotMode,
-    VideoSourceMeta,
+    SnapshotPicture, SnapshotPixels, VideoFrameSource, VideoMatrixChoice, VideoSnapshot,
+    VideoSnapshotMode, VideoSourceMeta,
 };
 use hikari_seams::{
     SubtitleDirtyRect, SubtitleRenderConfig, SubtitleRenderCost, SubtitleRenderStatus,
@@ -30,7 +30,9 @@ use hikari_video::seek::SeekThrottle;
 use hikari_video::selection::LIBASS_PROVIDER;
 use hikari_video::subtitle_render::SubtitleRendererPort;
 use hikari_video::timing::LegacyTimebase;
-use hikari_video::view_model::{next_snapshot_path, snapshot_image, subtitles_image};
+use hikari_video::view_model::{
+    SnapshotImage, next_snapshot_path, snapshot_image, subtitles_image,
+};
 
 const MAX_SUBTITLE_SURFACES: usize = 8;
 const MAX_GPUI_POOLED_PLANES: usize = 16;
@@ -1470,25 +1472,39 @@ impl VideoFrameSource for LiveVideoFrameSource {
     }
 
     fn snapshot(&self, mode: VideoSnapshotMode) -> Option<VideoSnapshot> {
-        let (frame, overlay) = {
+        let mut ordered = {
             let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if s.session.is_playing() {
                 return None;
             }
             let index = s.session.current_frame();
             s.session
-                .picture(index, mode != VideoSnapshotMode::RawVideo)
+                .order_picture(index, mode != VideoSnapshotMode::RawVideo)
                 .ok()?
         };
-        let (width, height) = (frame.width, frame.height);
+        let (width, height) = (ordered.width, ordered.height);
         Some(VideoSnapshot::new(width, height, move || {
-            let overlay = overlay.filter(|overlay| !overlay.empty).map(bgra_overlay);
+            let overlay = ordered
+                .overlay
+                .take()
+                .filter(|overlay| !overlay.empty)
+                .map(bgra_overlay);
             if mode == VideoSnapshotMode::SubtitlesOnly {
                 let blank = || vec![0; width as usize * height as usize * 4];
-                SnapshotPixels::Rgba(overlay.map_or_else(blank, |o| subtitles_image(&o).rgba))
-            } else {
-                SnapshotPixels::Rgb(snapshot_image(&frame, overlay.as_ref()).rgb)
+                let rgba = overlay.map_or_else(blank, |o| subtitles_image(&o).rgba);
+                return Ok(SnapshotPicture {
+                    width,
+                    height,
+                    pixels: SnapshotPixels::Rgba(rgba),
+                });
             }
+            let frame = ordered.wait().map_err(|e| e.to_string())?;
+            let SnapshotImage { width, height, rgb } = snapshot_image(&frame, overlay.as_ref());
+            Ok(SnapshotPicture {
+                width,
+                height,
+                pixels: SnapshotPixels::Rgb(rgb),
+            })
         }))
     }
 
@@ -2120,8 +2136,11 @@ mod tests {
             .open_decoder(Box::new(video), "?dummy", Instant::now())
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
-        let pixels = |mode| match source.snapshot(mode).expect("snapshot").into_pixels() {
-            SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
+        let pixels = |mode| {
+            let snapshot = source.snapshot(mode).expect("snapshot");
+            match snapshot.draw().expect("picture").pixels {
+                SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
+            }
         };
 
         assert_eq!(pixels(VideoSnapshotMode::RawVideo)[..3], [47, 163, 254]);
