@@ -51,6 +51,7 @@ pub mod popup_kit;
 pub mod popup_window;
 pub mod preferences;
 pub mod projects;
+pub mod qt_controls;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -255,7 +256,7 @@ pub use shell_windows::{
     adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
     shared_session, shell_window_of,
 };
-pub use shown_lines::{ShownLines, shown_lines};
+pub use shown_lines::{ShownLines, shown_lines, shown_lines_changed};
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
     STATUS_BAR_FIELD_COUNT, STATUS_BAR_TOGGLE_ITEM, SourceGeometry, StatusAlignment,

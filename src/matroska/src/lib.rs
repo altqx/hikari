@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod attachments;
 pub mod codec;
 pub mod ebml;
 pub mod helper_port;
@@ -8,13 +9,13 @@ pub mod mux;
 pub mod port;
 pub mod timecodes;
 
+pub use attachments::{EbmlAttachmentReader, list_attachments};
 pub use codec::{
     MatroskaCodec, encode_srt, load_srt, matroska_codec, matroska_document, matroska_line,
     srt_time_text, utf8_or_empty,
 };
 pub use ebml::{
-    EbmlAttachmentReader, EbmlMatroskaPort, parse_attachments_bytes, parse_subtitles_bytes,
-    parse_tracks_bytes,
+    EbmlMatroskaPort, parse_attachments_bytes, parse_subtitles_bytes, parse_tracks_bytes,
 };
 pub use helper_port::HelperMatroskaPort;
 pub use loader::{MatroskaLoadHooks, MatroskaLoadState, MatroskaLoaded, MatroskaSubtitleLoad};

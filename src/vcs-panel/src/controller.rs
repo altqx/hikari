@@ -14,9 +14,7 @@ fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
 }
 use hikari_shell::{StatusAlignment, StatusSegment};
 use hikari_subtitle::LineId;
-use hikari_vcs::ass_diff::{
-    AssDiff, LineDiffKind, LineDiffRow, build_patched_ass, diff_ass, publish_vcs_row_marks,
-};
+use hikari_vcs::ass_diff::{AssDiff, LineDiffKind, LineDiffRow, diff_ass, publish_vcs_row_marks};
 use hikari_vcs::ass_merge::{
     AssMergeResult, ConflictResolution, HeaderResolution, merge_ass_three_way,
 };
@@ -649,20 +647,6 @@ impl ChangesTabState {
             self.active_change_index - 1
         };
         Some(changed[self.active_change_index])
-    }
-
-    /// Builds a patched index ASS file that stages only the specified diff row index.
-    pub fn stage_single_line_text(&self, row_index: usize) -> Option<String> {
-        let row = self.diff.lines.get(row_index)?;
-        if row.kind == LineDiffKind::Unchanged {
-            return None;
-        }
-        let bytes = build_patched_ass(
-            self.left_text.as_bytes(),
-            self.right_text.as_bytes(),
-            &[row_index],
-        );
-        String::from_utf8(bytes).ok()
     }
 
     pub fn row_at(&self, index: usize) -> Option<&LineDiffRow> {

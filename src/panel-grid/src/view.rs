@@ -39,7 +39,7 @@ use hikari_shell::{
     SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
     WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu, window_spell_checker,
+    show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
@@ -921,6 +921,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -1186,6 +1187,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
