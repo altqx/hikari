@@ -17,6 +17,7 @@ hikari-agent-catalog.workspace = true
 hikari-base64.workspace = true
 hikari-document.workspace = true
 hikari-line-measures.workspace = true
+hikari-net-sys = { path = "../net-sys" }
 hikari-settings.workspace = true
 hikari-subtitle.workspace = true
 hikari-thread-store.workspace = true

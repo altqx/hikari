@@ -1,11 +1,16 @@
+use std::collections::HashMap;
+
+use gpui::accesskit::Role;
 use gpui::{
-    App, Context, EventEmitter, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    App, AppContext as _, ClickEvent, Context, DragMoveEvent, Empty, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
     prelude::FluentBuilder as _, px,
 };
 use hikari_document::DocumentId;
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::{control_scope, focus_as_tab, tab_focused};
 use hikari_shell::widgets::icon;
 use hikari_shell::{
     CommandRegistry, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
@@ -20,10 +25,18 @@ use serde_json::Value;
 pub struct DocumentTab {
     pub id: DocumentId,
     pub name: String,
-    pub history_step: Option<String>,
-    pub tip: String,
+    pub title: String,
+    pub unsaved_step: Option<usize>,
     pub current: bool,
-    pub review: usize,
+    pub reference: bool,
+}
+
+/// The AI changes waiting for review in one document.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TabReview {
+    pub waiting: usize,
+    /// How many of them each sub-agent made.
+    pub by_child: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,14 +44,42 @@ pub enum DocumentTabBarEvent {
     CloseRequested(DocumentId),
     MenuRequested {
         tab: Option<DocumentId>,
+        first_visible: Option<DocumentId>,
         position: Point<Pixels>,
     },
+}
+
+struct DraggedTab(DocumentId);
+
+/// Where the tab at `from` belongs with the pointer `x` from the row's start. It passes a
+/// neighbour only once it would end up under the pointer, so tabs of unlike widths don't flicker.
+fn dragged_place(widths: &[f32], from: usize, x: f32) -> usize {
+    let own = widths[from];
+    let mut place = from;
+    let mut start: f32 = widths[..from].iter().sum();
+    while let Some(next) = widths.get(place + 1)
+        && x >= start + next.max(own)
+    {
+        start += next;
+        place += 1;
+    }
+    if place > from {
+        return place;
+    }
+    while place > 0 && x < start.min(start - widths[place - 1] + own) {
+        place -= 1;
+        start -= widths[place];
+    }
+    place
 }
 
 /// Qt's `DocumentTabBar`: the open documents in the title row, with the current tab's accent line,
 /// modified mark, AI-review badge, close button and the new-tab button. Hidden while Home shows.
 pub struct DocumentTabBar {
     scroll: ScrollHandle,
+    drawn: Vec<DocumentId>,
+    focus: HashMap<DocumentId, FocusHandle>,
+    reviews: HashMap<DocumentId, TabReview>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,6 +105,9 @@ impl DocumentTabBar {
         }
         Self {
             scroll: ScrollHandle::new(),
+            drawn: Vec::new(),
+            focus: HashMap::new(),
+            reviews: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -77,25 +121,14 @@ impl DocumentTabBar {
         ws.open_documents()
             .iter()
             .filter_map(|&id| {
-                let label = ws.tab_label(id, cx)?;
-                let history_step = ws
-                    .session(id, cx)
-                    .filter(|session| session.is_dirty())
-                    .map(|session| session.history_steps().len().to_string());
-                let name = history_step
-                    .as_ref()
-                    .and_then(|step| label.strip_prefix(&format!("{step}*")))
-                    .map_or_else(|| label.clone(), str::to_owned);
+                let text = ws.tab_text(id, cx)?;
                 Some(DocumentTab {
                     id,
-                    name,
-                    history_step,
-                    tip: ws
-                        .destination(id)
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default(),
+                    name: text.name,
+                    title: ws.tab_name(id, cx)?,
+                    unsaved_step: text.unsaved_step,
                     current: active == Some(id),
-                    review: 0,
+                    reference: ws.reference() == Some(id),
                 })
             })
             .collect()
@@ -113,34 +146,212 @@ impl DocumentTabBar {
         }
     }
 
+    /// The AI changes waiting for review, by document; documents without any can be left out.
+    pub fn set_reviews(&mut self, reviews: HashMap<DocumentId, TabReview>, cx: &mut Context<Self>) {
+        if self.reviews != reviews {
+            self.reviews = reviews;
+            cx.notify();
+        }
+    }
+
+    /// The drawn tabs' widths in order, and how far `x` is from the start of the first one.
+    fn drawn_row(&self, x: Pixels, rtl: bool) -> Option<(Vec<f32>, f32)> {
+        let scrolled = self.scroll.offset().x;
+        let first = self.scroll.bounds_for_item(0)?;
+        let from_start = if rtl {
+            first.right() + scrolled - x
+        } else {
+            x - first.left() - scrolled
+        };
+        let widths = (0..self.drawn.len())
+            .map(|index| {
+                self.scroll
+                    .bounds_for_item(index)
+                    .map(|b| f32::from(b.size.width))
+            })
+            .collect::<Option<_>>()?;
+        Some((widths, f32::from(from_start)))
+    }
+
+    fn first_visible(&self, rtl: bool) -> Option<DocumentId> {
+        let row = self.scroll.bounds();
+        let (widths, hidden) = self.drawn_row(if rtl { row.right() } else { row.left() }, rtl)?;
+        let mut end = 0.0_f32;
+        let index = widths.iter().position(|width| {
+            end += width;
+            end > hidden
+        });
+        self.drawn.get(index.unwrap_or(0)).copied()
+    }
+
+    fn drag_over(&mut self, event: &DragMoveEvent<DraggedTab>, cx: &mut Context<Self>) {
+        let at = event.event.position;
+        if !event.bounds.contains(&at) {
+            return;
+        }
+        let DraggedTab(id) = *event.drag(cx);
+        let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
+        let Some(from) = self.drawn.iter().position(|&drawn| drawn == id) else {
+            return;
+        };
+        let Some((widths, x)) = self.drawn_row(at.x, rtl) else {
+            return;
+        };
+        let place = dragged_place(&widths, from, x);
+        let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        if place != from {
+            ws.update(cx, |ws, cx| {
+                if let Some(window) = ws.window_of(id) {
+                    ws.move_tab(id, window, place, cx);
+                }
+            });
+        }
+    }
+
+    fn request_menu(
+        &self,
+        tab: Option<DocumentId>,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
+        cx.emit(DocumentTabBarEvent::MenuRequested {
+            tab,
+            first_visible: self.first_visible(rtl),
+            position,
+        });
+    }
+
+    fn on_tab_key(
+        &mut self,
+        id: DocumentId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.drawn.iter().position(|&drawn| drawn == id) else {
+            return;
+        };
+        let stroke = &event.keystroke;
+        if stroke.modifiers.modified() {
+            return;
+        }
+        let rtl = cx.global::<I18nHandle>().0.read(cx).right_to_left();
+        match stroke.key.as_str() {
+            "left" | "right" => {
+                let next = if (stroke.key == "right") != rtl {
+                    index.checked_add(1)
+                } else {
+                    index.checked_sub(1)
+                };
+                let focus = next
+                    .and_then(|next| self.drawn.get(next))
+                    .and_then(|next| self.focus.get(next));
+                if let (Some(focus), Some(next)) = (focus, next) {
+                    self.scroll.scroll_to_item(next);
+                    focus_as_tab(focus, window, cx);
+                    cx.notify();
+                }
+            }
+            "space" => Self::select(id, cx),
+            "menu" => {
+                if let Some(tab) = self.scroll.bounds_for_item(index) {
+                    let start = if rtl { tab.right() } else { tab.left() };
+                    let at = point(start + self.scroll.offset().x, tab.bottom());
+                    self.request_menu(Some(id), at, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Keeps one focus handle per open tab; focus on a tab that closed goes to the current one.
+    fn sync_focus(&mut self, tabs: &[DocumentTab], window: &mut Window, cx: &mut Context<Self>) {
+        let mut lost_focus = false;
+        self.focus.retain(|id, focus| {
+            let open = tabs.iter().any(|tab| tab.id == *id);
+            lost_focus |= !open && focus.is_focused(window);
+            open
+        });
+        for tab in tabs {
+            let focus = self
+                .focus
+                .remove(&tab.id)
+                .unwrap_or_else(|| cx.focus_handle());
+            self.focus.insert(tab.id, focus.tab_stop(tab.current));
+        }
+        if lost_focus {
+            let current = tabs
+                .iter()
+                .find(|tab| tab.current)
+                .and_then(|tab| self.focus.get(&tab.id))
+                .cloned();
+            window.defer(cx, move |window, cx| match current {
+                Some(focus) => focus_as_tab(&focus, window, cx),
+                None => window.blur(cx),
+            });
+        }
+    }
+
     fn select(id: DocumentId, cx: &mut App) {
         if let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
             ws.update(cx, |ws, cx| ws.set_active(id, cx));
         }
     }
 
-    fn tip_text(tab: &DocumentTab, cx: &App) -> String {
+    fn review_text(review: &TabReview, cx: &App) -> String {
+        let mut args = FluentArgs::new();
+        args.set("count", review.waiting as i64);
+        cx.global::<I18nHandle>()
+            .0
+            .read(cx)
+            .format("review-ai-change-s-to-review", &args)
+    }
+
+    fn tip_text(tab: &DocumentTab, review: &TabReview, cx: &App) -> String {
         let i18n = cx.global::<I18nHandle>().0.read(cx);
-        let mut lines = Vec::new();
-        if !tab.tip.is_empty() {
-            lines.push(tab.tip.clone());
-        }
-        if let Some(step) = &tab.history_step {
+        let mut lines = vec![tab.title.clone()];
+        if let Some(step) = tab.unsaved_step {
             let mut args = FluentArgs::new();
-            args.set("arg1", step.clone());
+            args.set("arg1", step.to_string());
             lines.push(i18n.format("tabs-modified-history-step", &args));
         }
-        if tab.review > 0 {
-            let mut args = FluentArgs::new();
-            args.set("count", tab.review as i64);
-            lines.push(i18n.format("review-ai-change-s-to-review", &args));
+        if review.waiting > 0 {
+            lines.push(Self::review_text(review, cx));
+            if !review.by_child.is_empty() {
+                let children: Vec<String> = review
+                    .by_child
+                    .iter()
+                    .map(|(name, count)| format!("{name}: {count}"))
+                    .collect();
+                let mut args = FluentArgs::new();
+                args.set("arg1", children.join(", "));
+                lines.push(i18n.format("review-sub-agents", &args));
+            }
         }
         lines.join("\n")
+    }
+
+    fn state_text(tab: &DocumentTab, cx: &App) -> String {
+        let i18n = cx.global::<I18nHandle>().0.read(cx);
+        [
+            (tab.unsaved_step.is_some(), "tabs-modified"),
+            (tab.reference, "tabs-protected-reference"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, text)| i18n.get(text).into_owned())
+        .collect::<Vec<_>>()
+        .join(", ")
     }
 
     fn render_tab(
         &self,
         index: usize,
+        count: usize,
         tab: &DocumentTab,
         window_active: bool,
         window: &mut Window,
@@ -162,11 +373,15 @@ impl DocumentTabBar {
         let close_label = {
             let i18n = cx.global::<I18nHandle>().0.read(cx);
             let mut args = FluentArgs::new();
-            args.set("arg1", tab.name.clone());
+            args.set("arg1", tab.title.clone());
             i18n.format("tabs-close-e51898a3", &args)
         };
-        let tip = Self::tip_text(tab, cx);
-        let review_badge = (tab.review > 0).then(|| {
+        let review = self.reviews.get(&id).cloned().unwrap_or_default();
+        let tip = Self::tip_text(tab, &review, cx);
+        let state_text = Self::state_text(tab, cx);
+        let focus = self.focus[&id].clone();
+        let focus_frame = tab_focused(&focus, window, cx);
+        let review_badge = (review.waiting > 0).then(|| {
             let (fill, badge_ink, icon_ink, icon_accent) = if tab.current {
                 (
                     Some(roles.accent()),
@@ -178,6 +393,9 @@ impl DocumentTabBar {
                 (None, roles.text(), roles.text(), roles.accent())
             };
             div()
+                .id("review")
+                .role(Role::Label)
+                .aria_label(Self::review_text(&review, cx))
                 .flex()
                 .flex_row_for(LayoutDirection::from_rtl(rtl))
                 .items_center()
@@ -193,7 +411,7 @@ impl DocumentTabBar {
                     div()
                         .text_size(px(11.0))
                         .text_color(colour_to_rgba(badge_ink))
-                        .child(tab.review.to_string()),
+                        .child(review.waiting.to_string()),
                 )
         });
         let close = icon_tool_button(
@@ -209,15 +427,24 @@ impl DocumentTabBar {
         .size(px(ThemeMetrics::SMALL_CONTROL_HEIGHT))
         .when(!tab.current, |d| d.opacity(0.0))
         .when(tab.current, |d| {
-            d.on_click(cx.listener(move |_, _, _, cx| {
-                cx.stop_propagation();
-                cx.emit(DocumentTabBarEvent::CloseRequested(id));
-            }))
-            .tooltip(text_tooltip(close_label))
+            d.role(Role::Button)
+                .aria_label(close_label.clone())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(DocumentTabBarEvent::CloseRequested(id));
+                }))
+                .tooltip(text_tooltip(close_label))
         });
 
         div()
             .id(("document-tab", tab.id.0))
+            .role(Role::Tab)
+            .aria_label(tab.title.clone())
+            .aria_selected(tab.current)
+            .aria_position_in_set(index)
+            .aria_size_of_set(count)
+            .when(!state_text.is_empty(), |d| d.aria_description(state_text))
+            .track_focus(&focus)
             .relative()
             .flex()
             .flex_row_for(LayoutDirection::from_rtl(rtl))
@@ -249,24 +476,44 @@ impl DocumentTabBar {
             .when(!tab.current, |d| {
                 d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
             })
-            .when(tab.history_step.is_some(), |d| {
+            .when(focus_frame, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(px(1.0))
+                        .border_1()
+                        .border_color(colour_to_rgba(roles.focus())),
+                )
+            })
+            .when(tab.unsaved_step.is_some(), |d| {
                 d.children(icon("document-modified", 16.0, ink, ink, window, cx))
             })
             .child(SharedString::from(tab.name.clone()))
             .children(review_badge)
             .child(close)
-            .when(!tip.is_empty(), |d| d.tooltip(text_tooltip(tip)))
-            .on_click(cx.listener(move |_, _, _, cx| Self::select(id, cx)))
+            .tooltip(text_tooltip(tip))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                this.on_tab_key(id, event, window, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, keep_focus_and_window)
+            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                if !matches!(event, ClickEvent::Keyboard(_)) {
+                    Self::select(id, cx);
+                }
+            }))
+            .on_drag(DraggedTab(id), |&DraggedTab(id), _, _, cx| {
+                Self::select(id, cx);
+                cx.new(|_| Empty)
+            })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
                     cx.stop_propagation();
-                    cx.emit(DocumentTabBarEvent::MenuRequested {
-                        tab: Some(id),
-                        position: event.position,
-                    });
+                    this.request_menu(Some(id), event.position, cx);
                 }),
             )
+            .on_mouse_down(MouseButton::Middle, |_, window, _| window.prevent_default())
             .on_mouse_up(
                 MouseButton::Middle,
                 cx.listener(move |_, _: &MouseUpEvent, _, cx| {
@@ -276,12 +523,26 @@ impl DocumentTabBar {
     }
 }
 
+/// A press on a tab neither takes the keyboard focus nor starts moving the window.
+fn keep_focus_and_window(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
 impl Render for DocumentTabBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = Self::tabs(cx);
+        self.sync_focus(&tabs, window, cx);
+        self.drawn = tabs.iter().map(|tab| tab.id).collect();
         if tabs.is_empty() {
             return div().id("document-tab-bar").size_full();
         }
+        let list_label = cx
+            .global::<I18nHandle>()
+            .0
+            .read(cx)
+            .get("tabs-open-documents")
+            .into_owned();
         let dir = cx.global::<I18nHandle>().0.read(cx).direction();
         let window_active = window.is_window_active();
         let new_tab_label = cx
@@ -293,7 +554,7 @@ impl Render for DocumentTabBar {
         let rendered: Vec<_> = tabs
             .iter()
             .enumerate()
-            .map(|(index, tab)| self.render_tab(index, tab, window_active, window, cx))
+            .map(|(index, tab)| self.render_tab(index, tabs.len(), tab, window_active, window, cx))
             .collect();
         let new_tab = icon_tool_button(
             "document-tab-new",
@@ -307,13 +568,17 @@ impl Render for DocumentTabBar {
         )
         .when(dir.is_rtl(), |d| d.mr(px(4.0)))
         .when(!dir.is_rtl(), |d| d.ml(px(4.0)))
+        .role(Role::Button)
+        .aria_label(new_tab_label.clone())
         .tooltip(text_tooltip(new_tab_label))
+        .on_mouse_down(MouseButton::Left, keep_focus_and_window)
         .on_click(|_, window, cx| {
             let _ =
                 CommandRegistry::dispatch_global("GLOBAL_ADD_PAGE", &Value::Null, Some(window), cx);
         });
-        div()
-            .id("document-tab-bar")
+        control_scope(div().id("document-tab-bar"))
+            .role(Role::TabList)
+            .aria_label(list_label)
             .size_full()
             .min_w_0()
             .flex()
@@ -323,15 +588,42 @@ impl Render for DocumentTabBar {
             .track_scroll(&self.scroll)
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|_, event: &MouseDownEvent, _, cx| {
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    cx.emit(DocumentTabBarEvent::MenuRequested {
-                        tab: None,
-                        position: event.position,
-                    });
+                    this.request_menu(None, event.position, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
+                    this.drag_over(event, cx);
                 }),
             )
             .children(rendered)
             .child(new_tab)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dragged_tab_stays_put_once_it_has_moved() {
+        let widths = [60.0, 200.0, 90.0, 90.0];
+        for from in 0..widths.len() {
+            for x in 0..440 {
+                let x = x as f32;
+                let place = dragged_place(&widths, from, x);
+                let mut moved = widths.to_vec();
+                let own = moved.remove(from);
+                moved.insert(place, own);
+                assert_eq!(dragged_place(&moved, place, x), place, "from {from} at {x}");
+            }
+        }
+        assert_eq!(dragged_place(&widths, 0, 199.0), 0);
+        assert_eq!(dragged_place(&widths, 0, 200.0), 1);
+        assert_eq!(dragged_place(&widths, 0, 430.0), 3);
+        assert_eq!(dragged_place(&widths, 1, 59.0), 0);
+        assert_eq!(dragged_place(&widths, 3, 10.0), 0);
     }
 }

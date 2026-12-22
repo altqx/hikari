@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod agent_host;
 mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
@@ -15,21 +16,29 @@ mod banners;
 mod chapters_wiring;
 mod chrome;
 mod comparison;
+mod crash_monitor_log;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
+mod media_tabs;
+mod motion_wiring;
 mod node_mode;
 mod panels;
 mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod secondary_panels;
 mod tab_media;
 mod tab_menu;
+mod typeset_wiring;
 mod update_transport;
+mod video_dialogs;
+mod video_follow;
+mod video_open;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -44,11 +53,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
+use futures::channel::oneshot;
 use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
-use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
@@ -68,7 +78,7 @@ use hikari_hunspell::hunspell_spelling_loader;
 use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
-    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
+    APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
     app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
 };
@@ -401,10 +411,6 @@ impl KeyStore for SeamKeyStore {
     }
 }
 
-struct AppAgentWorkspaceHost;
-
-impl AgentWorkspaceHost for AppAgentWorkspaceHost {}
-
 fn install_ai_runtime(
     cx: &mut App,
     user_folder: Option<&Path>,
@@ -437,12 +443,15 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
-        Arc::new(AppAgentWorkspaceHost),
+        agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
+    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -731,11 +740,19 @@ fn install_standard_globals(
         let media = cx.new(|_| MediaSessionEntity::new());
         cx.set_global(MediaSessionHandle(media));
     }
-    video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    let index_file = user_folder.map(|_| {
+        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        audio_wiring::index_files_in(folders.cache())
+    });
+    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
+    video_dialogs::install(cx);
+    motion_wiring::install(decoders, cx);
+    typeset_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);
-    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
+    audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()), index_file);
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
@@ -828,6 +845,7 @@ fn install_standard_globals(
         store.register(LogPanelRegistration);
     });
     hikari_panel_workspace::app_log(cx);
+    secondary_panels::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();
@@ -1156,8 +1174,9 @@ impl ShellWindow {
             hikari_panel_grid::grid_action_lines,
         ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
-        video_wiring::drain_launch_files(&dock, window, cx);
+        video_wiring::drain_launch_files(cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
@@ -1257,19 +1276,20 @@ fn app_version() -> String {
     )
 }
 
-fn setup_crash_capture(user_folder: &Path) -> Option<CrashGuard> {
+fn setup_crash_capture(
+    user_folder: &Path,
+    monitor_failed: oneshot::Sender<CrashError>,
+) -> Option<CrashGuard> {
     let crash_dir = user_folder.join("crashes");
     install_panic_record_hook(crash_dir.join("crash-record.txt"), app_version());
-    let exe = env::current_exe().ok()?;
     let ipc_dir = runtime_ipc_dir(user_folder);
     let socket = ipc_dir.join(format!("crash-{}.sock", std::process::id()));
-    match CrashGuard::spawn_monitor_and_attach(&exe, &socket, &crash_dir) {
-        Ok(guard) => Some(guard),
-        Err(err) => {
+    CrashGuard::start(&socket, &crash_dir, move |settled| {
+        if let Err(err) = settled {
             eprintln!("crash monitor disabled: {err}");
-            None
+            let _ = monitor_failed.send(err);
         }
-    }
+    })
 }
 
 fn main() -> ExitCode {
@@ -1366,8 +1386,9 @@ fn main() -> ExitCode {
         }
     }
 
+    let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
-        setup_crash_capture(&user_folder)
+        setup_crash_capture(&user_folder, monitor_failed)
     } else {
         None
     };
@@ -1392,6 +1413,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(

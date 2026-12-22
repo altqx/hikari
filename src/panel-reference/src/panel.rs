@@ -159,12 +159,9 @@ impl Render for ReferencePanel {
                     .px(px(FOOTER_PADDING))
                     .flex()
                     .items_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
                     .text_size(px(FOOTER_TEXT_SIZE))
                     .text_color(colour_to_rgba(roles.muted()))
-                    .child(footer),
+                    .child(div().min_w_0().truncate().child(footer)),
             )
     }
 }

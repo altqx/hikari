@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use gpui::{App, BorrowAppContext as _, Global, SharedString, Window};
 use hikari_audio_core::{DisplayAudio, SaveAudioError, save_selected_audio_wav};
@@ -28,56 +27,53 @@ use hikari_video::timing::{
 };
 use serde_json::{Value, json};
 
+mod audio_video;
 mod recent;
 mod timecodes;
 
 pub(crate) use recent::remember_recent;
-pub(crate) use timecodes::close_timecodes;
-pub use timecodes::timecodes_file;
+pub(crate) use timecodes::{
+    close_timecodes, open_timecodes_path, read_tab_timecodes, show_tab_frame_times,
+    warn_short_timecodes,
+};
 
-use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
-use crate::project_garbage::{MediaFile, media_dropped};
-use crate::video_wiring::{LiveVideoHandle, open_video_file};
+use crate::audio_wiring::{AppAudioHandle, open_audio_file_in_background};
+use crate::media_tabs::{
+    audio_asked, audio_closed_by_user, audio_of_video, keep_keyframes_for_next_video, media_path,
+    seek_shown_video, shown_media, update_shown_media, video_is_shown,
+};
+use crate::tab_media::MediaFile;
+use crate::video_open::{
+    VideoAudio, cancel_video_open, close_shown_video, open_video, open_video_then,
+    register_video_open_commands,
+};
+use crate::video_wiring::LiveVideoHandle;
 
 #[derive(Default)]
 struct NextVideoFile(Mutex<NextFileWalker>);
 
 impl Global for NextVideoFile {}
 
-#[derive(Default)]
-struct KeyframesFile(Option<PathBuf>);
-
-impl Global for KeyframesFile {}
-
-pub fn keyframes_file(cx: &App) -> Option<PathBuf> {
-    cx.try_global::<KeyframesFile>()?.0.clone()
-}
-
-pub fn forget_keyframes_file(cx: &mut App) {
-    cx.set_global(KeyframesFile::default());
-}
-
 type Handler = fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError>;
 
 /// Registers the Video and Audio menu commands that open, reload, unload and walk media files.
 pub fn register_media_commands(cx: &mut App) {
     cx.set_global(NextVideoFile::default());
-    cx.set_global(KeyframesFile::default());
-    timecodes::init_timecodes_global(cx);
+    crate::media_tabs::install_media_tabs(cx);
+    crate::video_follow::install_video_follow(cx);
     crate::project_garbage::install_project_garbage(cx);
     crate::media_association::install_media_association(cx);
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    register_video_open_commands(cx);
     let handlers: [(&str, Handler); 14] = [
         ("GLOBAL_OPEN_VIDEO", open_video_command),
         ("GLOBAL_RELOAD_VIDEO", reload_video_command),
         ("VIDEO_DELETE_FILE", unload_video_command),
-        ("VIDEO_NEXT_FILE", |_, window, cx| {
-            walk_video_files(true, window, cx)
-        }),
-        ("VIDEO_PREVIOUS_FILE", |_, window, cx| {
-            walk_video_files(false, window, cx)
+        ("VIDEO_NEXT_FILE", |_, _, cx| walk_video_files(true, cx)),
+        ("VIDEO_PREVIOUS_FILE", |_, _, cx| {
+            walk_video_files(false, cx)
         }),
         ("GLOBAL_OPEN_AUDIO", open_audio_command),
         ("GLOBAL_AUDIO_FROM_VIDEO", audio_from_video_command),
@@ -102,7 +98,11 @@ pub fn register_media_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SET_VIDEO_AT_END_TIME", |_, _, cx| {
             seek_to_line(false, cx)
         });
-        let timing: [(&str, Handler); 9] = [
+        let timing: [(&str, Handler); 10] = [
+            ("GLOBAL_SELECT_FROM_VIDEO", |_, _, cx| {
+                let selected = crate::video_wiring::select_line_from_video(cx);
+                Ok(json!({ "selected": selected }))
+            }),
             ("GLOBAL_SET_START_TIME", |_, _, cx| {
                 set_time_from_video(false, cx)
             }),
@@ -149,6 +149,7 @@ pub fn register_media_commands(cx: &mut App) {
             reg.set_availability(id, |cx| enabled_if(video_loaded(cx)));
         }
         for id in [
+            "GLOBAL_SELECT_FROM_VIDEO",
             "GLOBAL_SET_START_TIME",
             "GLOBAL_SET_END_TIME",
             "GLOBAL_SHIFT_FRAMES_TO_VIDEO_START",
@@ -164,6 +165,7 @@ pub fn register_media_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SAVE_KEYFRAMES", |_, _, cx| {
             save_keyframes_command(cx)
         });
+        audio_video::register(reg);
         reg.register_handler("GLOBAL_SAVE_SELECTED_AUDIO", |_, _, cx| {
             save_selected_audio_command(cx)
         });
@@ -174,10 +176,7 @@ pub fn register_media_commands(cx: &mut App) {
             )
         });
         reg.set_availability("GLOBAL_CLOSE_KEYFRAMES", |cx| {
-            enabled_if(
-                cx.try_global::<KeyframesFile>()
-                    .is_some_and(|k| k.0.is_some()),
-            )
+            enabled_if(shown_media(cx).is_some_and(|media| !media.keyframes.is_empty()))
         });
         reg.register_handler("GLOBAL_OPEN_TIMECODES", timecodes::open_timecodes_command);
         reg.register_handler("GLOBAL_SAVE_TIMECODES", timecodes::save_timecodes_command);
@@ -273,7 +272,7 @@ fn save_selected_audio_to(path: &Path, cx: &mut App) {
     post_error_notice(title, message, cx);
 }
 
-pub(super) fn post_notice(
+pub(crate) fn post_notice(
     level: ToastLevel,
     title: SharedString,
     message: SharedString,
@@ -415,13 +414,13 @@ fn remember_picker_folder(kind: &str, file: &Path, cx: &mut App) {
     });
 }
 
-pub(super) fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
+pub(crate) fn translate_args(ftl: &str, args: &FluentArgs, cx: &App) -> SharedString {
     cx.try_global::<I18nHandle>()
         .map(|h| SharedString::from(h.0.read(cx).runtime().format(ftl, args)))
         .unwrap_or_default()
 }
 
-pub(super) fn translate(ftl: &str, cx: &App) -> SharedString {
+pub(crate) fn translate(ftl: &str, cx: &App) -> SharedString {
     cx.try_global::<I18nHandle>()
         .map(|h| SharedString::from(h.0.read(cx).get(ftl).into_owned()))
         .unwrap_or_default()
@@ -550,27 +549,6 @@ pub(super) fn current_video_path(cx: &App) -> Option<PathBuf> {
     live_video(cx)?.path()
 }
 
-fn open_video_path(
-    path: &Path,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
-    let dock = main_dock(cx);
-    let meta = match (dock.as_ref(), window) {
-        (Some(dock), Some(window)) => open_video_file(path, Some(dock), Some(window), cx),
-        _ => match (dock.as_ref(), cx.active_window()) {
-            (Some(dock), Some(handle)) => handle
-                .update(cx, |_, window, cx| {
-                    open_video_file(path, Some(dock), Some(window), cx)
-                })
-                .unwrap_or_else(|_| Err("main window is gone".to_owned())),
-            _ => open_video_file(path, None, None, cx),
-        },
-    }
-    .map_err(CommandError::Execution)?;
-    Ok(json!({ "width": meta.width, "height": meta.height, "frame_count": meta.frame_count }))
-}
-
 fn pick_file(
     role: FileDialogRole,
     prompt_ftl: &'static str,
@@ -634,7 +612,7 @@ pub(super) fn pick_file_from(
 
 fn open_video_command(
     args: &Value,
-    window: Option<&mut Window>,
+    _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     if let Some(file) = args
@@ -642,29 +620,34 @@ fn open_video_command(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        return open_video_path(Path::new(file), window, cx);
+        open_video(PathBuf::from(file), cx);
+        return Ok(json!({ "opening": file }));
     }
     pick_file(
         FileDialogRole::Video,
         "main-window-open-video-b48333f4",
         video_filters(),
         cx,
-        |path, cx| {
-            if let Err(err) = open_video_path(&path, None, cx) {
-                eprintln!("video open skipped: {err:?}");
-            }
-        },
+        open_video,
     )
 }
 
 fn reload_video_command(
     _: &Value,
-    window: Option<&mut Window>,
+    _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let path =
         current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
-    open_video_path(&path, window, cx)
+    let frame = active_video_panel(cx).map(|panel| panel.read(cx).current_frame());
+    let back_to_frame = move |cx: &mut App| {
+        if let Some(frame) = frame {
+            seek_shown_video(frame, cx);
+        }
+    };
+    let opening = path.to_string_lossy().into_owned();
+    open_video_then(path, VideoAudio::Own, move |_, cx| back_to_frame(cx), cx);
+    Ok(json!({ "opening": opening }))
 }
 
 fn unload_video_command(
@@ -672,29 +655,18 @@ fn unload_video_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let live = live_video(cx).ok_or_else(|| CommandError::Execution("no video source".into()))?;
-    media_dropped(MediaFile::Video, cx);
-    live.close(Instant::now());
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-        media.update(cx, |media, cx| {
-            media.update_timeline(|timeline| timeline.clear_video(), cx);
-        });
-    }
-    if let Some(view) = active_video_panel(cx) {
-        view.update(cx, |view, cx| {
-            view.set_keyframes(Vec::new(), cx);
-            view.stop_playback(cx);
-        });
-    }
-    forget_keyframes_file(cx);
+    cancel_video_open(cx);
+    close_shown_video(cx);
+    update_shown_media(cx, |media| {
+        let had_video = !media.video.is_empty();
+        media.set_video(String::new());
+        media.keyframes.clear();
+        media.mark_dropped(MediaFile::Video, had_video);
+    });
     Ok(json!({ "unloaded": true }))
 }
 
-fn walk_video_files(
-    next: bool,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> Result<Value, CommandError> {
+fn walk_video_files(next: bool, cx: &mut App) -> Result<Value, CommandError> {
     let current =
         current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
     let listing = current
@@ -713,7 +685,10 @@ fn walk_video_files(
         walker.step(listing, &current.to_string_lossy(), next)
     };
     match step {
-        NextFileStep::Open(path) => open_video_path(Path::new(&path), window, cx),
+        NextFileStep::Open(path) => {
+            open_video(PathBuf::from(&path), cx);
+            Ok(json!({ "opening": path }))
+        }
         NextFileStep::Restart => {
             if let Some(view) = active_video_panel(cx) {
                 view.update(cx, |view, cx| view.seek_to_frame(0, cx));
@@ -733,7 +708,7 @@ fn open_audio_command(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        open_audio_file_in_background(PathBuf::from(file), cx);
+        open_audio(PathBuf::from(file), cx);
         return Ok(json!({ "opening": file }));
     }
     pick_file(
@@ -741,8 +716,14 @@ fn open_audio_command(
         "main-window-open-audio-3fbfe0dd",
         audio_filters(),
         cx,
-        open_audio_file_in_background,
+        open_audio,
     )
+}
+
+pub(crate) fn open_audio(path: PathBuf, cx: &mut App) {
+    let path = media_path(path);
+    audio_asked(&path, cx);
+    open_audio_file_in_background(path, cx);
 }
 
 fn audio_from_video_command(
@@ -752,7 +733,8 @@ fn audio_from_video_command(
 ) -> Result<Value, CommandError> {
     let path =
         current_video_path(cx).ok_or_else(|| CommandError::Execution("no video is open".into()))?;
-    open_audio_file_in_background(path, cx);
+    open_audio(PathBuf::from(audio_of_video(&path.to_string_lossy())), cx);
+    update_shown_media(cx, |media| media.audio_from_video = true);
     Ok(json!({ "opening": true }))
 }
 
@@ -774,8 +756,8 @@ fn close_audio_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    media_dropped(MediaFile::Audio, cx);
     crate::audio_wiring::close_audio(cx);
+    audio_closed_by_user(cx);
     Ok(json!({ "closed": true }))
 }
 
@@ -796,11 +778,43 @@ fn apply_keyframes(keyframes: Vec<i32>, cx: &mut App) {
 }
 
 fn load_keyframes_file(path: &Path, cx: &mut App) -> Result<(), String> {
-    let parsed = hikari_keyframes::parse_file(path).map_err(|err| err.to_string());
-    remember_recent(ids::RECENT_KEYFRAMES, &path.to_string_lossy(), cx);
+    let path = media_path(path.to_path_buf());
+    let file = path.to_string_lossy().into_owned();
+    let parsed = hikari_keyframes::parse_file(&path).map_err(|err| err.to_string());
+    remember_recent(ids::RECENT_KEYFRAMES, &file, cx);
     apply_keyframes(parsed?, cx);
-    cx.set_global(KeyframesFile(Some(path.to_path_buf())));
+    if !video_is_shown(cx) {
+        keep_keyframes_for_next_video(cx);
+    }
+    update_shown_media(cx, |media| {
+        media.keyframes = file;
+        media.mark_dropped(MediaFile::Keyframes, false);
+    });
     Ok(())
+}
+
+pub(crate) fn open_keyframes(path: PathBuf, cx: &mut App) {
+    if load_keyframes_file(&path, cx).is_err() {
+        tell_invalid_keyframes(cx);
+    }
+}
+
+/// Shows the keyframes file of the shown document instead of its video's own keyframes.
+pub(crate) fn show_tab_keyframes(cx: &mut App) {
+    let file = shown_media(cx).map(|media| media.keyframes.clone());
+    let Some(file) = file.filter(|file| !file.is_empty()) else {
+        return;
+    };
+    match hikari_keyframes::parse_file(Path::new(&file)) {
+        Ok(keyframes) => apply_keyframes(keyframes, cx),
+        Err(_) => tell_invalid_keyframes(cx),
+    }
+}
+
+fn tell_invalid_keyframes(cx: &mut App) {
+    let title = translate("main-window-open-keyframes-34f85b9c", cx);
+    let problem = translate("video-invalid-keyframes-format", cx);
+    post_notice(ToastLevel::Warning, title, problem, cx);
 }
 
 /// Why [`replace_keyframes`] kept the old keyframes.
@@ -826,7 +840,7 @@ pub fn replace_keyframes(
         return Err(ReplaceKeyframesError::NoVideo);
     }
     let Some(path) = file else {
-        forget_keyframes_file(cx);
+        update_shown_media(cx, |media| media.keyframes.clear());
         apply_keyframes(frames.to_vec(), cx);
         return Ok(());
     };
@@ -841,17 +855,12 @@ fn open_keyframes_command(
     _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
-    let load = |path: PathBuf, cx: &mut App| {
-        if let Err(err) = load_keyframes_file(&path, cx) {
-            eprintln!("keyframes open skipped: {}: {err}", path.display());
-        }
-    };
     if let Some(file) = args
         .get("file")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        load(PathBuf::from(file), cx);
+        open_keyframes(PathBuf::from(file), cx);
         return Ok(json!({ "opened": file }));
     }
     pick_file(
@@ -859,7 +868,7 @@ fn open_keyframes_command(
         "main-window-open-keyframes-4d60f3c2",
         keyframes_filters(),
         cx,
-        load,
+        open_keyframes,
     )
 }
 
@@ -872,9 +881,12 @@ fn close_keyframes_command(
         .and_then(|live| live.timeline_snapshot())
         .map(|(_, _, _, keyframes)| keyframes)
         .unwrap_or_default();
-    media_dropped(MediaFile::Keyframes, cx);
     apply_keyframes(own, cx);
-    forget_keyframes_file(cx);
+    update_shown_media(cx, |media| {
+        let had_file = !media.keyframes.is_empty();
+        media.keyframes.clear();
+        media.mark_dropped(MediaFile::Keyframes, had_file);
+    });
     Ok(json!({ "closed": true }))
 }
 
