@@ -42,15 +42,13 @@ pub(crate) fn post_file_news(news: Vec<FileNews>, cx: &mut App) {
     }
 }
 
-pub(crate) fn post_not_saved(not_saved: &NotSaved, cx: &mut App) {
-    let file = not_saved.0.display().to_string();
-    let text = tr_args(
-        cx,
-        "documents-could-not-be-saved-d32f0e79",
-        &[("arg1", file)],
-    );
-    let title = tr(cx, "fonts-font-catalogues");
-    post_notice(cx, LogNoticeRequest::new(LogSeverity::Warning, title, text));
+pub(crate) fn post_not_saved(NotSaved(file): &NotSaved, cx: &mut App) {
+    let title = tr(cx, "main-window-settings");
+    let id = "documents-could-not-be-saved-d32f0e79";
+    let text = tr_args(cx, id, &[("arg1", file_name(file))]);
+    let notice = LogNoticeRequest::new(LogSeverity::Warning, title, text)
+        .details(file.display().to_string());
+    post_notice(cx, notice);
 }
 
 fn post_problem(title: &str, id: &str, problem: &FileProblem, cx: &mut App) {
