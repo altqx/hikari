@@ -120,7 +120,7 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     };
     let m = ks.modifiers;
     if ks.key == "alt" && !m.modified() {
-        bar.update(cx, |bar, cx| bar.toggle_keyboard_focus(cx));
+        bar.update(cx, |bar, cx| bar.alt_tapped(cx));
         return true;
     }
     if ks.is_modifier_key() {
@@ -165,7 +165,7 @@ fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut A
     let m = event.modifiers;
     let only_alt = m.alt && !m.control && !m.shift && !m.platform && !m.function;
     if let Some(bar) = menu_bar_for(window.window_handle().window_id(), cx) {
-        bar.update(cx, |bar, cx| bar.set_show_mnemonics(only_alt, cx));
+        bar.update(cx, |bar, cx| bar.alt_changed(only_alt, cx));
     }
 }
 

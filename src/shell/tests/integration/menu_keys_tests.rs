@@ -282,6 +282,21 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     );
     assert!(!bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()));
 
+    let release_alt_after = |vcx: &mut VisualTestContext, clicked: bool| {
+        vcx.simulate_modifiers_change(Modifiers::alt());
+        if clicked {
+            vcx.simulate_click(point(px(300.0), px(300.0)), Modifiers::alt());
+        }
+        vcx.simulate_modifiers_change(Modifiers::default());
+        bar.read_with(vcx, |b, _| b.is_keyboard_active())
+    };
+    assert!(
+        !release_alt_after(vcx, true),
+        "Alt held for a click or drag is not an Alt tap"
+    );
+    assert!(release_alt_after(vcx, false));
+    vcx.simulate_keystrokes("escape");
+
     bar.update(vcx, |b, cx| b.set_trailing_stops(2, cx));
     vcx.simulate_keystrokes("f10 left");
     assert_eq!(
