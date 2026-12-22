@@ -58,7 +58,8 @@ fn panel_rows(panel: &'static str, cx: &mut App) -> Vec<MenuItem> {
         return Vec::new();
     };
     let i18n = panels.i18n.read(cx);
-    let floating = dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).is_floating(panel));
+    let floating =
+        dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).floats_alone(panel));
     let (float_label, float_icon) = if floating {
         ("main-window-dock", "panel-dock")
     } else {

@@ -75,6 +75,11 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
         )
 }
 
+/// Whether What's new has release notes to show.
+pub(crate) fn has_release_notes(cx: &App) -> bool {
+    updates(cx).is_some_and(|updates| !updates.read(cx).whats_new.releases.is_empty())
+}
+
 pub(crate) fn crash_folder(user_folder: &Path) -> PathBuf {
     user_folder.join("crashes")
 }
