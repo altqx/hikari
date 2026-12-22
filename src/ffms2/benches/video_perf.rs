@@ -122,8 +122,8 @@ fn bench_media_fixture(fixture: &std::path::Path, results: &mut Vec<BenchmarkRes
             |()| {
                 let target = (u64::from(rng.borrow_mut().next_u32()) % count) as i64;
                 let mut s = session.borrow_mut();
-                let p = s.seek_frame(target, now).expect("seek");
-                black_box(p.frame.index);
+                s.seek_frame(target, now).expect("seek");
+                black_box(s.current_frame());
             },
         )
         .expect("bench paused_seek_1080p"),
