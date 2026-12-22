@@ -13,6 +13,12 @@ use crate::adapters::{SettingsChanged, SettingsEntity};
 
 const RELOAD_DELAY: Duration = Duration::from_millis(150);
 
+/// Reports each time something changes `settings.toml` on disk.
+struct SettingsFileChanges {
+    events: mpsc::UnboundedReceiver<()>,
+    watcher: Option<RecommendedWatcher>,
+}
+
 struct SettingsFileSync {
     _watcher: Option<RecommendedWatcher>,
     _reload: Option<Task<()>>,
@@ -27,6 +33,18 @@ pub fn install_settings_file_sync(settings: Entity<SettingsEntity>, cx: &mut App
     if cx.has_global::<SettingsFileSync>() {
         return;
     }
+    let changes = settings
+        .read(cx)
+        .settings_file_path()
+        .and_then(|path| watch_settings_file(&path));
+    sync_settings_file(settings, changes, cx);
+}
+
+fn sync_settings_file(
+    settings: Entity<SettingsEntity>,
+    changes: Option<SettingsFileChanges>,
+    cx: &mut App,
+) {
     let queued = Rc::new(Cell::new(false));
     let flush_on_change = cx.subscribe(&settings, move |settings, _: &SettingsChanged, cx| {
         if queued.get() || !settings.read(cx).is_dirty() {
@@ -44,8 +62,11 @@ pub fn install_settings_file_sync(settings: Entity<SettingsEntity>, cx: &mut App
         quitting.update(cx, |settings, _| settings.flush());
         async {}
     });
-    let (watcher, reload) = match settings.read(cx).settings_file_path() {
-        Some(path) => watch_settings_file(&path, settings, cx),
+    let (watcher, reload) = match changes {
+        Some(changes) => (
+            changes.watcher,
+            Some(reload_on_change(changes.events, settings, cx)),
+        ),
         None => (None, None),
     };
     cx.set_global(SettingsFileSync {
@@ -55,18 +76,12 @@ pub fn install_settings_file_sync(settings: Entity<SettingsEntity>, cx: &mut App
     });
 }
 
-fn watch_settings_file(
-    path: &Path,
-    settings: Entity<SettingsEntity>,
-    cx: &mut App,
-) -> (Option<RecommendedWatcher>, Option<Task<()>>) {
-    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-        return (None, None);
-    };
-    let name: OsString = name.to_owned();
-    let (tx, mut rx) = mpsc::unbounded::<()>();
+fn watch_settings_file(path: &Path) -> Option<SettingsFileChanges> {
+    let folder = path.parent()?;
+    let name: OsString = path.file_name()?.to_owned();
+    let (tx, events) = mpsc::unbounded::<()>();
     // The folder is watched, not the file: an atomic save replaces the file and ends a watch on it.
-    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let touches_settings = event.is_ok_and(|event| {
             !event.kind.is_access()
                 && event
@@ -77,18 +92,25 @@ fn watch_settings_file(
         if touches_settings {
             let _ = tx.unbounded_send(());
         }
-    });
-    let Ok(mut watcher) = watcher else {
-        return (None, None);
-    };
-    if watcher.watch(folder, RecursiveMode::NonRecursive).is_err() {
-        return (None, None);
-    }
+    })
+    .ok()?;
+    watcher.watch(folder, RecursiveMode::NonRecursive).ok()?;
+    Some(SettingsFileChanges {
+        events,
+        watcher: Some(watcher),
+    })
+}
+
+fn reload_on_change(
+    mut events: mpsc::UnboundedReceiver<()>,
+    settings: Entity<SettingsEntity>,
+    cx: &mut App,
+) -> Task<()> {
     let executor = cx.background_executor().clone();
-    let reload = cx.spawn(async move |cx| {
-        while rx.next().await.is_some() {
+    cx.spawn(async move |cx| {
+        while events.next().await.is_some() {
             executor.timer(RELOAD_DELAY).await;
-            while rx.try_recv().is_ok() {}
+            while events.try_recv().is_ok() {}
             cx.update(|cx| {
                 settings.update(cx, |s, cx| {
                     if s.reload_settings(cx).failure.is_none() && s.is_dirty() {
@@ -97,6 +119,73 @@ fn watch_settings_file(
                 })
             });
         }
-    });
-    (Some(watcher), Some(reload))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use gpui::{AppContext as _, TestAppContext};
+    use hikari_settings::{Defaults, FileStore, WindowId, ids};
+
+    use super::*;
+
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(tag: &str) -> Self {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let path =
+                std::env::temp_dir().join(format!("hk-{tag}-{}-{nanos}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[gpui::test]
+    fn settings_reach_the_disk_on_the_next_tick_and_outside_edits_come_back(
+        cx: &mut TestAppContext,
+    ) {
+        let folder = TempFolder::new("settings-sync");
+        let settings = cx.new(|_| SettingsEntity::open_folder(&folder.0, Defaults::default()));
+        let (file_changed, events) = mpsc::unbounded();
+        let changes = SettingsFileChanges {
+            events,
+            watcher: None,
+        };
+        cx.update(|cx| sync_settings_file(settings.clone(), Some(changes), cx));
+
+        settings
+            .update(cx, |s, cx| s.set(ids::EDITOR_HIDE_TAGS, true, cx))
+            .unwrap();
+        settings
+            .update(cx, |s, cx| s.set(ids::PROGRAM_LANGUAGE, "pl", cx))
+            .unwrap();
+        cx.run_until_parked();
+
+        assert!(!settings.read_with(cx, |s, _| s.is_dirty()));
+        let mut on_disk = FileStore::open(&folder.0, Defaults::default());
+        assert!(on_disk.hub().boolean(ids::EDITOR_HIDE_TAGS, WindowId(0)));
+        assert_eq!(on_disk.hub().text(ids::PROGRAM_LANGUAGE, WindowId(0)), "pl");
+
+        on_disk.set(ids::PROGRAM_LANGUAGE, "ko").unwrap();
+        assert!(on_disk.flush());
+        file_changed.unbounded_send(()).unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(RELOAD_DELAY);
+        cx.run_until_parked();
+
+        let language = settings.read_with(cx, |s, _| s.text(ids::PROGRAM_LANGUAGE, WindowId(0)));
+        assert_eq!(language, "ko");
+    }
 }
