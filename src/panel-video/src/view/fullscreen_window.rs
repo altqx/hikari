@@ -23,6 +23,15 @@ pub fn install_video_fullscreen_opener(opener: VideoFullscreenOpenerFn, cx: &mut
     cx.set_global(VideoFullscreenOpener(opener));
 }
 
+/// Global answering which monitors the full-screen window can use, the first one first.
+pub struct VideoMonitors {
+    pub count: fn(&App) -> usize,
+    /// The monitor a [`VideoFullscreenOpenerFn`] number means, seen from the main window.
+    pub index_for: fn(i32, &Window, &App) -> Option<usize>,
+}
+
+impl Global for VideoMonitors {}
+
 /// A way of leaving full screen after which the line at the shown frame may be selected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullscreenLeave {
@@ -198,6 +207,37 @@ impl Render for VideoFullscreenRoot {
             })
             .child(content)
             .child(self.context_menu.clone())
+    }
+}
+
+/// Shows the panel's full-screen window on `monitor`, unless it is there already.
+pub(super) fn show_on_monitor(
+    monitor: i32,
+    panel: Entity<VideoPanelView>,
+    main_window: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
+    if !panel.read(cx).is_fullscreen() {
+        return;
+    }
+    let asked = main_window.and_then(|main_window| {
+        let panel = panel.clone();
+        main_window
+            .update(cx, |_, window, cx| {
+                let index = cx
+                    .try_global::<VideoMonitors>()
+                    .and_then(|monitors| (monitors.index_for)(monitor, window, cx));
+                let shown = panel.read(cx);
+                if shown.fullscreen_window.is_some() && shown.fullscreen_monitor == index {
+                    return;
+                }
+                panel.update(cx, |panel, _| panel.fullscreen_monitor = index);
+                open_fullscreen_window(monitor, panel, window, cx);
+            })
+            .ok()
+    });
+    if asked.is_none() && panel.read(cx).fullscreen_window.is_none() {
+        open_fallback_fullscreen_window(panel, None, cx);
     }
 }
 
@@ -642,8 +682,29 @@ mod tests {
         });
         assert!(left.borrow().is_empty());
 
+        vcx.update(|_, cx| {
+            cx.set_global(VideoMonitors {
+                count: |_| 2,
+                index_for: |monitor, _, _| usize::try_from(monitor.max(0)).ok(),
+            });
+        });
         view.update(vcx, |v, cx| v.enter_fullscreen_in_window(None, cx));
         vcx.run_until_parked();
+        let first = view.read_with(vcx, |v, _| v.fullscreen_window().expect("first monitor"));
+        for monitor in [1, 1] {
+            view.update(vcx, |v, cx| v.enter_fullscreen_on(monitor, None, cx));
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            opened_calls.borrow()[1..],
+            [(0, main_id), (1, main_id)],
+            "choosing the monitor it is on opens nothing"
+        );
+        assert!(first.update(vcx, |_, _, _| ()).is_err());
+        view.read_with(vcx, |v, _| {
+            assert!(v.is_fullscreen());
+            assert_eq!(v.fullscreen_monitor, Some(1));
+        });
         view.update(vcx, |v, cx| {
             v.leave_fullscreen_for(FullscreenLeave::DoubleClick, None, cx);
         });

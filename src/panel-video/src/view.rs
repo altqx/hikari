@@ -50,6 +50,7 @@ use serde_json::json;
 use crate::accessories::build_video_panel_accessories;
 use crate::commands::{active_video_panel, clear_active_video_panel, set_active_video_panel};
 use crate::context_menu::{
+    FULLSCREEN_BAR_MODE, FULLSCREEN_BAR_POSITION, FULLSCREEN_ON_MONITOR, FULLSCREEN_SETTINGS,
     VideoContextMenuInputs, VideoContextMenuModel, VideoFilterEntry, VideoSnapshotClipboardHandle,
     VideoSnapshotMode, build_video_context_menu, capture_video_snapshot, video_panel_menu,
 };
@@ -79,7 +80,7 @@ use jump_to::JumpToField;
 
 pub use fullscreen_window::{
     FULLSCREEN_BAR_IDLE_MS, FullscreenLeave, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
-    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot,
+    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoMonitors,
     install_video_fullscreen_leave_handler, install_video_fullscreen_opener, video_fullscreen_root,
 };
 
@@ -90,6 +91,7 @@ const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 
 const MIN_ZOOM: f64 = 0.125;
 const MAX_ZOOM: f64 = 10.0;
+const RECENT_FILES_SHOWN: usize = 20;
 
 /// Selectable zoom presets exposed in the Video panel chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -129,6 +131,14 @@ impl ZoomPreset {
             200 => Self::Percent200,
             p => Self::Custom((p as f64 / 100.0).clamp(MIN_ZOOM, MAX_ZOOM)),
         }
+    }
+}
+
+fn set_integer(id: &'static str, value: i64, cx: &mut App) {
+    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+        settings.update(cx, |settings, cx| {
+            let _ = settings.set(id, SettingValue::Int(value), cx);
+        });
     }
 }
 
@@ -401,9 +411,7 @@ pub struct VideoPanelView {
     undecodable_video: Option<String>,
     filters: Vec<VideoFilterEntry>,
     keyframes: Vec<i64>,
-    recent_subtitles: Vec<String>,
-    recent_videos: Vec<String>,
-    monitor_count: usize,
+    fullscreen_monitor: Option<usize>,
     vsync_driver: Option<gpui::WindowId>,
     released: bool,
     _subscriptions: Vec<Subscription>,
@@ -627,9 +635,7 @@ impl VideoPanelView {
             undecodable_video: None,
             filters: Vec::new(),
             keyframes: Vec::new(),
-            recent_subtitles: Vec::new(),
-            recent_videos: Vec::new(),
-            monitor_count: 1,
+            fullscreen_monitor: None,
             vsync_driver: None,
             released: false,
             _subscriptions: subscriptions,
@@ -1118,22 +1124,6 @@ impl VideoPanelView {
         cx.notify();
     }
 
-    pub fn set_recent_files(
-        &mut self,
-        subtitles: Vec<String>,
-        videos: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.recent_subtitles = subtitles;
-        self.recent_videos = videos;
-        cx.notify();
-    }
-
-    pub fn set_monitor_count(&mut self, count: usize, cx: &mut Context<Self>) {
-        self.monitor_count = count.max(1);
-        cx.notify();
-    }
-
     pub fn open_context_menu(&mut self, cx: &mut Context<Self>) {
         self.context_menu_open = true;
         cx.notify();
@@ -1154,6 +1144,14 @@ impl VideoPanelView {
         } else {
             &default_km
         };
+        let recent = |id: &str| -> Vec<String> {
+            cx.try_global::<SettingsHandle>()
+                .map(|settings| settings.0.read(cx).list(id, WindowId(0)))
+                .unwrap_or_default()
+                .into_iter()
+                .take(RECENT_FILES_SHOWN)
+                .collect()
+        };
         build_video_context_menu(VideoContextMenuInputs {
             opened: self.context_menu_open,
             has_video: self.active_meta(cx).is_some(),
@@ -1161,9 +1159,16 @@ impl VideoPanelView {
             is_zoomed: self.is_zoomed_or_panned(),
             is_fullscreen: self.fullscreen,
             render_cost_visible: self.render_cost.is_visible(),
-            monitor_count: self.monitor_count,
-            recent_subtitles: &self.recent_subtitles,
-            recent_videos: &self.recent_videos,
+            monitor_count: cx
+                .try_global::<VideoMonitors>()
+                .map_or(1, |m| (m.count)(cx)),
+            fullscreen_monitor: self.fullscreen_monitor,
+            fullscreen_bar: (
+                self.fullscreen_settings.bar_position,
+                self.fullscreen_settings.bar_mode,
+            ),
+            recent_subtitles: &recent(ids::RECENT_SUBTITLES),
+            recent_videos: &recent(ids::RECENT_VIDEO),
             filters: &self.filters,
             keymap: km_ref,
             i18n: self.i18n.read(cx).runtime(),
@@ -1633,13 +1638,23 @@ impl VideoPanelView {
         self.toggle_fullscreen_in_window(None, cx);
     }
 
-    /// Enters fullscreen, reading `video.fullscreenOpensIn` fresh from live settings.
     pub fn enter_fullscreen_in_window(
         &mut self,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(win) = window.as_deref()
+        self.enter_fullscreen_on(0, window, cx);
+    }
+
+    /// Enters full screen on `monitor` (-1 the first, 0 the main window's, n that one), or moves
+    /// there, reading `video.fullscreenOpensIn` fresh from live settings.
+    pub fn enter_fullscreen_on(
+        &mut self,
+        monitor: i32,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(win) = window
             && !self.is_fullscreen_window(win)
         {
             self.main_window = Some(win.window_handle());
@@ -1659,46 +1674,9 @@ impl VideoPanelView {
         self.fullscreen_last_pointer = None;
         self.stage.borrow_mut().pending_snap_stage = None;
         self.restart_fullscreen_idle_timer(cx);
-
-        if self.fullscreen_window.is_none() {
-            let panel = cx.entity();
-            let main_handle = self.main_window;
-            if let Some(win) = window {
-                win.defer(cx, move |main_window, cx| {
-                    if !panel.read(cx).is_fullscreen()
-                        || panel.read(cx).fullscreen_window().is_some()
-                    {
-                        return;
-                    }
-                    fullscreen_window::open_fullscreen_window(0, panel, main_window, cx);
-                });
-            } else {
-                cx.defer(move |cx| {
-                    if !panel.read(cx).is_fullscreen()
-                        || panel.read(cx).fullscreen_window().is_some()
-                    {
-                        return;
-                    }
-                    if let Some(main_handle) = main_handle {
-                        let panel_for_win = panel.clone();
-                        if main_handle
-                            .update(cx, |_, main_window, cx| {
-                                fullscreen_window::open_fullscreen_window(
-                                    0,
-                                    panel_for_win,
-                                    main_window,
-                                    cx,
-                                );
-                            })
-                            .is_ok()
-                        {
-                            return;
-                        }
-                    }
-                    fullscreen_window::open_fallback_fullscreen_window(panel, None, cx);
-                });
-            }
-        }
+        let panel = cx.entity();
+        let main_window = self.main_window;
+        cx.defer(move |cx| fullscreen_window::show_on_monitor(monitor, panel, main_window, cx));
         cx.notify();
     }
 
@@ -1744,15 +1722,7 @@ impl VideoPanelView {
     pub fn cycle_fullscreen_bar_mode(&mut self, cx: &mut Context<Self>) -> FullscreenBarMode {
         let next = next_fullscreen_bar_mode(self.fullscreen_settings.bar_mode);
         self.fullscreen_settings.bar_mode = next;
-        if let Some(handle) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
-            handle.update(cx, |settings, cx| {
-                let _ = settings.set(
-                    ids::VIDEO_FULLSCREEN_BAR,
-                    SettingValue::Int(next as i64),
-                    cx,
-                );
-            });
-        }
+        set_integer(ids::VIDEO_FULLSCREEN_BAR, next as i64, cx);
         cx.notify();
         next
     }
@@ -1847,6 +1817,7 @@ impl VideoPanelView {
             }
         }
         self.fullscreen = false;
+        self.fullscreen_monitor = None;
         self.fullscreen_idle_task = None;
         self.fullscreen_bar_awake = false;
         self.fullscreen_last_pointer = None;
@@ -2524,10 +2495,10 @@ impl VideoPanelView {
         let items = video_panel_menu(&model, self.i18n.read(cx).runtime());
         let weak = cx.entity().downgrade();
         let spec = hikari_shell::ContextMenuSpec::new(anchor, items).on_activate(
-            move |id, _args, window, cx| {
+            move |id, args, window, cx| {
                 weak.update(cx, |video, cx| {
                     video.set_fullscreen_menu_open(false, cx);
-                    video.execute_video_action(id, Some(window), cx)
+                    video.run_menu_row(id, args, window, cx)
                 })
                 .unwrap_or(false)
             },
@@ -2535,6 +2506,36 @@ impl VideoPanelView {
         if hikari_shell::show_context_menu(window, cx, spec) {
             self.context_menu_open = true;
             cx.notify();
+        }
+    }
+
+    fn run_menu_row(
+        &mut self,
+        id: &str,
+        args: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let value = args.get("value").and_then(serde_json::Value::as_i64);
+        match (id, value) {
+            (FULLSCREEN_ON_MONITOR, Some(monitor)) => {
+                let monitor = i32::try_from(monitor).ok().filter(|&m| m > 0);
+                self.enter_fullscreen_on(monitor.unwrap_or(-1), Some(window), cx);
+                true
+            }
+            (FULLSCREEN_BAR_POSITION, Some(position)) => {
+                set_integer(ids::VIDEO_FULLSCREEN_BAR_POSITION, position, cx);
+                true
+            }
+            (FULLSCREEN_BAR_MODE, Some(mode)) => {
+                set_integer(ids::VIDEO_FULLSCREEN_BAR, mode, cx);
+                true
+            }
+            (FULLSCREEN_SETTINGS, _) => {
+                self.exit_fullscreen_in_window(Some(window), cx);
+                false
+            }
+            _ => self.execute_video_action(id, Some(window), cx),
         }
     }
 

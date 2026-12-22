@@ -15,8 +15,8 @@ use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_grid::grid_action_lines;
 use hikari_panel_video::{
     AspectChoice, FullscreenLeave, InstalledSubtitleProviders, PANEL_VIDEO, VideoFrameSource,
-    VideoFrameSourceHandle, VideoSourceMeta, active_video_panel, install_video_frame_source,
-    install_video_fullscreen_leave_handler,
+    VideoFrameSourceHandle, VideoMonitors, VideoSourceMeta, active_video_panel,
+    install_video_frame_source, install_video_fullscreen_leave_handler,
 };
 use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
@@ -42,6 +42,7 @@ use crate::media_tabs::{
 };
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
+use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
 
@@ -409,6 +410,10 @@ pub fn ensure_video_panel_visible(dock: &Entity<DockWorkspace>, window: &mut Win
 
 /// Selects the line at the shown frame after leaving full screen, and shows the editor when asked to.
 pub fn bind_fullscreen_leave(dock: &Entity<DockWorkspace>, cx: &mut App) {
+    cx.set_global(VideoMonitors {
+        count: video_fullscreen::monitor_count,
+        index_for: video_fullscreen::monitor_for,
+    });
     let dock = dock.downgrade();
     install_video_fullscreen_leave_handler(
         Rc::new(move |leave, panel, window, cx| {
