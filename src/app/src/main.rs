@@ -68,7 +68,8 @@ use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashGuard, InstanceEndpoint,
     NativeScreenSampler, SingleInstancePayload, SingleInstanceServer, acquire_or_forward,
-    app_key_store, install_panic_record_hook, run_crash_monitor_server, session_scope_key,
+    app_key_store, install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
+    session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
@@ -1240,6 +1241,7 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let config = match Config::from_process() {
         AppMode::Version => {
+            print_to_callers_terminal();
             let info = detect_current_package_kind();
             println!(
                 "{}",
@@ -1248,6 +1250,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         AppMode::ExportDocs(output_dir) => {
+            print_to_callers_terminal();
             let Some(dir) = output_dir else {
                 eprintln!("usage: hikarisub --export-docs <dir>");
                 return ExitCode::from(2);

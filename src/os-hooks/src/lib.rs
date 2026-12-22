@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod console;
 pub mod crash;
 pub mod credentials;
 pub mod file_dialog;
@@ -18,6 +19,7 @@ pub mod user_alone;
 pub mod win_update;
 pub mod x11_place;
 
+pub use console::print_to_callers_terminal;
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
     run_crash_monitor_server, write_panic_record,
