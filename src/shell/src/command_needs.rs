@@ -1,9 +1,8 @@
 use gpui::App;
 use hikari_document::SubtitleFormat;
 
-use crate::adapters::WorkspaceHandle;
 use crate::commands::{CommandAvailability, CommandRegistry};
-use crate::seams_adapters::MediaSessionHandle;
+use crate::seams_adapters::{MediaSessionHandle, WorkspaceHandle};
 
 /// What a command needs before it can do anything. See [`CommandRegistry::set_needs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
