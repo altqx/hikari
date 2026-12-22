@@ -158,7 +158,7 @@ impl SettingsPanelView {
     pub(crate) fn reset_shown(&mut self, settings: &[String], cx: &mut Context<Self>) {
         for id in settings {
             if self.tab(cx) == SettingsTab::Project {
-                self.use_yours(id, cx);
+                self.use_yours_for(id, cx);
             } else {
                 self.show_stored_value(id);
                 self.reset_setting(id, cx);

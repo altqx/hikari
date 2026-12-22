@@ -105,7 +105,7 @@ pub struct SettingsPanelView {
     external_views: HashMap<SettingsPageId, AnyView>,
     pub(crate) active_page: String,
     pub(crate) active_section: Option<String>,
-    expanded_pages: BTreeSet<String>,
+    pub(crate) expanded_pages: BTreeSet<String>,
     pub(crate) hovered_row: Option<String>,
     pub(crate) inputs: HashMap<String, crate::qt_page::RowInput>,
     pub(crate) input_subscriptions: Vec<Subscription>,

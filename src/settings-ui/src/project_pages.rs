@@ -682,7 +682,7 @@ impl SettingsPanelView {
     }
 
     /// Takes `setting` out of the project, so the value of the Yours tab counts again.
-    pub(crate) fn use_yours(&mut self, setting: &str, cx: &mut Context<Self>) {
+    pub(crate) fn use_yours_for(&mut self, setting: &str, cx: &mut Context<Self>) {
         self.show_stored_value(&format!("project:{setting}"));
         let _ = put_project_setting(WINDOW, setting, None, cx);
         cx.notify();
