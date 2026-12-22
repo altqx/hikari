@@ -4520,6 +4520,7 @@ name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
