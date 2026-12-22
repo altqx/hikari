@@ -361,6 +361,7 @@ pub struct VideoPanelView {
     reported_min_body_width: Rc<Cell<f32>>,
     association_offer: Option<AssociationOfferPrompt>,
     indexing: Option<VideoIndexing>,
+    unavailable: Option<&'static str>,
     offer_apply_to_all: bool,
     local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
@@ -585,6 +586,7 @@ impl VideoPanelView {
             reported_min_body_width: Rc::default(),
             association_offer: None,
             indexing: None,
+            unavailable: None,
             offer_apply_to_all: false,
             local_keymap: None,
             scroll_settings,
@@ -1394,6 +1396,21 @@ impl VideoPanelView {
         if self.indexing != indexing {
             self.indexing = indexing;
             cx.notify();
+        }
+    }
+
+    /// Says in the empty panel why a video didn't open, given the reason's text id.
+    pub fn set_unavailable(&mut self, reason: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.unavailable != reason {
+            self.unavailable = reason;
+            cx.notify();
+        }
+    }
+
+    fn no_video_text(&self, cx: &App) -> SharedString {
+        match self.unavailable {
+            Some(reason) => self.t1("video-video-unavailable", &self.t(reason, cx), cx),
+            None => self.t("video-no-video-open", cx),
         }
     }
 
@@ -2894,9 +2911,10 @@ impl VideoPanelView {
             .child(stage_el);
 
         if !has_video {
-            let empty = self.indexing.is_none().then(|| {
-                EmptyStateView::new(self.t("video-no-video-open", cx)).with_icon("open-video")
-            });
+            let empty = self
+                .indexing
+                .is_none()
+                .then(|| EmptyStateView::new(self.no_video_text(cx)).with_icon("open-video"));
             stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).children(empty));
         }
         if show_render_cost {
@@ -3062,7 +3080,7 @@ impl VideoPanelView {
             self.t1("video-indexing", &indexing.file_name, cx)
                 .to_string()
         } else {
-            self.t("video-no-video-open", cx).to_string()
+            self.no_video_text(cx).to_string()
         };
         transport = transport.child(
             div()

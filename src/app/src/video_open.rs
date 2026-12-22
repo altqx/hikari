@@ -216,6 +216,7 @@ pub fn close_shown_video(cx: &mut App) {
     if let Some(view) = active_video_panel(cx) {
         view.update(cx, |view, cx| {
             view.set_keyframes(Vec::new(), cx);
+            view.set_unavailable(None, cx);
             view.stop_playback(cx);
         });
     }
@@ -227,17 +228,14 @@ fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
         args.set("arg1", value);
         translate_args(id, &args, cx)
     };
-    let unavailable =
-        |reason: &'static str| with("video-video-unavailable", translate(reason, cx).to_string());
+    let reason = match error {
+        VideoDecodeError::Open(VideoOpenStage::Read, _) => "video-the-file-could-not-be",
+        VideoDecodeError::Open(VideoOpenStage::NoVideoTrack, _) => "video-the-file-has-no-usable",
+        _ => "video-the-video-could-not-be",
+    };
     let text = match error {
-        VideoDecodeError::Open(VideoOpenStage::Read, _) => {
-            unavailable("video-the-file-could-not-be")
-        }
         VideoDecodeError::Open(VideoOpenStage::Indexing, why) => {
             with("video-indexing-error-occurred", why.clone())
-        }
-        VideoDecodeError::Open(VideoOpenStage::NoVideoTrack, _) => {
-            unavailable("video-the-file-has-no-usable")
         }
         VideoDecodeError::Open(VideoOpenStage::Source, _) => {
             translate("video-cannot-create-videosource", cx)
@@ -245,8 +243,11 @@ fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {
         VideoDecodeError::Open(VideoOpenStage::Convert, _) => {
             translate("video-cannot-convert-video-to-rgba", cx)
         }
-        _ => unavailable("video-the-video-could-not-be"),
+        _ => with("video-video-unavailable", translate(reason, cx).to_string()),
     };
     let title = translate("video-open-video-2904ad10", cx);
     post_notice(ToastLevel::Error, title, text, cx);
+    if let Some(panel) = active_video_panel(cx) {
+        panel.update(cx, |panel, cx| panel.set_unavailable(Some(reason), cx));
+    }
 }
