@@ -7,12 +7,14 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_channel;
 mod ai_ports;
+#[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
 mod ai_updates;
 mod api_host;
 mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
+mod automation_plugins;
 mod background_open;
 mod banners;
 mod chapters_wiring;
@@ -89,7 +91,7 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, acquire_or_forward, app_key_store,
+    NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_or_forward, app_key_store,
     install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
     session_scope_key,
 };
@@ -105,6 +107,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
+use hikari_plugin_runtime::supervisor::ConfinedHostProcessFactory;
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -898,6 +901,12 @@ fn install_standard_globals(
             default_karaoke_templater(),
             cx,
         );
+        automation_plugins::install(
+            lua_helper_path(),
+            &automation_include_dir(),
+            user_folder,
+            cx,
+        );
     }
     if !cx.has_global::<WebViewRuntime>() {
         if let Some(warning) = install_webview_runtime(
@@ -1405,7 +1414,10 @@ fn main() -> ExitCode {
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
-    let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
+    let plugin_runtime = PluginRuntimeGlobal::with_factory(
+        user_folder_for_app.clone(),
+        Some(Arc::new(ConfinedHostProcessFactory(Arc::new(OsSandbox)))),
+    );
     let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
     if settings_folder.is_none() {

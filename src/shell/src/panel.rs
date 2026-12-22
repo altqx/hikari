@@ -105,6 +105,11 @@ pub trait PanelRegistration: Send + Sync + 'static {
     fn minimum_body_hint(&self) -> Size<Pixels> {
         self.descriptor().minimum_body_hint
     }
+
+    /// The name of the plugin that brings this panel, `None` for the app's own panels.
+    fn plugin(&self) -> Option<SharedString> {
+        None
+    }
 }
 
 /// What [`request_panel`] asks the window's dock to do with a registered panel.
@@ -170,16 +175,40 @@ pub fn show_panel(name: &str, cx: &mut App) -> bool {
     request_panel(name, PanelAction::Show, cx)
 }
 
-/// One panel as the Hikari API's `panels.list` reports it, named as qt-final names its docks.
+/// One panel, named as qt-final names its docks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelStatus {
     pub panel: String,
+    /// The Hikari API's `panels.list` reports it.
+    pub in_api: bool,
     pub title: SharedString,
     pub open: bool,
     pub floating: bool,
     pub focused: bool,
+    /// The plugin that brings the panel.
+    pub plugin: Option<SharedString>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutKind {
+    Preset,
+    Saved,
+}
+
+/// One row of View > Layout.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutStatus {
+    pub kind: LayoutKind,
+    /// What [`apply_layout`] takes.
+    pub name: String,
+    pub title: SharedString,
+    pub current: bool,
+    /// Why the layout can't be applied now.
+    pub disabled_ftl: Option<&'static str>,
+}
+
+pub type LayoutStatusList = Rc<dyn Fn(&App) -> Vec<LayoutStatus>>;
+pub type LayoutApplier = Rc<dyn Fn(LayoutKind, String, &mut App)>;
 pub type PanelStatusList = Rc<dyn Fn(&mut App) -> Vec<PanelStatus>>;
 pub type PanelNameResolver = Rc<dyn Fn(&str) -> Option<String>>;
 
@@ -189,6 +218,8 @@ pub struct PanelApi {
     pub list: PanelStatusList,
     /// Maps a qt-final dock name to the registered panel name.
     pub resolve: PanelNameResolver,
+    pub layouts: LayoutStatusList,
+    pub apply_layout: LayoutApplier,
 }
 
 impl Global for PanelApi {}
@@ -209,12 +240,30 @@ pub struct PanelEventsHandle(pub Entity<PanelEvents>);
 
 impl Global for PanelEventsHandle {}
 
-/// Every panel of the main window, in dock order; empty before the app installs [`PanelApi`].
+/// Every panel of the main window, the API's first and in its order; empty before the app installs [`PanelApi`].
 pub fn panel_statuses(cx: &mut App) -> Vec<PanelStatus> {
     match cx.try_global::<PanelApi>().map(|api| api.list.clone()) {
         Some(list) => list(cx),
         None => Vec::new(),
     }
+}
+
+/// The presets, then the saved layouts, in menu order; empty before the app installs [`PanelApi`].
+pub fn layout_statuses(cx: &App) -> Vec<LayoutStatus> {
+    cx.try_global::<PanelApi>()
+        .map(|api| (api.layouts)(cx))
+        .unwrap_or_default()
+}
+
+/// Applies a layout from [`layout_statuses`]. Returns whether it is there and can be applied now.
+pub fn apply_layout(kind: LayoutKind, name: &str, cx: &mut App) -> bool {
+    let can_apply = layout_statuses(cx)
+        .iter()
+        .any(|layout| layout.kind == kind && layout.name == name && layout.disabled_ftl.is_none());
+    if can_apply && let Some(api) = cx.try_global::<PanelApi>().cloned() {
+        (api.apply_layout)(kind, name.to_owned(), cx);
+    }
+    can_apply
 }
 
 fn api_panel_name(name: &str, cx: &App) -> Option<String> {
