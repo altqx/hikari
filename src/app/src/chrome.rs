@@ -379,7 +379,7 @@ impl WindowChrome {
         self.quick_open.clone()
     }
 
-    fn title_height(&self) -> f32 {
+    pub fn title_height(&self) -> f32 {
         if self.custom {
             ThemeMetrics::TITLE_BAR_HEIGHT
         } else {

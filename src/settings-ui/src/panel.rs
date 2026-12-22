@@ -26,6 +26,7 @@ use hikari_shell::{
 };
 use serde_json::json;
 
+use crate::catalogue_text;
 use crate::project_ai_keys::ProjectKeysPage;
 use crate::renderers::subtitle_renderers;
 use crate::shortcuts_page::ShortcutsPageView;
@@ -565,7 +566,7 @@ impl SettingsPanelView {
     pub fn visible_rows_for_page(&self, page_id: &str, cx: &App) -> Vec<VisibleSettingRow> {
         let tab = self.page_state.read(cx).tab;
         let i18n = self.i18n.read(cx);
-        let tr = |id: &'static str| i18n.runtime().get(id);
+        let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let settings = self.settings.read(cx);
         let modified: BTreeSet<&'static str> = settings
             .modified_setting_ids(WindowId::YOURS)
@@ -682,7 +683,7 @@ impl SettingsPanelView {
         let project = self.page_state.read(cx).tab == SettingsTab::Project;
         let changed = self.settings.read(cx).modified_setting_ids(WindowId::YOURS);
         let i18n = self.i18n.read(cx);
-        let tr = |id: &'static str| i18n.runtime().get(id);
+        let tr = |id: &'static str| catalogue_text(i18n.runtime(), id);
         let mut res = search_catalogue(query, &self.plugin_rows, &changed, project, &tr);
 
         let lower_words: Vec<String> = query
