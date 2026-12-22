@@ -194,9 +194,29 @@ fn encode_meta(content: &RecoveryContent) -> Vec<u8> {
     out
 }
 
+fn generation_dir(bundle_dir: &Path, generation: u64) -> PathBuf {
+    bundle_dir.join(generation.to_string())
+}
+
+// MUST KILL: beta.7 wrote "<gen>.meta" / "<gen>.sub" beside the manifest instead of qt-final's "<gen>/meta" / "<gen>/content".
+fn read_generation_files(bundle_dir: &Path, generation: u64) -> Option<(Vec<u8>, Vec<u8>)> {
+    let dir = generation_dir(bundle_dir, generation);
+    if let (Ok(meta), Ok(content)) = (fs::read(dir.join("meta")), fs::read(dir.join("content"))) {
+        return Some((meta, content));
+    }
+    let meta = fs::read(bundle_dir.join(format!("{generation}.meta"))).ok()?;
+    let content = fs::read(bundle_dir.join(format!("{generation}.sub"))).ok()?;
+    Some((meta, content))
+}
+
+fn remove_generation(bundle_dir: &Path, generation: u64) {
+    let _ = fs::remove_dir_all(generation_dir(bundle_dir, generation));
+    let _ = fs::remove_file(bundle_dir.join(format!("{generation}.sub")));
+    let _ = fs::remove_file(bundle_dir.join(format!("{generation}.meta")));
+}
+
 fn decode_generation(bundle_dir: &Path, generation: u64) -> Option<RecoveryContent> {
-    let meta_bytes = fs::read(bundle_dir.join(format!("{generation}.meta"))).ok()?;
-    let sub_bytes = fs::read(bundle_dir.join(format!("{generation}.sub"))).ok()?;
+    let (meta_bytes, sub_bytes) = read_generation_files(bundle_dir, generation)?;
     let fields = parse_fields(&meta_bytes);
     if field_str(&fields, "format") != Some(RECOVERY_FORMAT) {
         return None;
@@ -282,17 +302,31 @@ impl RecoveryStore {
             .map_or_else(Vec::new, |(_, g)| g);
         let next = generations.last().copied().unwrap_or(0) + 1;
 
-        atomic_write(&bundle.join(format!("{next}.sub")), &content.bytes, None)?;
-        let meta = encode_meta(content);
-        atomic_write(&bundle.join(format!("{next}.meta")), &meta, None)?;
+        let dir = generation_dir(&bundle, next);
+        fs::create_dir_all(&dir).map_err(|err| SaveError::Io(err.to_string()))?;
+        let written = atomic_write(&dir.join("content"), &content.bytes, None)
+            .and_then(|_| atomic_write(&dir.join("meta"), &encode_meta(content), None));
+        if let Err(err) = written {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(err);
+        }
+        if decode_generation(&bundle, next).is_none() {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(SaveError::Io(String::from("autosave did not read back")));
+        }
 
         generations.push(next);
+        let mut dropped = Vec::new();
         while generations.len() > self.capacity {
-            let dropped = generations.remove(0);
-            let _ = fs::remove_file(bundle.join(format!("{dropped}.sub")));
-            let _ = fs::remove_file(bundle.join(format!("{dropped}.meta")));
+            dropped.push(generations.remove(0));
         }
-        self.write_manifest(&bundle, &self.session, &generations)?;
+        if let Err(err) = self.write_manifest(&bundle, &self.session, &generations) {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(err);
+        }
+        for generation in dropped {
+            remove_generation(&bundle, generation);
+        }
         Ok(next)
     }
 
@@ -389,8 +423,7 @@ impl RecoveryStore {
                 if keep {
                     kept.push(generation);
                 } else {
-                    let _ = fs::remove_file(dir.join(format!("{generation}.sub")));
-                    let _ = fs::remove_file(dir.join(format!("{generation}.meta")));
+                    remove_generation(&dir, generation);
                 }
             }
             if kept.is_empty() {
@@ -410,7 +443,7 @@ impl RecoveryStore {
         let session = field_str(&fields, "session").unwrap_or_default().to_owned();
         let generations = field_str(&fields, "generations")
             .unwrap_or_default()
-            .split(',')
+            .split([' ', ','])
             .filter(|s| !s.is_empty())
             .filter_map(|s| s.parse::<u64>().ok())
             .collect();
@@ -427,7 +460,7 @@ impl RecoveryStore {
         let mut out = Vec::new();
         push_field(&mut out, "format", RECOVERY_FORMAT.as_bytes());
         push_field(&mut out, "session", session.as_bytes());
-        push_field(&mut out, "generations", joined.join(",").as_bytes());
+        push_field(&mut out, "generations", joined.join(" ").as_bytes());
         atomic_write(&bundle.join("manifest"), &out, None)?;
         Ok(())
     }
