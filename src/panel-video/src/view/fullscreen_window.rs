@@ -314,10 +314,10 @@ impl VideoPanelView {
         self.fullscreen_window = Some(handle);
     }
 
-    /// Playback position and video length in milliseconds.
+    /// Playback position and the start of the last frame, in milliseconds.
     pub fn time_and_length_ms(&self, cx: &App) -> Option<(i64, i64)> {
-        let meta = self.active_meta(cx)?;
-        Some((self.pts_ms, frame_ms(meta.frame_count.max(0), &meta)?))
+        let last_frame = self.active_meta(cx)?.frame_count.saturating_sub(1).max(0);
+        Some((self.pts_ms, self.frame_pts_ms(last_frame, cx)?))
     }
 
     pub(super) fn leave_fullscreen_for(

@@ -12,7 +12,8 @@ use hikari_shell::{
 use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
 
-const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_TEXT_SIZE: f32 = 20.0;
+pub(super) const TIME_LINE_HEIGHT: f32 = 27.0;
 
 #[derive(Default)]
 pub(super) enum JumpToField {
@@ -174,7 +175,8 @@ impl VideoPanelView {
             .appearance(false)
             .px(px(0.0))
             .py(px(0.0))
-            .h_full()
+            .h(px(TIME_LINE_HEIGHT))
+            .line_height(px(TIME_LINE_HEIGHT))
             .font_family("monospace")
             .text_size(px(TIME_TEXT_SIZE))
             .text_color(colour_to_rgba(roles.text()))
@@ -192,8 +194,16 @@ impl VideoPanelView {
                 .bg(pal.field)
                 .font_family("monospace")
                 .text_size(px(TIME_TEXT_SIZE))
+                .line_height(px(TIME_LINE_HEIGHT))
                 .child(div().invisible().child(self.timecode_text()))
-                .child(div().absolute().inset_0().px(px(4.0)).child(field)),
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .px(px(4.0))
+                        .py(px(2.0))
+                        .child(field),
+                ),
         )
     }
 

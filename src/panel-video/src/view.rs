@@ -3145,7 +3145,8 @@ impl VideoPanelView {
                 .py(px(2.0))
                 .rounded(px(2.0))
                 .font_family("monospace")
-                .text_size(px(20.0))
+                .text_size(px(jump_to::TIME_TEXT_SIZE))
+                .line_height(px(jump_to::TIME_LINE_HEIGHT))
                 .text_color(colour_to_rgba(ink))
                 .child(SharedString::from(time));
             if has_video {

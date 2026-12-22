@@ -77,12 +77,10 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) -> Div {
         let dir = program_direction(cx);
-        let meta = self.active_meta(cx);
-        let length_ms = meta
-            .as_ref()
-            .and_then(|m| frame_ms(frame_count, m))
-            .unwrap_or(0);
-        let position_ms = if has_video { self.pts_ms } else { 0 };
+        let (position_ms, length_ms) = self
+            .time_and_length_ms(cx)
+            .filter(|_| has_video)
+            .unwrap_or_default();
         let frame = self.current_frame;
         let ratio = if frame_count > 1 {
             (frame as f32 / (frame_count - 1) as f32).clamp(0.0, 1.0)
