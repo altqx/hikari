@@ -74,7 +74,6 @@ impl PanelRegistration for ReferenceRegistration {
         let mut descriptor = PanelDescriptor::new(PANEL_REFERENCE, TITLE_FTL);
         descriptor.icon = Some(Cow::Borrowed("reference"));
         descriptor.preferred_placement = DockPlacement::Bottom;
-        descriptor.allowed_in_sidebar = false;
         descriptor.minimum_body_hint = size(px(MIN_BODY.0), px(MIN_BODY.1));
         descriptor
     }
