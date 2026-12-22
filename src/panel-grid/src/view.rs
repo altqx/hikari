@@ -2050,6 +2050,7 @@ struct PreparedRow {
     comparison_bg: Option<Colour>,
     comparison_marks: Vec<(f32, ShapedLine)>,
     qc_count: usize,
+    qc_current: bool,
     mark_colours: Vec<MarkColour>,
     spell_spans: Vec<(f32, f32)>,
     current_spell_span: Option<(f32, f32)>,
@@ -2421,6 +2422,7 @@ impl Element for SubtitleGridElement {
                     comparison_bg,
                     comparison_marks,
                     qc_count,
+                    qc_current: view.model.qc_current_at(src),
                     mark_colours,
                     spell_spans,
                     current_spell_span,
@@ -2938,16 +2940,27 @@ fn paint_number_cell(
     if row.qc_count > 0 {
         let fx = x + 4.5;
         let top = cy - 5.5;
+        let pennant = |path: &mut gpui::PathBuilder| {
+            path.move_to(point(px(fx), px(top + 0.5)));
+            path.line_to(point(px(fx + 7.0), px(top + 0.5)));
+            path.line_to(point(px(fx + 5.2), px(top + 2.75)));
+            path.line_to(point(px(fx + 7.0), px(top + 5.0)));
+            path.line_to(point(px(fx), px(top + 5.0)));
+            path.close();
+        };
         let mut pole = gpui::PathBuilder::stroke(px(1.2));
         pole.move_to(point(px(fx), px(top)));
         pole.line_to(point(px(fx), px(top + 11.0)));
-        pole.move_to(point(px(fx), px(top + 0.5)));
-        pole.line_to(point(px(fx + 7.0), px(top + 0.5)));
-        pole.line_to(point(px(fx + 5.2), px(top + 2.75)));
-        pole.line_to(point(px(fx + 7.0), px(top + 5.0)));
-        pole.line_to(point(px(fx), px(top + 5.0)));
+        pennant(&mut pole);
         if let Ok(path) = pole.build() {
             window.paint_path(path, ink);
+        }
+        if row.qc_current {
+            let mut filled = gpui::PathBuilder::fill();
+            pennant(&mut filled);
+            if let Ok(path) = filled.build() {
+                window.paint_path(path, ink);
+            }
         }
     }
     if !row.mark_colours.is_empty() {
@@ -3496,7 +3509,7 @@ impl GridPanelView {
                 .filter_map(|r| g.model.line_at(r))
                 .collect()
         };
-        let (row_marks, external_minimap) = {
+        let (row_marks, external_minimap, qc_marks) = {
             let p = problems.read(cx);
             let marks =
                 collect_gutter_row_marks(p.snapshot(), p.row_marks(), line_ids.iter().copied());
@@ -3522,10 +3535,11 @@ impl GridPanelView {
                     ext.source_control.insert(id, sc);
                 }
             }
-            (marks, ext)
+            (marks, ext, p.qc_marks().clone())
         };
         self.grid.update(cx, |g, cx| {
             g.model.set_row_marks(row_marks);
+            g.model.set_qc_marks(qc_marks.notes, qc_marks.current);
             g.minimap.set_external_marks(external_minimap);
             g.sync_from_model(cx);
         });
