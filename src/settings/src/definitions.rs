@@ -204,7 +204,7 @@ pub static SETTING_DEFINITIONS: &[SettingDefinition] = &[
     setting("workspace.videoWindowSize", "VIDEO_WINDOW_SIZE", SettingType::String, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Text("500,350")),
     setting("video.visualWarningsOff", "VIDEO_VISUAL_WARNINGS_OFF", SettingType::Bool, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Bool(false)),
     setting("video.zoomPercent", "VIDEO_ZOOM_PERCENT", SettingType::Int, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Int(0)),
-    setting("video.subtitleProvider", "VSFILTER_INSTANCE", SettingType::String, SettingScope::Profile, SettingDisposition::Unresolved, false, DefaultValue::Text("")),
+    setting("video.subtitleProvider", "VSFILTER_INSTANCE", SettingType::String, SettingScope::Profile, SettingDisposition::Mapped, false, DefaultValue::Text("")),
     setting("workspace.windowMaximized", "WINDOW_MAXIMIZED", SettingType::Bool, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Bool(false)),
     setting("workspace.windowPosition", "WINDOW_POSITION", SettingType::String, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Text("")),
     setting("workspace.windowSize", "WINDOW_SIZE", SettingType::String, SettingScope::Workspace, SettingDisposition::Mapped, false, DefaultValue::Text("1000,700")),
