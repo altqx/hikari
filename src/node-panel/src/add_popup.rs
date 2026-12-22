@@ -717,13 +717,17 @@ impl NodeLibraryDialogState {
     }
 
     pub fn commit_rename(&mut self, ctrl: &NodeEffectsController) -> bool {
+        with_bundled_i18n(|i18n| self.commit_rename_i18n(ctrl, i18n))
+    }
+
+    pub fn commit_rename_i18n(&mut self, ctrl: &NodeEffectsController, i18n: &I18n) -> bool {
         let (Some(tier), Some(from)) =
             (self.selected_tier.as_deref(), self.selected_name.as_deref())
         else {
             return false;
         };
         if let Some(err) = ctrl.library_name_problem(tier, from, &self.rename_text) {
-            self.problem = Some(err);
+            self.problem = Some(i18n.get(err.message_id()).into_owned());
             return false;
         }
         if ctrl.rename_in_library(tier, from, &self.rename_text) {

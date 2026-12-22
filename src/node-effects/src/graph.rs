@@ -213,7 +213,15 @@ fn pair_of(value: Option<&Value>) -> Option<(f64, f64)> {
 }
 
 fn pair_json(pair: (f64, f64)) -> Value {
-    json!([pair.0, pair.1])
+    json!([number_json(pair.0), number_json(pair.1)])
+}
+
+fn number_json(v: f64) -> Value {
+    if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
+        json!(v as i64)
+    } else {
+        json!(v)
+    }
 }
 
 fn first_unknown_key<'a>(object: &'a Map<String, Value>, allowed: &[&str]) -> Option<&'a str> {
