@@ -2,9 +2,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, DispatchPhase, ElementId, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, ScrollDelta,
-    ScrollEvent, SharedString, Window, accesskit, canvas, div, point, prelude::*, px, size,
+    App, Bounds, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
+    ScrollDelta, ScrollEvent, SharedString, Stateful, Window, accesskit, canvas, div, point,
+    prelude::*, px, size,
 };
 
 use super::focus::{control_focus, tab_focused};
