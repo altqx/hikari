@@ -32,14 +32,14 @@ use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, StatusBarHandle,
-    WorkspaceHandle, active_theme,
+    ActiveDocumentChanged, CommandError, CommandRegistry, CommandVia, ContextMenuSpec,
+    DocumentSessionChanged, DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow,
+    I18nEntity, KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity,
+    MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
+    StatusBarHandle, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    show_context_menu,
+    note_command_use, show_context_menu,
 };
 use hikari_subtitle::{Line, LineId};
 use hikari_theme::{Colour, UiFont};
@@ -3669,7 +3669,9 @@ impl GridPanelView {
                 _ => None,
             };
             if let Some(id) = clipboard {
-                let _ = CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx);
+                if CommandRegistry::dispatch_global(id, &Value::Null, Some(window), cx).is_ok() {
+                    note_command_use(id, CommandVia::Key, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
@@ -3692,7 +3694,9 @@ impl GridPanelView {
         {
             return;
         }
-        let _ = CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx);
+        if CommandRegistry::dispatch_global(&action_id, &Value::Null, Some(window), cx).is_ok() {
+            note_command_use(&action_id, CommandVia::Key, cx);
+        }
         cx.stop_propagation();
     }
 }

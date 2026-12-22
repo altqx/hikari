@@ -73,8 +73,8 @@ Time buckets: `<250ms`, `250-500ms`, `0.5-1s`, `1-2s`, `2-5s`, `5-15s`, `15-60s`
 | `star_prompt_clicked` | Its Star on GitHub | (none) |
 
 Where `command_used` is reported:
-- `via: key`: every command a key runs. The shell reports it through `HotkeysController::ran`.
-- `via: pointer`: every menu item and button that passes through `Main.hotkeyGesture`, the check for a Shift+click that maps a hotkey.
+- `via: key`: every command a key runs.
+- `via: pointer`: every command chosen in a menu.
 
 **Volume:**
 - `command_used` goes at most once per command and `via` per session.

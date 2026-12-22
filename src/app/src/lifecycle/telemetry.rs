@@ -11,7 +11,7 @@ use hikari_settings::{
     Defaults, SettingDefinition, SettingValue, Settings, SettingsStorage, UserFolder,
     UserFolderEnv, WindowId,
 };
-use hikari_shell::{SettingsChanged, SettingsHandle};
+use hikari_shell::{CommandVia, SettingsChanged, SettingsHandle, on_command_use};
 use hikari_telemetry::{
     Analytics, AnalyticsConfig, BatchRequest, BatchResponse, BatchTransport, StartFacts,
     do_not_track,
@@ -206,6 +206,13 @@ pub(crate) fn install(version: &str, cx: &mut App) {
         save_due: false,
         facts: None,
         _settings_changed: subscription,
+    });
+    on_command_use(cx, |command, via, cx| {
+        let via = match via {
+            CommandVia::Key => "key",
+            CommandVia::Pointer => "pointer",
+        };
+        with_analytics(cx, |a| a.command_used(command, via));
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         cx.background_executor().timer(first_flush).await;

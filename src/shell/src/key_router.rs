@@ -4,7 +4,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use crate::commands::{CommandRegistry, KeyDispatchContext};
+use crate::commands::{CommandRegistry, CommandVia, KeyDispatchContext, note_command_use};
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
@@ -157,7 +157,9 @@ fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) ->
     {
         return false;
     }
-    let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);
+    if CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx).is_ok() {
+        note_command_use(&id, CommandVia::Key, cx);
+    }
     true
 }
 
