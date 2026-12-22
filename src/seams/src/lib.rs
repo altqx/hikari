@@ -38,6 +38,5 @@ pub use services::{
 };
 pub use timeline::{
     AudioMetadata, AudioTrackMeta, ChapterMarker, MediaTimeline, Timecodes, VideoMetadata,
-    VideoPreviewOverride,
 };
 pub use viewport::{Point2D, Rect2D, VideoViewport};

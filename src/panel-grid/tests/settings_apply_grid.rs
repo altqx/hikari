@@ -17,7 +17,7 @@ use hikari_seams::{Timecodes, VideoMetadata};
 use hikari_settings::{Defaults, WindowId, ids};
 use hikari_shell::{
     I18nEntity, MediaSessionEntity, MediaSessionHandle, SettingsEntity, WorkspaceEntity,
-    WorkspaceHandle,
+    WorkspaceHandle, install_shell_globals,
 };
 use hikari_subtitle::{DocumentTime, LineId, LineVisibility, SharedLine};
 use hikari_theme::{BuiltinTheme, ThemePicks, builtin_resolved};
@@ -701,4 +701,61 @@ fn frame_marks_follow_the_shown_frame_and_unsaved_times(cx: &mut TestAppContext)
     media.update(cx, |media, cx| media.pause(Instant::now(), cx));
     cx.run_until_parked();
     assert_eq!(marked(cx), [true, false, true]);
+}
+
+#[gpui::test]
+fn a_group_description_is_kept_on_enter_and_left_on_escape(cx: &mut TestAppContext) {
+    let session = cx.update(|cx| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        ws.update(cx, |w, cx| {
+            w.create_unsaved(
+                load_doc(
+                    "[Script Info]\nScriptType: v4.00+\n\n\
+                     [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                     Comment: 0,0:00:00.00,0:00:00.00,Default,[tree_description],0,0,0,,Old\n\
+                     Dialogue: 0,0:00:01.00,0:00:02.00,Default,[tree_opened],0,0,0,,a\n",
+                ),
+                cx,
+            )
+        });
+        let session = ws.read(cx).active_session_entity().expect("active document");
+        cx.set_global(WorkspaceHandle(ws));
+        session
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        GridPanelView::new(&i18n, cx)
+    });
+    let texts = |cx: &gpui::VisualTestContext| -> Vec<String> {
+        cx.read(|cx| {
+            let lines = session.read(cx).document().lines();
+            lines
+                .map(|l| String::from_utf8_lossy(&l.text).into_owned())
+                .collect()
+        })
+    };
+    let description = cx.read(|cx| session.read(cx).document().lines().next().unwrap().id);
+
+    cx.update(|_, cx| {
+        let too_long = "é".repeat(498) + "😀😀";
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(too_long));
+    });
+    let cut_on_a_whole_character = format!("x{}", "é".repeat(498));
+    for (keys, title) in [
+        ("N e w enter", "New"),
+        ("x escape", "New"),
+        ("x secondary-v enter", &cut_on_a_whole_character),
+    ] {
+        cx.update(|window, cx| {
+            let grid = panel.read(cx).grid().clone();
+            grid.update(cx, |grid, cx| {
+                grid.edit_group_description(description, gpui::Point::default(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        assert_eq!(texts(cx), [title, "a"], "{keys}");
+    }
 }
