@@ -52,8 +52,8 @@ pub use model::{
     ChangeStateFn, ComparisonKind, CurrentMisspell, DraftChange, FilterPredicate, FoldState,
     GeneratedRun, GridColumn, LabelSlot, LineComparison, LineFilterModel, LineTableModel,
     MarkColour, ReadingLimits, ReviewMark, ReviewState, Rgb, RowKind, RowMark, ScriptReadingLimits,
-    SelectionChange, SpellMarksFn, cps_severity, is_foldable_generated_line, label_slot,
-    line_state, script_reading_limits,
+    SelectionChange, SpellMarksFn, UnplacedRunsFn, UnplacedRunsRule, cps_severity,
+    is_foldable_generated_line, label_slot, line_state, script_reading_limits,
 };
 pub use selection::GridSelection;
 pub use split::{
