@@ -674,6 +674,7 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "workspace-puts-the-side-bars-back",
         "",
     ),
+    ("ai.turn_on", "agent-shows-the-agent-panel-where", ""),
     (
         "app.open_user_folder",
         "main-window-opens-the-folder-that-holds",
@@ -729,6 +730,7 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "main-window-shows-replaces-or-hides-tags",
         "",
     ),
+    ("review-re-view", "review-keeps-or-undoes-the-ai", ""),
     (
         "session.restore.0",
         "main-window-starts-with-no-files-open",

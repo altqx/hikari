@@ -479,7 +479,6 @@ fn install_ai_runtime(
         user_folder.map(Path::to_path_buf),
     );
     agent_host::bind_agent_host(agent_host, agent_urls, cx);
-    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     api_host::watch_proposals(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
@@ -503,7 +502,7 @@ fn install_ai_runtime(
         ));
     });
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
-        panels.register(AgentPanelRegistration::new(agent_controller));
+        panels.register(AgentPanelRegistration::new(agent_controller.clone()));
     });
     project_key_providers::install(&features, cx);
     let features_on = features;
@@ -512,6 +511,7 @@ fn install_ai_runtime(
             commands,
             Arc::new(move || features_on.on()),
             ai_review.has_last_inline(),
+            agent_controller,
         );
     });
 }

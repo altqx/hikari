@@ -28,6 +28,7 @@ pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
+pub mod inline_ai;
 pub mod inline_bars;
 pub mod inline_overlay;
 pub mod key_router;
@@ -103,7 +104,9 @@ pub use dialog_frame::{
     restored_dialog_rect,
 };
 pub use dialog_open::{AppDialog, dialog_body, dialog_window_handle, show_dialog_window};
-pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
+pub use dynamic_menu::{
+    fill_open_submenus, refresh_open_submenus, register_submenu_opened, register_submenu_provider,
+};
 pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
@@ -149,6 +152,10 @@ pub use i18n_layout::{
     LayoutDirection, LocaleDirectionExt, assert_pseudo_localized, is_pseudo_localized,
     program_direction,
 };
+pub use inline_ai::{
+    EDITOR_AI_MENU, EDITOR_AI_SUBMENU, EditedText, GRID_AI_MENU, GRID_AI_SUBMENU, InlineAi,
+    InlineAiHandle,
+};
 pub use inline_bars::{
     BarCommand, InlineBarAction, InlineBarSources, InlineBarSpec, inline_bar_order, inline_bars,
     register_inline_bar_source,
@@ -187,7 +194,7 @@ pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
+pub use menu_data::{LAYOUT_PRESETS, TURN_ON_AI, default_menu_bar, layout_menu_items};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,

@@ -301,7 +301,7 @@ impl ReviewStripView {
 impl Render for ReviewStripView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(current) = self.shown.clone() else {
-            return div().id("reviewStripHidden").into_any_element();
+            return div().id("reviewStripHidden").absolute().into_any_element();
         };
         self.render_strip(&current, window, cx)
     }

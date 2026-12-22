@@ -1,5 +1,8 @@
 use crate::menu_bar::{MenuBarModel, MenuItem, TopMenu};
 
+/// Edit's "Turn on AI…", shown while the AI is off.
+pub const TURN_ON_AI: &str = "ai.turn_on";
+
 /// Default HikariSub menu bar matching `qt-final`'s menu tree and Fluent message IDs.
 pub fn default_menu_bar() -> MenuBarModel {
     MenuBarModel::new(vec![
@@ -89,7 +92,22 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_UNDO_TO_LAST_SAVE", "main-window-undo-to-last-save"),
                 MenuItem::command("GLOBAL_HISTORY", "main-window-history-9809277b"),
                 MenuItem::Separator,
-                MenuItem::label_only("agent-turn-on-ai-2d9447b4"),
+                MenuItem::command(TURN_ON_AI, "agent-turn-on-ai-2d9447b4"),
+                MenuItem::submenu(
+                    "edit-review",
+                    "review-re-view",
+                    vec![
+                        MenuItem::command("GLOBAL_KEEP_AI_CHANGE", "review-keep-ai-change"),
+                        MenuItem::command("GLOBAL_UNDO_AI_CHANGE", "review-undo-ai-change"),
+                        MenuItem::command("GLOBAL_NEXT_AI_CHANGE", "review-next-ai-change"),
+                        MenuItem::command("GLOBAL_PREVIOUS_AI_CHANGE", "review-previous-ai-change"),
+                        MenuItem::Separator,
+                        MenuItem::command("GLOBAL_KEEP_ALL_AI_CHANGES", "review-keep-all"),
+                        MenuItem::command("GLOBAL_UNDO_ALL_AI_CHANGES", "review-undo-all"),
+                        MenuItem::Separator,
+                        MenuItem::command("GLOBAL_SHOW_AI_REVIEW", "review-show-in-review-panel"),
+                    ],
+                ),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_SEARCH", "main-window-find"),
                 MenuItem::command("GLOBAL_FIND_REPLACE", "main-window-re-place"),

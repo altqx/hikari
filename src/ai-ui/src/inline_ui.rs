@@ -12,7 +12,6 @@ use gpui_component::Sizable as _;
 use gpui_component::input::{Enter as InputEnter, InputEvent, InputState, Textarea, TextareaState};
 use hikari_ai::inline_controller::{
     InlineAiController, InlineAsk, InlineNotice, InlinePlan, InlineProgress, InlineResultRow,
-    SynonymsState, make_custom_ask, make_inline_ask, make_rewrite_ask, make_translate_ask,
     without_stop,
 };
 use hikari_i18n::FluentArgs;
@@ -29,7 +28,6 @@ use crate::widgets::{
 use crate::{tr_cx, tr_fmt_cx};
 
 pub const INLINE_AI_OVERLAY_ID: &str = "inline-ai-box";
-const MENU_ROW_PX: f32 = 30.0;
 
 pub const INLINE_LANGUAGES: [&str; 20] = [
     "English",
@@ -80,194 +78,6 @@ impl InlineTextField {
             (None, None)
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineAiMenuAction {
-    Choose(InlineBoxRequest),
-    Synonym(String),
-    Repeat,
-    Settings,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineAiMenuItem {
-    Action {
-        id: String,
-        icon: &'static str,
-        label: String,
-        detail: String,
-        help: String,
-        enabled: bool,
-        action: InlineAiMenuAction,
-    },
-    Synonyms {
-        id: String,
-        label: String,
-        enabled: bool,
-    },
-    Separator,
-}
-
-/// The AI actions menu rows, in the order and with the enablement of InlineAiMenu.qml.
-pub fn build_inline_ai_menu(
-    controller: &InlineAiController,
-    editor: bool,
-    line_count: usize,
-    synonym_word: Option<&str>,
-    cx: &App,
-) -> Vec<InlineAiMenuItem> {
-    if !controller.on() {
-        return Vec::new();
-    }
-    let ready = controller.ready();
-    let max_cps = controller.max_cps();
-    let translate_to = controller.translate_to();
-    let mut cps = FluentArgs::new();
-    cps.set("arg1", i64::from(max_cps));
-    let mut lines = FluentArgs::new();
-    lines.set("count", line_count as i64);
-    let mut to = FluentArgs::new();
-    to.set("arg1", translate_to.as_str());
-    let action = |id: &str,
-                  icon: &'static str,
-                  label: SharedString,
-                  detail: String,
-                  help: String,
-                  enabled: bool,
-                  action: InlineAiMenuAction| InlineAiMenuItem::Action {
-        id: id.to_owned(),
-        icon,
-        label: label.to_string(),
-        detail,
-        help,
-        enabled,
-        action,
-    };
-    let choose = |ask: InlineAsk| {
-        InlineAiMenuAction::Choose(InlineBoxRequest {
-            ask,
-            ..InlineBoxRequest::default()
-        })
-    };
-    let mut items = vec![
-        action(
-            "inlineAiRewrite",
-            "edit",
-            tr_cx(cx, "inline-ai-rewrite-2c9969e5"),
-            if editor {
-                String::new()
-            } else {
-                tr_fmt_cx(cx, "inline-ai-line-s-72ff3084", &lines).to_string()
-            },
-            String::new(),
-            ready.chat,
-            choose(make_rewrite_ask("")),
-        ),
-        action(
-            "inlineAiShorten",
-            "compact",
-            tr_fmt_cx(cx, "inline-ai-shorten-to-cps", &cps),
-            String::new(),
-            tr_fmt_cx(cx, "inline-ai-rewrites-each-line-over-characters", &cps).to_string(),
-            ready.chat,
-            choose(make_inline_ask("shorten")),
-        ),
-        action(
-            "inlineAiSpelling",
-            "dictionary",
-            tr_cx(cx, "inline-ai-fix-spelling-and-grammar"),
-            String::new(),
-            String::new(),
-            ready.reviewer,
-            choose(make_inline_ask("spelling")),
-        ),
-    ];
-    if synonym_word.is_some_and(|w| !w.is_empty()) {
-        items.push(InlineAiMenuItem::Synonyms {
-            id: "inlineAiSynonyms".to_owned(),
-            label: tr_cx(cx, "inline-ai-suggest-synonyms").to_string(),
-            enabled: ready.chat,
-        });
-    }
-    items.push(action(
-        "inlineAiTranslate",
-        "language",
-        tr_fmt_cx(cx, "inline-ai-translate-to-53957e44", &to),
-        String::new(),
-        String::new(),
-        ready.translator,
-        choose(make_translate_ask(translate_to.clone())),
-    ));
-    items.push(action(
-        "inlineAiTranslateTo",
-        "language",
-        tr_cx(cx, "inline-ai-translate-to-bd4422fb"),
-        String::new(),
-        String::new(),
-        ready.translator,
-        InlineAiMenuAction::Choose(InlineBoxRequest {
-            ask: make_translate_ask(""),
-            choose: true,
-            ..InlineBoxRequest::default()
-        }),
-    ));
-    let custom = controller.actions();
-    if !custom.is_empty() {
-        items.push(InlineAiMenuItem::Separator);
-    }
-    for (idx, a) in custom.iter().enumerate() {
-        let enabled = match a.parsed_role() {
-            hikari_ai::providers::Role::Translator => ready.translator,
-            hikari_ai::providers::Role::Reviewer => ready.reviewer,
-            _ => ready.chat,
-        };
-        let label = if a.ask {
-            let mut args = FluentArgs::new();
-            args.set("arg1", a.name.as_str());
-            tr_fmt_cx(cx, "inline-ai-text", &args)
-        } else {
-            SharedString::from(a.name.clone())
-        };
-        items.push(action(
-            &format!("inlineAiCustom{idx}"),
-            "ai-assistant",
-            label,
-            String::new(),
-            a.instruction.clone(),
-            enabled,
-            InlineAiMenuAction::Choose(InlineBoxRequest {
-                ask: make_custom_ask(idx, if a.ask { "" } else { a.instruction.as_str() }),
-                ask_each: a.ask,
-                ..InlineBoxRequest::default()
-            }),
-        ));
-    }
-    items.push(InlineAiMenuItem::Separator);
-    let last = controller.last();
-    items.push(action(
-        "inlineAiRepeat",
-        "repeat-run",
-        tr_cx(cx, "hotkeys-repeat-last-ai-action"),
-        last.as_ref().map(|l| l.label.clone()).unwrap_or_default(),
-        String::new(),
-        ready.any && last.is_some(),
-        InlineAiMenuAction::Repeat,
-    ));
-    items.push(action(
-        "inlineAiSettings",
-        "settings",
-        if ready.any {
-            tr_cx(cx, "inline-ai-edit-actions")
-        } else {
-            tr_cx(cx, "inline-ai-add-a-model-in-settings")
-        },
-        String::new(),
-        String::new(),
-        true,
-        InlineAiMenuAction::Settings,
-    ));
-    items
 }
 
 pub fn format_inline_money(dollars: f64) -> String {
@@ -1573,410 +1383,12 @@ impl Render for InlineAiBoxView {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlineAiMenuEvent {
-    Chosen(InlineBoxRequest),
-    Synonym(String),
-    Repeat,
-    Settings,
-    Closed,
-}
-
-struct MenuState {
-    position: Point<Pixels>,
-    editor: bool,
-    line_count: usize,
-    field: Option<InlineTextField>,
-    synonym_word: Option<String>,
-    synonyms_open: bool,
-}
-
-/// InlineAiMenu.qml as a popup at a window point.
-pub struct InlineAiMenuView {
-    focus_handle: FocusHandle,
-    controller: InlineAiController,
-    state: Option<MenuState>,
-    _subs: Vec<Subscription>,
-}
-
-impl EventEmitter<InlineAiMenuEvent> for InlineAiMenuView {}
-
-impl Focusable for InlineAiMenuView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl InlineAiMenuView {
-    pub fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
-        let mut subs = Vec::new();
-        if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()));
-        }
-        Self {
-            focus_handle: cx.focus_handle(),
-            controller,
-            state: None,
-            _subs: subs,
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.state.is_some()
-    }
-
-    pub fn open(
-        &mut self,
-        position: Point<Pixels>,
-        editor: bool,
-        line_count: usize,
-        field: Option<InlineTextField>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.controller.on() {
-            return;
-        }
-        let synonym_word = field
-            .as_ref()
-            .filter(|_| editor)
-            .and_then(|f| self.controller.synonym_word(f.start, f.end, &f.text));
-        self.state = Some(MenuState {
-            position,
-            editor,
-            line_count: line_count.max(1),
-            field,
-            synonym_word,
-            synonyms_open: false,
-        });
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.state.take().is_some() {
-            self.controller.cancel_synonyms();
-            cx.emit(InlineAiMenuEvent::Closed);
-            cx.notify();
-        }
-    }
-
-    fn trigger(&mut self, action: InlineAiMenuAction, cx: &mut Context<Self>) {
-        let event = match action {
-            InlineAiMenuAction::Choose(r) => InlineAiMenuEvent::Chosen(r),
-            InlineAiMenuAction::Synonym(w) => {
-                self.controller.use_synonym(&w);
-                InlineAiMenuEvent::Synonym(w)
-            }
-            InlineAiMenuAction::Repeat => InlineAiMenuEvent::Repeat,
-            InlineAiMenuAction::Settings => InlineAiMenuEvent::Settings,
-        };
-        self.close(cx);
-        cx.emit(event);
-    }
-
-    fn open_synonyms(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = self.state.as_mut() else {
-            return;
-        };
-        if state.synonyms_open {
-            return;
-        }
-        state.synonyms_open = true;
-        if let Some(f) = &state.field {
-            self.controller.suggest_synonyms(f.start, f.end, &f.text);
-        }
-        cx.notify();
-    }
-
-    fn menu_row(&self, row: MenuRow, window: &Window, cx: &App) -> gpui::Stateful<gpui::Div> {
-        let MenuRow {
-            id,
-            icon: icon_role,
-            label,
-            detail,
-            enabled,
-            arrow,
-        } = row;
-        let roles = active_theme(cx).roles;
-        let group: SharedString = format!("{id}-row").into();
-        let mut row = div()
-            .id(id)
-            .group(group.clone())
-            .h(px(MENU_ROW_PX))
-            .pl(px(28.0))
-            .pr(px(10.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(themed_icon(icon_role, 16.0, enabled, window, cx))
-            .child(div().flex_1().min_w_0().truncate().child(label));
-        if !detail.is_empty() {
-            let mut detail_el = div()
-                .pl(px(24.0))
-                .flex_shrink_0()
-                .italic()
-                .text_color(colour_to_rgba(roles.muted()));
-            if enabled {
-                let on_accent = roles.on_accent();
-                detail_el =
-                    detail_el.group_hover(group, move |s| s.text_color(colour_to_rgba(on_accent)));
-            }
-            row = row.child(detail_el.child(detail));
-        }
-        if arrow {
-            row = row.child(themed_icon("chevron-right", 12.0, enabled, window, cx));
-        }
-        if enabled {
-            let accent = roles.accent();
-            let on_accent = roles.on_accent();
-            row = row.cursor_pointer().hover(move |s| {
-                s.bg(colour_to_rgba(accent))
-                    .text_color(colour_to_rgba(on_accent))
-            });
-        }
-        row
-    }
-
-    fn render_synonyms(
-        &self,
-        synonyms: Option<SynonymsState>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let mut panel = menu_frame("inlineAiSynonymsMenu", cx);
-        let state = synonyms.unwrap_or_default();
-        if state.state != "found" {
-            let mut args = FluentArgs::new();
-            let (icon_role, text) = match state.state.as_str() {
-                "none" => {
-                    args.set("arg1", state.word.as_str());
-                    (
-                        "notice-info",
-                        tr_fmt_cx(cx, "inline-ai-no-synonyms-for", &args),
-                    )
-                }
-                "failed" => {
-                    args.set("arg1", state.error.as_str());
-                    (
-                        "notice-warning",
-                        tr_fmt_cx(cx, "inline-ai-couldn-t-suggest-synonyms", &args),
-                    )
-                }
-                "dailyCap" => ("notice-warning", tr_cx(cx, "inline-ai-today-s-cost-cap-is")),
-                _ => ("run-busy", tr_cx(cx, "inline-ai-finding-synonyms")),
-            };
-            panel = panel.child(self.menu_row(
-                MenuRow {
-                    id: "inlineAiSynonymsState".into(),
-                    icon: icon_role,
-                    label: text,
-                    detail: SharedString::default(),
-                    enabled: false,
-                    arrow: false,
-                },
-                window,
-                cx,
-            ));
-        }
-        for (i, word) in state.words.iter().enumerate() {
-            let w = word.clone();
-            panel = panel.child(
-                self.menu_row(
-                    MenuRow {
-                        id: format!("inlineAiSynonym{i}").into(),
-                        icon: "dictionary",
-                        label: SharedString::from(word.clone()),
-                        detail: SharedString::default(),
-                        enabled: true,
-                        arrow: false,
-                    },
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.trigger(InlineAiMenuAction::Synonym(w.clone()), cx);
-                })),
-            );
-        }
-        let _ = roles;
-        panel.into_any_element()
-    }
-}
-
-fn menu_frame(id: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
-    let roles = active_theme(cx).roles;
-    div()
-        .id(id)
-        .occlude()
-        .min_w(px(200.0))
-        .max_w(px(480.0))
-        .py(px(4.0))
-        .flex()
-        .flex_col()
-        .bg(colour_to_rgba(roles.panel()))
-        .border_1()
-        .border_color(colour_to_rgba(roles.line()))
-        .rounded(px(ThemeMetrics::POPUP_RADIUS))
-        .shadow_md()
-        .text_color(colour_to_rgba(roles.text()))
-}
-
-impl Render for InlineAiMenuView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(state) = self.state.as_ref() else {
-            return div().id("inlineAiMenuClosed").into_any_element();
-        };
-        let roles = active_theme(cx).roles;
-        let items = build_inline_ai_menu(
-            &self.controller,
-            state.editor,
-            state.line_count,
-            state.synonym_word.as_deref(),
-            cx,
-        );
-        let position = state.position;
-        let synonyms_open = state.synonyms_open;
-        let mut menu = menu_frame("inlineAiMenu", cx)
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    this.close(cx);
-                }
-            }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        for item in items {
-            match item {
-                InlineAiMenuItem::Separator => {
-                    menu = menu.child(
-                        div()
-                            .h(px(1.0))
-                            .my(px(4.0))
-                            .bg(colour_to_rgba(roles.background())),
-                    );
-                }
-                InlineAiMenuItem::Synonyms { id, label, enabled } => {
-                    let mut holder = div().relative().child(
-                        self.menu_row(
-                            MenuRow {
-                                id: SharedString::from(id),
-                                icon: "dictionary",
-                                label: SharedString::from(label),
-                                detail: SharedString::default(),
-                                enabled,
-                                arrow: true,
-                            },
-                            window,
-                            cx,
-                        )
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered && enabled {
-                                this.open_synonyms(cx);
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if enabled {
-                                this.open_synonyms(cx);
-                            }
-                        })),
-                    );
-                    if synonyms_open {
-                        let panel = self.render_synonyms(self.controller.synonyms(), window, cx);
-                        holder = holder.child(
-                            deferred(
-                                anchored().child(div().ml(px(196.0)).mt(px(-4.0)).child(panel)),
-                            )
-                            .with_priority(4),
-                        );
-                    }
-                    menu = menu.child(holder);
-                }
-                InlineAiMenuItem::Action {
-                    id,
-                    icon: icon_role,
-                    label,
-                    detail,
-                    help,
-                    enabled,
-                    action,
-                } => {
-                    let mut row = self.menu_row(
-                        MenuRow {
-                            id: SharedString::from(id),
-                            icon: icon_role,
-                            label: SharedString::from(label),
-                            detail: SharedString::from(detail),
-                            enabled,
-                            arrow: false,
-                        },
-                        window,
-                        cx,
-                    );
-                    if !help.is_empty() {
-                        row = row.tooltip(crate::widgets::tip(SharedString::from(help)));
-                    }
-                    if enabled {
-                        row = row.on_click(cx.listener(move |this, _, _, cx| {
-                            this.trigger(action.clone(), cx);
-                        }));
-                    }
-                    menu = menu.child(row);
-                }
-            }
-        }
-        let viewport = window.viewport_size();
-        deferred(
-            anchored().position(point(px(0.0), px(0.0))).child(
-                div()
-                    .id("inlineAiMenuBackdrop")
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.close(cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, _, _, cx| this.close(cx)),
-                    )
-                    .child(
-                        anchored()
-                            .position(position)
-                            .snap_to_window_with_margin(px(4.0))
-                            .child(menu),
-                    ),
-            ),
-        )
-        .with_priority(3)
-        .into_any_element()
-    }
-}
-
-struct MenuRow<'a> {
-    id: SharedString,
-    icon: &'a str,
-    label: SharedString,
-    detail: SharedString,
-    enabled: bool,
-    arrow: bool,
-}
-
-/// Finds where the inline AI menu opens in a window, or `None` to open it at the mouse.
-pub type MenuAnchor = Arc<dyn Fn(&Window, &App) -> Option<Point<Pixels>>>;
-
-/// Window-level host for the inline AI menu and box, and the entry point the AI commands, the
-/// Grid and the line editor call. Render it once in each main window.
+/// Window-level host for the inline AI box, and the state its menus work on. Render it once in each
+/// main window.
 pub struct InlineAiLayer {
     controller: InlineAiController,
-    menu: Entity<InlineAiMenuView>,
     inline_box: Entity<InlineAiBoxView>,
-    menu_editor: bool,
-    menu_field: Option<InlineTextField>,
-    anchor: Option<MenuAnchor>,
-    _subs: Vec<Subscription>,
+    edited: Option<InlineTextField>,
 }
 
 pub struct InlineAiLayerHandle(pub Entity<InlineAiLayer>);
@@ -1987,6 +1399,7 @@ impl InlineAiLayer {
     pub fn install(controller: InlineAiController, cx: &mut App) -> Entity<Self> {
         let layer = cx.new(|cx| Self::new(controller, cx));
         cx.set_global(InlineAiLayerHandle(layer.clone()));
+        crate::inline_menu::install(&layer, cx);
         layer
     }
 
@@ -1995,9 +1408,8 @@ impl InlineAiLayer {
     }
 
     fn new(controller: InlineAiController, cx: &mut Context<Self>) -> Self {
-        let menu = cx.new(|cx| InlineAiMenuView::new(controller.clone(), cx));
         let inline_box = cx.new(|cx| InlineAiBoxView::new(controller.clone(), cx));
-        let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         attach_inline_notify(
             &controller,
             Arc::new(move || {
@@ -2006,11 +1418,9 @@ impl InlineAiLayer {
         );
         cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;
-            let mut rx = rx;
             while rx.next().await.is_some() {
                 while rx.try_recv().is_ok() {}
                 let alive = this.update(cx, |layer, cx| {
-                    layer.menu.update(cx, |_, cx| cx.notify());
                     layer.inline_box.update(cx, |_, cx| cx.notify());
                     cx.notify();
                 });
@@ -2020,29 +1430,10 @@ impl InlineAiLayer {
             }
         })
         .detach();
-        let subs = vec![cx.subscribe(&menu, |layer, _, e: &InlineAiMenuEvent, cx| {
-            let editor = layer.menu_editor;
-            let field = layer.menu_field.clone();
-            match e {
-                InlineAiMenuEvent::Chosen(request) => {
-                    let request = request.clone();
-                    layer.begin(request, editor, field, cx);
-                }
-                InlineAiMenuEvent::Repeat => layer.repeat(editor, field, cx),
-                InlineAiMenuEvent::Settings => {
-                    cx.defer(|cx| open_ai_settings(None, cx));
-                }
-                InlineAiMenuEvent::Synonym(_) | InlineAiMenuEvent::Closed => {}
-            }
-        })];
         Self {
             controller,
-            menu,
             inline_box,
-            menu_editor: false,
-            menu_field: None,
-            anchor: None,
-            _subs: subs,
+            edited: None,
         }
     }
 
@@ -2054,41 +1445,13 @@ impl InlineAiLayer {
         self.controller.on() && self.controller.ready().any && self.controller.last().is_some()
     }
 
-    /// Where `GLOBAL_AI_ACTIONS` opens the menu (the Grid's active row, or the line editor's AI
-    /// button); without one it opens at the mouse.
-    pub fn set_anchor(&mut self, anchor: MenuAnchor) {
-        self.anchor = Some(anchor);
+    /// The text the line editor's AI menu works on.
+    pub fn edited(&self) -> Option<&InlineTextField> {
+        self.edited.as_ref()
     }
 
-    pub fn open_menu(
-        &mut self,
-        position: Point<Pixels>,
-        editor: bool,
-        line_count: usize,
-        field: Option<InlineTextField>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu_editor = editor;
-        self.menu_field = field.clone();
-        self.menu.update(cx, |m, cx| {
-            m.open(position, editor, line_count, field, window, cx)
-        });
-        cx.notify();
-    }
-
-    pub fn open_menu_at_anchor(
-        &mut self,
-        line_count: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let position = self
-            .anchor
-            .as_ref()
-            .and_then(|a| a(window, cx))
-            .unwrap_or_else(|| window.mouse_position());
-        self.open_menu(position, false, line_count, None, window, cx);
+    pub fn set_edited(&mut self, edited: InlineTextField) {
+        self.edited = Some(edited);
     }
 
     pub fn begin(
@@ -2128,7 +1491,6 @@ impl Render for InlineAiLayer {
             .top_0()
             .left_0()
             .size_0()
-            .child(self.menu.clone())
             .child(self.inline_box.clone())
             .children(
                 cx.try_global::<crate::restore_dialog::RestoreCheckpointHandle>()

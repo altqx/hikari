@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render, SharedString, Size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    Global, KeyDownEvent, Keystroke, KeystrokeEvent, Modifiers, Pixels, Render, SharedString, Size,
     Subscription, WeakEntity, Window, canvas, div, prelude::*, px, size,
 };
 use hikari_dock::{
@@ -21,13 +21,14 @@ use hikari_settings::{WindowId, ids};
 use hikari_shell::controls::mark_focused_as_tab;
 use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
-    ActiveDocumentChanged, CommandRegistry, DocumentSessionChanged, DocumentSessionEntity,
-    EditedCaret, EditorFocusHandle, HotkeyWindow, I18nEntity, KeymapChanged, KeymapHandle,
-    LineSelection, LineSpan, LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences,
-    TextMenuAction, TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme,
-    build_text_menu_rows, clipboard_has_text, colour_to_rgba, menu_is_open, window_spell_checker,
+    ActiveDocumentChanged, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
+    DocumentSessionEntity, EDITOR_AI_SUBMENU, EditedCaret, EditedText, EditorFocusHandle,
+    HotkeyWindow, I18nEntity, InlineAiHandle, KeymapChanged, KeymapHandle, LineSelection, LineSpan,
+    LineText, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
+    PanelRegistration, PanelRegistrationStore, ServiceRegistryGlobal, SettingsChanged,
+    SettingsEntity, SettingsHandle, SharedSessionHandle, ShellPreferences, TextMenuAction,
+    TextMenuCapabilities, WindowSpelling, WorkspaceHandle, active_theme, build_text_menu_rows,
+    clipboard_has_text, colour_to_rgba, menu_is_open, show_context_menu, window_spell_checker,
 };
 use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
@@ -116,6 +117,7 @@ pub struct EditorPanel {
     translation_glossary: String,
     original_input: Entity<AssTextInput>,
     translation_input: Entity<AssTextInput>,
+    review_strip: Option<AnyView>,
     tag_buttons: TagButtonsModel,
     tag_button_popover: Entity<TagButtonEditorPopover>,
     colour_popover: Entity<ColourPopover>,
@@ -4051,6 +4053,38 @@ impl EditorPanel {
         self.active_role
     }
 
+    pub(crate) fn has_ai_actions(&self, cx: &App) -> bool {
+        self.state.has_line() && InlineAiHandle::when_on(cx).is_some()
+    }
+
+    pub(crate) fn offer_text_to_ai(&self, cx: &mut App) {
+        let Some(ai) = InlineAiHandle::when_on(cx) else {
+            return;
+        };
+        let input = self.original_input.read(cx);
+        let selection = input.selected_range_utf8();
+        let edited = EditedText {
+            text: input.content().to_owned(),
+            start: selection.start,
+            end: selection.end,
+        };
+        ai.set_edited_text(edited, cx);
+    }
+
+    pub(crate) fn open_ai_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ai), Some(button)) = (InlineAiHandle::when_on(cx), self.anchors.ai.get()) else {
+            return;
+        };
+        self.offer_text_to_ai(cx);
+        let rows = ai.menu_rows(EDITOR_AI_SUBMENU, cx);
+        let spec = ContextMenuSpec::new(button.bottom_left(), rows).below(button);
+        show_context_menu(window, cx, spec);
+    }
+
+    pub(crate) fn line_text_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.original_input.focus_handle(cx).is_focused(window)
+    }
+
     pub(crate) fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
@@ -4080,6 +4114,9 @@ impl Render for EditorPanel {
         let minimum = self.body_minimum(window, cx);
         if self.reported_minimum != Some(minimum) && report_body_minimum(minimum, cx) {
             self.reported_minimum = Some(minimum);
+        }
+        if self.review_strip.is_none() {
+            self.review_strip = InlineAiHandle::when_on(cx).map(|ai| ai.review_strip(cx));
         }
         let strip = self.render_strip(window, cx);
         let messages = self.render_messages(window, cx);
@@ -4137,6 +4174,7 @@ impl Render for EditorPanel {
                             .flex_col()
                             .gap(px(6.0))
                             .child(strip)
+                            .children(self.review_strip.clone())
                             .when(!self.original_shown(), |el| {
                                 el.child(self.render_text_slot(
                                     EditorTextRole::Original,

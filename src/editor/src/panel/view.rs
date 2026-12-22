@@ -99,6 +99,7 @@ pub(super) struct Anchors {
     pub colours: [Rc<Cell<Option<Bounds<Pixels>>>>; 4],
     pub more: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub add: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub ai: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub tags: Rc<Cell<Vec<Bounds<Pixels>>>>,
 }
 
@@ -583,7 +584,11 @@ impl EditorPanel {
             .zip(active)
             .map(|(w, on)| if on { *w } else { 0.0 })
             .collect();
-        let ai = 0.0;
+        let ai = if self.has_ai_actions(cx) {
+            TOOL + STRIP_SPACING
+        } else {
+            0.0
+        };
         let mut room = strip_width - tag_group - STRIP_GAP - self.counters_width(window, cx) - ai;
         if widths.iter().sum::<f32>() <= room {
             return (4, active);

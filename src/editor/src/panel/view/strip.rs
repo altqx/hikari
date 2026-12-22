@@ -318,6 +318,26 @@ impl EditorPanel {
         strip
             .child(div().flex_grow(1.0).min_w(px(STRIP_GAP)))
             .child(self.render_counters(window, cx))
+            .children(self.has_ai_actions(cx).then(|| {
+                let name = self.tr("inline-ai-ai-actions", cx);
+                let state = ToolState {
+                    enabled: true,
+                    checked: false,
+                };
+                tool_button(
+                    "tagStripAi",
+                    "ai-assistant",
+                    name.clone(),
+                    name,
+                    state,
+                    window,
+                    cx,
+                )
+                .child(record_bounds(&self.anchors.ai))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_ai_menu(window, cx);
+                }))
+            }))
     }
 
     fn run_translation_tool(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

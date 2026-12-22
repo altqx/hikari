@@ -59,6 +59,7 @@ pub struct MenuNav {
     guard_pending: bool,
     geometry: Rc<RefCell<MenuGeometry>>,
     filled: Option<Vec<usize>>,
+    revision: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -95,7 +96,14 @@ impl MenuNav {
             guard_pending: true,
             geometry: Rc::default(),
             filled: None,
+            revision: None,
         }
+    }
+
+    pub(crate) fn take_refresh(&mut self, revision: usize) -> bool {
+        self.revision
+            .replace(revision)
+            .is_some_and(|filled| filled != revision)
     }
 
     pub(crate) fn take_unfilled_level(&mut self) -> Option<usize> {
@@ -536,8 +544,11 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
             ..
         } => {
             let open = !items.is_empty() && enabled.unwrap_or(true);
+            let hidden = |item: &MenuItem| {
+                matches!(item, MenuItem::Separator) || !row_state(item, cx).visible
+            };
             MenuRowState {
-                visible: true,
+                visible: items.is_empty() || !items.iter().all(hidden),
                 enabled: open,
                 selectable: open,
                 check: checked.map_or(MenuCheck::None, MenuCheck::Check),

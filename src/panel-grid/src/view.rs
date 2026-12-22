@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask, Context,
-    CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    AnyView, App, AppContext as _, BorrowAppContext as _, Bounds, ClipboardItem, ContentMask,
+    Context, CursorStyle, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, FontStyle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, KeyDownEvent, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, ShapedLine, SharedString, Style,
@@ -33,11 +33,12 @@ use hikari_seams::{EditorField, ProblemSeverity, RowMarkKind, TextOffsetSpace};
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, ContextMenuSpec, DocumentSessionChanged,
-    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, HotkeyWindow, I18nEntity,
-    KeymapHandle, LocaleChanged, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
-    PanelDescriptor, PanelRegistration, ProblemsChanged, ProblemsHandle, ServiceRegistryGlobal,
-    SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences, ShowFocusedContextMenu,
-    StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
+    DocumentSessionEntity, EditorFocusHandle, EmptyStateView, GRID_AI_SUBMENU, HotkeyWindow,
+    I18nEntity, InlineAiHandle, KeymapHandle, LocaleChanged, MediaSessionChanged,
+    MediaSessionEntity, MediaSessionHandle, PanelDescriptor, PanelRegistration, ProblemsChanged,
+    ProblemsHandle, ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, ShowFocusedContextMenu, StatusBarHandle, WindowSpelling, WorkspaceHandle,
+    active_theme,
     controls::{BODY_TEXT, TextField},
     show_context_menu, shown_lines_changed, window_spell_checker,
 };
@@ -1723,6 +1724,14 @@ impl GridView {
         }
     }
 
+    pub(crate) fn show_ai_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ai) = InlineAiHandle::when_on(cx) {
+            let rows = ai.menu_rows(GRID_AI_SUBMENU, cx);
+            let spec = ContextMenuSpec::new(self.keyboard_menu_anchor(), rows);
+            show_context_menu(window, cx, spec);
+        }
+    }
+
     fn run_menu_action(&mut self, id: &str, args: &Value, cx: &mut Context<Self>) -> bool {
         match id {
             context_menu::TOGGLE_SETTING | context_menu::SET_SETTING => {
@@ -3157,6 +3166,7 @@ pub struct GridPanelView {
     delayed_frame_marks: Option<Task<()>>,
     filter_input: Option<Entity<InputState>>,
     comparison: Option<Arc<[LineComparison]>>,
+    ai_progress: Option<AnyView>,
     _subs: Vec<Subscription>,
     _session_sub: Option<Subscription>,
 }
@@ -3217,6 +3227,7 @@ impl GridPanelView {
             delayed_frame_marks: None,
             filter_input: None,
             comparison: None,
+            ai_progress: None,
             _subs: Vec::new(),
             _session_sub: None,
         };
@@ -3789,11 +3800,17 @@ impl Focusable for GridPanelView {
 
 impl Render for GridPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ai_progress.is_none() {
+            self.ai_progress = InlineAiHandle::when_on(cx).map(|ai| ai.progress_bar(cx));
+        }
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.grid.clone())
+            .children(self.ai_progress.clone())
+            .child(div().flex_1().min_h_0().child(self.grid.clone()))
     }
 }
 

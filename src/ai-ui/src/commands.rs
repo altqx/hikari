@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
-use gpui::{App, Global, Window};
+use gpui::App;
+use hikari_ai::agent_controller::AgentController;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    WorkspaceHandle, hotkey_actions, is_ai_command,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
+    GRID_AI_MENU, HotkeyWindow, TURN_ON_AI, WorkspaceHandle, hotkey_actions, is_ai_command,
+    show_panel,
 };
 use serde_json::{Value, json};
 
+use crate::inline_menu::{CMD_INLINE_ACTION, run_row};
 use crate::inline_ui::InlineAiLayer;
 use crate::review::{AiReviewHub, PANEL_REVIEW};
 
@@ -36,31 +39,8 @@ pub fn all_ai_hotkey_symbols() -> Vec<&'static str> {
         .collect()
 }
 
-/// Opens or focuses a dock panel by name. The dock owner installs it as [`AiPanelPresenterHandle`].
-pub trait AiPanelPresenter: Send + Sync {
-    fn show_panel(&self, panel: &str, window: Option<&mut Window>, cx: &mut App) -> bool;
-}
-
-pub struct AiPanelPresenterHandle(pub Arc<dyn AiPanelPresenter>);
-
-impl Global for AiPanelPresenterHandle {}
-
-/// Agent operations the Agent panel's owner exposes to the AI commands.
-pub trait AiAgentCommands: Send + Sync {
-    fn new_thread(&self, cx: &mut App);
-}
-
-pub struct AiAgentCommandsHandle(pub Arc<dyn AiAgentCommands>);
-
-impl Global for AiAgentCommandsHandle {}
-
-pub fn show_ai_panel(panel: &str, window: Option<&mut Window>, cx: &mut App) -> Value {
-    if let Some(presenter) = cx
-        .try_global::<AiPanelPresenterHandle>()
-        .map(|h| Arc::clone(&h.0))
-    {
-        presenter.show_panel(panel, window, cx);
-    }
+fn show_ai_panel(panel: &str, cx: &mut App) -> Value {
+    show_panel(panel, cx);
     json!({ "panel": panel })
 }
 
@@ -72,7 +52,7 @@ fn ensure(registry: &mut CommandRegistry, id: &'static str) {
     }
 }
 
-fn selected_lines(cx: &App) -> usize {
+pub(crate) fn selected_lines(cx: &App) -> usize {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|w| {
             w.0.read(cx)
@@ -105,7 +85,12 @@ fn review_available(cx: &App, needs: impl Fn(&AiReviewHub, &App) -> bool) -> Com
 
 /// Registers the AI commands' handlers and availability. Their descriptors are the built-in
 /// hotkey actions; AI off hides every one of them.
-pub fn register_ai_commands(registry: &mut CommandRegistry, ai_on: Probe, has_last_inline: Probe) {
+pub fn register_ai_commands(
+    registry: &mut CommandRegistry,
+    ai_on: Probe,
+    has_last_inline: Probe,
+    agent: AgentController,
+) {
     registry.set_ai_enabled(ai_on());
     for id in [
         CMD_AI_ACTIONS,
@@ -161,46 +146,52 @@ pub fn register_ai_commands(registry: &mut CommandRegistry, ai_on: Probe, has_la
         let Some(window) = window else {
             return Err(CommandError::NoHandler(CMD_AI_ACTIONS.to_owned()));
         };
-        let lines = selected_lines(cx);
-        if let Some(layer) = InlineAiLayer::global(cx) {
-            layer.update(cx, |l, cx| l.open_menu_at_anchor(lines, window, cx));
-        }
+        window.defer(cx, |window, cx| {
+            let mut open =
+                |menu| CommandRegistry::dispatch_global(menu, &Value::Null, Some(&mut *window), cx);
+            if !matches!(open(EDITOR_AI_MENU), Ok(Value::Bool(true))) {
+                let _ = open(GRID_AI_MENU);
+            }
+        });
         Ok(Value::Null)
     });
+    registry.register(CommandDescriptor::custom(
+        CMD_INLINE_ACTION,
+        HotkeyWindow::Global,
+    ));
+    registry.register_handler(CMD_INLINE_ACTION, |args, _, cx| run_row(args, cx));
+    registry.register(CommandDescriptor::custom(TURN_ON_AI, HotkeyWindow::Global));
+    registry.set_availability(TURN_ON_AI, move |_| on_or_hidden(!ai_on()));
+    registry.register_handler(TURN_ON_AI, |_, _, cx| Ok(show_ai_panel(PANEL_AGENT, cx)));
     registry.register_handler(CMD_REPEAT_AI_ACTION, |_, _, cx| {
         if let Some(layer) = InlineAiLayer::global(cx) {
             layer.update(cx, |l, cx| l.repeat(false, None, cx));
         }
         Ok(Value::Null)
     });
-    registry.register_handler(CMD_SHOW_AI_AGENT, |_, window, cx| {
-        Ok(show_ai_panel(PANEL_AGENT, window, cx))
+    registry.register_handler(CMD_SHOW_AI_AGENT, |_, _, cx| {
+        Ok(show_ai_panel(PANEL_AGENT, cx))
     });
-    registry.register_handler(CMD_NEW_AI_THREAD, |_, window, cx| {
-        if let Some(agent) = cx
-            .try_global::<AiAgentCommandsHandle>()
-            .map(|h| Arc::clone(&h.0))
-        {
-            agent.new_thread(cx);
-        }
-        Ok(show_ai_panel(PANEL_AGENT, window, cx))
+    registry.register_handler(CMD_NEW_AI_THREAD, move |_, _, cx| {
+        agent.new_thread();
+        Ok(show_ai_panel(PANEL_AGENT, cx))
     });
-    registry.register_handler(CMD_SHOW_AI_REVIEW, |args, window, cx| {
+    registry.register_handler(CMD_SHOW_AI_REVIEW, |args, _, cx| {
         if let Some(change) = args.get("change").and_then(Value::as_u64) {
             let item = args.get("item").and_then(Value::as_u64).map(|i| i as usize);
             with_hub(cx, |h, cx| h.show(change, item, cx));
         }
-        Ok(show_ai_panel(PANEL_REVIEW, window, cx))
+        Ok(show_ai_panel(PANEL_REVIEW, cx))
     });
     registry.register_handler(CMD_KEEP_AI_CHANGE, |_, _, cx| {
         with_hub(cx, |h, cx| h.keep_line(cx));
         Ok(Value::Null)
     });
-    registry.register_handler(CMD_UNDO_AI_CHANGE, |_, window, cx| {
+    registry.register_handler(CMD_UNDO_AI_CHANGE, |_, _, cx| {
         let edited = AiReviewHub::global(cx).map_or(0, |h| h.read(cx).line_edited_since(cx));
         if edited > 0 {
             with_hub(cx, |h, cx| h.ask_line_confirm(cx));
-            return Ok(show_ai_panel("Editor", window, cx));
+            return Ok(show_ai_panel("Editor", cx));
         }
         with_hub(cx, |h, cx| {
             h.undo_line(false, cx);
@@ -223,11 +214,11 @@ pub fn register_ai_commands(registry: &mut CommandRegistry, ai_on: Probe, has_la
         with_hub(cx, |h, cx| h.keep(None, None, cx));
         Ok(Value::Null)
     });
-    registry.register_handler(CMD_UNDO_ALL_AI_CHANGES, |_, window, cx| {
+    registry.register_handler(CMD_UNDO_ALL_AI_CHANGES, |_, _, cx| {
         let edited = AiReviewHub::global(cx).map_or(0, |h| h.read(cx).edited_since(None, None, cx));
         if edited > 0 {
             with_hub(cx, |h, cx| h.ask_all_confirm(edited, cx));
-            return Ok(show_ai_panel(PANEL_REVIEW, window, cx));
+            return Ok(show_ai_panel(PANEL_REVIEW, cx));
         }
         with_hub(cx, |h, cx| {
             h.undo(None, None, false, cx);

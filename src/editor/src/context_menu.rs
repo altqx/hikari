@@ -4,8 +4,8 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::SpellWordTier;
 use hikari_settings::ids;
 use hikari_shell::{
-    ContextMenuSpec, LiteralMenuItem, MenuItem, TEXT_MENU_ROW, add_spelling_word,
-    show_context_menu, text_menu_action, text_menu_items,
+    ContextMenuSpec, EDITOR_AI_SUBMENU, LiteralMenuItem, MenuItem, TEXT_MENU_ROW,
+    add_spelling_word, show_context_menu, text_menu_action, text_menu_items,
 };
 use serde_json::{Value, json};
 
@@ -21,6 +21,7 @@ pub fn line_editor_text_menu(
     state: &EditorContextMenuState,
     misspelled: Option<&str>,
     show_as_it_was: bool,
+    ai_menu: bool,
     i18n: &I18n,
 ) -> Vec<MenuItem> {
     use MenuItem as M;
@@ -125,7 +126,15 @@ pub fn line_editor_text_menu(
                 M::command("GLOBAL_PHANTOM_KEEP_END", "position-keep-the-end-aligned"),
             ],
         ),
+        M::Separator,
     ]);
+    if ai_menu {
+        items.push(M::submenu(
+            EDITOR_AI_SUBMENU,
+            "inline-ai-ai-actions",
+            vec![M::command("GLOBAL_AI_ACTIONS", "inline-ai-ai-actions")],
+        ));
+    }
     if state.spelling_toggle_visible {
         items.push(M::Separator);
         items.push(
@@ -164,6 +173,7 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.offer_text_to_ai(cx);
         let input = self.input_for(role).read(cx);
         let anchor: Point<Pixels> = if from_keyboard {
             input
@@ -182,6 +192,7 @@ impl EditorPanel {
             &state,
             misspelled.as_deref(),
             self.state().show_as_it_was(),
+            role == EditorTextRole::Original && self.state().has_line(),
             self.i18n_entity().read(cx).runtime(),
         );
         self.show_menu(anchor, items, window, cx);

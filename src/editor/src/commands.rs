@@ -4,8 +4,9 @@ use gpui::{App, BorrowAppContext as _, Entity, Window};
 use hikari_editor_core::SplitTimeMode;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, EditboxSelection, EditboxSelectionSource,
-    EditedCaretSource, LineSelectionPort, MediaSessionHandle, SettingsHandle,
+    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, EDITOR_AI_MENU,
+    EditboxSelection, EditboxSelectionSource, EditedCaretSource, HotkeyWindow, LineSelectionPort,
+    MediaSessionHandle, SettingsHandle,
 };
 use serde_json::{Value, json};
 
@@ -260,6 +261,24 @@ pub fn register_editor_commands(panel: Entity<EditorPanel>, cx: &mut App) {
             json!(p.split_line_here(role, SplitTimeMode::AtVideoMs(ms), cx))
         });
 
+        let ai_menu = panel.clone();
+        reg.register(CommandDescriptor::custom(
+            EDITOR_AI_MENU,
+            HotkeyWindow::Editor,
+        ));
+        reg.register_handler(EDITOR_AI_MENU, move |_args, window, cx| {
+            let opened = window.is_some_and(|window| {
+                ai_menu.update(cx, |panel, cx| {
+                    let opens =
+                        panel.has_ai_actions(cx) && panel.line_text_has_keyboard(window, cx);
+                    if opens {
+                        panel.open_ai_menu(window, cx);
+                    }
+                    opens
+                })
+            });
+            Ok(json!(opened))
+        });
         let style_panel = panel.clone();
         reg.register_handler("EDITBOX_EDIT_STYLE", move |_args, window, cx| {
             let style = {

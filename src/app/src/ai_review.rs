@@ -8,7 +8,7 @@ use hikari_ai::inline_controller::{InlineAiController, InlineDocumentHost, Inlin
 use hikari_ai::review_controller::ReviewController;
 use hikari_ai_ui::{AiReviewHub, InlineAiLayer, ReviewHubChanged, ReviewPanelRegistration};
 use hikari_document::{Command, DocumentId, LineId, SharedLine, SubtitleDocument};
-use hikari_shell::{PanelRegistrationStore, WorkspaceHandle};
+use hikari_shell::{PanelRegistrationStore, StatusBarHandle, WorkspaceHandle};
 
 pub const INLINE_CALLER_ID: &str = "ai:inline";
 const INLINE_CALLER_LABEL: &str = "AI";
@@ -288,8 +288,17 @@ pub fn install_ai_review(
         panels.register(ReviewPanelRegistration);
     });
     let snap = Arc::clone(&snapshot);
-    cx.subscribe(&hub, move |_, _: &ReviewHubChanged, cx| {
-        refresh_snapshot(&snap, cx)
+    let mut was_on = false;
+    cx.subscribe(&hub, move |hub, _: &ReviewHubChanged, cx| {
+        refresh_snapshot(&snap, cx);
+        let (on, waiting) = (hub.read(cx).on(), hub.read(cx).waiting(cx));
+        if let Some(status_bar) = cx.try_global::<StatusBarHandle>().map(|h| h.0.clone()) {
+            status_bar.update(cx, |bar, cx| bar.set_review_waiting(waiting, cx));
+        }
+        if was_on != on {
+            was_on = on;
+            cx.refresh_windows();
+        }
     })
     .detach();
     let applied = Arc::clone(&review);
