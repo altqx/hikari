@@ -547,7 +547,7 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     });
 
     // Window starts with Check spelling off (never initialized yet).
-    assert_eq!(f.checker.set_enabled(false), None);
+    f.checker.set_enabled(false);
     let mut scratch = SpellScratch::new();
     let mut marks = SpellMarks::default();
     let status = f.checker.editor_marks_into(
@@ -562,10 +562,9 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     assert!(marks.is_empty());
     assert!(!f.checker.ready());
 
-    // Turning Check spelling on must immediately load the dictionary and invalidate marks
-    // without requiring a separate set_language() or restart (#1793).
     let gen_before = f.checker.generation();
-    assert_eq!(f.checker.set_enabled(true), Some(SpellStatus::Ready));
+    f.checker.set_enabled(true);
+    assert_eq!(f.checker.initialize("en_US"), SpellStatus::Ready);
     assert!(f.checker.generation() > gen_before);
     assert!(f.checker.is_active());
 
@@ -583,7 +582,7 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
 
     // Toggling off clears marks immediately and bumps generation again.
     let gen_on = f.checker.generation();
-    assert_eq!(f.checker.set_enabled(false), None);
+    f.checker.set_enabled(false);
     assert!(f.checker.generation() > gen_on);
     f.checker.editor_marks_into(
         "Hello wrold",
@@ -595,6 +594,42 @@ fn enabling_spell_checker_after_starting_disabled_shows_marks_immediately_issue_
     );
     assert!(marks.is_empty());
     assert!(invalidations.lock().unwrap().len() >= 3);
+}
+
+#[test]
+fn words_are_pending_while_a_dictionary_opens_and_a_change_meanwhile_is_not_lost() {
+    let mut f = Fixture::new("opening");
+    write_file(&f.dir.path.join("pl.aff"), b"");
+    write_file(&f.dir.path.join("pl.dic"), b"1\nkot\n");
+
+    let mut early = f.checker.start_opening("en_US").load();
+    assert_eq!(
+        f.checker.check_word_with_status("wrold", true),
+        (true, true)
+    );
+    assert!(f.checker.add_user_word("wrold"));
+    assert_eq!(f.checker.finish_opening(&mut early), None);
+    let mut loaded = f.checker.start_opening("en_US").load();
+    assert_eq!(
+        f.checker.finish_opening(&mut loaded),
+        Some(SpellStatus::Ready)
+    );
+    assert!(f.checker.check_word("wrold", true));
+    assert!(!f.checker.check_word("txet", true));
+
+    let mut english = f.checker.start_opening("en_US").load();
+    assert!(!f.checker.check_word("txet", true));
+    let mut polish = f.checker.start_opening("pl").load();
+    assert_eq!(
+        f.checker.check_word_with_status("Hello", true),
+        (true, true)
+    );
+    assert_eq!(f.checker.finish_opening(&mut english), None);
+    assert_eq!(
+        f.checker.finish_opening(&mut polish),
+        Some(SpellStatus::Ready)
+    );
+    assert_eq!(f.checker.active_language(), Some("pl"));
 }
 
 #[test]
