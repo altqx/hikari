@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window};
-use hikari_audio_core::{DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
+use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
     AUDIO_PANEL_ID, AudioMinBodySink, AudioPanelShared, AudioPanelView, ShownVideo,
     active_audio_panel, register_audio_panel,
 };
 use hikari_dock::DockWorkspace;
+use hikari_ffms2::IndexFileOf;
 use hikari_panel_video::{VideoPanelView, active_video_panel};
 use hikari_seams::{AudioMetadata, AudioPeaksPort};
 use hikari_shell::{
@@ -20,6 +21,8 @@ use hikari_shell::{
 };
 use hikari_tools_ui::AudioMark;
 use serde_json::{Value, json};
+
+use crate::media_tabs::{audio_of_video, audio_settled};
 
 const MAX_WAV_BYTES: u64 = 256 << 20;
 const DECODE_CHUNK_FRAMES: usize = 16_384;
@@ -31,13 +34,27 @@ pub struct AppAudioHandle {
     pub shared: AudioPanelShared,
     pub peaks: Arc<SharedAudioPeaks>,
     pub path: Option<PathBuf>,
+    index_file: Option<IndexFileOf>,
+    open_request: u64,
     dock: Option<WeakEntity<DockWorkspace>>,
 }
 
 impl Global for AppAudioHandle {}
 
+/// qt-final's `Indices` folder, shared by a video and its audio.
+pub fn index_files_in(cache: &Path) -> IndexFileOf {
+    let folder = cache.join("Indices");
+    Arc::new(move |media, track| {
+        hikari_audio_core::index_file(&folder, &media.to_string_lossy(), track)
+    })
+}
+
 /// Registers [`AUDIO_PANEL_ID`] in `PanelRegistrationStore` and installs [`AppAudioHandle`].
-pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
+pub fn install_audio_wiring(
+    cx: &mut App,
+    peaks: Arc<SharedAudioPeaks>,
+    index_file: Option<IndexFileOf>,
+) {
     let shared = AudioPanelShared::default();
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
@@ -48,6 +65,8 @@ pub fn install_audio_wiring(cx: &mut App, peaks: Arc<SharedAudioPeaks>) {
         shared,
         peaks,
         path: None,
+        index_file,
+        open_request: 0,
         dock: None,
     });
 }
@@ -133,6 +152,11 @@ pub fn main_dock(cx: &App) -> Option<Entity<DockWorkspace>> {
         .and_then(WeakEntity::upgrade)
 }
 
+/// Drops an audio open that is still decoding.
+pub(crate) fn cancel_audio_open(cx: &mut App) {
+    begin_open(cx);
+}
+
 /// Unloads the open audio from the peaks port, media timeline and Audio panel.
 pub fn close_audio(cx: &mut App) {
     let Some((shared, peaks)) = cx
@@ -141,7 +165,9 @@ pub fn close_audio(cx: &mut App) {
     else {
         return;
     };
-    cx.global_mut::<AppAudioHandle>().path = None;
+    let handle = cx.global_mut::<AppAudioHandle>();
+    handle.path = None;
+    handle.open_request += 1;
     peaks.set_audio(None);
     if let Ok(mut slot) = shared.audio.lock() {
         *slot = None;
@@ -193,12 +219,8 @@ fn ensure_audio_panel_visible(window: Option<&mut Window>, cx: &mut App) {
     });
 }
 
-fn verify_regular_non_symlink(path: &Path) -> Result<fs::Metadata, String> {
-    let meta =
-        fs::symlink_metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
-    if meta.file_type().is_symlink() {
-        return Err(format!("refusing symlink audio path: {}", path.display()));
-    }
+fn regular_file_metadata(path: &Path) -> Result<fs::Metadata, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("not a regular file: {}", path.display()));
     }
@@ -206,7 +228,7 @@ fn verify_regular_non_symlink(path: &Path) -> Result<fs::Metadata, String> {
 }
 
 fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
-    let meta = verify_regular_non_symlink(path)?;
+    let meta = regular_file_metadata(path)?;
     if meta.len() > MAX_WAV_BYTES {
         return Err(format!(
             "WAV file {} exceeds {} byte safety limit",
@@ -324,37 +346,39 @@ fn decode_wav_pcm16(path: &Path) -> Result<Arc<DisplayAudio>, String> {
 }
 
 #[cfg(feature = "vcpkg")]
-fn decode_ffms2_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
+fn decode_ffms2_audio(
+    path: &Path,
+    index_file: Option<&IndexFileOf>,
+) -> Result<Arc<DisplayAudio>, String> {
+    use hikari_ffms2::index_file::{first_audio_track, read_or_index};
     use hikari_ffms2::media::{AudioSource, Delay, Indexer, init};
 
-    const TRACK_AUDIO: i32 = 1;
-
-    verify_regular_non_symlink(path)?;
+    regular_file_metadata(path)?;
     let path_str = path
         .to_str()
         .ok_or_else(|| format!("non-UTF-8 audio path: {}", path.display()))?;
     let path_bytes = path_str.as_bytes();
     init();
 
-    let mut indexer = Indexer::open(path_bytes).map_err(|e| {
+    let indexer = Indexer::open(path_bytes).map_err(|e| {
         format!(
             "FFMS2 indexer open failed: {}",
             String::from_utf8_lossy(&e.0)
         )
     })?;
-    let mut audio_track = None;
-    for t in 0..indexer.track_count() {
-        if indexer.track_type(t) == TRACK_AUDIO {
-            audio_track = Some(t);
-            break;
-        }
-    }
-    let track = audio_track.ok_or_else(|| format!("no audio track in {}", path.display()))?;
-    indexer.index_audio(Some(track));
-    let index = indexer
-        .index(false, |_, _| true)
-        .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
-    let mut source = AudioSource::open(path_bytes, track, &index, Delay::NoShift)
+    let track = first_audio_track(&indexer)
+        .ok_or_else(|| format!("no audio track in {}", path.display()))?;
+    let file = index_file.map(|name| name(path, track));
+    let index = read_or_index(
+        path,
+        indexer,
+        Some(track),
+        file.as_deref(),
+        true,
+        &mut |_, _| true,
+    )
+    .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
+    let mut source = AudioSource::open(path_bytes, track, &index, Delay::FirstVideoTrack)
         .map_err(|e| format!("FFMS2 audio open failed: {}", String::from_utf8_lossy(&e.0)))?;
     source.output_display().map_err(|e| {
         format!(
@@ -403,8 +427,11 @@ fn decode_ffms2_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
 }
 
 #[cfg(not(feature = "vcpkg"))]
-fn decode_ffms2_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
-    verify_regular_non_symlink(path)?;
+fn decode_ffms2_audio(
+    path: &Path,
+    _index_file: Option<&IndexFileOf>,
+) -> Result<Arc<DisplayAudio>, String> {
+    regular_file_metadata(path)?;
     Err(format!(
         "container audio decoding for {} requires the hikari-ffms2/vcpkg feature; use a 16-bit PCM .wav file",
         path.display()
@@ -427,7 +454,13 @@ fn audio_metadata(audio: &DisplayAudio) -> AudioMetadata {
     }
 }
 
-fn decode_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
+fn decode_audio(
+    path: &Path,
+    index_file: Option<&IndexFileOf>,
+) -> Result<Arc<DisplayAudio>, String> {
+    if let Some(dummy) = AudioBox::dummy_audio(&path.to_string_lossy()) {
+        return Ok(Arc::new(dummy));
+    }
     let is_wav = path
         .extension()
         .and_then(|e| e.to_str())
@@ -435,7 +468,7 @@ fn decode_audio(path: &Path) -> Result<Arc<DisplayAudio>, String> {
     if is_wav {
         decode_wav_pcm16(path)
     } else {
-        decode_ffms2_audio(path)
+        decode_ffms2_audio(path, index_file)
     }
 }
 
@@ -445,26 +478,55 @@ pub fn open_audio_file(
     window: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<AudioMetadata, String> {
-    let audio = decode_audio(path)?;
+    let index_file = begin_open(cx).1;
+    let audio = decode_audio(path, index_file.as_ref())?;
     install_loaded_audio(path, audio, window, cx)
 }
 
-/// Decodes `path` on the background executor, then installs it in the main window's Audio panel.
+/// Makes every earlier open that is still decoding stale.
+fn begin_open(cx: &mut App) -> (u64, Option<IndexFileOf>) {
+    if !cx.has_global::<AppAudioHandle>() {
+        return (0, None);
+    }
+    let handle = cx.global_mut::<AppAudioHandle>();
+    handle.open_request += 1;
+    (handle.open_request, handle.index_file.clone())
+}
+
+/// Decodes `path` on the background executor, then installs it in the main window's Audio panel,
+/// unless other audio was opened or the audio was closed meanwhile.
 pub fn open_audio_file_in_background(path: PathBuf, cx: &mut App) {
+    decode_in_background(path, |_| {}, cx);
+}
+
+/// Opens the audio of a video, or closes the audio when the video has none.
+pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
+    let audio = audio_of_video(&video.to_string_lossy());
+    decode_in_background(PathBuf::from(audio), close_audio, cx);
+}
+
+fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
+    let (request, index_file) = begin_open(cx);
     cx.spawn(async move |cx| {
         let decode_path = path.clone();
         let decoded = cx
             .background_executor()
-            .spawn(async move { decode_audio(&decode_path) })
+            .spawn(async move { decode_audio(&decode_path, index_file.as_ref()) })
             .await;
-        let audio = match decoded {
-            Ok(audio) => audio,
-            Err(err) => {
-                eprintln!("audio open skipped: {err}");
+        cx.update(|cx| {
+            let current = cx.try_global::<AppAudioHandle>().map(|h| h.open_request);
+            if current != Some(request) {
                 return;
             }
-        };
-        cx.update(|cx| {
+            let audio = match decoded {
+                Ok(audio) => audio,
+                Err(err) => {
+                    eprintln!("audio open skipped: {err}");
+                    on_failure(cx);
+                    audio_settled(cx);
+                    return;
+                }
+            };
             let window = cx.active_window().or_else(|| cx.windows().first().copied());
             let installed = match window {
                 Some(window) => window
@@ -520,9 +582,10 @@ fn install_loaded_audio(
         });
     }
     let path_str = path.to_string_lossy();
-    if !path_str.starts_with("dummy-audio:") {
+    if !AudioBox::is_dummy_name(&path_str) {
         crate::media_commands::remember_recent(hikari_settings::ids::RECENT_AUDIO, &path_str, cx);
     }
+    audio_settled(cx);
 
     Ok(meta)
 }
@@ -726,12 +789,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn audio_commands_open_wav_query_peaks_scrub_and_reject_symlinks(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn audio_commands_open_a_linked_wav_query_peaks_and_scrub(cx: &mut gpui::TestAppContext) {
         let wav_path = write_temp_wav("commands", 48_000, 48_000);
         #[cfg(unix)]
-        let symlink_path = {
+        let wav_path = {
             let path = wav_path.with_file_name("link.wav");
             let _ = fs::remove_file(&path);
             std::os::unix::fs::symlink(&wav_path, &path).expect("create symlink");
@@ -741,20 +802,8 @@ mod tests {
         cx.update(|cx| {
             install_shell_globals(cx);
             let peaks = Arc::new(SharedAudioPeaks::new());
-            install_audio_wiring(cx, peaks);
+            install_audio_wiring(cx, peaks, None);
             register_app_audio_commands(cx);
-
-            #[cfg(unix)]
-            {
-                let err = CommandRegistry::dispatch_global(
-                    "audio.open",
-                    &json!({ "path": symlink_path.to_string_lossy() }),
-                    None,
-                    cx,
-                )
-                .unwrap_err();
-                assert!(err.to_string().contains("symlink"));
-            }
 
             let opened = CommandRegistry::dispatch_global(
                 "audio.open",

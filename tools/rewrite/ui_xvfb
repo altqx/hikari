@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# ui_xvfb start <n>            Xvfb :n (1600x1000x24) with its own D-Bus session
+# ui_xvfb run <n> <cmd...>     run a command on display :n and its bus
+# ui_xvfb shot <n> <file.png>  screenshot the whole screen
+# ui_xvfb stop <n>             stop both
+set -uo pipefail
+
+usage() { sed -n '2,5p' "$0" | sed 's/^# //' >&2; exit 2; }
+die() { echo "ui_xvfb: $*" >&2; exit 1; }
+alive() { [ -s "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+[ "$#" -ge 2 ] || usage
+cmd=$1 n=$2
+shift 2
+[[ $n =~ ^[0-9]+$ ]] || die "the display must be a number"
+state="${TMPDIR:-/tmp}/hikarisub-ui-xvfb-$(id -u)-$n"
+
+need_display() {
+    alive "$state/xvfb.pid" || die "display :$n is not running; use: ui_xvfb start $n"
+    alive "$state/dbus.pid" && [ -s "$state/dbus.addr" ] || die "display :$n has no D-Bus session of its own; stop it and start it again"
+}
+
+start_bus() {
+    cat > "$state/dbus.conf" <<XML
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$state/bus</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+XML
+    rm -f "$state/bus"
+    dbus-daemon --config-file="$state/dbus.conf" --fork --print-address=3 --print-pid=4 3> "$state/dbus.addr" 4> "$state/dbus.pid"
+}
+
+start() {
+    if alive "$state/xvfb.pid"; then
+        need_display
+        echo "display :$n already running"
+        return
+    fi
+    local tool lockpid
+    for tool in Xvfb xdpyinfo dbus-daemon import; do
+        command -v "$tool" >/dev/null || die "$tool is missing"
+    done
+    lockpid=$(tr -dc 0-9 2>/dev/null < "/tmp/.X$n-lock")
+    [ -n "$lockpid" ] && kill -0 "$lockpid" 2>/dev/null && die "display :$n belongs to process $lockpid; pick another number"
+    mkdir -p -m 700 "$state" || die "can't create $state"
+    Xvfb ":$n" -screen 0 1600x1000x24 -nolisten tcp -noreset +extension GLX +extension RANDR > "$state/xvfb.log" 2>&1 &
+    echo $! > "$state/xvfb.pid"
+    for _ in $(seq 50); do
+        xdpyinfo -display ":$n" >/dev/null 2>&1 && break
+        sleep 0.2
+    done
+    xdpyinfo -display ":$n" >/dev/null 2>&1 || { cat "$state/xvfb.log" >&2; stop >/dev/null; die "Xvfb :$n did not start"; }
+    start_bus || { stop >/dev/null; die "the D-Bus session did not start"; }
+    echo "display :$n is up"
+}
+
+stop() {
+    local pidfile
+    for pidfile in "$state/dbus.pid" "$state/xvfb.pid"; do
+        alive "$pidfile" || continue
+        kill "$(cat "$pidfile")"
+        for _ in $(seq 25); do alive "$pidfile" || break; sleep 0.2; done
+        alive "$pidfile" && kill -KILL "$(cat "$pidfile")"
+    done
+    rm -rf "$state"
+    echo "display :$n stopped"
+}
+
+case "$cmd" in
+    start) start ;;
+    stop) stop ;;
+    shot) [ "$#" -eq 1 ] || usage; need_display; import -display ":$n" -window root "$1" ;;
+    run)
+        [ "$#" -ge 1 ] || usage
+        need_display
+        unset WAYLAND_DISPLAY
+        export DISPLAY=":$n" XDG_SESSION_TYPE=x11 DBUS_SESSION_BUS_ADDRESS="$(cat "$state/dbus.addr")"
+        exec "$@"
+        ;;
+    *) usage ;;
+esac
