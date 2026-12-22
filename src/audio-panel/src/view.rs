@@ -14,9 +14,9 @@ use hikari_audio_core::{
     AudioAdjacent, AudioCommitRequest, AudioDisplayOptions, AudioKaraoke, AudioKaraokeMarks,
     AudioLineSpan, AudioLiveSettings, AudioMarks, AudioTiming, AudioTimingOptions,
     AudioTimingSelection, AudioVideoFrame, AudioView, DisplayAudio, KaraokeCharClass, KaraokeLine,
-    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, SpectrumCurve, TimingKeysEverywhere,
-    WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene, commit_audio_times,
-    follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
+    KaraokeMousePort, KaraokeTap, PlayMode, PlayRange, STOP_AFTER_END_SAMPLES, SpectrumCurve,
+    TimingKeysEverywhere, WaveformColumns, audio_cursor, audio_scale_from_slider, audio_scene,
+    commit_audio_times, follow_cursor, karaoke_overlay, karaoke_syllables_played, legacy_add_lead,
     legacy_inactive_lines, legacy_karaoke_zoom, legacy_key_from_position, legacy_play_range,
     legacy_play_request, legacy_waveform, line_selection_with_duration, touches_audio_setting,
 };
@@ -898,7 +898,8 @@ impl AudioPanelView {
         if let Ok(mut clock) = self.shared.clock.lock() {
             let start = i64::from(start_ms.max(0));
             let end = i64::from(end_ms);
-            clock.set_loop_range_ms((end > start).then_some((start, end)));
+            let wraps = self.output_play.is_none() && end > start;
+            clock.set_loop_range_ms(wraps.then_some((start, end)));
             clock.play_ms(start, now);
         }
         cx.notify();
@@ -915,11 +916,6 @@ impl AudioPanelView {
         player.0.set_end(end_sample);
         let end_ms = end_sample * 1000 / i64::from(self.view.sample_rate());
         self.output_end_ms = Some(end_ms);
-        if let Ok(mut clock) = self.shared.clock.lock()
-            && let Some(range) = clock.loop_range_us()
-        {
-            clock.set_loop_range_ms(Some((range.start_us / 1000, end_ms)));
-        }
     }
 
     fn pause_video(&self, cx: &mut Context<Self>) -> bool {
@@ -1014,7 +1010,7 @@ impl AudioPanelView {
             Some(player.play(range.start, range.count.max(0), self.playback_volume, speed));
     }
 
-    fn follow_output(&mut self, cx: &App) {
+    pub(crate) fn follow_output(&mut self, cx: &App) {
         let Some(play) = self.output_play else {
             return;
         };
@@ -1025,7 +1021,18 @@ impl AudioPanelView {
         let Ok(mut clock) = self.shared.clock.lock() else {
             return;
         };
-        if player.0.current_play() != Some(play) {
+        let rate = i64::from(self.view.sample_rate().max(1));
+        let heard_ms = player.0.position_ms().or_else(|| {
+            let range = self.last_play_range?;
+            Some(range.start * 1000 / rate)
+        });
+        let past_end = heard_ms
+            .zip(self.output_end_ms)
+            .is_some_and(|(heard, end)| heard > end + STOP_AFTER_END_SAMPLES * 1000 / rate);
+        if past_end {
+            player.0.stop();
+        }
+        if past_end || player.0.current_play() != Some(play) {
             self.output_play = None;
             clock.pause(now);
             if let Some(end_ms) = self.output_end_ms.take() {
@@ -1033,8 +1040,8 @@ impl AudioPanelView {
             }
             return;
         }
-        if let Some(ms) = player.0.position_ms() {
-            clock.sync_audio_master_ms(ms, now);
+        if let Some(ms) = heard_ms {
+            clock.sync_audio_master_ms(self.output_end_ms.map_or(ms, |end| ms.min(end)), now);
         }
     }
 

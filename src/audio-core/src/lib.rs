@@ -103,7 +103,7 @@ pub use pcm::{
 };
 pub use playback::{
     AudioPlayback, AudioPlayerPort, FollowedCursor, PlayMode, PlayRange, PlayRequest, Redraw,
-    follow_cursor, legacy_play_range, legacy_play_request,
+    STOP_AFTER_END_SAMPLES, follow_cursor, legacy_play_range, legacy_play_request,
 };
 pub use port::{
     AudioBlock, AudioFailure, AudioInfo, AudioStage, AudioTrack, BlockRead, DisplayAudioOpened,

@@ -57,6 +57,7 @@ pub fn register_audio_panel(store: &mut PanelRegistrationStore, shared: AudioPan
 #[cfg(test)]
 mod tests {
 
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
@@ -571,6 +572,79 @@ Dialogue: 0,0:00:03.00,0:00:05.00,Default,,0,0,0,,Next
             Ok(())
         })
         .expect("moved shortcut");
+    }
+
+    #[derive(Default)]
+    struct FakeOutput {
+        playing: AtomicBool,
+        position_ms: AtomicI64,
+    }
+
+    impl crate::AudioOutputControl for FakeOutput {
+        fn play(&self, _: i64, _: i64, _: f64, _: f64) -> u64 {
+            self.playing.store(true, Ordering::Relaxed);
+            1
+        }
+        fn play_clip(&self, _: Arc<DisplayAudio>, _: f64) -> u64 {
+            0
+        }
+        fn stop(&self) {
+            self.playing.store(false, Ordering::Relaxed);
+        }
+        fn set_end(&self, _: i64) {}
+        fn set_volume(&self, _: f64) {}
+        fn set_speed(&self, _: f64) {}
+        fn current_play(&self) -> Option<u64> {
+            self.playing.load(Ordering::Relaxed).then_some(1)
+        }
+        fn position_ms(&self) -> Option<i64> {
+            Some(self.position_ms.load(Ordering::Relaxed))
+        }
+    }
+
+    #[test]
+    fn playback_stops_after_the_end_of_the_range() {
+        run_headless(|session| async move {
+            session.update(install_shell_globals);
+            let (doc, _) = two_line_document();
+            let shared = AudioPanelShared {
+                audio: Arc::new(Mutex::new(Some(sine_audio(48_000, 10)))),
+                session: Some(doc),
+                ..AudioPanelShared::default()
+            };
+            let clock = Arc::clone(&shared.clock);
+            let output = Arc::new(FakeOutput::default());
+            let player = Arc::clone(&output);
+            session.update(|cx| cx.set_global(crate::AudioPanelPlayer(player)));
+            let win = session
+                .open_window(viewport(640, 200), |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = AudioPanelView::new(shared, cx);
+                        view.select_active_line(cx);
+                        view
+                    })
+                })
+                .await?;
+            session.capture_frame(win)?;
+            session.update_window(win, |view, _, cx| {
+                let entity = view.downcast::<AudioPanelView>().expect("AudioPanelView");
+                entity.update(cx, |panel, cx| {
+                    panel.dispatch_audio_action("AUDIO_PLAY_LINE", cx);
+                    let at = |panel: &mut AudioPanelView, ms| {
+                        output.position_ms.store(ms, Ordering::Relaxed);
+                        panel.follow_output(cx);
+                        let clock = clock.lock().unwrap();
+                        (clock.is_playing(), clock.anchor_ms())
+                    };
+                    assert_eq!(at(panel, 2_500), (true, 2_500));
+                    assert_eq!(at(panel, 3_100), (true, 3_000));
+                    assert_eq!(at(panel, 3_200), (false, 3_000));
+                    assert!(!output.playing.load(Ordering::Relaxed));
+                });
+            })?;
+            Ok(())
+        })
+        .expect("end of the range");
     }
 
     #[test]
