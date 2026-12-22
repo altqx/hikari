@@ -17,7 +17,6 @@ pub mod single_instance;
 pub mod single_instance_host;
 pub mod user_alone;
 pub mod win_update;
-pub mod x11_place;
 
 pub use console::print_to_callers_terminal;
 pub use crash::{
@@ -25,7 +24,8 @@ pub use crash::{
     run_crash_monitor_server, write_panic_record,
 };
 pub use credentials::{
-    APP_KEY_SERVICE, CredentialError, FileKeyStore, OsCredentialStore, app_key_store,
+    APP_KEY_SERVICE, CredentialError, FileKeyStore, MovingKeyStore, OsCredentialStore,
+    app_key_store,
 };
 pub use freed_memory::{arenas, cap_arenas, trim_freed_memory};
 pub use hang_watchdog::{
@@ -65,4 +65,3 @@ pub use win_update::{
     is_release_host_url, launch_installer, named_setup_running, run_hidden_and_wait, setup_running,
     stage_private_verified_copy, system_temp_folder, windows_version,
 };
-pub use x11_place::{place_x11_window, x11_client_origin, x11_monitors, x11_set_maximized};

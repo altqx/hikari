@@ -74,6 +74,14 @@ pub struct StagedOpen {
     pub replaces: Option<ReloadTarget>,
 }
 
+impl StagedOpen {
+    /// Whether the file was read from a format that can't be saved, so it opens as an unsaved document.
+    pub fn is_import(&self) -> bool {
+        let extension = lowercase_extension(&self.path);
+        lyrics_format_of(&extension).is_some() || matches!(extension.as_str(), "ytt" | "srv3")
+    }
+}
+
 /// Terminal result delivered over a channel by a background load task.
 #[derive(Debug)]
 pub enum LoadCompletion {
