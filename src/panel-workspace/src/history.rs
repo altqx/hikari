@@ -1,22 +1,34 @@
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
 };
+use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
+use hikari_i18n::FluentArgs;
+use hikari_shell::qt_controls::primary_button;
 use hikari_shell::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, I18nEntity,
-    LocaleChanged, LocaleDirectionExt as _, WorkspaceEntity, active_theme, colour_to_rgba,
+    LocaleChanged, LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, WorkspaceEntity,
+    WorkspaceHandle, active_theme, colour_to_rgba,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{TypeRole, UiFontStyled};
+use std::borrow::Cow;
 
 pub const PANEL_HISTORY: &str = "History";
 
-/// Dockable undo/redo history panel listing committed steps for the active document.
+const MARGIN: f32 = 12.0;
+const SPACING: f32 = 8.0;
+const ROW_HEIGHT: f32 = 26.0;
+const INDEX_WIDTH: f32 = 22.0;
+const CURRENT_STRIPE: f32 = 3.0;
+
 pub struct HistoryPanelView {
     workspace: Entity<WorkspaceEntity>,
     active_session: Option<Entity<DocumentSessionEntity>>,
     i18n: Entity<I18nEntity>,
     focus_handle: FocusHandle,
+    scroll: ScrollHandle,
     steps: Vec<HistoryStep>,
     current_step: usize,
     selected_step: usize,
@@ -24,6 +36,8 @@ pub struct HistoryPanelView {
     _session_sub: Option<Subscription>,
     _i18n_sub: Subscription,
 }
+
+impl EventEmitter<PanelEvent> for HistoryPanelView {}
 
 impl Focusable for HistoryPanelView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -52,6 +66,7 @@ impl HistoryPanelView {
             active_session: None,
             i18n,
             focus_handle: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             steps: Vec::new(),
             current_step: 0,
             selected_step: 0,
@@ -93,32 +108,39 @@ impl HistoryPanelView {
         self.selected_step
     }
 
+    fn on_current_step(&self) -> bool {
+        self.selected_step == self.current_step
+    }
+
     pub fn select_step(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.steps.len() && self.selected_step != index {
             self.selected_step = index;
+            self.scroll.scroll_to_item(index);
             cx.notify();
         }
     }
 
     pub fn select_previous(&mut self, cx: &mut Context<Self>) {
         if self.selected_step > 0 {
-            self.selected_step -= 1;
-            cx.notify();
+            self.select_step(self.selected_step - 1, cx);
         }
     }
 
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
-        if self.selected_step + 1 < self.steps.len() {
-            self.selected_step += 1;
-            cx.notify();
-        }
+        self.select_step(self.selected_step + 1, cx);
     }
 
     pub fn go_to_selected_step(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.on_current_step() {
+            return false;
+        }
+        self.go_to_step(self.selected_step, cx)
+    }
+
+    fn go_to_step(&mut self, target: usize, cx: &mut Context<Self>) -> bool {
         let Some(session) = self.active_session.clone() else {
             return false;
         };
-        let target = self.selected_step;
         let moved = session.update(cx, |entity, cx| entity.go_to(target, cx));
         self.sync_from_session(cx);
         moved
@@ -148,126 +170,269 @@ impl HistoryPanelView {
             let entity = session.read(cx);
             self.steps = entity.history_steps();
             self.current_step = entity.session().history_cursor();
-            self.selected_step = self.current_step.min(self.steps.len().saturating_sub(1));
         } else {
             self.steps.clear();
             self.current_step = 0;
-            self.selected_step = 0;
         }
+        self.selected_step = self.current_step.min(self.steps.len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.selected_step);
         cx.notify();
+    }
+
+    fn document_name(&self, cx: &App) -> Option<String> {
+        let workspace = self.workspace.read(cx);
+        let id = workspace.active_document()?;
+        Some(
+            workspace
+                .destination(id)
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.i18n.read(cx).get("documents-untitled").into_owned()),
+        )
+    }
+
+    fn count_label(&self, cx: &App) -> String {
+        let i18n = self.i18n.read(cx);
+        if self.steps.len() == 1 {
+            return i18n.get("main-window-1-step-steps-after-the").into_owned();
+        }
+        let mut args = FluentArgs::new();
+        args.set("count", self.steps.len());
+        i18n.runtime()
+            .format("main-window-steps-steps-after-the-current", &args)
+    }
+
+    fn touched_label(&self, step: &HistoryStep, cx: &App) -> Option<String> {
+        let runtime = self.i18n.read(cx).runtime();
+        let mut args = FluentArgs::new();
+        match step.touched.lines {
+            0 => None,
+            1 => {
+                args.set("arg1", step.touched.row);
+                Some(runtime.format("main-window-line", &args))
+            }
+            lines => {
+                args.set("count", lines);
+                Some(runtime.format("main-window-lines", &args))
+            }
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "up" => self.select_previous(cx),
             "down" => self.select_next(cx),
+            "home" => self.select_step(0, cx),
+            "end" => self.select_step(self.steps.len().saturating_sub(1), cx),
             "enter" => {
                 self.go_to_selected_step(cx);
             }
-            _ => {}
+            _ => return,
         }
+        cx.stop_propagation();
+    }
+
+    fn render_step(
+        &self,
+        index: usize,
+        step: &HistoryStep,
+        list_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let roles = active_theme(cx).roles;
+        let dir = self.i18n.read(cx).direction();
+        let current = index == self.current_step;
+        let undone = index > self.current_step;
+        let highlighted = index == self.selected_step;
+        let disabled = colour_to_rgba(roles.disabled());
+        let ink = |colour| {
+            if undone {
+                disabled
+            } else {
+                colour_to_rgba(colour)
+            }
+        };
+        let touched_ink = if current { roles.text() } else { roles.muted() };
+        let hover = colour_to_rgba(roles.hover());
+        let name = SharedString::from(String::from_utf8_lossy(&step.name).into_owned());
+        let touched = self.touched_label(step, cx).map(SharedString::from);
+
+        let mut row = div()
+            .id(("history-step", index))
+            .relative()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .gap(px(SPACING))
+            .h(px(ROW_HEIGHT))
+            .px(px(8.0))
+            .flex_none()
+            .w_full()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .child(
+                div()
+                    .w(px(INDEX_WIDTH))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .text_color(ink(roles.muted()))
+                    .child(SharedString::from((index + 1).to_string())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(ink(roles.text()))
+                    .child(name),
+            )
+            .children(touched.map(|label| {
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(ink(touched_ink))
+                    .child(label)
+            }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.select_step(index, cx);
+                window.focus(&this.focus_handle, cx);
+                if event.click_count() == 2 {
+                    this.go_to_step(index, cx);
+                }
+            }));
+        if current {
+            row = row.bg(colour_to_rgba(roles.select())).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(CURRENT_STRIPE))
+                    .bg(colour_to_rgba(roles.accent())),
+            );
+        } else if highlighted {
+            row = row.bg(hover);
+        } else {
+            row = row.hover(move |s| s.bg(hover));
+        }
+        if highlighted && list_focused {
+            row = row.border_color(colour_to_rgba(roles.focus()));
+        }
+        row
+    }
+}
+
+impl BasePanel for HistoryPanelView {
+    fn panel_name(&self) -> &'static str {
+        PANEL_HISTORY
+    }
+}
+
+impl Panel for HistoryPanelView {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        HistoryPanelView::title(self, cx)
     }
 }
 
 impl Render for HistoryPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let bg = colour_to_rgba(roles.background());
-        let raised = colour_to_rgba(roles.raised());
-        let select = colour_to_rgba(roles.select());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let dir = self.i18n.read(cx).direction();
-
-        let title = SharedString::from(self.title(cx));
-        let go_label = SharedString::from(self.go_to_step_label(cx));
-
-        let mut list = div()
-            .id("hikari-history-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(2.0));
-
-        for (idx, step) in self.steps.iter().enumerate() {
-            let is_selected = idx == self.selected_step;
-            let is_current = idx == self.current_step;
-            let row_bg = if is_selected {
-                select
-            } else if is_current {
-                raised
-            } else {
-                bg
-            };
-            let label = SharedString::from(String::from_utf8_lossy(&step.name).into_owned());
-            list = list.child(
-                div()
-                    .id(("history-step", idx))
-                    .px(px(ThemeMetrics::SPACING[1]))
-                    .py(px(4.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(row_bg)
-                    .text_color(if is_selected || is_current {
-                        text
-                    } else {
-                        muted
-                    })
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                            this.select_step(idx, cx);
-                        }),
-                    )
-                    .child(label),
-            );
-        }
-
-        let go_btn = div()
-            .id("hikari-history-go")
-            .px(px(ThemeMetrics::SPACING[2]))
-            .py(px(4.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(accent)
-            .text_color(on_accent)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                    this.go_to_selected_step(cx);
-                }),
-            )
-            .child(go_label);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let roles = active_theme(cx).roles;
+        let list_focused = self.focus_handle.is_focused(window);
+        let rows: Vec<_> = self
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| self.render_step(index, step, list_focused, cx))
+            .collect();
+        let document_name = self.document_name(cx).map(SharedString::from);
+        let count = SharedString::from(self.count_label(cx));
+        let can_go = !self.steps.is_empty() && !self.on_current_step();
+        let go = primary_button(
+            "hikari-history-go",
+            SharedString::from(self.go_to_step_label(cx)),
+            can_go,
+            cx,
+        )
+        .when(can_go, |button| {
+            button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.go_to_selected_step(cx);
+            }))
+        });
 
         div()
             .id("hikari-history-panel")
+            .key_context("HistoryPanel")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .size_full()
-            .bg(bg)
-            .text_color(text)
-            .p(px(ThemeMetrics::SPACING[2]))
+            .p(px(MARGIN))
+            .type_role(TypeRole::BODY, cx)
             .flex()
             .flex_col()
-            .gap(px(ThemeMetrics::SPACING[1]))
+            .gap(px(SPACING))
+            .text_color(colour_to_rgba(roles.text()))
+            .children(document_name.map(|name| {
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name)
+            }))
             .child(
                 div()
-                    .flex()
-                    .flex_row_for(dir)
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(border)
-                    .pb(px(ThemeMetrics::SPACING[1]))
-                    .child(title)
-                    .child(go_btn),
+                    .w_full()
+                    .text_color(colour_to_rgba(roles.muted()))
+                    .child(count),
             )
-            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .p(px(1.0))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.line()))
+                    .child(
+                        div()
+                            .id("hikari-history-list")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    ),
+            )
+            .child(div().flex().child(go))
+    }
+}
+
+pub struct HistoryPanelRegistration;
+
+impl PanelRegistration for HistoryPanelRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let mut desc = PanelDescriptor::new(PANEL_HISTORY, "main-window-history-ad218f7e");
+        desc.icon = Some(Cow::Borrowed("history"));
+        desc.minimum_body_hint = gpui::size(px(220.0), px(160.0));
+        desc.toggle_command = Some(Cow::Borrowed("GLOBAL_HISTORY"));
+        desc
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let workspace = cx.global::<WorkspaceHandle>().0.clone();
+        let i18n = i18n.clone();
+        let entity = cx.new(|cx| HistoryPanelView::new(workspace, i18n, cx));
+        DockPanelEntry::new(meta, entity)
     }
 }

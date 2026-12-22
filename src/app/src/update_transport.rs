@@ -37,7 +37,7 @@ impl HttpsUpdateTransport {
         test_feed: Option<String>,
     ) -> Self {
         Self {
-            agent: https_agent(None),
+            agent: release_agent(),
             user_agent: format!("HikariSub/{version}"),
             progress,
             cancel: None,
@@ -91,7 +91,8 @@ impl HttpsUpdateTransport {
                 }
                 host
             };
-            let mut request = self.agent.get(&next).header("User-Agent", &self.user_agent);
+            let mut request =
+                ureq::http::Request::get(&next).header("User-Agent", &self.user_agent);
             if host.eq_ignore_ascii_case(API_HOST) {
                 request = request.header("Accept", "application/vnd.github+json");
             }
@@ -101,8 +102,10 @@ impl HttpsUpdateTransport {
             if self.is_cancelled() {
                 return Err(FetchError::Io("cancelled".to_owned()));
             }
-            let response = request
-                .call()
+            let request = request
+                .body(())
+                .map_err(|err| FetchError::Io(err.to_string()))?;
+            let response = hikari_net_sys::send(&self.agent, request)
                 .map_err(|err| FetchError::Io(err.to_string()))?;
             let status = response.status().as_u16();
             if matches!(status, 301 | 302 | 303 | 307 | 308) {
@@ -170,26 +173,12 @@ impl HttpsUpdateTransport {
     }
 }
 
-pub(crate) fn https_agent(timeout: Option<Duration>) -> ureq::Agent {
-    let native = rustls_native_certs::load_native_certs();
-    let certs: Vec<ureq::tls::Certificate<'static>> = native
-        .certs
-        .into_iter()
-        .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned())
-        .collect();
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::new_with_certs(&certs))
-        .build();
-    let config = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .timeout_global(timeout)
-        .build();
-    ureq::Agent::new_with_config(config)
+fn release_agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(hikari_net_sys::client_config(|config| {
+        config
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+    }))
 }
 
 pub(crate) fn origin_of(url: &str) -> Option<&str> {
