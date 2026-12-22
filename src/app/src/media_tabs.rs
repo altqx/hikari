@@ -43,7 +43,7 @@ pub(crate) fn install_media_tabs(cx: &mut App) {
     };
     cx.subscribe(&workspace, |workspace, event: &WorkspaceChanged, cx| {
         if let WorkspaceChanged::Opened(document) = event {
-            let path = workspace.read(cx).destination(*document).map(PathBuf::from);
+            let path = workspace.read(cx).source_file(*document).map(PathBuf::from);
             let videos = &mut cx.default_global::<MediaTabs>().launch_videos;
             if let Some(video) = path.and_then(|path| videos.remove(&path)) {
                 give_tab_video(*document, video, cx);
@@ -119,6 +119,13 @@ pub(crate) fn pair_launch_video(subtitles: PathBuf, video: PathBuf, cx: &mut App
     cx.default_global::<MediaTabs>()
         .launch_videos
         .insert(subtitles, video);
+}
+
+/// Forgets the video of a subtitle file that could not be opened.
+pub(crate) fn drop_launch_video(subtitles: &Path, cx: &mut App) {
+    cx.default_global::<MediaTabs>()
+        .launch_videos
+        .remove(subtitles);
 }
 
 pub(crate) fn open_video_in_new_tab(video: PathBuf, cx: &mut App) {

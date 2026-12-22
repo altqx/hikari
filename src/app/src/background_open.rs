@@ -25,6 +25,7 @@ use hikari_workspace::{
 };
 use serde_json::json;
 
+use crate::media_tabs::drop_launch_video;
 use crate::video_wiring::{LiveVideoHandle, renderer_script};
 
 const ERROR_TOAST_TTL: Duration = Duration::from_secs(6);
@@ -231,9 +232,10 @@ impl BackgroundOpenService {
                     }
                 }
                 LoadCompletion::Failed { path, error } => {
+                    drop_launch_video(path, cx);
                     push_load_error_toast(path, error, cx);
                 }
-                LoadCompletion::Cancelled { .. } => {}
+                LoadCompletion::Cancelled { path } => drop_launch_video(path, cx),
             }
         }
 

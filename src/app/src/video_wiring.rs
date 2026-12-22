@@ -38,7 +38,8 @@ use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFa
 use serde_json::json;
 
 use crate::media_tabs::{
-    media_path, open_video_in_new_tab, pair_launch_video, video_asked, video_shown,
+    drop_launch_video, media_path, open_video_in_new_tab, pair_launch_video, video_asked,
+    video_shown,
 };
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot, SubtitleDrawing};
@@ -679,6 +680,7 @@ pub fn drain_launch_files(cx: &mut App) {
     if !crate::background_open::try_open_launch_subtitles(&subtitles, cx) {
         for sub_path in subtitles {
             if let Err(err) = open_subtitle_file(&sub_path, cx) {
+                drop_launch_video(&sub_path, cx);
                 eprintln!("launch subtitle open skipped: {err}");
             }
         }
@@ -1062,9 +1064,14 @@ mod tests {
             Some((media_path(PathBuf::from("/v/first.mkv")), 10))
         );
 
-        let [third, fourth] = cx.update(|cx| {
-            [("/v/3.ass", "/v/3.mkv"), ("/v/4.ass", "/v/4.mkv")].map(|(subtitles, video)| {
-                pair_launch_video(PathBuf::from(subtitles), PathBuf::from(video), cx);
+        let [unopened, third, fourth] = cx.update(|cx| {
+            ["unopened", "3", "4"].map(|name| {
+                let subtitles = format!("/v/{name}.ass");
+                let video = PathBuf::from(format!("/v/{name}.mkv"));
+                pair_launch_video(PathBuf::from(&subtitles), video, cx);
+                if name == "unopened" {
+                    drop_launch_video(Path::new(&subtitles), cx);
+                }
                 let loaded = load_subtitle(b"[Events]\n", "ass").expect("script");
                 workspace.update(cx, |workspace, cx| {
                     let document = SubtitleDocument::new(loaded.document);
@@ -1080,6 +1087,8 @@ mod tests {
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/3.mkv"))));
         show(fourth, cx);
         assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
+        show(unopened, cx);
+        assert_eq!(live.path(), None, "its file failed to open the first time");
     }
 
     #[gpui::test]
