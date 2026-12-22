@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent,
+    App, Bounds, DispatchPhase, Div, ElementId, FocusHandle, IntoElement, KeyDownEvent, ListState,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce,
     ScrollDelta, ScrollEvent, SharedString, Stateful, Window, accesskit, canvas, div, point,
     prelude::*, px, size,
@@ -530,11 +530,48 @@ pub enum ScrollBarStyle {
     Grid,
 }
 
-/// A vertical scroll bar for a `gpui::ScrollHandle`, painted and dragged the way Qt did.
+#[derive(Clone)]
+enum Scrolled {
+    Area(gpui::ScrollHandle),
+    List(ListState),
+}
+
+impl Scrolled {
+    fn viewport(&self) -> f32 {
+        f32::from(match self {
+            Self::Area(handle) => handle.bounds().size.height,
+            Self::List(list) => list.viewport_bounds().size.height,
+        })
+    }
+
+    fn max_offset(&self) -> f32 {
+        f32::from(match self {
+            Self::Area(handle) => handle.max_offset().y,
+            Self::List(list) => list.max_offset_for_scrollbar().y,
+        })
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        match self {
+            Self::Area(handle) => handle.offset(),
+            Self::List(list) => list.scroll_px_offset_for_scrollbar(),
+        }
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        match self {
+            Self::Area(handle) => handle.set_offset(offset),
+            Self::List(list) => list.set_offset_from_scrollbar(offset),
+        }
+    }
+}
+
+/// A vertical scroll bar for a `gpui::ScrollHandle` or a `gpui::list`, painted and dragged the way
+/// Qt did.
 #[derive(IntoElement)]
 pub struct ScrollBar {
     id: ElementId,
-    handle: gpui::ScrollHandle,
+    handle: Scrolled,
     style: ScrollBarStyle,
     thickness: f32,
 }
@@ -553,13 +590,9 @@ struct ThumbGeometry {
     viewport: f32,
 }
 
-fn thumb_geometry(
-    handle: &gpui::ScrollHandle,
-    track: Bounds<Pixels>,
-    minimum: f32,
-) -> Option<ThumbGeometry> {
-    let viewport = f32::from(handle.bounds().size.height);
-    let content = viewport + f32::from(handle.max_offset().y);
+fn thumb_geometry(handle: &Scrolled, track: Bounds<Pixels>, minimum: f32) -> Option<ThumbGeometry> {
+    let viewport = handle.viewport();
+    let content = viewport + handle.max_offset();
     if content <= viewport + 0.5 {
         return None;
     }
@@ -585,7 +618,16 @@ impl ScrollBar {
     pub fn vertical(id: impl Into<ElementId>, handle: &gpui::ScrollHandle) -> Self {
         Self {
             id: id.into(),
-            handle: handle.clone(),
+            handle: Scrolled::Area(handle.clone()),
+            style: ScrollBarStyle::Fusion,
+            thickness: Self::THICKNESS,
+        }
+    }
+
+    pub fn for_list(id: impl Into<ElementId>, list: &ListState) -> Self {
+        Self {
+            id: id.into(),
+            handle: Scrolled::List(list.clone()),
             style: ScrollBarStyle::Fusion,
             thickness: Self::THICKNESS,
         }
@@ -717,7 +759,7 @@ impl RenderOnce for ScrollBar {
 }
 
 fn scroll_to(
-    handle: &gpui::ScrollHandle,
+    handle: &Scrolled,
     thumb_top: f32,
     track: Bounds<Pixels>,
     length: f32,

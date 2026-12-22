@@ -1,16 +1,17 @@
 mod listed_rows;
 mod recorder;
 mod row_menu;
+mod runs_view;
 
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollHandle,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_automation::{AutomationRun, AutomationRunLine, script_file_name};
+use hikari_automation::script_file_name;
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
@@ -23,7 +24,6 @@ use hikari_theme::ThemeMetrics;
 
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
-use crate::run_log::run_log_line;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
 use crate::widgets::{
     TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
@@ -31,6 +31,7 @@ use crate::widgets::{
 use listed_rows::HeldBack;
 use recorder::Recording;
 use row_menu::{MenuAnchors, menu_anchor};
+use runs_view::RunsView;
 
 pub const COMMAND_LOAD_SCRIPT: &str = "GLOBAL_AUTOMATION_LOAD_SCRIPT";
 pub const COMMAND_RELOAD_AUTOLOAD: &str = "GLOBAL_AUTOMATION_RELOAD_AUTOLOAD";
@@ -75,12 +76,11 @@ pub struct AutomationPanelView {
     view: ManagerView,
     shell_window: WindowId,
     filter: Entity<TextField>,
-    log_filter: Entity<TextField>,
     folded: BTreeSet<&'static str>,
     current: Option<(String, usize)>,
     hovered: Option<(String, usize)>,
     full_errors: BTreeSet<String>,
-    chosen_run: i32,
+    runs: Option<Entity<RunsView>>,
     anchors: MenuAnchors,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -120,30 +120,20 @@ impl AutomationPanelView {
     ) -> Self {
         let filter_hint =
             SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-        let log_hint = SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
         let filter = cx.new(|cx| TextField::new(filter_hint, cx));
-        let log_filter = cx.new(|cx| TextField::new(log_hint, cx));
         let subs = vec![
-            cx.subscribe(&runtime, |this, _, event: &AutomationRuntimeEvent, cx| {
-                if let AutomationRuntimeEvent::RunFinished(_) = event {
-                    this.chosen_run = 0;
-                }
-                cx.notify();
-            }),
+            cx.subscribe(&runtime, |_, _, _: &AutomationRuntimeEvent, cx| cx.notify()),
             cx.observe(&runtime, |_, _, cx| cx.notify()),
             cx.subscribe(&i18n, |this, i18n, _: &LocaleChanged, cx| {
                 let hint =
                     SharedString::from(i18n.read(cx).get("automation-filter-macros").into_owned());
-                let log = SharedString::from(i18n.read(cx).get("automation-filter").into_owned());
                 this.filter.update(cx, |f, _| f.set_placeholder(hint));
-                this.log_filter.update(cx, |f, _| f.set_placeholder(log));
                 cx.notify();
             }),
             cx.subscribe(&filter, |this, _, event: &TextFieldEvent, cx| match event {
                 TextFieldEvent::Down => this.step(1, cx),
                 TextFieldEvent::Edited(_) | TextFieldEvent::Escape => cx.notify(),
             }),
-            cx.subscribe(&log_filter, |_, _, _: &TextFieldEvent, cx| cx.notify()),
         ];
         let mut folded = BTreeSet::new();
         folded.insert("missing");
@@ -162,12 +152,11 @@ impl AutomationPanelView {
             view: ManagerView::Scripts,
             shell_window: WindowId(0),
             filter,
-            log_filter,
             folded,
             current: None,
             hovered: None,
             full_errors: BTreeSet::new(),
-            chosen_run: 0,
+            runs: None,
             anchors: MenuAnchors::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -929,237 +918,13 @@ impl AutomationPanelView {
         .into_any_element()
     }
 
-    fn run_summary(&self, run: &AutomationRun, cx: &App) -> String {
-        if run.state == "running" {
-            let pct = (run.progress >= 0.0).then(|| format!("{} %", run.progress.round()));
-            return match (run.task.is_empty(), pct) {
-                (false, Some(p)) => format!("{} · {p}", run.task),
-                (true, Some(p)) => p,
-                _ => run.task.clone(),
-            };
-        }
-        let word = match run.state.as_str() {
-            "applied" => self.tr("automation-applied", cx).to_string(),
-            "problems" => self.tr("automation-applied-problems-named", cx).to_string(),
-            "cancelled" => self.tr("automation-cancelled-de829e4f", cx).to_string(),
-            "failed" => self.tr("automation-failed-3f4ee3f8", cx).to_string(),
-            _ => String::new(),
-        };
-        let lines = match run.lines.len() {
-            0 => self
-                .tr("automation-nothing-logged-082026da", cx)
-                .to_string(),
-            1 => self.tr("automation-1-line", cx).to_string(),
-            n => {
-                let mut args = FluentArgs::new();
-                args.set("count", n);
-                self.i18n
-                    .read(cx)
-                    .runtime()
-                    .format("automation-lines", &args)
-            }
-        };
-        let duration = duration_text(run.duration_ms.unwrap_or(0));
-        [format!("{word}, {duration}"), run.document.clone(), lines]
-            .into_iter()
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-    }
-
-    fn render_runs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
-        let muted = colour_to_rgba(roles.muted());
-        let runs = self.runtime.read(cx).progress().runs();
-        if runs.count() == 0 {
-            return div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(muted)
-                .child(self.tr("automation-no-macro-has-run-yet", cx))
-                .into_any_element();
-        }
-        let shown = if self.chosen_run > 0 && runs.row_of(self.chosen_run).is_some() {
-            self.chosen_run
-        } else {
-            runs.id_at(0)
-        };
-        let field = colour_to_rgba(roles.field());
-        let line = colour_to_rgba(roles.line());
-        let mut list = div()
-            .id("runList")
-            .max_h(px(5.0 * 52.0 + 2.0))
-            .overflow_y_scroll()
-            .bg(field)
-            .border_1()
-            .border_color(line)
-            .flex()
-            .flex_col();
-        let runs_snapshot: Vec<AutomationRun> = (0..runs.count())
-            .filter_map(|i| runs.run_at(i).cloned())
-            .collect();
-        for (row, run) in runs_snapshot.iter().enumerate() {
-            let chosen = run.id == shown;
-            let (role, tint) = match run.state.as_str() {
-                "applied" => ("run-applied", roles.text()),
-                "problems" => ("notice-warning", roles.warning()),
-                "cancelled" => ("run-cancelled", roles.warning()),
-                "failed" => ("notice-error", roles.danger()),
-                _ => ("run-busy", roles.text()),
-            };
-            let id = run.id;
-            let mut item = div()
-                .id(("run", row))
-                .relative()
-                .flex()
-                .flex_row()
-                .gap(px(10.0))
-                .px(px(10.0))
-                .py(px(6.0))
-                .cursor_pointer()
-                .child(div().pt(px(1.0)).child(icon(role, 16.0, tint, window, cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(colour_to_rgba(roles.text()))
-                                        .child(run.macro_name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_color(muted)
-                                        .child(run.script.clone()),
-                                )
-                                .child(div().text_color(muted).child(format!(
-                                    "{:02}:{:02}",
-                                    run.started.hour, run.started.minute
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(small_px(window, 1.0))
-                                .text_color(muted)
-                                .child(self.run_summary(run, cx)),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.chosen_run = id;
-                    cx.notify();
-                }));
-            if chosen {
-                item = item.bg(colour_to_rgba(roles.select())).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(2.0))
-                        .bg(colour_to_rgba(roles.accent())),
-                );
-            } else {
-                let raised = colour_to_rgba(roles.raised());
-                item = item.hover(move |s| s.bg(raised));
-            }
-            if row > 0 {
-                item = item.border_t_1().border_color(line);
-            }
-            list = list.child(item);
-        }
-
-        let filter = self.log_filter.read(cx).text().trim().to_lowercase();
-        let run = runs.run(shown).cloned();
-        let lines: Vec<AutomationRunLine> = run
-            .as_ref()
-            .map(|r| {
-                r.lines
-                    .iter()
-                    .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-                    .cloned()
-                    .collect()
+    fn runs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<RunsView> {
+        self.runs
+            .get_or_insert_with(|| {
+                let (runtime, i18n) = (self.runtime.clone(), self.i18n.clone());
+                cx.new(|cx| RunsView::new(runtime, i18n, window, cx))
             })
-            .unwrap_or_default();
-        let total = run.as_ref().map_or(0, |r| r.lines.len());
-        let copy_text = runs.text(
-            shown,
-            false,
-            |l| filter.is_empty() || l.text.to_lowercase().contains(&filter),
-            false,
-        );
-        let can_copy = !lines.is_empty();
-        let tools = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .child(div().flex_1().child(self.log_filter.clone()))
-            .child(
-                icon_tool_button("runLogCopy", "edit-copy", can_copy, window, cx)
-                    .a11y_button(self.tr("automation-copy", cx))
-                    .hk_tooltip(self.tr("automation-copy-the-lines-shown", cx))
-                    .when(can_copy, |b| {
-                        b.on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                        })
-                    }),
-            );
-        let mono_size = small_px(window, 1.0);
-        let mut log = div()
-            .id("runLog")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .bg(field)
-            .border_1()
-            .border_color(line)
-            .p(px(4.0))
-            .flex()
-            .flex_col();
-        if lines.is_empty() {
-            log = log
-                .items_center()
-                .justify_center()
-                .child(div().text_color(muted).child(if total > 0 {
-                    self.tr("automation-no-lines-match", cx)
-                } else {
-                    self.tr("automation-nothing-logged-fd0c978b", cx)
-                }));
-        } else {
-            for (index, line) in lines.iter().enumerate() {
-                log = log.child(run_log_line(index, line, mono_size, true, window, cx));
-            }
-        }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(8.0))
-            .child(list)
-            .child(tools)
-            .child(log)
-            .into_any_element()
+            .clone()
     }
 
     fn render_recommended(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1302,14 +1067,19 @@ impl Render for AutomationPanelView {
         }
         if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run()) {
             self.view = ManagerView::Runs;
-            self.chosen_run = run;
+            self.runs(window, cx)
+                .update(cx, |runs, cx| runs.choose(run, cx));
         }
         self.shell_window = Self::shell_window(window, cx);
         let roles = active_theme(cx).roles;
         let header = self.render_header(window, cx);
         let body = match self.view {
             ManagerView::Scripts => self.render_scripts(window, cx),
-            ManagerView::Runs => self.render_runs(window, cx),
+            ManagerView::Runs => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.runs(window, cx))
+                .into_any_element(),
             ManagerView::Recommended => self.render_recommended(window, cx),
         };
         div()
