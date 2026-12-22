@@ -1175,7 +1175,7 @@ impl DialogContent for AutosavesWindow {
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .children(self.delete_older_popover(cx));
         vec![older.into_any_element()]
