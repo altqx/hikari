@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -181,6 +181,7 @@ struct RunningProcess {
 #[derive(Default)]
 struct StartedTable {
     processes: BTreeMap<String, RunningProcess>,
+    runs_stopped: BTreeMap<String, Arc<AtomicBool>>,
     reserved: BTreeMap<String, usize>,
 }
 
@@ -418,6 +419,14 @@ impl PluginPrograms {
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(1, MAX_TIMEOUT_MS);
 
+        let stopped = Arc::clone(
+            self.started
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .runs_stopped
+                .entry(plugin_id.to_owned())
+                .or_default(),
+        );
         let StartedProcess {
             handle: mut child,
             stdin: mut stdin_pipe,
@@ -439,7 +448,7 @@ impl PluginPrograms {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         let mut timed_out = false;
         let status = loop {
-            if too_large.load(Ordering::SeqCst) {
+            if too_large.load(Ordering::SeqCst) || stopped.load(Ordering::SeqCst) {
                 child.kill_tree();
                 break child.wait();
             }
@@ -463,6 +472,12 @@ impl PluginPrograms {
         let (stdout_bytes, out_overflow) = out_handle.join().unwrap_or((Vec::new(), false));
         let (stderr_bytes, err_overflow) = err_handle.join().unwrap_or((Vec::new(), false));
 
+        if stopped.load(Ordering::SeqCst) {
+            return Err(ProgramError::Refused {
+                reason: "stopped".to_owned(),
+                message: format!("{} was stopped with its plugin", req.program),
+            });
+        }
         if timed_out {
             return Err(ProgramError::Refused {
                 reason: "timed_out".to_owned(),
@@ -734,6 +749,9 @@ impl PluginPrograms {
     pub fn end(&self, plugin_id: &str) {
         let mut to_kill = Vec::new();
         if let Ok(mut table) = self.started.lock() {
+            if let Some(stopped) = table.runs_stopped.remove(plugin_id) {
+                stopped.store(true, Ordering::SeqCst);
+            }
             let keys: Vec<String> = table
                 .processes
                 .iter()
@@ -761,6 +779,9 @@ impl PluginPrograms {
     pub fn end_all(&self) {
         let mut to_kill = Vec::new();
         if let Ok(mut table) = self.started.lock() {
+            for (_, stopped) in std::mem::take(&mut table.runs_stopped) {
+                stopped.store(true, Ordering::SeqCst);
+            }
             for (_, p) in std::mem::take(&mut table.processes) {
                 to_kill.push(p);
             }

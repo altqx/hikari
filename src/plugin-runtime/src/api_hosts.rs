@@ -43,7 +43,36 @@ impl FileHost for DiskFiles<'_> {
     }
 }
 
-struct Programs<'a>(&'a PluginPrograms);
+struct Programs<'a> {
+    programs: &'a PluginPrograms,
+    run: Option<ProgramRunCall>,
+}
+
+/// A `programs.run` that passed every check and waits to run; it blocks until the program ends.
+pub struct ProgramRunCall {
+    caller: ProgramCaller,
+    request: ProgramRunRequest,
+}
+
+impl ProgramRunCall {
+    pub fn run(self, programs: &PluginPrograms) -> ApiResult {
+        match programs.run(&self.caller, &self.request) {
+            Ok(out) => Ok(json!({
+                "exitCode": out.exit_code,
+                "stdout": out.stdout,
+                "stderr": out.stderr,
+                "encoding": out.encoding.as_str(),
+            })),
+            Err(err) => program_failure(&err),
+        }
+    }
+}
+
+/// What a plugin's API call came to.
+pub enum PluginCallOutcome {
+    Done(ApiResult),
+    Run(ProgramRunCall),
+}
 
 fn program_failure(err: &ProgramError) -> ApiResult {
     let message = match err {
@@ -96,19 +125,15 @@ fn request_of(call: ProgramCall) -> ProgramRunRequest {
 
 impl ProgramHost for Programs<'_> {
     fn run(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        match self.0.run(&caller_of(caller), &request_of(call)) {
-            Ok(out) => Ok(json!({
-                "exitCode": out.exit_code,
-                "stdout": out.stdout,
-                "stderr": out.stderr,
-                "encoding": out.encoding.as_str(),
-            })),
-            Err(err) => program_failure(&err),
-        }
+        self.run = Some(ProgramRunCall {
+            caller: caller_of(caller),
+            request: request_of(call),
+        });
+        Ok(Value::Null)
     }
 
     fn start(&mut self, caller: &Caller, call: ProgramCall) -> ApiResult {
-        match self.0.start(&caller_of(caller), &request_of(call)) {
+        match self.programs.start(&caller_of(caller), &request_of(call)) {
             Ok(process) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
@@ -116,14 +141,14 @@ impl ProgramHost for Programs<'_> {
 
     fn send(&mut self, caller: &Caller, process: &str, data: &str, close: bool) -> ApiResult {
         let data = (!data.is_empty()).then_some(data);
-        match self.0.send(&caller_of(caller), process, data, close) {
+        match self.programs.send(&caller_of(caller), process, data, close) {
             Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
     }
 
     fn stop(&mut self, caller: &Caller, process: &str) -> ApiResult {
-        match self.0.stop(&caller_of(caller), process) {
+        match self.programs.stop(&caller_of(caller), process) {
             Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
@@ -168,17 +193,21 @@ impl PluginApiSession {
         self.granted.insert(permission.to_owned(), (path, writable));
     }
 
+    /// Makes a call, except for running a program to its end, which the caller does off the UI thread.
     pub fn call(
         &mut self,
         programs: &PluginPrograms,
         reach: PluginApiReach<'_>,
         operation: &str,
         params: &Value,
-    ) -> ApiResult {
+    ) -> PluginCallOutcome {
         let mut files = DiskFiles {
             app_places: reach.app_places,
         };
-        let mut programs = Programs(programs);
+        let mut programs = Programs {
+            programs,
+            run: None,
+        };
         let mut host = ApiHost {
             files: Some(&mut files),
             programs: Some(&mut programs),
@@ -186,7 +215,11 @@ impl PluginApiSession {
             problems: reach.problems,
             ..ApiHost::default()
         };
-        self.api.call(&mut host, &self.caller, operation, params)
+        let result = self.api.call(&mut host, &self.caller, operation, params);
+        match programs.run {
+            Some(run) => PluginCallOutcome::Run(run),
+            None => PluginCallOutcome::Done(result),
+        }
     }
 
     /// Answers `files.open` for the plugin's data folder or a granted folder, without a dialog.

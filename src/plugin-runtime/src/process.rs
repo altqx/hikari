@@ -39,7 +39,7 @@ pub struct HostLaunchConfig {
 }
 
 impl HostLaunchConfig {
-    fn load_request(&self, locale: &str) -> HostRequest {
+    fn load_request(&self, locale: &str, settings_json: &str) -> HostRequest {
         HostRequest::Load {
             plugin_id: self.plugin_id.clone(),
             version: self.version.clone(),
@@ -48,7 +48,7 @@ impl HostLaunchConfig {
             plugin_dir: Some(self.plugin_root.clone()),
             locale: locale.to_owned(),
             tier: self.tier,
-            settings_json: "{}".to_owned(),
+            settings_json: settings_json.to_owned(),
             memory_cap_bytes: PLUGIN_MEMORY_CAP_BYTES,
             background: self.background,
         }
@@ -413,6 +413,7 @@ pub struct PluginProcess {
     launcher: Arc<dyn HostLauncher>,
     sink: HostMessageSink,
     locale: String,
+    settings_json: String,
     link: Option<Box<dyn HostLink>>,
     state: ProcessState,
     load_error: String,
@@ -437,6 +438,7 @@ impl PluginProcess {
             launcher,
             sink,
             locale: String::new(),
+            settings_json: "{}".to_owned(),
             link: None,
             state: ProcessState::Idle,
             load_error: String::new(),
@@ -462,6 +464,11 @@ impl PluginProcess {
     /// The language the plugin gets at its next start.
     pub fn set_locale(&mut self, locale: &str) {
         locale.clone_into(&mut self.locale);
+    }
+
+    /// The settings the plugin gets at its next start; it asks for later changes itself.
+    pub fn set_settings(&mut self, settings_json: String) {
+        self.settings_json = settings_json;
     }
 
     /// Why the last load failed.
@@ -720,7 +727,7 @@ impl PluginProcess {
     fn request_of(&self, unit: &Unit) -> HostRequest {
         let plugin_id = self.config.plugin_id.clone();
         match unit {
-            Unit::Load => self.config.load_request(&self.locale),
+            Unit::Load => self.config.load_request(&self.locale, &self.settings_json),
             Unit::Command {
                 command, args, via, ..
             } => HostRequest::RunCommand {

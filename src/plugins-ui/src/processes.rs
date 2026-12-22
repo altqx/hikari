@@ -12,7 +12,7 @@ use hikari_plugin_runtime::process::{
     PluginProcess, ProcessState, StopReason, Via, Work,
 };
 use hikari_shell::{I18nHandle, ToastLevel};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
 use crate::runtime::PluginRuntimeGlobal;
@@ -213,6 +213,12 @@ pub fn start_plugin(plugin: &str, cx: &mut App) {
         process.set_locale(&locale);
         process.start(now);
     });
+}
+
+/// Sets the settings `plugin` gets when it next starts.
+pub fn set_start_settings(plugin: &str, settings: &Map<String, Value>, cx: &mut App) {
+    let settings = serde_json::to_string(settings).unwrap_or_default();
+    with_process(plugin, cx, |process, _| process.set_settings(settings));
 }
 
 pub fn plugin_process_state(plugin: &str, cx: &App) -> Option<ProcessState> {

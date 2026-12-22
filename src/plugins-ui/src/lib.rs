@@ -27,7 +27,7 @@ pub use panel::{
 pub use processes::{
     PluginCall, PluginsChanged, answer_plugin, cancel_plugin_job, deliver_to_plugin,
     end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,
-    plugin_process_state, queue_plugin_command, start_plugin,
+    plugin_process_state, queue_plugin_command, set_start_settings, start_plugin,
 };
 pub use runtime::{
     CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hikari_api::host::{DocumentHost, WorkspaceDocument};
+use hikari_api::registry::ApiResult;
 use hikari_api::{AppPlaces, ProblemField, ProblemSeverity, Problems};
 use hikari_automation::{
     DiagnosticSeverity, LanguageField, LanguageProblem, LanguageProblemFix,
@@ -9,7 +10,9 @@ use hikari_automation::{
 use hikari_document::{DocumentId, DocumentSession, Selection};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
-use hikari_plugin_runtime::api_hosts::{PluginApiReach, PluginApiSession};
+use hikari_plugin_runtime::api_hosts::{
+    PluginApiReach, PluginApiSession, PluginCallOutcome, ProgramRunCall,
+};
 use hikari_plugin_runtime::programs::PluginPrograms;
 use serde_json::Value;
 
@@ -88,6 +91,23 @@ fn answer(value: &Value) -> ServiceReply {
     }
 }
 
+fn answer_of(result: ApiResult) -> ServiceReply {
+    match result {
+        Ok(value) => answer(&value),
+        Err(err) => refusal(&err.code, err.message.clone()),
+    }
+}
+
+pub(super) enum Served {
+    Now(ServiceReply),
+    Run(ProgramRunCall),
+}
+
+/// Runs a program to its end; this blocks, so never on the UI thread.
+pub(super) fn run_program(run: ProgramRunCall, programs: &PluginPrograms) -> ServiceReply {
+    answer_of(run.run(programs))
+}
+
 /// Serves a plugin's API, files and setting calls from the open documents' snapshots, its
 /// folders and its programs; problems it sets join the Problems list.
 pub(super) fn serve(
@@ -96,43 +116,17 @@ pub(super) fn serve(
     plugin: &str,
     call: ServiceCall,
     app_places: &dyn Fn() -> AppPlaces,
-) -> ServiceReply {
+) -> Served {
     match call {
-        ServiceCall::SettingGet { id } => match lock(&shared.plugins)
-            .get(plugin)
-            .and_then(|p| p.settings.get(&id).cloned())
-        {
-            Some(value) => answer(&value),
-            None => refusal("not_found", "The setting isn’t set."),
-        },
+        ServiceCall::FilesCall {
+            operation,
+            params_json,
+        } if operation == "files.open" => Served::Now(open_file(shared, plugin, &params_json)),
         ServiceCall::ApiCall {
             operation,
             params_json,
-        } => api_call(
-            shared,
-            programs,
-            plugin,
-            &operation,
-            &params_json,
-            app_places,
-        ),
-        ServiceCall::FilesCall {
-            operation,
-            params_json,
-        } if operation == "files.open" => {
-            let Ok(params) = serde_json::from_str::<Value>(&params_json) else {
-                return refusal("invalid_params", "params aren't JSON");
-            };
-            let mut state = lock(&shared.api);
-            let Some(session) = session_of(shared, &mut state, plugin) else {
-                return refusal("unavailable", "Plugin is not running.");
-            };
-            match session.open(&params) {
-                Ok(value) => answer(&value),
-                Err(message) => refusal("not_granted", message),
-            }
         }
-        ServiceCall::FilesCall {
+        | ServiceCall::FilesCall {
             operation,
             params_json,
         } => api_call(
@@ -143,11 +137,34 @@ pub(super) fn serve(
             &params_json,
             app_places,
         ),
-        _ => ServiceReply {
+        ServiceCall::SettingGet { id } => Served::Now(
+            match lock(&shared.plugins)
+                .get(plugin)
+                .and_then(|p| p.settings.get(&id).cloned())
+            {
+                Some(value) => answer(&value),
+                None => refusal("not_found", "The setting isn’t set."),
+            },
+        ),
+        _ => Served::Now(ServiceReply {
             ok: false,
             payload_json: None,
             error: Some(PluginRpcError::unknown_operation("host service")),
-        },
+        }),
+    }
+}
+
+fn open_file(shared: &Shared, plugin: &str, params_json: &str) -> ServiceReply {
+    let Ok(params) = serde_json::from_str::<Value>(params_json) else {
+        return refusal("invalid_params", "params aren't JSON");
+    };
+    let mut state = lock(&shared.api);
+    let Some(session) = session_of(shared, &mut state, plugin) else {
+        return refusal("unavailable", "Plugin is not running.");
+    };
+    match session.open(&params) {
+        Ok(value) => answer(&value),
+        Err(message) => refusal("not_granted", message),
     }
 }
 
@@ -179,24 +196,24 @@ fn api_call(
     operation: &str,
     params_json: &str,
     app_places: &dyn Fn() -> AppPlaces,
-) -> ServiceReply {
+) -> Served {
     let Ok(params) = serde_json::from_str::<Value>(params_json) else {
-        return refusal("invalid_params", "params aren't JSON");
+        return Served::Now(refusal("invalid_params", "params aren't JSON"));
     };
     let mut state = lock(&shared.api);
     let Some(session) = session_of(shared, &mut state, plugin) else {
-        return refusal("unavailable", "Plugin is not running.");
+        return Served::Now(refusal("unavailable", "Plugin is not running."));
     };
     let mut problems = Problems::new();
-    let result = if reaches_documents(operation) {
+    let outcome = if reaches_documents(operation) {
         let mut snapshots = lock(&shared.snapshots);
         let reach = PluginApiReach {
             app_places,
             documents: Some(&mut *snapshots),
             problems: Some(&mut problems),
         };
-        let result = session.call(programs, reach, operation, &params);
-        if result.is_ok() {
+        let outcome = session.call(programs, reach, operation, &params);
+        if matches!(&outcome, PluginCallOutcome::Done(Ok(_))) {
             let document = params
                 .get("document")
                 .and_then(Value::as_u64)
@@ -211,7 +228,7 @@ fn api_call(
                 _ => {}
             }
         }
-        result
+        outcome
     } else {
         let reach = PluginApiReach {
             app_places,
@@ -220,9 +237,9 @@ fn api_call(
         };
         session.call(programs, reach, operation, &params)
     };
-    match result {
-        Ok(value) => answer(&value),
-        Err(err) => refusal(&err.code, err.message.clone()),
+    match outcome {
+        PluginCallOutcome::Done(result) => Served::Now(answer_of(result)),
+        PluginCallOutcome::Run(run) => Served::Run(run),
     }
 }
 

@@ -52,7 +52,8 @@ pub struct PluginsUnsandboxed(pub bool);
 
 impl Global for PluginsUnsandboxed {}
 
-pub type PluginApiHandler = Rc<dyn Fn(&mut App, &str, ServiceCall) -> ServiceReply>;
+/// Returns the reply, or `None` when it will come later through [`answer_plugin`].
+pub type PluginApiHandler = Rc<dyn Fn(&mut App, &PluginCall, ServiceCall) -> Option<ServiceReply>>;
 
 /// Answers the API, files and setting calls of plugins that the plugins UI doesn't serve itself.
 #[derive(Clone, Default)]
@@ -65,13 +66,14 @@ impl PluginApiFallback {
         self.0 = Some(handler);
     }
 
-    fn answer(&self, cx: &mut App, plugin: &str, call: ServiceCall) -> ServiceReply {
-        match &self.0 {
-            Some(handler) => handler(cx, plugin, call),
-            None => ServiceReply::refused(PluginRpcError::refused(
+    fn answer(cx: &mut App, call: &PluginCall, request: ServiceCall) -> Option<ServiceReply> {
+        let handler = cx.default_global::<Self>().0.clone();
+        match handler {
+            Some(handler) => handler(cx, call, request),
+            None => Some(ServiceReply::refused(PluginRpcError::refused(
                 "unavailable",
                 "HikariSub offers no API here",
-            )),
+            ))),
         }
     }
 }
@@ -462,7 +464,13 @@ fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceR
     }
 }
 
-fn api_call(plugin: &str, operation: String, params_json: String, cx: &mut App) -> ServiceReply {
+fn api_call(
+    call: &PluginCall,
+    operation: String,
+    params_json: String,
+    cx: &mut App,
+) -> Option<ServiceReply> {
+    let plugin = call.plugin();
     let allowed = parsed(&params_json).and_then(|params| {
         if operation.starts_with("files.") {
             return Ok(params);
@@ -476,17 +484,16 @@ fn api_call(plugin: &str, operation: String, params_json: String, cx: &mut App) 
     });
     let params = match allowed {
         Ok(params) => params,
-        Err(error) => return ServiceReply::refused(error),
+        Err(error) => return Some(ServiceReply::refused(error)),
     };
     if operation == "status_items.set" {
-        return set_status_item(plugin, &params, cx);
+        return Some(set_status_item(plugin, &params, cx));
     }
-    let call = ServiceCall::ApiCall {
+    let request = ServiceCall::ApiCall {
         operation,
         params_json,
     };
-    let host = cx.default_global::<PluginApiFallback>().clone();
-    host.answer(cx, plugin, call)
+    PluginApiFallback::answer(cx, call, request)
 }
 
 fn save_own_setting(plugin: &str, id: &str, value_json: &str, cx: &mut App) -> ServiceReply {
@@ -549,13 +556,18 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
         ServiceCall::ApiCall {
             operation,
             params_json,
-        } => api_call(&plugin, operation, params_json, cx),
+        } => match api_call(&call, operation, params_json, cx) {
+            Some(reply) => reply,
+            None => return,
+        },
         ServiceCall::SettingSet { id, value_json } => {
             save_own_setting(&plugin, &id, &value_json, cx)
         }
         request @ (ServiceCall::FilesCall { .. } | ServiceCall::SettingGet { .. }) => {
-            let host = cx.default_global::<PluginApiFallback>().clone();
-            host.answer(cx, &plugin, request)
+            match PluginApiFallback::answer(cx, &call, request) {
+                Some(reply) => reply,
+                None => return,
+            }
         }
         _ => ServiceReply::refused(PluginRpcError::unknown_operation("host service")),
     };

@@ -126,8 +126,8 @@ impl HostCallbacks for IpcCallbacks {
     }
 
     fn setting_get(&mut self, id: &str) -> Option<String> {
-        if let Some(value) = self.local_settings.get(id) {
-            return Some(value.clone());
+        if !self.bidirectional {
+            return self.local_settings.get(id).cloned();
         }
         self.answer(&ServiceCall::SettingGet { id: id.to_owned() })
             .ok()
@@ -651,7 +651,7 @@ mod tests {
             next_call_id: Arc::new(AtomicU64::new(1)),
             session: 1,
             run: 1,
-            local_settings: HashMap::new(),
+            local_settings: HashMap::from([("size".to_owned(), "1".to_owned())]),
             bidirectional: true,
         };
         assert_eq!(

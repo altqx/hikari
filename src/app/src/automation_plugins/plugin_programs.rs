@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
+use futures::channel::oneshot;
 use gpui::{App, AppContext as _, Global};
 use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
@@ -27,8 +28,10 @@ use hikari_plugin_protocol::manifest::{
 };
 use hikari_plugin_protocol::project_plugins::{ProjectPlugins, project_settings};
 use hikari_plugin_protocol::wire::ServiceCall;
+use hikari_plugin_runtime::api_hosts::ProgramRunCall;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
+use hikari_plugin_runtime::process::ProcessState;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
 use hikari_plugin_runtime::programs::{
     PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
@@ -36,8 +39,8 @@ use hikari_plugin_runtime::programs::{
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugins_ui::manager::PluginManagerController;
 use hikari_plugins_ui::{
-    PluginApiFallback, PluginRuntimeGlobal, emit_plugin_event, plugin_secrets,
-    report_program_refusal, start_plugin,
+    PluginApiFallback, PluginCall, PluginRuntimeGlobal, answer_plugin, emit_plugin_event,
+    plugin_process_state, plugin_secrets, report_program_refusal, set_start_settings, start_plugin,
 };
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, SandboxLauncher as _, StartedProcess};
 use hikari_settings::{WindowId, ids};
@@ -251,9 +254,18 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let api_shared = global.shared.clone();
     let api_programs = global.programs.clone();
     cx.default_global::<PluginApiFallback>().set(Rc::new(
-        move |cx: &mut App, plugin: &str, call: ServiceCall| {
-            let places = || app_places(cx);
-            plugin_api::serve(&api_shared, &api_programs, plugin, call, &places)
+        move |cx: &mut App, call: &PluginCall, request: ServiceCall| {
+            let served =
+                plugin_api::serve(&api_shared, &api_programs, call.plugin(), request, &|| {
+                    app_places(cx)
+                });
+            match served {
+                plugin_api::Served::Now(reply) => Some(reply),
+                plugin_api::Served::Run(run) => {
+                    run_program_for(call.clone(), run, Arc::clone(&api_programs), cx);
+                    None
+                }
+            }
         },
     ));
     if !cx.has_global::<ExternalProblemsHandle>() {
@@ -329,6 +341,24 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
         }
     }
     out
+}
+
+fn run_program_for(
+    call: PluginCall,
+    run: ProgramRunCall,
+    programs: Arc<PluginPrograms>,
+    cx: &mut App,
+) {
+    let (done, ended) = oneshot::channel();
+    thread::spawn(move || {
+        let _ = done.send(plugin_api::run_program(run, &programs));
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(reply) = ended.await {
+            cx.update(|cx| answer_plugin(&call, &reply, cx));
+        }
+    })
+    .detach();
 }
 
 fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
@@ -433,6 +463,11 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
             Some(plugin.as_str()),
             cx,
         );
+    }
+    for plugin in &tracked.started {
+        if plugin_process_state(plugin, cx) == Some(ProcessState::Stopped) {
+            global.programs.end(plugin);
+        }
     }
     if global.shared.problems_dirty.swap(false, Ordering::SeqCst) || docs_changed {
         paint_problems(global, tracked, cx);
@@ -617,6 +652,9 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
         }
     }
     *lock(&global.shared.plugins) = plugins.iter().cloned().collect();
+    for (id, entry) in &plugins {
+        set_start_settings(id, &entry.settings, cx);
+    }
     let resettled: Vec<String> = plugins
         .iter()
         .filter(|(id, entry)| {

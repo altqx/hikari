@@ -6,7 +6,7 @@ use hikari_api::AppPlaces;
 use hikari_api::registry::ApiResult;
 use hikari_os_hooks::OsSandbox;
 use hikari_plugin_protocol::manifest::Manifest;
-use hikari_plugin_runtime::api_hosts::{PluginApiReach, PluginApiSession};
+use hikari_plugin_runtime::api_hosts::{PluginApiReach, PluginApiSession, PluginCallOutcome};
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
@@ -93,7 +93,10 @@ impl HarnessFiles {
             documents: None,
             problems: None,
         };
-        self.session.call(&self.programs, reach, operation, params)
+        match self.session.call(&self.programs, reach, operation, params) {
+            PluginCallOutcome::Done(result) => result,
+            PluginCallOutcome::Run(run) => run.run(&self.programs),
+        }
     }
 
     /// Answers `files.open` for the plugin's data folder or a granted folder, without a dialog.
