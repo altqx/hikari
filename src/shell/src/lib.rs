@@ -57,6 +57,7 @@ pub mod preferences;
 pub mod projects;
 pub mod qt_controls;
 pub mod quick_input;
+pub mod save_request;
 pub mod seams_adapters;
 pub mod settings_file_sync;
 pub mod settings_page;
@@ -65,8 +66,10 @@ pub mod shown_lines;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
+pub mod timing_keys;
 pub mod unapplied_work;
 pub mod video_overlay;
+mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -189,7 +192,7 @@ pub use menu_bar::{
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
     menu_row_colours, parse_mnemonic,
 };
-pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
+pub use menu_data::{LAYOUT_PRESETS, default_menu_bar};
 pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
@@ -215,11 +218,12 @@ pub use overlays::{
     same_dialog,
 };
 pub use panel::{
-    DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
-    PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents, PanelEventsHandle, PanelHost,
-    PanelId, PanelRegistration, PanelRegistrationStore, PanelRegistry, PanelStatus, PanelView,
-    api_close_panel, api_focus_panel, api_open_panel, panel_menu_rows, panel_statuses,
-    register_catalog_panels, register_panel, register_panel_menu, request_panel, show_panel,
+    DockPanelEntry, DockPanelMeta, DockPlacement, LayoutKind, LayoutStatus, PanelAction,
+    PanelActionHandler, PanelApi, PanelCatalog, PanelChanged, PanelDescriptor, PanelEvents,
+    PanelEventsHandle, PanelHost, PanelId, PanelRegistration, PanelRegistrationStore,
+    PanelRegistry, PanelStatus, PanelView, api_close_panel, api_focus_panel, api_open_panel,
+    apply_layout, layout_statuses, panel_menu_rows, panel_statuses, register_catalog_panels,
+    register_panel, register_panel_menu, request_panel, show_panel,
 };
 pub use panel_chrome::{
     EMPTY_STATE_ICON_SIZE, EmptyStateAction, EmptyStateView, PANEL_CONTENT_PADDING,
@@ -256,6 +260,7 @@ pub use quick_input::{
     InputCheck, InputRequest, PickRequest, QuickInputHost, QuickPickItem, ask_for, dismiss_from,
     pick_from,
 };
+pub use save_request::{SaveAnswer, SaveDocument, save_document_then, set_save_document};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -290,6 +295,7 @@ pub use text_menu::{
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
+pub use timing_keys::{TimingKeys, run_timing_key};
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
@@ -299,6 +305,9 @@ pub use video_overlay::{
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, VisualTool,
+};
+pub use video_preview::{
+    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,
@@ -320,7 +329,8 @@ pub use window_grammar::{
     ignore_grammar_group, line_grammar,
 };
 pub use window_spelling::{
-    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
+    WindowSpelling, add_spelling_word, dictionary_tier, remember_dictionary_tier, spelling_changed,
+    window_spell_checker,
 };
 
 use gpui::AppContext as _;
