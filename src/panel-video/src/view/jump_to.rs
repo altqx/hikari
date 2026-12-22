@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use hikari_grid_core::{jump_frame, parse_jump_target};
-use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba};
+use hikari_shell::{TEXT_INPUT_KEY_CONTEXT, active_theme, colour_to_rgba, with_text_menu};
 
 use super::{TimeFieldProps, VideoPanelView};
 use crate::transport::{TransportPalette, icon};
@@ -153,7 +153,8 @@ impl VideoPanelView {
         &self,
         pal: &TransportPalette,
         props: TimeFieldProps,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Stateful<gpui::Div>> {
         let JumpToField::Open { input, error, .. } = &self.jump_to else {
             return None;
@@ -180,9 +181,9 @@ impl VideoPanelView {
             )
             .text_color(colour_to_rgba(roles.text()))
             .aria_label(self.t("video-jump-to", cx));
+        let frame = with_text_menu(div().id(props.field_id), input, window, cx);
         Some(
-            div()
-                .id(props.field_id)
+            frame
                 .key_context(TEXT_INPUT_KEY_CONTEXT)
                 .relative()
                 .px(px(4.0))

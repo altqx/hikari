@@ -3377,7 +3377,7 @@ impl VideoPanelView {
         pal: &TransportPalette,
         props: TimeFieldProps,
         has_video: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let keyframe = has_video && self.keyframes.binary_search(&self.current_frame).is_ok();
@@ -3391,7 +3391,7 @@ impl VideoPanelView {
             .gap(px(4.0))
             .ml(px(4.0))
             .flex_shrink_0();
-        if let Some(input) = self.render_jump_to(pal, props, cx) {
+        if let Some(input) = self.render_jump_to(pal, props, window, cx) {
             field = field.child(input);
         } else {
             let time = if has_video {

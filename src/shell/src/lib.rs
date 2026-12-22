@@ -277,6 +277,7 @@ pub use status_bar::{
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
     build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
+    with_text_menu,
 };
 pub use theme_bridge::{
     active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
