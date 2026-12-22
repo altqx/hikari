@@ -21,7 +21,7 @@ pub use close_review::{
     ConvertToAssPrompt, FreedMemoryHook, FreedMemoryReclaimer, KanjiPairStatus, KanjiTimerBridge,
     KanjiTimerPair, MultiCloseReview, ReviewDocumentRow, ReviewSaveAsPicker, SingleCloseQuestion,
 };
-pub use document_tab_bar::{DocumentTab, DocumentTabBar, DocumentTabBarEvent};
+pub use document_tab_bar::{DocumentTab, DocumentTabBar, DocumentTabBarEvent, TabReview};
 pub use recovery::{
     AutosaveDateRange, AutosaveDialogRow, AutosaveEntryKind, AutosavesDialogView, BeforeWriteHook,
     HomeContinueCardState, RecoveryAutosavesDialog, RecoveryBundleSummary, RecoveryCoordinator,

@@ -1,7 +1,6 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
@@ -15,13 +14,14 @@ use hikari_shell::{
     DialogWindowSpec, I18nHandle, Modality, SettingsHandle, TagColour, open_dialog_window,
 };
 use hikari_theme::ThemeMetrics;
-use hikari_video::sources::{DummyVideoDecoder, dummy_video_frames, dummy_video_text};
+use hikari_video::sources::{dummy_video_frames, dummy_video_text};
 
 use super::kit::{
     DialogHandle, Palette, TextKey, check_box, chevron_pointing, combo_box, editable_combo,
     form_row, note, popup_list, push_button, text_box, text_key, tr, tr_args,
 };
-use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, sync_media_timeline};
+use crate::video_open::open_video;
+use crate::video_wiring::ensure_video_panel_visible;
 
 const RESOLUTIONS: [&str; 11] = [
     "640x480 (SD fullscreen)",
@@ -260,13 +260,8 @@ impl DummyVideoWindow {
                 return;
             }
         };
-        let opened = open_dummy(&text, self.main_window, cx);
-        if opened {
-            self.accept(cx);
-        } else {
-            self.refused = Some(tr(cx, "video-invalid-fps-value").to_string());
-            cx.notify();
-        }
+        open_dummy(&text, self.main_window, cx);
+        self.accept(cx);
     }
 
     fn open_picker(&mut self, cx: &mut Context<Self>) {
@@ -713,26 +708,13 @@ impl DialogContent for DummyVideoWindow {
     }
 }
 
-fn open_dummy(text: &str, main_window: AnyWindowHandle, cx: &mut App) -> bool {
-    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) else {
-        return false;
-    };
-    let Ok(decoder) = DummyVideoDecoder::from_spec(text) else {
-        return false;
-    };
-    if live
-        .open_decoder(Box::new(decoder), text.to_owned(), Instant::now())
-        .is_err()
-    {
-        return false;
-    }
-    sync_media_timeline(&live, cx);
+fn open_dummy(text: &str, main_window: AnyWindowHandle, cx: &mut App) {
+    open_video(PathBuf::from(text), cx);
     if let Some(dock) = crate::audio_wiring::main_dock(cx) {
         let _ = main_window.update(cx, |_, window, cx| {
             ensure_video_panel_visible(&dock, window, cx)
         });
     }
-    true
 }
 
 pub(crate) fn open_dummy_video(window: &mut Window, cx: &mut App) -> bool {
