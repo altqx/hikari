@@ -631,6 +631,9 @@ pub(crate) fn show_panel(
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(name, window, cx);
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        dock.floating_host()
+            .clone()
+            .update(cx, |host, cx| host.keep_on_screen(cx));
     });
 }
 

@@ -5,6 +5,8 @@ use gpui_component::dock::{DockAreaState, DockPlacement, PanelInfo, PanelState};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DockError;
+use crate::geometry::{ScreenRect, reachable_on_screens};
+use crate::header::DOCK_HEADER_HEIGHT;
 use crate::place::PanelPlace;
 
 pub const ENVELOPE_SCHEMA_VERSION: usize = 1;
@@ -181,6 +183,21 @@ impl SavedWindowBounds {
         x = x.clamp(avail_x, avail_x + avail_w - w);
         y = y.clamp(avail_y, avail_y + avail_h - h);
         self.with_rect(x, y, w, h)
+    }
+
+    pub(crate) fn reachable_on(&self, screens: &[ScreenRect], fallback: ScreenRect) -> Self {
+        let frame = ScreenRect::from_gpui(self.to_bounds());
+        let fitted = reachable_on_screens(frame, DOCK_HEADER_HEIGHT as i32, screens, fallback);
+        if fitted == frame {
+            return self.clone();
+        }
+        let b = fitted.to_gpui();
+        self.with_rect(
+            b.origin.x.into(),
+            b.origin.y.into(),
+            b.size.width.into(),
+            b.size.height.into(),
+        )
     }
 
     /// Converts screen coordinates to an offset relative to `main_origin` for file-portable layouts.

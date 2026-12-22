@@ -31,9 +31,13 @@ const MENU_ICON: f32 = 16.0;
 pub(crate) type MenuRequester =
     Rc<dyn Fn(String, MenuTrigger, Point<Pixels>, Option<Bounds<Pixels>>, &mut Window, &mut App)>;
 
+/// Floats or docks a panel whose header was double-clicked.
+pub(crate) type FloatToggler = Rc<dyn Fn(String, &mut App)>;
+
 #[derive(Default)]
 pub(crate) struct HeaderState {
     pub(crate) menu_requester: RefCell<Option<MenuRequester>>,
+    pub(crate) float_toggler: RefCell<Option<FloatToggler>>,
     pub(crate) descriptors: RefCell<HashMap<String, PanelHeaderDescriptor>>,
     pub(crate) rtl: Cell<bool>,
     bounds: RefCell<HashMap<u64, Bounds<Pixels>>>,
@@ -463,6 +467,27 @@ pub(crate) fn render_group_header(
         });
     }
 
+    let float_toggler = state.float_toggler.borrow().clone();
+    if let ([tab], Some(toggle)) = (tabs.as_slice(), float_toggler.clone()) {
+        let name = tab.name.clone();
+        let toolbar_width = state
+            .suffix_widths
+            .borrow()
+            .get(&(node, active_name.clone()))
+            .map_or(0.0, |width| width + DOCK_MENU_INSET);
+        header = header.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            let x = f32::from(event.position.x) - origin_x;
+            let on_toolbar = if rtl {
+                x < toolbar_width
+            } else {
+                x >= width - toolbar_width
+            };
+            if event.click_count == 2 && !on_toolbar {
+                toggle(name.clone(), cx);
+            }
+        });
+    }
+
     if droppable {
         let group_for_drop = group.clone();
         let group_for_item = group.clone();
@@ -616,8 +641,16 @@ pub(crate) fn render_group_header(
                     );
                 }
                 let panel_focus = group.active_panel().map(|panel| panel.focus_handle(cx));
-                tab_el = tab_el.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let toggle = (tab_count > 1).then(|| float_toggler.clone()).flatten();
+                let name = tab.panel_name.clone();
+                tab_el = tab_el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     window.prevent_default();
+                    if let Some(toggle) = &toggle
+                        && event.click_count == 2
+                    {
+                        toggle(name.clone(), cx);
+                        return;
+                    }
                     if let Some(panel) = &panel_focus {
                         window.focus(panel, cx);
                     }

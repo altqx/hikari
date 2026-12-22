@@ -6,9 +6,10 @@ use std::sync::Arc;
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
-    WindowKind, WindowOptions, accesskit, div, point, prelude::FluentBuilder as _, px, size,
+    ParentElement as _, Pixels, PlatformDisplay, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, accesskit, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::{DockEvent, DockLayout, InsertTarget, PaneNode, PaneRef, PanelId};
 use gpui_component::{Root, v_flex};
@@ -20,8 +21,10 @@ use crate::chrome::{
 use crate::drag::{FloatingWindowMenuAction, ScaleSizeGuard};
 use crate::envelope::{FloatingPanelState, FloatingWindowState, SavedWindowBounds};
 use crate::error::DockError;
-use crate::geometry::{ResizeEdges, ScreenRect, resized_from};
-use crate::group_header::{HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control};
+use crate::geometry::{ResizeEdges, ScreenRect, reachable_on_screens, resized_from};
+use crate::group_header::{
+    FloatToggler, HEADER_FONT_SIZE, MenuRequester, TITLE_X, activates_control,
+};
 use crate::header::{
     DOCK_HEADER_HEIGHT, DOCK_MENU_BUTTON_SIZE, DOCK_MENU_INSET, MenuTrigger, PanelHeaderDescriptor,
 };
@@ -298,6 +301,7 @@ impl Render for FloatingWindowView {
             self.a11y.header.rtl.set(state.config.rtl);
             *self.a11y.open_menu_panel.borrow_mut() = state.open_menu.clone();
             *self.a11y.header.menu_requester.borrow_mut() = state.menu_requester.clone();
+            *self.a11y.header.float_toggler.borrow_mut() = state.float_toggler.clone();
             *self.a11y.header.descriptors.borrow_mut() = state.panel_headers.clone();
             let primary = state
                 .windows
@@ -404,7 +408,6 @@ impl Render for FloatingWindowView {
                     })
             };
 
-            let host_for_dclick = self.host.clone();
             let name_for_menu = primary_panel;
             Some(
                 div()
@@ -440,19 +443,6 @@ impl Render for FloatingWindowView {
                     .on_key_down(|event, _, cx| {
                         if activates_control(event) {
                             cx.stop_propagation();
-                        }
-                    })
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        if event.click_count == 2
-                            && !host_for_dclick.read(cx).dock_area.read(cx).is_locked()
-                        {
-                            let bounds = SavedWindowBounds::from_gpui(window.window_bounds());
-                            let host = host_for_dclick.clone();
-                            cx.defer(move |cx| {
-                                host.update(cx, |host, cx| {
-                                    let _ = host.dock_window_back(win_id, Some(bounds), true, cx);
-                                });
-                            });
                         }
                     })
                     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -504,6 +494,9 @@ impl Render for FloatingWindowView {
 /// Docks a panel that stopped floating.
 pub(crate) type DockHome = Rc<dyn Fn(&DockPanelEntry, &mut Window, &mut App)>;
 
+/// Hears which panels closed with their floating window.
+pub(crate) type FloatClosed = Rc<dyn Fn(Vec<String>, &mut App)>;
+
 /// Manages secondary `WindowKind::Floating` GPUI windows for torn-out panels belonging to one main window.
 pub struct FloatingHost {
     main_window: AnyWindowHandle,
@@ -520,6 +513,8 @@ pub struct FloatingHost {
     system_frame_changes: usize,
     pub(crate) menu_requester: Option<MenuRequester>,
     pub(crate) dock_home: Option<DockHome>,
+    pub(crate) float_closed: Option<FloatClosed>,
+    pub(crate) float_toggler: Option<FloatToggler>,
     pub(crate) open_menu: Option<String>,
     pub(crate) open_window_menu: Option<WindowId>,
     pub(crate) panel_headers: HashMap<String, PanelHeaderDescriptor>,
@@ -547,6 +542,8 @@ impl FloatingHost {
             system_frame_changes: 0,
             menu_requester: None,
             dock_home: None,
+            float_closed: None,
+            float_toggler: None,
             open_menu: None,
             open_window_menu: None,
             panel_headers: HashMap::new(),
@@ -653,6 +650,11 @@ impl FloatingHost {
 
     pub fn is_floating(&self, panel_name: &str) -> bool {
         self.entries.contains_key(panel_name)
+    }
+
+    /// Whether `panel_name` has a floating window to itself, which is when it can dock back.
+    pub fn floats_alone(&self, panel_name: &str) -> bool {
+        self.floating_group_panels(panel_name).len() == 1
     }
 
     pub fn floating_count(&self) -> usize {
@@ -783,7 +785,7 @@ impl FloatingHost {
             dock_area.update(cx, |area, cx| {
                 entry.remove_from_dock(area, window, cx);
             });
-            Ok((entry, placement, bounds))
+            Ok((entry, placement, reachable(bounds, window.display(cx), cx)))
         })();
 
         let (entry, placement, bounds) = match setup {
@@ -812,6 +814,59 @@ impl FloatingHost {
             }
             result
         })
+    }
+
+    /// Moves `panel_name` out of the floating window it shares into one of its own.
+    pub fn detach(
+        host: &Entity<Self>,
+        panel_name: &str,
+        cx: &mut App,
+    ) -> Task<Result<AnyWindowHandle, DockError>> {
+        let detached = host.update(cx, |host, cx| {
+            let floating = host.entries.remove(panel_name)?;
+            host.scale_guards.remove(panel_name);
+            let bounds = host
+                .remembered_bounds
+                .get(panel_name)
+                .cloned()
+                .unwrap_or_else(|| floating.last_bounds.clone());
+            let win_id = floating.window.window_id();
+            host.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
+            Some((floating, bounds))
+        });
+        let Some((floating, bounds)) = detached else {
+            return Task::ready(Err(DockError::PanelNotFound(panel_name.to_string())));
+        };
+        Self::open_floating_window(
+            host.clone(),
+            floating.entry,
+            floating.last_placement,
+            bounds,
+            cx,
+        )
+    }
+
+    /// Moves floating windows that can't be reached any more onto the main window's screen.
+    pub fn keep_on_screen(&mut self, cx: &mut Context<Self>) {
+        let main = display_of(self.main_window, cx);
+        let Some((screens, fallback)) = screens(main, cx) else {
+            return;
+        };
+        for record in self.windows.values() {
+            let _ = record.window.update(cx, |_, window, _| {
+                let frame = ScreenRect::from_gpui(window.bounds());
+                let fitted =
+                    reachable_on_screens(frame, DOCK_HEADER_HEIGHT as i32, &screens, fallback);
+                if fitted == frame {
+                    return;
+                }
+                let bounds = fitted.to_gpui();
+                if bounds.size != window.bounds().size {
+                    window.resize(bounds.size);
+                }
+                window.set_position(bounds.origin);
+            });
+        }
     }
 
     /// Opens a `WindowKind::Floating` window hosting `layout` and tracking `panels`.
@@ -861,6 +916,7 @@ impl FloatingHost {
                 state.catalog.clone(),
             )
         };
+        let bounds = reachable(bounds, display_of(main_window, cx), cx);
         // altqx/gpui v0.3.0-hikari.2 binds WindowKind::Floating to GetActiveWindow() on Windows.
         let _ = main_window.update(cx, |_, window, _| window.activate_window());
         let opening_title = config.labels.floating_window_prefix.clone();
@@ -900,8 +956,7 @@ impl FloatingHost {
                 let host_close = host_close.clone();
                 cx.defer(move |cx| {
                     let _ = host_close.update(cx, |host, cx| {
-                        let _ =
-                            host.dock_window_back(closing_win_id, Some(closing_bounds), false, cx);
+                        host.on_window_closing(closing_win_id, closing_bounds, cx);
                     });
                 });
                 true
@@ -913,6 +968,7 @@ impl FloatingHost {
             {
                 let state = host_for_view.read(cx);
                 *a11y.header.menu_requester.borrow_mut() = state.menu_requester.clone();
+                *a11y.header.float_toggler.borrow_mut() = state.float_toggler.clone();
                 a11y.header.rtl.set(state.config.rtl);
                 *a11y.header.descriptors.borrow_mut() = state.panel_headers.clone();
                 *a11y.open_menu_panel.borrow_mut() = state.open_menu.clone();
@@ -1048,7 +1104,7 @@ impl FloatingHost {
 
     /// Docks `panel_name` back from a floating window callback or background task.
     pub fn dock_back(&mut self, panel_name: &str, cx: &mut Context<Self>) -> Result<(), DockError> {
-        self.dock_back_internal(panel_name, None, None, true, cx)
+        self.dock_back_internal(panel_name, None, cx)
     }
 
     /// Docks `panel_name` back when already executing inside `main_window`.
@@ -1058,7 +1114,7 @@ impl FloatingHost {
         main_window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
-        self.dock_back_internal(panel_name, Some(main_window), None, true, cx)
+        self.dock_back_internal(panel_name, Some(main_window), cx)
     }
 
     /// Docks every currently floating panel back into `main_window`.
@@ -1068,44 +1124,36 @@ impl FloatingHost {
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
         for name in self.floating_names() {
-            self.dock_back_internal(&name, Some(main_window), None, true, cx)?;
+            self.dock_back_internal(&name, Some(main_window), cx)?;
         }
         Ok(())
     }
 
-    fn dock_window_back(
+    fn on_window_closing(
         &mut self,
         win_id: WindowId,
-        closing_bounds: Option<SavedWindowBounds>,
-        close_window: bool,
+        bounds: SavedWindowBounds,
         cx: &mut Context<Self>,
-    ) -> Result<(), DockError> {
+    ) {
         let panels = self
             .windows
             .get(&win_id)
             .map(|record| record.panels.clone())
-            .filter(|list| !list.is_empty())
-            .unwrap_or_else(|| {
-                let mut names: Vec<String> = self
-                    .entries
-                    .values()
-                    .filter(|entry| entry.window.window_id() == win_id)
-                    .map(|entry| entry.panel_name.clone())
-                    .collect();
-                names.sort_unstable();
-                names
-            });
-        if panels.is_empty() {
-            if self.windows.remove(&win_id).is_some() {
-                unregister_window_catalog(win_id, cx);
-                cx.notify();
+            .unwrap_or_default();
+        for name in &panels {
+            if let Some(floating) = self.entries.remove(name) {
+                self.scale_guards.remove(name);
+                self.remembered_bounds.insert(name.clone(), bounds.clone());
+                self.remove_from_window_record(win_id, name, &floating.entry, false, cx);
             }
-            return Ok(());
         }
-        for name in panels {
-            self.dock_back_internal(&name, None, closing_bounds.clone(), close_window, cx)?;
+        if self.windows.remove(&win_id).is_some() {
+            unregister_window_catalog(win_id, cx);
         }
-        Ok(())
+        if let Some(float_closed) = self.float_closed.clone() {
+            cx.defer(move |cx| float_closed(panels, cx));
+        }
+        cx.notify();
     }
 
     fn remove_from_window_record(
@@ -1164,8 +1212,6 @@ impl FloatingHost {
         &mut self,
         panel_name: &str,
         active_main_window: Option<&mut Window>,
-        closing_bounds: Option<SavedWindowBounds>,
-        close_window: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), DockError> {
         let Some(floating) = self.entries.remove(panel_name) else {
@@ -1173,18 +1219,16 @@ impl FloatingHost {
         };
         self.scale_guards.remove(panel_name);
         let win_id = floating.window.window_id();
-        let bounds = closing_bounds.unwrap_or_else(|| {
-            floating
-                .window
-                .update(cx, |_, window, _| {
-                    SavedWindowBounds::from_gpui(window.window_bounds())
-                })
-                .unwrap_or_else(|_| floating.last_bounds.clone())
-        });
+        let bounds = floating
+            .window
+            .update(cx, |_, window, _| {
+                SavedWindowBounds::from_gpui(window.window_bounds())
+            })
+            .unwrap_or_else(|_| floating.last_bounds.clone());
         self.remembered_bounds
             .insert(floating.panel_name.clone(), bounds);
 
-        self.remove_from_window_record(win_id, panel_name, &floating.entry, close_window, cx);
+        self.remove_from_window_record(win_id, panel_name, &floating.entry, true, cx);
 
         let dock_area = self.dock_area.clone();
         let dock_home = self.dock_home.clone();
@@ -1620,6 +1664,43 @@ impl FloatingHost {
             Ok(opened)
         })
     }
+}
+
+fn display_of(window: AnyWindowHandle, cx: &mut App) -> Option<Rc<dyn PlatformDisplay>> {
+    window
+        .update(cx, |_, window, cx| window.display(cx))
+        .ok()
+        .flatten()
+}
+
+fn reachable(
+    bounds: SavedWindowBounds,
+    main: Option<Rc<dyn PlatformDisplay>>,
+    cx: &App,
+) -> SavedWindowBounds {
+    match screens(main, cx) {
+        Some((screens, fallback)) => bounds.reachable_on(&screens, fallback),
+        None => bounds,
+    }
+}
+
+/// The screens floating windows can be on and the one to bring them back to. `None` on Wayland,
+/// where the compositor places windows.
+fn screens(
+    main: Option<Rc<dyn PlatformDisplay>>,
+    cx: &App,
+) -> Option<(Vec<ScreenRect>, ScreenRect)> {
+    if cx.compositor_name() == "Wayland" {
+        return None;
+    }
+    let main = main.or_else(|| cx.primary_display());
+    let rect = |display: &Rc<dyn PlatformDisplay>| ScreenRect::from_gpui(display.visible_bounds());
+    let screens: Vec<_> = cx.displays().iter().map(rect).collect();
+    let fallback = main
+        .as_ref()
+        .map(rect)
+        .or_else(|| screens.first().copied())?;
+    Some((screens, fallback))
 }
 
 /// Ensures a main window's initial bounds fit inside `available` so its title bar is never clipped off-screen.
