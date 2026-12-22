@@ -3,11 +3,13 @@ use hikari_ai::http_relay::{HttpRelay, RelayTarget};
 use hikari_ai::sandbox::Sandbox;
 use hikari_ai::sidecar_host::{AiSidecarHost, SidecarOptions};
 use hikari_os_hooks::OsSandbox;
+use hikari_seams::{SandboxLauncher as _, SandboxProfile};
 use serde_json::{Value, json};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 const SIDECAR: &str = r#"
 port=$1 secret=$2
