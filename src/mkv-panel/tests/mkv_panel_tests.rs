@@ -13,6 +13,7 @@ use hikari_mkv_panel::{
 fn sample_source() -> MuxSource {
     MuxSource {
         file_name: "ep04.mkv".to_owned(),
+        supported: true,
         container_type: "Matroska".to_owned(),
         title: Some("Episode 04".to_owned()),
         duration_ns: Some(1_440_000_000_000),
