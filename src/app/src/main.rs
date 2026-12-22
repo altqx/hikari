@@ -7,19 +7,24 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
 mod background_open;
 mod banners;
+mod chapters_wiring;
 mod chrome;
+mod comparison;
 mod document_commands;
 mod file_bars;
 mod lifecycle;
 mod media_association;
 mod media_commands;
+mod node_mode;
 mod panels;
 mod project_garbage;
 mod projects;
+mod reference_wiring;
 mod sample_frame;
 mod tab_menu;
 mod update_transport;
@@ -87,10 +92,12 @@ use hikari_shell::{
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba, default_menu_bar,
-    install_shell_globals, launch_files, register_shell_window,
+    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
+    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
-use hikari_spelling::{SharedSpellChecker, SpellChecker, legacy_spelling_text};
+use hikari_spelling::{
+    SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
+};
 use hikari_spelling_ui::{
     GrammarServiceEntity, GrammarServiceHandle, HarperGrammarBackend, SpellingServiceAdapter,
     SpellingServiceEntity, SpellingServiceHandle, register_spelling_ui,
@@ -459,7 +466,7 @@ fn install_ai_runtime(
 fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if let Some(root) = user_folder {
-        folders.push(root.join("Dictionary"));
+        folders.push(root.join("dictionaries"));
     }
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
@@ -470,6 +477,19 @@ fn dictionary_folders(user_folder: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+fn merge_old_dictionary_folder(user_folder: &Path) {
+    let old = user_folder.join("Dictionary");
+    let is_bundled = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("Dictionary") == old)
+    });
+    if !is_bundled
+        && let Err(err) = merge_dictionary_folder(&old, &user_folder.join("dictionaries"))
+    {
+        eprintln!("cannot merge {}: {err}", old.display());
+    }
 }
 
 fn harper_program_path() -> PathBuf {
@@ -648,6 +668,7 @@ fn install_standard_globals(
     });
     register_video_panel(cx);
     register_video_commands(cx);
+    node_mode::install_node_effects(cx, user_folder);
     let credentials = Arc::clone(services.credential_store());
     let subtitle_factory = Arc::clone(services.subtitle_renderer());
 
@@ -675,6 +696,7 @@ fn install_standard_globals(
         .0
         .clone()
         .update(cx, |km, cx| km.bind_settings(&settings_for_keymap, cx));
+    check_stored_shortcuts(cx);
     let i18n_for_capture = cx.global::<I18nHandle>().0.clone();
     let capture = cx.new(|cx| HotkeyCapturePopup::new(i18n_for_capture, cx));
     cx.set_global(HotkeyCaptureHandle(capture));
@@ -698,12 +720,14 @@ fn install_standard_globals(
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
+    chapters_wiring::install_chapters_wiring(cx);
     audio_wiring::install_audio_wiring(cx, Arc::new(SharedAudioPeaks::new()));
     audio_wiring::register_app_audio_commands(cx);
     audio_wiring::follow_media_timeline(cx);
     media_commands::register_media_commands(cx);
     audio_player::install_audio_player(cx);
     document_commands::register_document_commands(cx);
+    reference_wiring::install(cx);
     if !cx.has_global::<EditorFocusHandle>() {
         let focus = cx.new(|_| EditorFocusEntity::new());
         cx.set_global(EditorFocusHandle(focus));
@@ -718,6 +742,9 @@ fn install_standard_globals(
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
         let pool = Arc::clone(&cx.global::<TaskPoolGlobal>().0);
+        if let Some(folder) = settings_folder {
+            merge_old_dictionary_folder(folder);
+        }
         let folders = dictionary_folders(user_folder);
         let entity = cx.new(|cx| {
             SpellingServiceEntity::new(
@@ -800,6 +827,7 @@ fn install_standard_globals(
         .map(|folder| folder.join("catalogs"))
         .unwrap_or_else(|| env::temp_dir().join("hikarisub-catalogs"));
     hikari_tools_ui::register_tools_ui(cx, style_catalog_dir);
+    assistant_wiring::register_assistant_commands(cx);
     if !cx.has_global::<AutomationCommandsGlobal>() {
         register_automation_commands(
             lua_helper_path(),
@@ -829,7 +857,7 @@ fn install_standard_globals(
             }
             if let Some(cats) = cx.try_global::<FontCatalogsHandle>() {
                 let entity = cats.0.clone();
-                let _ = entity.update(cx, |c, _| c.save_if_dirty());
+                entity.update(cx, |c, _| c.finish_saving());
             }
             async {}
         })
@@ -1048,6 +1076,7 @@ struct ShellWindow {
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
+    node_mode: node_mode::NodeModeHost,
 }
 
 fn active_grid_description(i18n: &Entity<I18nEntity>, cx: &App) -> gpui::SharedString {
@@ -1111,7 +1140,12 @@ impl ShellWindow {
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
+        assistant_wiring::bind_assistant_hosts(&dialogs, cx);
+        cx.set_global(hikari_tools_ui::ShownLines(
+            hikari_panel_grid::grid_action_lines,
+        ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
+        let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
         video_wiring::drain_launch_files(&dock, window, cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
@@ -1163,6 +1197,7 @@ impl ShellWindow {
             announcements,
             _i18n_sub,
             _workspace_sub,
+            node_mode,
         }
     }
 }
@@ -1180,6 +1215,7 @@ impl Render for ShellWindow {
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
             .child(self.chrome.clone())
+            .children(self.node_mode.mode_bar(cx))
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
             .child(self.inline_overlay.clone())
@@ -1344,6 +1380,7 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), None, cx);
             lifecycle::install(
                 lifecycle::LifecycleConfig {

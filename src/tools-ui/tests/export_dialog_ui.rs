@@ -3,11 +3,13 @@
 
 mod common;
 
-use std::fs;
+use std::{collections::HashSet, fs};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{AppContext as _, TestAppContext};
-use hikari_tools_ui::{ExportDialogView, ExportQuestionKind};
+use gpui::{App, AppContext as _, TestAppContext};
+use hikari_document::LineId;
+use hikari_shell::WorkspaceHandle;
+use hikari_tools_ui::{ExportDialogView, ExportLineScope, ExportQuestionKind, ShownLines};
 
 const K_SUBTITLES: &str = "\
 [Script Info]
@@ -63,4 +65,42 @@ fn export_refuses_to_overwrite_a_symlink(cx: &mut TestAppContext) {
         fs::read_to_string(&target).expect("read target"),
         "untouched"
     );
+}
+
+fn only_the_third_line(cx: &App) -> Option<HashSet<LineId>> {
+    let session = cx
+        .global::<WorkspaceHandle>()
+        .0
+        .read(cx)
+        .active_session_entity()?;
+    let id = session.read(cx).document().lines().nth(2)?.id;
+    Some(HashSet::from([id]))
+}
+
+#[gpui::test]
+fn export_shown_writes_only_the_lines_the_grid_shows(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-shown");
+    let out = dir.join("shown.srt");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        cx.set_global(ShownLines(only_the_third_line));
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", out.to_string_lossy(), cx);
+            d.set_line_scope(ExportLineScope::Shown, cx);
+            assert!(d.run_export(cx));
+        });
+    });
+    let text = fs::read_to_string(&out).expect("read export");
+    assert!(text.contains("second"), "{text}");
+    assert!(!text.contains("first") && !text.contains("third"), "{text}");
 }
