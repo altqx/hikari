@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -686,6 +686,20 @@ fn text_report(script: &str, steps: usize, failures: &[Failure]) -> String {
 
 struct TempFolder(PathBuf);
 
+impl TempFolder {
+    fn create() -> io::Result<Self> {
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
+        let name = format!("hikari-test-plugin-{:016x}", u64::from_ne_bytes(random));
+        let path = std::env::temp_dir().join(name);
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&path)?;
+        Ok(Self(path))
+    }
+}
+
 impl Drop for TempFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -716,7 +730,7 @@ fn test_plugin(args: &HarnessArgs, out: &mut dyn Write) -> Result<bool, String> 
         None => return Err("the plugin can't be loaded: its manifest names no wasm".to_owned()),
     };
     let root =
-        TempFolder(std::env::temp_dir().join(format!("hikari-test-plugin-{}", std::process::id())));
+        TempFolder::create().map_err(|e| format!("couldn't make a temporary folder: {e}"))?;
     let host = TestHost::new(
         &manifest,
         &args.folder,

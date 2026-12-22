@@ -173,11 +173,9 @@ impl FileHost for DiskFiles<'_> {
     }
 }
 
-/// Where downloaded plugin programs are kept between test runs.
-fn programs_root() -> PathBuf {
-    std::env::var_os("HIKARI_PLUGIN_PROGRAMS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("hikari-test-plugin-programs"))
+/// `HIKARI_PLUGIN_PROGRAMS` keeps downloaded programs between runs, for CI.
+fn programs_root(run: &Path) -> PathBuf {
+    std::env::var_os("HIKARI_PLUGIN_PROGRAMS").map_or_else(|| run.join("programs"), PathBuf::from)
 }
 
 fn low_rights_helper() -> Option<PathBuf> {
@@ -233,7 +231,7 @@ impl TestHost {
             _ => Arc::default(),
         };
         let waiting = Arc::<Mutex<VecDeque<Waiting>>>::default();
-        let programs = start_programs(manifest, package, &data, &cache, &settings, &waiting)?;
+        let programs = start_programs(manifest, package, &root, &settings, &waiting)?;
         let permissions = PluginRegistryBridge::new();
         permissions.upsert_manifest(manifest.clone(), package.to_path_buf());
         Ok(Self {
@@ -896,20 +894,19 @@ fn kind_of(operation: &str) -> PopupKind {
 fn start_programs(
     manifest: &Manifest,
     package: &Path,
-    data: &Path,
-    cache: &Path,
+    root: &Path,
     settings: &Arc<Mutex<Map<String, Value>>>,
     waiting: &Arc<Mutex<VecDeque<Waiting>>>,
 ) -> Result<PluginPrograms, String> {
     let mut downloads =
-        PluginProgramDownloads::new(programs_root(), Arc::new(UreqTransport::new()));
+        PluginProgramDownloads::new(programs_root(root), Arc::new(UreqTransport::new()));
     if !manifest.programs.is_empty() {
         downloads
             .fetch(&manifest.id, manifest, true)
             .map_err(|e| format!("its programs: {e}"))?;
     }
     let (manifest, package) = (manifest.clone(), package.to_path_buf());
-    let (data, cache) = (data.to_path_buf(), cache.to_path_buf());
+    let (data, cache) = (root.join("data"), root.join("cache"));
     let (settings, waiting) = (Arc::clone(settings), Arc::clone(waiting));
     Ok(PluginPrograms::new(
         move |id| {

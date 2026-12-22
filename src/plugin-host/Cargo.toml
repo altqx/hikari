@@ -11,6 +11,7 @@ publish.workspace = true
 layer = "L4-helper"
 
 [dependencies]
+getrandom.workspace = true
 hikari-api = { path = "../api" }
 hikari-ass.workspace = true
 hikari-base64.workspace = true
