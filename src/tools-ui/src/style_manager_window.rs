@@ -18,9 +18,10 @@ use hikari_a11y::ControlA11yExt as _;
 use hikari_editor_core::colour::PALETTE_COLOURS;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
-    ActiveDocumentChanged, CommandError, DialogButton, DialogButtonRole, DialogHost, DialogSpec,
-    NoticeSeverity, ServiceRegistryGlobal, SettingsHandle, ToastHandle, ToastLevel, TypeRole,
-    UiFont, WorkspaceHandle, active_theme, colour_to_rgba, document_settings_window,
+    ActiveDocumentChanged, CommandError, ContextMenuHost, DialogButton, DialogButtonRole,
+    DialogHost, DialogSpec, Keymap, KeymapHandle, NoticeSeverity, ServiceRegistryGlobal,
+    SettingsHandle, ToastHandle, ToastLevel, TypeRole, UiFont, WorkspaceHandle, active_theme,
+    colour_to_rgba, document_settings_window,
 };
 use hikari_subtitle::{Colour as StyleColour, StyleValues};
 use hikari_theme::{Colour, Roles};
@@ -219,6 +220,7 @@ pub(crate) struct WindowUi {
     colour_popup: Option<StyleColourSlot>,
     problem: Option<String>,
     messages: Option<Entity<DialogHost>>,
+    context_menu: Option<Entity<ContextMenuHost>>,
     unsaved_step: Option<StyleStep>,
     rename_lines: bool,
     loading: bool,
@@ -302,7 +304,11 @@ impl StyleManagerView {
                 .map(|_| cx.new(|cx| InputState::new(window, cx)))
                 .collect();
             let i18n = self.i18n.clone();
-            self.ui.messages = Some(cx.new(|_| DialogHost::new(i18n)));
+            self.ui.messages = Some(cx.new(|_| DialogHost::new(i18n.clone())));
+            let keymap = cx
+                .try_global::<KeymapHandle>()
+                .map_or_else(Keymap::with_defaults, |k| k.0.read(cx).keymap().clone());
+            self.ui.context_menu = Some(cx.new(|_| ContextMenuHost::new(i18n, keymap)));
             let workspace = self.workspace.clone();
             let mut subs = vec![
                 cx.subscribe_in(
@@ -2354,7 +2360,8 @@ impl Render for StyleManagerView {
             .child(sidebar)
             .child(div().w(px(1.0)).h_full().bg(colour_to_rgba(roles.line())))
             .child(editor)
-            .child(div().absolute().children(self.ui.messages.clone()));
+            .child(div().absolute().children(self.ui.messages.clone()))
+            .children(self.ui.context_menu.clone());
         DialogLayout::new(WIDTH)
             .flush()
             .fill()
