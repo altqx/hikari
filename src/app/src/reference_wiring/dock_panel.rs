@@ -1,9 +1,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, px, size,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
 };
 use hikari_dock::{BasePanel, DockPlacement, Panel, PanelEvent};
 use hikari_panel_reference::{
