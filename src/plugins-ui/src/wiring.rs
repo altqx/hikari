@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -560,7 +560,7 @@ pub fn register_plugins_wiring(show_panel: ShowPanel, ask: AskQuestion, cx: &mut
             });
             registry.register_handler(COMMAND_INSTALL_DEV, |args, _, cx| {
                 if let Some(folder) = args.get("folder").and_then(Value::as_str) {
-                    install_dev_folder(Path::new(folder), cx);
+                    install_dev_folder(PathBuf::from(folder), cx);
                     return Ok(Value::Null);
                 }
                 pick_dev_folder(cx)?;

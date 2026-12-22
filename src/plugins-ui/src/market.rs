@@ -14,7 +14,6 @@ use hikari_plugin_runtime::marketplace::{
     IndexRefusalKind, ListedVersion, Listing, MarketIndex, load_highest_serial, save_highest_serial,
 };
 use hikari_plugin_runtime::net::HttpTransport;
-use hikari_plugin_runtime::package::PackageFile;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     I18nHandle, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, SettingsChanged,
@@ -22,8 +21,8 @@ use hikari_shell::{
 };
 
 use crate::installing::{
-    edit_installed, install_update, installer, locale, reload_plugin, review_listed_package,
-    tell_not_installed, text,
+    edit_installed, install_update, installer, locale, no_user_folder, offer_download,
+    reload_plugin, tell_not_installed, text,
 };
 use crate::manifest_text::say;
 use crate::market_client::{IndexProblem, MarketClient, MediaKind};
@@ -32,6 +31,7 @@ use crate::marketplace::{
     update_step,
 };
 use crate::processes::{on_plugins_changed, plugin_is_busy};
+use crate::question::Origin;
 use crate::wiring::{
     PLUGIN_API_VERSION, PluginsPanelRequest, ask, plugin_name, show_plugins_panel, tr,
 };
@@ -410,16 +410,24 @@ impl Marketplace {
         else {
             return;
         };
+        let Some(installer) = installer(cx) else {
+            return;
+        };
         self.updating = Some(listing.id.clone());
+        let version = listed.version.clone();
         let client = self.client.clone();
-        let wanted = listed.clone();
-        let fetched = on_thread(move || client.package(&wanted));
+        let reviewed = on_thread(move || {
+            let files = client.package(&listed).ok()?;
+            installer
+                .review_listed(files, &listing, &listed, false)
+                .ok()
+        });
         cx.spawn(async move |this, cx| {
-            let files = fetched.await;
+            let reviewed = reviewed.await;
             let _ = this.update(cx, |this, cx| {
                 this.updating = None;
-                if let Ok(Ok(files)) = files {
-                    this.take_update(files, &listing, &listed, cx);
+                if let Ok(Some(review)) = reviewed {
+                    this.take_update(review, version, cx);
                 }
                 this.next_update(cx);
             });
@@ -427,24 +435,14 @@ impl Marketplace {
         .detach();
     }
 
-    fn take_update(
-        &mut self,
-        files: Vec<PackageFile>,
-        listing: &Listing,
-        listed: &ListedVersion,
-        cx: &mut Context<Self>,
-    ) {
+    fn take_update(&mut self, review: InstallReview, version: String, cx: &mut Context<Self>) {
         let Some(installer) = installer(cx) else {
             return;
         };
-        let Ok(review) = installer.review_listed(files, listing, listed, false) else {
-            return;
-        };
-        let id = listing.id.as_str();
+        let id = review.package.manifest.id.as_str();
         let current = installer.installed_manifest(id).ok();
         match update_step(&review, current.as_ref(), plugin_is_busy(id, cx)) {
             UpdateStep::Hold => {
-                let version = listed.version.clone();
                 let _ = edit_installed(id, cx, |plugin| plugin.held = version);
             }
             UpdateStep::WaitUntilIdle => {
@@ -493,18 +491,28 @@ impl Marketplace {
         let Some((listing, listed)) = wanted else {
             return tell_not_listed(id, cx);
         };
+        let Some(installer) = installer(cx) else {
+            return tell_not_installed(Some(no_user_folder(cx)), cx);
+        };
         self.downloading = Some(id.to_owned());
         cx.notify();
         let client = self.client.clone();
-        let wanted = listed.clone();
-        let fetched = on_thread(move || client.package(&wanted));
+        let origin = Origin::Marketplace {
+            signed_by: listing.author_name.clone(),
+            changelog: listed.changelog.clone(),
+        };
+        let reviewed = on_thread(move || {
+            client
+                .package(&listed)
+                .map(|files| installer.review_listed(files, &listing, &listed, allow_downgrade))
+        });
         cx.spawn(async move |this, cx| {
-            let files = fetched.await;
+            let reviewed = reviewed.await;
             let _ = this.update(cx, |this, cx| {
                 this.downloading = None;
                 cx.notify();
-                if let Ok(files) = files {
-                    review_listed_package(files, &listing, &listed, allow_downgrade, cx);
+                if let Ok(reviewed) = reviewed {
+                    offer_download(reviewed, origin, cx);
                 }
             });
         })

@@ -11,8 +11,7 @@ use hikari_minisign::MAX_SIGNATURE_BYTES;
 use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::text::{catalog_in_files, localize};
-use hikari_plugin_runtime::installer::{InstallReview, Installer};
-use hikari_plugin_runtime::marketplace::{ListedVersion, Listing};
+use hikari_plugin_runtime::installer::{InstallRefusal, InstallReview, Installer};
 use hikari_plugin_runtime::package::{
     ContentFileChecks, MAX_PLATFORM_PACKAGE_BYTES, Package, PackageFile, PackageProblem,
     PackageProblemKind, unpack_package,
@@ -145,7 +144,7 @@ pub(crate) fn tell_not_installed(message: Option<String>, cx: &mut App) {
     );
 }
 
-fn no_user_folder(cx: &App) -> String {
+pub(crate) fn no_user_folder(cx: &App) -> String {
     tr(cx, "plugins-plugins-need-a-user-folder", &[])
 }
 
@@ -202,37 +201,42 @@ pub(crate) fn pick_dev_folder(cx: &mut App) -> Result<(), CommandError> {
         cx,
         Box::new(|outcome, cx| {
             if let Some(folder) = picked(outcome) {
-                install_dev_folder(&folder, cx);
+                install_dev_folder(folder, cx);
             }
         }),
     );
     Ok(())
 }
 
+type Reviewed = Result<InstallReview, InstallRefusal>;
+
 /// Reviews a `.hikariplugin` file and asks before installing it.
 pub fn install_package_file(file: PathBuf, updating: Option<String>, cx: &mut App) {
-    let read = cx.background_executor().spawn({
+    let Some(installer) = installer(cx) else {
+        return tell_not_installed(Some(no_user_folder(cx)), cx);
+    };
+    let reviewed = cx.background_executor().spawn({
         let file = file.clone();
-        async move { read_package(&file) }
+        async move {
+            read_package(&file)
+                .map(|read| installer.review(&read.package, read.files, read.signature.as_deref()))
+        }
     });
     cx.spawn(async move |cx| {
-        let read = read.await;
-        cx.update(|cx| review_package(&file, read, updating.as_deref(), cx));
+        let reviewed = reviewed.await;
+        cx.update(|cx| offer_package(&file, reviewed, updating.as_deref(), cx));
     })
     .detach();
 }
 
-fn review_package(
+fn offer_package(
     file: &Path,
-    read: Result<PackageOnDisk, ReadProblem>,
+    reviewed: Result<Reviewed, ReadProblem>,
     updating: Option<&str>,
     cx: &mut App,
 ) {
-    let Some(installer) = installer(cx) else {
-        return tell_not_installed(Some(no_user_folder(cx)), cx);
-    };
-    let read = match read {
-        Ok(read) => read,
+    let reviewed = match reviewed {
+        Ok(reviewed) => reviewed,
         Err(ReadProblem::Unreadable) => {
             let why = text(cx, |i18n| unreadable_file_text(file, i18n));
             return tell_not_installed(why, cx);
@@ -242,17 +246,10 @@ fn review_package(
             return tell_not_installed(why, cx);
         }
     };
-    let review = match installer.review(&read.package, read.files, read.signature.as_deref()) {
-        Ok(review) => review,
-        Err(refusal) => {
-            let why = text(cx, |i18n| refusal_text(&refusal, i18n));
-            return tell_not_installed(why, cx);
-        }
-    };
-    if let Some(wanted) = updating
+    if let (Ok(review), Some(wanted)) = (&reviewed, updating)
         && wanted != review.package.manifest.id
     {
-        let packed = localized(&review.package, installer.locale()).name;
+        let packed = localized(&review.package, &locale(cx)).name;
         let installed = plugin_name(wanted, cx);
         let why = text(cx, |i18n| {
             say(
@@ -263,7 +260,7 @@ fn review_package(
         });
         return tell_not_installed(why, cx);
     }
-    ask_install(review, Origin::File, cx);
+    offer(reviewed, Origin::File, cx);
 }
 
 fn download_problem_text(problem: &DownloadProblem, i18n: &I18n) -> String {
@@ -275,46 +272,40 @@ fn download_problem_text(problem: &DownloadProblem, i18n: &I18n) -> String {
     }
 }
 
-/// Reviews a package downloaded from the marketplace and asks before installing it.
-pub(crate) fn review_listed_package(
-    files: Result<Vec<PackageFile>, DownloadProblem>,
-    listing: &Listing,
-    listed: &ListedVersion,
-    allow_downgrade: bool,
+/// Asks before installing a reviewed package from the marketplace.
+pub(crate) fn offer_download(
+    reviewed: Result<Reviewed, DownloadProblem>,
+    origin: Origin,
     cx: &mut App,
 ) {
-    let Some(installer) = installer(cx) else {
-        return tell_not_installed(Some(no_user_folder(cx)), cx);
-    };
-    let files = match files {
-        Ok(files) => files,
+    match reviewed {
+        Ok(reviewed) => offer(reviewed, origin, cx),
         Err(problem) => {
             let why = text(cx, |i18n| download_problem_text(&problem, i18n));
-            return tell_not_installed(why, cx);
-        }
-    };
-    match installer.review_listed(files, listing, listed, allow_downgrade) {
-        Ok(review) => {
-            let origin = Origin::Marketplace {
-                signed_by: listing.author_name.clone(),
-                changelog: listed.changelog.clone(),
-            };
-            ask_install(review, origin, cx);
-        }
-        Err(refusal) => {
-            let why = text(cx, |i18n| refusal_text(&refusal, i18n));
             tell_not_installed(why, cx);
         }
     }
 }
 
 /// Reviews the plugin in `folder` and asks before loading it as a dev plugin.
-pub fn install_dev_folder(folder: &Path, cx: &mut App) {
+pub fn install_dev_folder(folder: PathBuf, cx: &mut App) {
     let Some(installer) = installer(cx) else {
         return tell_not_installed(Some(no_user_folder(cx)), cx);
     };
-    match installer.review_dev(folder) {
-        Ok(review) => ask_install(review, Origin::Folder(folder.to_path_buf()), cx),
+    let reviewed = cx.background_executor().spawn({
+        let folder = folder.clone();
+        async move { installer.review_dev(&folder) }
+    });
+    cx.spawn(async move |cx| {
+        let reviewed = reviewed.await;
+        cx.update(|cx| offer(reviewed, Origin::Folder(folder), cx));
+    })
+    .detach();
+}
+
+fn offer(reviewed: Reviewed, origin: Origin, cx: &mut App) {
+    match reviewed {
+        Ok(review) => ask_install(review, origin, cx),
         Err(refusal) => {
             let why = text(cx, |i18n| refusal_text(&refusal, i18n));
             tell_not_installed(why, cx);
