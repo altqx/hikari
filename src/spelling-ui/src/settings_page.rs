@@ -265,25 +265,20 @@ impl SpellingSettingsPageView {
             let pick = cx.entity().downgrade();
             let dismiss = cx.entity().downgrade();
             control = control.child(
-                ComboPopupList::new(
-                    SharedString::from(format!("{id}-popup")),
-                    anchor,
-                    items,
-                    current,
-                )
-                .on_select(move |index, _, cx| {
-                    let _ = pick.update(cx, |this, cx| {
-                        this.open_combo = None;
-                        on_pick(this, index, cx);
-                        cx.notify();
-                    });
-                })
-                .on_dismiss(move |_, cx| {
-                    let _ = dismiss.update(cx, |this, cx| {
-                        this.open_combo = None;
-                        cx.notify();
-                    });
-                }),
+                ComboPopupList::new(format!("{id}-popup"), anchor, items, current)
+                    .on_select(move |index, _, cx| {
+                        let _ = pick.update(cx, |this, cx| {
+                            this.open_combo = None;
+                            on_pick(this, index, cx);
+                            cx.notify();
+                        });
+                    })
+                    .on_dismiss(move |_, cx| {
+                        let _ = dismiss.update(cx, |this, cx| {
+                            this.open_combo = None;
+                            cx.notify();
+                        });
+                    }),
             );
         }
         div()

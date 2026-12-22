@@ -500,7 +500,7 @@ impl SettingsPanelView {
                 .child(div().text_color(rgba(c.muted)).child(changed_label))
                 .child(
                     ToolButton::new(
-                        SharedString::from(format!("settings-reset-{reset_id}")),
+                        format!("settings-reset-{reset_id}"),
                         "restore-default",
                         reset_tip,
                     )
@@ -543,16 +543,13 @@ impl SettingsPanelView {
                 let checked = matches!(row.value, SettingValue::Bool(true));
                 let toggle_id = id.clone();
                 let panel = cx.entity().downgrade();
-                let check = CheckBox::new(
-                    SharedString::from(format!("setting-{id}")),
-                    row.label.clone(),
-                )
-                .checked(checked)
-                .on_toggle(move |on, _, cx| {
-                    let _ = panel.update(cx, |this, cx| {
-                        let _ = this.set_setting(&toggle_id, SettingValue::Bool(on), cx);
+                let check = CheckBox::new(format!("setting-{id}"), row.label.clone())
+                    .checked(checked)
+                    .on_toggle(move |on, _, cx| {
+                        let _ = panel.update(cx, |this, cx| {
+                            let _ = this.set_setting(&toggle_id, SettingValue::Bool(on), cx);
+                        });
                     });
-                });
                 div()
                     .flex()
                     .flex_col()
@@ -678,8 +675,8 @@ impl SettingsPanelView {
                 div()
                     .w(px(TEXT_FIELD_WIDTH))
                     .child(
-                        ComboBox::new(SharedString::from(format!("setting-{id}")), items, current)
-                            .on_select(move |index, _window, cx| {
+                        ComboBox::new(format!("setting-{id}"), items, current).on_select(
+                            move |index, _window, cx| {
                                 let value = match &values {
                                     Some(values) => SettingValue::Text(values[index].clone()),
                                     None => SettingValue::Int(index as i64),
@@ -688,7 +685,8 @@ impl SettingsPanelView {
                                     let _ = this.set_setting(&pick_id, value, cx);
                                     cx.notify();
                                 });
-                            }),
+                            },
+                        ),
                     )
                     .into_any_element()
             }

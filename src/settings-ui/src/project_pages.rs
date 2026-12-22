@@ -534,17 +534,13 @@ impl SettingsPanelView {
                         .child(self.tr("options-changed", cx)),
                 )
                 .child(
-                    ToolButton::new(
-                        SharedString::from(format!("project-reset-{id}")),
-                        "restore-default",
-                        tip,
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        for setting in &ids {
-                            let _ = put_project_setting(WINDOW, setting, None, cx);
-                        }
-                        cx.notify();
-                    })),
+                    ToolButton::new(format!("project-reset-{id}"), "restore-default", tip)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            for setting in &ids {
+                                let _ = put_project_setting(WINDOW, setting, None, cx);
+                            }
+                            cx.notify();
+                        })),
                 )
         });
         let note_el = (!note.is_empty()).then(|| {
@@ -597,7 +593,7 @@ impl SettingsPanelView {
                 let checked = matches!(value, Some(SettingValue::Bool(true)));
                 let put_id = id.clone();
                 let panel = cx.entity().downgrade();
-                let check = CheckBox::new(SharedString::from(format!("project-{id}")), label)
+                let check = CheckBox::new(format!("project-{id}"), label)
                     .checked(checked)
                     .disabled(!enabled)
                     .on_toggle(move |on, _, cx| {
@@ -705,7 +701,7 @@ impl SettingsPanelView {
                 );
                 let write = self.tr("options-write-84819f46", cx);
                 let panel = cx.entity().downgrade();
-                let check = CheckBox::new(SharedString::from(format!("project-{on_id}")), write)
+                let check = CheckBox::new(format!("project-{on_id}"), write)
                     .checked(on)
                     .disabled(!enabled)
                     .on_toggle(move |checked, _, cx| {
@@ -834,7 +830,7 @@ impl SettingsPanelView {
         div()
             .w(px(width))
             .child(
-                ComboBox::new(SharedString::from(format!("project-{id}")), items, current)
+                ComboBox::new(format!("project-{id}"), items, current)
                     .disabled(!enabled)
                     .on_select(move |index, _window, cx| {
                         let value = values[index].clone();
