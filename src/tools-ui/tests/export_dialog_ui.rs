@@ -3,13 +3,26 @@
 
 mod common;
 
-use std::{collections::HashSet, fs};
+use std::collections::HashSet;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, TestAppContext};
+use gpui::{App, AppContext as _, TestAppContext, VisualTestContext, px};
 use hikari_document::LineId;
-use hikari_shell::WorkspaceHandle;
-use hikari_tools_ui::{ExportDialogView, ExportLineScope, ExportQuestionKind, ShownLines};
+use hikari_document::document_files::ProjectGarbageEdit;
+use hikari_export::srv3_style_options;
+use hikari_shell::{CommandRegistry, UiFont, WorkspaceHandle};
+use hikari_tools_ui::dialog_window::is_dialog_open;
+use hikari_tools_ui::{
+    EXPORT_COMMAND_ID, ExportDialogView, ExportLineScope, ExportQuestionKind, ShownLines,
+    export_filters_to_save, open_export_window,
+};
+use serde_json::json;
 
 const K_SUBTITLES: &str = "\
 [Script Info]
@@ -31,10 +44,11 @@ Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\fad(100,100)\\frz10}third
 
 #[cfg(unix)]
 #[gpui::test]
-fn export_refuses_to_overwrite_a_symlink(cx: &mut TestAppContext) {
+fn an_export_to_a_link_replaces_the_linked_file_and_keeps_its_permissions(cx: &mut TestAppContext) {
     let dir = temp_dir("export-symlink");
-    let target = dir.join("secret.txt");
-    fs::write(&target, "untouched").expect("write target");
+    let target = dir.join("episode.srt");
+    fs::write(&target, "earlier").expect("write target");
+    fs::set_permissions(&target, Permissions::from_mode(0o640)).expect("set permissions");
     let link = dir.join("out.srt");
     std::os::unix::fs::symlink(&target, &link).expect("create symlink");
 
@@ -58,13 +72,244 @@ fn export_refuses_to_overwrite_a_symlink(cx: &mut TestAppContext) {
                 Some(ExportQuestionKind::ReplaceExisting)
             );
             d.answer_question("replace", cx);
-            assert!(d.write_failed());
+            assert!(!d.write_failed());
         });
+    });
+    assert!(link.is_symlink());
+    let written = fs::read_to_string(&target).expect("read target");
+    assert!(written.contains("second"), "{written}");
+    let mode = fs::metadata(&target).expect("target").permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
+#[gpui::test]
+fn the_srv3_table_stays_inside_the_dialog(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-srv3-width");
+    let long_name = "Signs and songs of the second opening ".repeat(6);
+    let script = K_SUBTITLES.replace("Default,", &format!("{},", long_name.trim()));
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &script, cx));
+    for points in [10.0, 14.0] {
+        cx.update(|cx| UiFont::install("Tahoma".into(), points, cx));
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let mut dialog = ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            );
+            assert!(dialog.open_for_active_document(cx));
+            dialog.choose("srv3", dir.join("out.ytt").to_string_lossy(), cx);
+            dialog.toggle_srv3_karaoke(0, cx);
+            dialog
+        });
+        let mut right_edge = |selector| cx.debug_bounds(selector).expect(selector).right();
+        let options = right_edge("exportOptions");
+        assert_eq!(right_edge("exportSrv3Styles"), options, "{points} pt");
+        assert_eq!(options, px(24.0 + 712.0), "{points} pt");
+        assert_eq!(right_edge("beforeExport"), options, "{points} pt");
+    }
+}
+
+#[gpui::test]
+fn a_refused_srv3_export_leaves_the_file_there_alone(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-refused");
+    let target = dir.join("episode.ytt");
+    fs::write(&target, "the earlier export").expect("write target");
+    let without_styles = "[Script Info]\nPlayResX: 640\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,a\n";
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", without_styles, cx);
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srv3", target.to_string_lossy(), cx);
+            assert!(!d.run_export(cx));
+            assert_eq!(d.question(), None);
+            assert!(
+                d.problem()
+                    .starts_with("YouTube timed text couldn’t be made")
+            );
+        });
+        let args = json!({ "path": target.to_string_lossy(), "format": "srv3" });
+        assert!(CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).is_err());
     });
     assert_eq!(
         fs::read_to_string(&target).expect("read target"),
-        "untouched"
+        "the earlier export"
     );
+}
+
+#[gpui::test]
+fn a_yes_to_replacing_a_file_counts_for_that_file_and_one_export(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-replace-consent");
+    let [picked, other] = ["picked.ttml", "other.ttml"].map(|name| {
+        let path = dir.join(name);
+        fs::write(&path, "earlier").expect("write an earlier export");
+        path
+    });
+    let read = |path: &Path| fs::read_to_string(path).expect("read an export");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx));
+    let (dialog, cx) = cx.add_window_view(|_, cx| {
+        let mut dialog = ExportDialogView::new(
+            env.workspace.clone(),
+            env.settings.clone(),
+            env.editor_focus.clone(),
+            cx,
+        );
+        assert!(dialog.open_for_active_document(cx));
+        dialog.choose("ttml", dir.join("new.ttml").to_string_lossy(), cx);
+        dialog.set_language("not a language", cx);
+        dialog
+    });
+
+    dialog.update_in(cx, |d, window, cx| d.browse(window, cx));
+    cx.simulate_new_path_selection(|_| Some(picked.clone()));
+    cx.run_until_parked();
+    dialog.update(cx, |d, cx| {
+        assert_eq!(d.destination(), picked.to_string_lossy());
+        assert_ne!(d.problem(), "");
+        d.set_language("en", cx);
+        for path in [&other, &picked] {
+            d.set_destination(path.to_string_lossy(), cx);
+            assert_eq!(d.question(), None);
+            assert!(!d.run_export(cx));
+            assert_eq!(
+                d.question().map(|q| q.kind),
+                Some(ExportQuestionKind::ReplaceExisting)
+            );
+        }
+    });
+    assert_eq!([read(&picked), read(&other)], ["earlier", "earlier"]);
+
+    dialog.update_in(cx, |d, window, cx| d.browse(window, cx));
+    cx.simulate_new_path_selection(|_| Some(picked.clone()));
+    cx.run_until_parked();
+    assert_ne!(read(&picked), "earlier");
+    assert_eq!(read(&other), "earlier");
+}
+
+#[gpui::test]
+fn an_export_holds_the_unfinished_line_and_saves_its_options_only_once_written(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("export-draft");
+    let target = dir.join("episode.ytt");
+    fs::write(&target, "earlier").expect("write an earlier export");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let line = session.read(cx).document().lines().next().unwrap().id;
+        session.update(cx, |s, cx| {
+            s.edit_draft_text(line, b"still typing".to_vec(), cx)
+        });
+        let before = session.read(cx).document().clone();
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srv3", target.to_string_lossy(), cx);
+            d.toggle_srv3_karaoke(0, cx);
+            assert!(!d.run_export(cx));
+        });
+        assert!(srv3_style_options(session.read(cx).document()).is_empty());
+
+        dialog.update(cx, |d, cx| d.answer_question("replace", cx));
+        let session = session.read(cx);
+        assert_eq!(srv3_style_options(session.document()).len(), 1);
+        assert_eq!(session.document().line(line), before.line(line));
+        assert_eq!(session.draft_text(), Some(b"still typing".as_slice()));
+    });
+    let written = fs::read_to_string(&target).expect("read the export");
+    assert!(written.contains("still typing"), "{written}");
+}
+
+#[gpui::test]
+fn an_export_with_steps_writes_waiting_edits_and_the_next_save_names_the_filters(
+    cx: &mut TestAppContext,
+) {
+    let dir = temp_dir("export-filters");
+    cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (id, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        env.workspace.update(cx, |ws, _| {
+            ws.set_project_garbage_source(Rc::new(|document, _, _, cx| {
+                export_filters_to_save(document, cx)
+                    .map(|line| ProjectGarbageEdit {
+                        key: b"Export Filters".to_vec(),
+                        value: Some(line),
+                    })
+                    .into_iter()
+                    .collect()
+            }));
+        });
+        let filters_in_save = |cx: &mut App| {
+            let plan = env
+                .workspace
+                .update(cx, |ws, cx| ws.prepare_save(id, None, None, cx));
+            let edits = plan.expect("a save plan").project_garbage;
+            edits.first().and_then(|edit| edit.value.clone())
+        };
+        assert_eq!(filters_in_save(cx), None);
+        let written = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&written);
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        session.update(cx, |session, _| {
+            session.add_before_history_move_hook(Arc::new(move |_, _| {
+                count.fetch_add(1, Ordering::Relaxed);
+            }));
+        });
+
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", dir.join("plain.srt").to_string_lossy(), cx);
+            assert!(d.run_export(cx), "{}", d.problem());
+            assert_eq!(written.load(Ordering::Relaxed), 0);
+
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", dir.join("clean.srt").to_string_lossy(), cx);
+            let steps = d.before_export_mut();
+            steps.add_steps();
+            let clean = steps
+                .available
+                .iter()
+                .find(|step| step.aegisub_name == "Clean Tags")
+                .map(|step| step.id.clone());
+            let at = steps
+                .steps
+                .iter()
+                .position(|step| Some(&step.id) == clean.as_ref());
+            assert!(steps.set_on(at.expect("the Clean Tags step"), true));
+            assert!(d.run_export(cx), "{}", d.problem());
+            assert_eq!(written.load(Ordering::Relaxed), 1);
+        });
+        assert_eq!(filters_in_save(cx), Some(b"Clean Tags".to_vec()));
+    });
 }
 
 fn only_the_third_line(cx: &App) -> Option<HashSet<LineId>> {
@@ -78,7 +323,7 @@ fn only_the_third_line(cx: &App) -> Option<HashSet<LineId>> {
 }
 
 #[gpui::test]
-fn export_shown_writes_only_the_lines_the_grid_shows(cx: &mut TestAppContext) {
+fn export_shown_writes_the_lines_the_grid_showed_of_that_file(cx: &mut TestAppContext) {
     let dir = temp_dir("export-shown");
     let out = dir.join("shown.srt");
     cx.update(|cx| {
@@ -97,10 +342,36 @@ fn export_shown_writes_only_the_lines_the_grid_shows(cx: &mut TestAppContext) {
             assert!(d.open_for_active_document(cx));
             d.choose("srt", out.to_string_lossy(), cx);
             d.set_line_scope(ExportLineScope::Shown, cx);
-            assert!(d.run_export(cx));
         });
+        let one_line = K_SUBTITLES.split("Comment:").next().unwrap();
+        open_ass_in_workspace(&env.workspace, &dir, "other.ass", one_line, cx);
+        dialog.update(cx, |d, cx| assert!(d.run_export(cx)));
     });
     let text = fs::read_to_string(&out).expect("read export");
     assert!(text.contains("second"), "{text}");
     assert!(!text.contains("first") && !text.contains("third"), "{text}");
+}
+
+#[gpui::test]
+fn escape_closes_the_report_after_the_focused_control_is_gone(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-report-escape");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    cx.update(|cx| open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx));
+    cx.update(|cx| open_export_window(None, cx))
+        .expect("open Export");
+    cx.run_until_parked();
+    let window = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ExportDialogView>())
+        .expect("the Export window");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_keystrokes("tab");
+    window
+        .update(&mut cx, |dialog, _, cx| assert!(dialog.run_export(cx)))
+        .expect("export");
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("escape");
+    assert!(!cx.cx.update(|cx| is_dialog_open("export", cx)));
 }
