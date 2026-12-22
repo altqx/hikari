@@ -165,6 +165,11 @@ class LinuxPackagingTests(unittest.TestCase):
         args = set(data["finish-args"])
         for expected in ("--socket=wayland", "--socket=fallback-x11", "--device=dri", "--socket=pulseaudio"):
             self.assertIn(expected, args)
+        bus_access = {arg for arg in args if "-name=" in arg or "-bus" in arg}
+        self.assertEqual(
+            bus_access,
+            {"--talk-name=org.freedesktop.Notifications", "--talk-name=org.freedesktop.secrets"},
+        )
         cmds = "\n".join(data["modules"][0]["build-commands"])
         self.assertIn("package-kind.txt", cmds)
         self.assertIn("flatpak", cmds)
