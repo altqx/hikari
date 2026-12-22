@@ -1110,6 +1110,62 @@ fn hiding_the_selected_line_moves_on_to_the_next_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_move_hotkey_shows_the_new_order_and_keeps_the_moved_line_active(cx: &mut TestAppContext) {
+    let session = cx.update(|cx| {
+        gpui_component::init(cx);
+        install_shell_globals(cx);
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.set_global(WorkspaceHandle(workspace.clone()));
+        workspace.update(cx, |w, cx| w.create_unsaved(many_lines_doc(4), cx));
+        workspace.read(cx).active_session_entity().expect("active")
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        GridPanelView::new(&i18n, WindowId(0), cx)
+    });
+    let ids: Vec<LineId> =
+        cx.read(|cx| session.read(cx).document().lines().map(|l| l.id).collect());
+    cx.update(|window, cx| {
+        session.update(cx, |s, cx| s.set_selection(Selection::single(ids[1]), cx));
+        let grid = panel.read(cx).grid().read(cx).focus_handle(cx);
+        window.focus(&grid, cx);
+    });
+    cx.run_until_parked();
+    let shown = |cx: &gpui::VisualTestContext| {
+        cx.read(|cx| {
+            let model = &panel.read(cx).grid().read(cx).model;
+            let rows: Vec<_> = (0..4).filter_map(|row| model.line_at(row)).collect();
+            (rows, session.read(cx).selection().active)
+        })
+    };
+    cx.simulate_keystrokes("alt-down");
+    let moved_down = vec![ids[0], ids[2], ids[1], ids[3]];
+    assert_eq!(shown(cx), (moved_down, Some(ids[1])));
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(shown(cx), (ids.clone(), Some(ids[1])));
+
+    let can_move = |cx: &gpui::VisualTestContext| {
+        cx.read(|cx| {
+            ["GRID_MOVE_UP", "GRID_MOVE_DOWN"].map(|id| {
+                cx.global::<CommandRegistry>()
+                    .availability(id, cx)
+                    .is_enabled()
+            })
+        })
+    };
+    assert_eq!(can_move(cx), [true, true]);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(can_move(cx), [false, true]);
+    cx.update(|_, cx| {
+        session.update(cx, |s, cx| s.set_selection(Selection::single(ids[3]), cx));
+    });
+    assert_eq!(can_move(cx), [true, false]);
+    let grid = cx.read(|cx| panel.read(cx).grid().clone());
+    cx.update(|_, cx| grid.update(cx, |g, cx| g.set_filter_text("Line 3", cx)));
+    assert_eq!(can_move(cx), [false, false]);
+}
+
+#[gpui::test]
 fn the_panel_menu_hides_lines_by_the_style_its_row_names(cx: &mut TestAppContext) {
     fn style_row(items: &[MenuItem], name: &str) -> Option<LiteralMenuItem> {
         items.iter().find_map(|item| match item {

@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::collections::HashSet;
-
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_grid_core::{
     GridColumn, LineFilterModel, LineTableModel, MeasureOptions, legacy_cps, measure_line,
@@ -275,13 +273,8 @@ fn minimap_handles_empty_model_and_zero_buckets() {
 
     let model = LineTableModel::new();
     let filter = LineFilterModel::new();
-    let empty = MinimapProjection::build(
-        &model,
-        &filter,
-        16,
-        &MinimapExternalMarks::default(),
-        &HashSet::new(),
-    );
+    let empty =
+        MinimapProjection::build(&model, &filter, 16, &MinimapExternalMarks::default(), &[]);
     assert_eq!(empty.visible_row_count, 0);
     assert!(empty.buckets.is_empty());
 
@@ -289,13 +282,7 @@ fn minimap_handles_empty_model_and_zero_buckets() {
     populated.set_document(&load(LINES), None);
     let mut pf = LineFilterModel::new();
     pf.sync(&populated);
-    let zero = MinimapProjection::build(
-        &populated,
-        &pf,
-        0,
-        &MinimapExternalMarks::default(),
-        &HashSet::new(),
-    );
+    let zero = MinimapProjection::build(&populated, &pf, 0, &MinimapExternalMarks::default(), &[]);
     assert_eq!(zero.visible_row_count, 3);
     assert!(zero.buckets.is_empty());
 }

@@ -595,7 +595,7 @@ struct LineTree {
 
 const TREE_TOP: usize = usize::MAX;
 
-fn tree_of(lines: &[Line]) -> LineTree {
+fn tree_of(lines: &[&Line]) -> LineTree {
     let n = lines.len();
     let mut parent = vec![TREE_TOP; n];
     let mut span_end = vec![0usize; n];
@@ -634,14 +634,14 @@ fn append_span(tree: &LineTree, item: usize, out: &mut Vec<usize>) {
     }
 }
 
-fn moved_order(
+fn moved_tree(
     session: &DocumentSession,
+    lines: &[&Line],
     up: bool,
     visible: Option<&dyn Fn(LineId) -> bool>,
-) -> Option<Vec<LineId>> {
-    let lines: Vec<Line> = session.document().lines().map(|l| (**l).clone()).collect();
+) -> Option<LineTree> {
     let n = lines.len();
-    let mut tree = tree_of(&lines);
+    let mut tree = tree_of(lines);
     let mut shown_before = vec![0usize; n + 1];
     for (i, line) in lines.iter().enumerate() {
         shown_before[i + 1] = shown_before[i] + usize::from(visible.is_none_or(|f| f(line.id)));
@@ -701,10 +701,17 @@ fn moved_order(
         }
     }
 
-    if !moved {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(n);
+    moved.then_some(tree)
+}
+
+fn moved_order(
+    session: &DocumentSession,
+    up: bool,
+    visible: Option<&dyn Fn(LineId) -> bool>,
+) -> Option<Vec<LineId>> {
+    let lines: Vec<&Line> = session.document().lines().map(|l| &**l).collect();
+    let tree = moved_tree(session, &lines, up, visible)?;
+    let mut rows = Vec::with_capacity(lines.len());
     if let Some(top_items) = tree.children.get(&TREE_TOP) {
         for &item in top_items {
             append_span(&tree, item, &mut rows);
@@ -718,7 +725,11 @@ pub fn can_move_lines(
     up: bool,
     visible: Option<&dyn Fn(LineId) -> bool>,
 ) -> bool {
-    moved_order(session, up, visible).is_some()
+    if session.selection().selected.is_empty() {
+        return false;
+    }
+    let lines: Vec<&Line> = session.document().lines().map(|l| &**l).collect();
+    moved_tree(session, &lines, up, visible).is_some()
 }
 
 pub fn move_lines(

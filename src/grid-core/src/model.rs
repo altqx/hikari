@@ -5,7 +5,8 @@ use std::sync::Arc;
 use hikari_ass::ass_time_text;
 use hikari_document::{Selection, SubtitleDocument, group_depth, group_memberships};
 use hikari_subtitle::{
-    GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine, SubtitleFormat,
+    DocumentTime, GroupMarker, Line, LineId, LineVisibility, Record, SectionKind, SharedLine,
+    SubtitleFormat,
 };
 
 use crate::filtering::{HiddenBlockKind, is_filtered};
@@ -483,6 +484,15 @@ fn swap_tags_str(text: &str, format: SubtitleFormat, swap: &str) -> String {
     formatted
 }
 
+fn minimap_marks(line: &Line) -> (DocumentTime, DocumentTime, bool, bool) {
+    (
+        line.start.value,
+        line.end.value,
+        line.comment,
+        line.bookmark,
+    )
+}
+
 fn compared_text(line: &Line, translation_mode: bool) -> &[u8] {
     if translation_mode && !line.translation.is_empty() {
         &line.translation
@@ -538,6 +548,7 @@ pub struct LineTableModel {
     content_gen: u64,
     draft_gen: u64,
     minimap_gen: u64,
+    minimap_marks_gen: u64,
     last_updated_rows: Vec<usize>,
 }
 
@@ -595,6 +606,7 @@ impl LineTableModel {
             content_gen: 1,
             draft_gen: 1,
             minimap_gen: 1,
+            minimap_marks_gen: 1,
             last_updated_rows: Vec::new(),
         }
     }
@@ -633,6 +645,11 @@ impl LineTableModel {
 
     pub fn minimap_generation(&self) -> u64 {
         self.minimap_gen
+    }
+
+    /// Changes when a line's times, comment or bookmark do, but not for an edit of its text.
+    pub fn minimap_marks_generation(&self) -> u64 {
+        self.minimap_marks_gen
     }
 
     pub fn last_updated_rows(&self) -> &[usize] {
@@ -1133,9 +1150,18 @@ impl LineTableModel {
             }
         }
 
+        let mut marks_changed =
+            self.draft
+                .as_ref()
+                .zip(self.draft_row)
+                .is_some_and(|(draft, row)| {
+                    minimap_marks(&draft.line) != minimap_marks(&self.rows[row].line)
+                });
         self.last_updated_rows.clear();
         if !updated_rows.is_empty() {
             for (row_idx, new_line) in updated_rows {
+                marks_changed |=
+                    minimap_marks(&self.rows[row_idx].line) != minimap_marks(&new_line);
                 let state = self.compute_state(&new_line);
                 self.empty_columns &= empty_columns_of(&new_line);
                 let row = &mut self.rows[row_idx];
@@ -1159,6 +1185,7 @@ impl LineTableModel {
             self.content_gen += 1;
             self.minimap_gen += 1;
         }
+        self.minimap_marks_gen += u64::from(marks_changed);
         self.draft = None;
         self.draft_row = None;
         self.prev_doc = Some(document.clone());
@@ -1356,6 +1383,7 @@ impl LineTableModel {
         self.structure_gen += 1;
         self.content_gen += 1;
         self.minimap_gen += 1;
+        self.minimap_marks_gen += 1;
     }
 
     pub fn changed_row_runs(&self, ids: &[LineId]) -> Vec<(usize, usize)> {
@@ -1484,6 +1512,7 @@ impl LineTableModel {
             self.last_updated_rows = changed_rows.clone();
             if minimap_changed {
                 self.minimap_gen += 1;
+                self.minimap_marks_gen += 1;
             }
         }
         DraftChange {
@@ -1977,6 +2006,10 @@ impl LineFilterModel {
         }
     }
 
+    pub fn is_active(&self) -> bool {
+        self.predicate.is_some() || !self.text.is_empty()
+    }
+
     pub fn refilter_count(&self) -> u64 {
         self.refilter_count
     }
@@ -2017,7 +2050,7 @@ impl LineFilterModel {
         if self.last_content_gen == next_content {
             return;
         }
-        if self.predicate.is_none() && self.text.is_empty() {
+        if !self.is_active() {
             self.last_content_gen = next_content;
             return;
         }
@@ -2054,7 +2087,7 @@ impl LineFilterModel {
     }
 
     pub fn passes(&self, model: &LineTableModel, source_row: usize) -> bool {
-        if self.predicate.is_none() && self.text.is_empty() {
+        if !self.is_active() {
             return true;
         }
         let Some(record) = model.record_at(source_row) else {

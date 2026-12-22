@@ -24,7 +24,7 @@ pub enum ScrollbarMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ShownLinesKey {
     structure_gen: u64,
-    content_gen: u64,
+    marks_gen: u64,
     filter_gen: u64,
 }
 
@@ -44,7 +44,7 @@ struct MinimapCacheKey {
 pub struct MinimapState {
     pub mode: ScrollbarMode,
     key: Option<MinimapCacheKey>,
-    overlaps: HashSet<usize>,
+    overlaps: Vec<bool>,
     projection: MinimapProjection,
     external_gen: u64,
     external: MinimapExternalMarks,
@@ -130,7 +130,7 @@ impl MinimapState {
         let bucket_count = (track_height_px.floor() as usize).clamp(1, 512);
         let lines = ShownLinesKey {
             structure_gen: model.structure_generation(),
-            content_gen: model.minimap_generation(),
+            marks_gen: model.minimap_marks_generation(),
             filter_gen: filter.refilter_count(),
         };
         let key = MinimapCacheKey {
@@ -265,8 +265,9 @@ impl MinimapState {
 #[cfg(test)]
 mod tests {
     use hikari_ass::load_ass;
-    use hikari_document::SubtitleDocument;
+    use hikari_document::{DocumentSession, DraftChange, SubtitleDocument};
     use hikari_grid_core::{LineFilterModel, LineTableModel};
+    use hikari_subtitle::DocumentTime;
 
     use super::MinimapState;
 
@@ -303,5 +304,44 @@ mod tests {
         filter.sync(&model);
         assert!(minimap.ensure_synced(&model, &filter, 0, 200.0));
         assert_eq!(minimap.rebuild_count(), 2);
+    }
+
+    #[test]
+    fn a_committed_edit_rebuilds_the_minimap_for_times_but_not_for_text() {
+        let script = "[Events]\n\
+            Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,first\n\
+            Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,second\n";
+        let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
+        let mut session = DocumentSession::new(document, false);
+        let second = session.document().lines().nth(1).unwrap().id;
+        let mut model = LineTableModel::new();
+        model.set_document(session.document(), None);
+        let mut filter = LineFilterModel::new();
+        filter.sync(&model);
+        let mut minimap = MinimapState::new();
+        assert!(minimap.ensure_synced(&model, &filter, 0, 200.0));
+
+        for (edit, rebuilds) in [
+            (
+                DraftChange {
+                    text: Some(b"typed".to_vec()),
+                    ..DraftChange::default()
+                },
+                false,
+            ),
+            (
+                DraftChange {
+                    start: Some(DocumentTime::from_microseconds(500_000)),
+                    ..DraftChange::default()
+                },
+                true,
+            ),
+        ] {
+            assert!(session.edit_draft(second, &edit) && session.commit_draft());
+            model.set_document(session.document(), None);
+            filter.sync(&model);
+            assert_eq!(minimap.ensure_synced(&model, &filter, 0, 200.0), rebuilds);
+        }
+        assert!(minimap.projection().buckets.iter().any(|b| b.has_overlap));
     }
 }

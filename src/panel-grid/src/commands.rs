@@ -25,6 +25,7 @@ use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
 use serde_json::{Value, json};
 
+use crate::selection_facts::SelectionFact;
 use crate::video_commands::{select_line_from_video, select_visible_lines, snap_to_keyframe};
 use crate::view::{GridView, PANEL_GRID, has_aegisub_folds};
 
@@ -457,17 +458,21 @@ fn edit(
     Ok(json!({ "applied": result.is_ok() }))
 }
 
-fn selection_can_move(up: bool, cx: &App) -> bool {
-    let shown = grid_action_lines(cx);
-    let visible = shown
-        .as_ref()
-        .map(|set| move |id: LineId| set.contains(&id));
+fn selection_fact(fact: SelectionFact, cx: &App) -> bool {
+    let work_out = |session: &DocumentSession, visible: Option<&dyn Fn(LineId) -> bool>| match fact
+    {
+        SelectionFact::CanMoveUp => can_move_lines(session, true, visible),
+        SelectionFact::CanMoveDown => can_move_lines(session, false, visible),
+        SelectionFact::WrapsAtBreaksOnly => {
+            text_commands::selection_wraps_at_breaks_only(session, visible)
+        }
+    };
     active_session(cx).is_some_and(|session| {
-        can_move_lines(
-            session.read(cx).session(),
-            up,
-            visible.as_ref().map(|v| v as &dyn Fn(LineId) -> bool),
-        )
+        let session = session.read(cx).session();
+        match active_grid(cx) {
+            Some(grid) => grid.read(cx).selection_fact(fact, session, work_out),
+            None => work_out(session, None),
+        }
     })
 }
 
@@ -668,11 +673,14 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
         register(reg, "GRID_SWAP_LINES", Selection, |cx| {
             edit(cx, |s, _| swap_lines(s))
         });
-        for (id, up) in [("GRID_MOVE_UP", true), ("GRID_MOVE_DOWN", false)] {
+        for (id, up, can_move) in [
+            ("GRID_MOVE_UP", true, SelectionFact::CanMoveUp),
+            ("GRID_MOVE_DOWN", false, SelectionFact::CanMoveDown),
+        ] {
             register(reg, id, Selection, move |cx| {
                 edit(cx, |s, visible| move_lines(s, up, visible))
             });
-            reg.set_availability(id, move |cx| enabled_if(selection_can_move(up, cx)));
+            reg.set_availability(id, move |cx| enabled_if(selection_fact(can_move, cx)));
         }
         register(reg, "GRID_MAKE_CONTINOUS_PREVIOUS_LINE", Selection, |cx| {
             edit(cx, |s, _| make_continuous(s, true, None))
@@ -935,15 +943,7 @@ pub fn register_grid_commands(window: WindowId, grid: WeakEntity<GridView>, cx: 
             register(reg, id, Selection, move |cx| run_text_command(command, cx));
         }
         reg.set_checked("GLOBAL_TEXT_WRAP_AT_BREAKS_ONLY", |cx| {
-            let Some(session) = active_session(cx) else {
-                return false;
-            };
-            let shown = grid_action_lines(cx);
-            let visible = |id: LineId| shown.as_ref().is_none_or(|lines| lines.contains(&id));
-            text_commands::selection_wraps_at_breaks_only(
-                session.read(cx).session(),
-                Some(&visible),
-            )
+            selection_fact(SelectionFact::WrapsAtBreaksOnly, cx)
         });
         reg.register_handler("grid.reset_column_widths", move |_args, _window, cx| {
             update_active_grid(cx, |g, cx| g.reset_column_widths(cx))?;

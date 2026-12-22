@@ -51,9 +51,9 @@ pub struct MinimapProjection {
     pub buckets: Vec<MinimapBucket>,
 }
 
-/// Source rows of shown dialogue lines that start before an earlier one ends, the rule of
-/// Select lines' "Overlapping lines".
-pub fn overlapping_rows(model: &LineTableModel, filter: &LineFilterModel) -> HashSet<usize> {
+/// For each source row, whether it's a shown dialogue line that starts before an earlier one
+/// ends, the rule of Select lines' "Overlapping lines".
+pub fn overlapping_rows(model: &LineTableModel, filter: &LineFilterModel) -> Vec<bool> {
     let mut dialogue: Vec<(i64, i64, usize)> = (0..filter.row_count())
         .filter_map(|proxy_row| filter.source_row(proxy_row))
         .filter_map(|row| {
@@ -67,12 +67,12 @@ pub fn overlapping_rows(model: &LineTableModel, filter: &LineFilterModel) -> Has
         .collect();
     dialogue.sort_by_key(|&(start, _, _)| start);
     let mut shown_until = 0;
-    let mut overlapping = HashSet::new();
+    let mut overlapping = vec![false; model.row_count()];
     for (start, end, row) in dialogue {
         if start >= shown_until {
             shown_until = end;
         } else {
-            overlapping.insert(row);
+            overlapping[row] = true;
         }
     }
     overlapping
@@ -85,7 +85,7 @@ impl MinimapProjection {
         filter: &LineFilterModel,
         bucket_count: usize,
         external: &MinimapExternalMarks,
-        overlaps: &HashSet<usize>,
+        overlaps: &[bool],
     ) -> Self {
         let visible_row_count = filter.row_count();
         if visible_row_count == 0 || bucket_count == 0 {
@@ -110,7 +110,7 @@ impl MinimapProjection {
                 RowKind::KaraokeBlock => b.has_karaoke_block = true,
                 RowKind::IncludedLine => b.has_included = true,
             }
-            if overlaps.contains(&source_row) {
+            if overlaps.get(source_row) == Some(&true) {
                 b.has_overlap = true;
             }
             if model.is_selected(source_row) {

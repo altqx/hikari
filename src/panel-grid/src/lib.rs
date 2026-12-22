@@ -12,6 +12,7 @@ pub mod geometry;
 mod group_description;
 pub mod minimap;
 mod run_marks;
+mod selection_facts;
 pub mod settings;
 mod tab_scroll;
 mod video_commands;

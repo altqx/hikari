@@ -72,6 +72,7 @@ use crate::geometry::{
 use crate::group_description::GroupDescriptionEdit;
 use crate::minimap::{MinimapState, ScrollbarMode};
 use crate::run_marks::unplaced_runs_rule;
+use crate::selection_facts::{SelectionFact, SelectionFacts, ShownLinesVersion};
 use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
@@ -165,6 +166,7 @@ pub struct GridView {
     _program_font_sub: Subscription,
     pub minimap: MinimapState,
     pub cache: ShapeCache,
+    selection_facts: SelectionFacts,
     has_document: bool,
     pub(crate) focus_handle: FocusHandle,
     current_column: usize,
@@ -236,6 +238,7 @@ impl GridView {
             _program_font_sub: cx.observe_global::<UiFont>(Self::follow_program_font),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
+            selection_facts: SelectionFacts::default(),
             has_document: false,
             focus_handle: cx.focus_handle().tab_stop(true),
             current_column: 0,
@@ -954,6 +957,26 @@ impl GridView {
             .filter(|&row| self.filter.passes(&self.model, row))
             .filter_map(|row| self.model.line_at(row))
             .collect()
+    }
+
+    pub(crate) fn selection_fact(
+        &self,
+        fact: SelectionFact,
+        session: &DocumentSession,
+        work_out: impl FnOnce(&DocumentSession, Option<&dyn Fn(LineId) -> bool>) -> bool,
+    ) -> bool {
+        let shown = ShownLinesVersion {
+            structure: self.model.structure_generation(),
+            content: self.model.content_generation(),
+            filter: self.filter.refilter_count(),
+        };
+        self.selection_facts.get(fact, session, shown, || {
+            let passes = |id: LineId| {
+                (self.model.row_of(id)).is_some_and(|row| self.filter.passes(&self.model, row))
+            };
+            let visible: &dyn Fn(LineId) -> bool = &passes;
+            work_out(session, self.filter.is_active().then_some(visible))
+        })
     }
 
     pub fn toggle_auto_hide_columns(&mut self, cx: &mut Context<Self>) -> bool {
