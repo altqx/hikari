@@ -304,6 +304,7 @@ impl AudioPanelView {
             focus: true,
             show: true,
             kind: WindowKind::Dialog,
+            application_modal: true,
             is_movable: true,
             is_resizable: true,
             is_minimizable: false,
