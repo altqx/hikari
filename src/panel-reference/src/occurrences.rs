@@ -12,6 +12,14 @@ pub struct AlsoInRow {
     pub checked: bool,
 }
 
+/// The document's file name, or `None` while it was never saved.
+pub fn file_title(workspace: &WorkspaceEntity, id: DocumentId) -> Option<String> {
+    workspace
+        .destination(id)
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 /// qt-final's referenceOccurrences: every document but the reference, searched for the reference's active line.
 pub fn also_in(workspace: &WorkspaceEntity, cx: &App) -> Vec<AlsoInRow> {
     let Some(reference) = workspace.reference() else {
@@ -38,10 +46,7 @@ pub fn also_in(workspace: &WorkspaceEntity, cx: &App) -> Vec<AlsoInRow> {
         };
         let document = other.document();
         let active = other.selection().active;
-        let title = workspace
-            .destination(id)
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned());
+        let title = file_title(workspace, id);
         for occurrence in seek_occurrences_for_line(document, clicked) {
             if occurrence.length == 0 {
                 continue;

@@ -61,6 +61,13 @@ pub fn clipboard_action(event: &KeyDownEvent) -> Option<ReferenceAction> {
     }
 }
 
+/// Dock tab title, "Reference · <file>".
+pub fn dock_title(file: &str, i18n: &I18nEntity) -> String {
+    let mut args = FluentArgs::new();
+    args.set("arg1", file.to_owned());
+    i18n.format("reference-reference-d360c10e", &args)
+}
+
 fn opens_menu(event: &KeyDownEvent) -> bool {
     let ks = &event.keystroke;
     ks.key == "menu" || (ks.key == "f10" && ks.modifiers.shift && !ks.modifiers.control)
@@ -95,24 +102,6 @@ impl ReferencePanel {
             grid,
             focus: cx.focus_handle(),
         }
-    }
-
-    /// Dock tab title, "Reference · <file>".
-    pub fn dock_title(&self, file: &str, cx: &App) -> String {
-        let mut args = FluentArgs::new();
-        args.set("arg1", file.to_owned());
-        self.i18n
-            .read(cx)
-            .format("reference-reference-d360c10e", &args)
-    }
-
-    /// Panel title, "Reference (protected, read-only): <file>".
-    pub fn panel_title(&self, file: &str, cx: &App) -> String {
-        let mut args = FluentArgs::new();
-        args.set("arg1", file.to_owned());
-        self.i18n
-            .read(cx)
-            .format("reference-reference-protected-read-only", &args)
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

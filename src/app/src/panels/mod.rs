@@ -144,15 +144,7 @@ fn register_hosted_panels(cx: &mut App) {
             )
             .minimum(220.0, 160.0),
         );
-        store.register(
-            HostedRegistration::new(
-                ids::REFERENCE,
-                "reference-reference-3926c12a",
-                Some("reference"),
-                crate::reference_wiring::build_reference_panel,
-            )
-            .middle_only(DockPlacement::Bottom),
-        );
+        store.register(crate::reference_wiring::ReferenceRegistration);
     });
 }
 

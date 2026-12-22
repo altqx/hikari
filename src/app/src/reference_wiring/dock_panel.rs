@@ -1,0 +1,134 @@
+use std::borrow::Cow;
+
+use gpui::{
+    AnyView, App, AppContext as _, BorrowAppContext as _, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px, size,
+};
+use hikari_dock::{BasePanel, DockPlacement, Panel, PanelEvent};
+use hikari_panel_reference::{
+    PANEL_REFERENCE, ReferenceToolbar, ToolbarState, dock_title, file_title,
+};
+use hikari_shell::{DockPanelEntry, I18nEntity, I18nHandle, PanelDescriptor, PanelRegistration};
+
+use super::panel::{build_reference_panel, handle_action};
+use super::{ReferenceState, workspace_entity};
+
+const TITLE_FTL: &str = "reference-reference-3926c12a";
+const MIN_BODY: (f32, f32) = (240.0, 66.0);
+
+struct ReferenceDockPanel {
+    i18n: Entity<I18nEntity>,
+    toolbar: Entity<ReferenceToolbar>,
+    view: AnyView,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<PanelEvent> for ReferenceDockPanel {}
+
+impl Focusable for ReferenceDockPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for ReferenceDockPanel {
+    fn panel_name(&self) -> &'static str {
+        PANEL_REFERENCE
+    }
+}
+
+impl Panel for ReferenceDockPanel {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        SharedString::from(self.i18n.read(cx).get(TITLE_FTL).into_owned())
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(self.toolbar.clone())
+    }
+}
+
+impl Render for ReferenceDockPanel {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.view.clone())
+    }
+}
+
+pub(crate) struct ReferenceRegistration;
+
+impl PanelRegistration for ReferenceRegistration {
+    fn descriptor(&self) -> PanelDescriptor {
+        let mut descriptor = PanelDescriptor::new(PANEL_REFERENCE, TITLE_FTL);
+        descriptor.icon = Some(Cow::Borrowed("reference"));
+        descriptor.preferred_placement = DockPlacement::Bottom;
+        descriptor.allowed_in_sidebar = false;
+        descriptor.minimum_body_hint = size(px(MIN_BODY.0), px(MIN_BODY.1));
+        descriptor
+    }
+
+    fn build_entry(
+        &self,
+        i18n: &Entity<I18nEntity>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> DockPanelEntry {
+        let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
+        let (view, focus) = build_reference_panel(i18n, window, cx);
+        let toolbar = cx.new(|_| ReferenceToolbar::new(i18n.clone()));
+        let host = window.window_handle();
+        let action_i18n = i18n.clone();
+        cx.subscribe(&toolbar, move |_, action, cx| {
+            handle_action(*action, &action_i18n, host, cx);
+        })
+        .detach();
+        cx.global_mut::<ReferenceState>().toolbar = Some(toolbar.downgrade());
+        publish_navigation(cx);
+        let panel = cx.new(|_| ReferenceDockPanel {
+            i18n: i18n.clone(),
+            toolbar,
+            view,
+            focus,
+        });
+        DockPanelEntry::new(meta, panel)
+    }
+}
+
+/// Shows the current link state and match in the header toolbar.
+pub(super) fn publish_navigation(cx: &mut App) {
+    let Some((toolbar, state)) = cx.try_global::<ReferenceState>().and_then(|reference| {
+        Some((
+            reference.toolbar.as_ref()?.upgrade()?,
+            ToolbarState::of(&reference.navigation),
+        ))
+    }) else {
+        return;
+    };
+    toolbar.update(cx, |toolbar, cx| toolbar.set_state(state, cx));
+}
+
+/// Names the reference file in the dock title, "Reference · <file>".
+pub(super) fn publish_title(cx: &mut App) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let Some(file) = workspace_entity(cx).and_then(|workspace| {
+        let workspace = workspace.read(cx);
+        let reference = workspace.reference()?;
+        Some(
+            file_title(workspace, reference)
+                .unwrap_or_else(|| i18n.read(cx).get("documents-untitled").into_owned()),
+        )
+    }) else {
+        return;
+    };
+    let title = dock_title(&file, i18n.read(cx));
+    if let Some(dock) = crate::panels::dock(cx) {
+        dock.update(cx, |dock, cx| {
+            dock.set_panel_title(PANEL_REFERENCE, title, cx)
+        });
+    }
+}

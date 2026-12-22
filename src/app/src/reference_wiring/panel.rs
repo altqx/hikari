@@ -17,6 +17,7 @@ use hikari_shell::{
 };
 use serde_json::{Value, json};
 
+use super::dock_panel::{publish_navigation, publish_title};
 use super::{
     ReferenceState, follow_and_show, reference_session_entity, show_reference_row,
     with_linked_source, workspace_entity,
@@ -170,6 +171,7 @@ fn choose_occurrence(index: usize, cx: &mut App) {
             .choose(entry.occurrence.row);
     }
     show_reference_row(entry.occurrence.row, cx);
+    publish_navigation(cx);
 }
 
 fn open_context_menu(
@@ -226,7 +228,17 @@ fn open_context_menu(
     show_context_menu(window, cx, spec);
 }
 
-fn handle_action(
+pub(super) fn handle_action(
+    action: ReferenceAction,
+    i18n: &Entity<I18nEntity>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    run_action(action, i18n, window, cx);
+    publish_navigation(cx);
+}
+
+fn run_action(
     action: ReferenceAction,
     i18n: &Entity<I18nEntity>,
     window: AnyWindowHandle,
@@ -282,7 +294,7 @@ fn handle_action(
                 .and_then(|state| state.grid.as_ref()?.upgrade())
                 .map(|grid| grid.read(cx).keyboard_menu_anchor());
             if let Some(anchor) = anchor {
-                handle_action(ReferenceAction::OpenContextMenu(anchor), i18n, window, cx);
+                run_action(ReferenceAction::OpenContextMenu(anchor), i18n, window, cx);
             }
         }
         ReferenceAction::OpenContextMenu(pos) => {
@@ -299,7 +311,7 @@ fn handle_action(
     }
 }
 
-pub(crate) fn build_reference_panel(
+pub(super) fn build_reference_panel(
     i18n: &Entity<I18nEntity>,
     window: &mut Window,
     cx: &mut App,
@@ -337,6 +349,8 @@ pub(crate) fn build_reference_panel(
             g.refresh_headers_from_i18n(i18n.read(cx).runtime(), i18n_gen);
             cx.notify();
         });
+        // MUST KILL: the shell puts the registered title back on a locale change, in no fixed order.
+        cx.defer(publish_title);
     })
     .detach();
 
