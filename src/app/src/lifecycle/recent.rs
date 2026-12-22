@@ -6,14 +6,16 @@ use gpui::{App, BorrowAppContext as _, Entity, Global};
 use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandError, CommandRegistry, SettingsHandle, WorkspaceEntity, WorkspaceHandle,
+    CommandError, CommandRegistry, LiteralMenuItem, MenuItem, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle, register_submenu_provider,
 };
 use hikari_workspace::{RecentFiles, RecentKind, is_missing_local_file};
 use serde_json::{Value, json};
 
+use super::dialog_window::tr_args;
+
 const SUBMENU: &str = "file-recently-opened-subtitles";
 const ROWS: usize = 10;
-const RECENT_ROWS: &str = "file.recent_rows";
 const OPEN_RECENT: &str = "file.open_recent";
 
 struct Recent {
@@ -69,26 +71,23 @@ fn store(cx: &mut App) {
     });
 }
 
-/// Rows for the "Recently opened subtitles" submenu provider; empty leaves the static "None" row.
-fn submenu_rows(cx: &App) -> Value {
-    let rows: Vec<Value> = cx
-        .try_global::<Recent>()
+fn submenu_rows(cx: &App) -> Vec<MenuItem> {
+    cx.try_global::<Recent>()
         .map(|recent| rows(&recent.files))
         .unwrap_or_default()
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(i, path)| {
-            let name = Path::new(path)
+            let name = Path::new(&path)
                 .file_name()
                 .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-            json!({
-                "command": OPEN_RECENT,
-                "label": format!("{} {name}", i + 1),
-                "args": { "path": path },
-            })
+            LiteralMenuItem::new(OPEN_RECENT, format!("{} {name}", i + 1))
+                .help(tr_args(cx, "main-window-opens", &[("arg1", path.clone())]))
+                .args(json!({ "path": path }))
+                .enabled(true)
+                .into()
         })
-        .collect();
-    json!({ "submenu": SUBMENU, "rows": rows })
+        .collect()
 }
 
 /// Notes files that gained a destination (opened or saved as) since the last workspace change.
@@ -161,9 +160,9 @@ pub(crate) fn install(cx: &mut App) {
             .detach();
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(RECENT_ROWS, |_, _, cx| Ok(submenu_rows(cx)));
         reg.register_handler(OPEN_RECENT, |args, _, cx| open_recent(args, cx));
     });
+    register_submenu_provider(cx, SUBMENU, |cx| submenu_rows(cx));
     register_session_restore(cx);
 }
 
