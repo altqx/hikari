@@ -167,13 +167,6 @@ fn trusted(root: &Path, cx: &App) -> bool {
     folder_trusted(&display(root), &folders, cfg!(windows))
 }
 
-/// The folder of the Project open in `window`, and whether it is trusted.
-pub(crate) fn project_of(window: WindowId, cx: &App) -> Option<(PathBuf, bool)> {
-    let root = projects(cx)?.read(cx).root(window)?.to_path_buf();
-    let trusted = trusted(&root, cx);
-    Some((root, trusted))
-}
-
 fn post_file_notices(file: &ProjectFile, cx: &mut App) {
     let mut notices = Vec::new();
     for problem in file.problems() {

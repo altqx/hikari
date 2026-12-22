@@ -5,16 +5,12 @@ use gpui::App;
 use hikari_matroska::mux::presets::{PresetId, Presets};
 use hikari_matroska::mux::recipes::MuxPreset;
 use hikari_settings::{WindowId, write_file_atomically};
+use hikari_shell::{OpenProject, window_project};
 use hikari_workspace::project_file::ProjectFile;
-
-struct Project {
-    root: PathBuf,
-    trusted: bool,
-}
 
 /// The presets a Mux window offers.
 pub(super) struct PresetList {
-    project: Option<Project>,
+    project: Option<OpenProject>,
     personal: Option<PathBuf>,
     presets: Presets,
 }
@@ -29,13 +25,11 @@ pub(super) struct AllowedPreset {
 
 impl PresetList {
     pub(super) fn for_window(window: Option<WindowId>, cx: &App) -> Self {
-        let project = window
-            .and_then(|window| crate::projects::project_of(window, cx))
-            .map(|(root, trusted)| Project { root, trusted });
+        let project = window.and_then(|window| window_project(window, cx));
         Self::read(project, crate::lifecycle::mux_preset_folder(cx))
     }
 
-    fn read(project: Option<Project>, personal: Option<PathBuf>) -> Self {
+    fn read(project: Option<OpenProject>, personal: Option<PathBuf>) -> Self {
         let mut presets = Presets::default();
         if let Some(project) = &project {
             presets.add_project(&ProjectFile::open(&project.root).mux());
