@@ -2,11 +2,12 @@
 
 //! Sandboxed WebAssembly plugin host (`hikari:plugin@1.0.0`, Wasmtime 48 LTS + WASI Preview 2).
 
+pub mod callbacks;
 pub mod harness;
-pub mod harness_files;
 pub mod i18n;
 pub mod ipc;
 pub mod session;
+pub mod test_host;
 pub mod widget;
 pub mod widget_json;
 

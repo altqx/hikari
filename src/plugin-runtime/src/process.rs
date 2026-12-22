@@ -359,6 +359,20 @@ enum Unit {
     },
 }
 
+/// Whether a plugin that handles this event answers something the user just did.
+pub fn event_answers_user(name: &str, data: &Value) -> bool {
+    let kind = data.get("kind").and_then(Value::as_str);
+    matches!(
+        (name, kind.unwrap_or_default()),
+        ("panel.event", "click")
+            | ("dialog.event", "click" | "button")
+            | (
+                "quick_pick.event" | "input_box.event",
+                "accept" | "button" | "back"
+            )
+    )
+}
+
 impl Unit {
     fn event_kind(&self) -> Option<(&str, &str)> {
         match self {
@@ -378,14 +392,7 @@ impl Unit {
         if let Self::Command { via, .. } = self {
             return !via.is_empty() && via != VIA_API && via != VIA_AI;
         }
-        self.is_user_click()
-            || matches!(
-                self.event_kind(),
-                Some((
-                    "quick_pick.event" | "input_box.event",
-                    "accept" | "button" | "back"
-                ))
-            )
+        matches!(self, Self::Event { name, data, .. } if event_answers_user(name, data))
     }
 
     fn work(&self) -> Work {

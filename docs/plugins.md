@@ -1062,10 +1062,10 @@ end)
 - **The folder.** `<theme>-copy/` holds a `hikari-plugin.json` with the id `local.<theme>-copy`, version `1.0.0` and one `contributes.themes` entry titled "<title> copy", and `themes/<theme>.json`. When that folder or id is taken, `-2`, `-3` and so on are added.
 - **The theme file.** Every key is set, worked-out colours included, and each accent choice has its `onAccent`. A colour worked out from a role in `userColours` or from the accent choice stays left out, so it keeps following the user's pick: the content colours worked out from `accent` when the theme has accent choices, and in the high-contrast themes also `focus`, `hover`, `pressed`, `control`, `onAccent` and the default line editor colour.
 
-**The test harness.** `hikarisub --test-plugin <folder> <tests.jsonl> [--document <fixture.ass>] [--timeout <ms>] [--json]` runs a plugin's tests headless, with the offscreen platform, on Linux and Windows.
+**The test harness.** `hikarisub --test-plugin <folder> <tests.jsonl> [--document <fixture.ass>] [--timeout <ms>] [--json]` runs a plugin's tests without a window, on Linux and Windows.
 
-- **Where it runs.** In a temporary user folder that is removed when it ends, with the fixture Document copied there. It never reads or writes the real user folder, settings, keychain or marketplace cache.
-- **The plugin.** It loads the folder as a dev plugin, granted every permission its manifest asks for without asking, and prints that list first. So the network is open only to the hosts the manifest names.
+- **Where it runs.** On the real Hikari API, in a temporary folder that is removed when it ends, with the fixture Document copied there. It never reads or writes the real user folder, settings, keychain or marketplace cache. The Document is the only thing open: operations on the video, audio, panels, commands and app settings answer `unavailable`.
+- **The plugin.** It loads the plugin from its folder, granted every permission its manifest asks for without asking, and prints that list first. Folders come from `grant` steps. So the network is open only to the hosts the manifest names.
 - **Exit code.** 0 when every step passed, 1 when one failed, 2 when the tests couldn't run: a bad command line or script line, a missing folder or fixture, or a plugin that doesn't load.
 - **Output.** One line for each failed step: `<tests.jsonl>:<line>: <step>: <why>`, with what came back and what was expected. `--json` prints one JSON report instead: `{ok, plugin, granted, steps, failed: [{line, step, message}]}`, or `{ok: false, error}` when the tests couldn't run.
 - **Timeouts.** Each step gets `--timeout` milliseconds, 10000 by default. A step that takes longer fails, and the plugin is force-stopped; the next step starts it again.
@@ -1081,8 +1081,12 @@ Each line of the script is one step. `expect` matches as the API scripts in `tes
 | `{"export": "<format>", "expectFile": "<path>"}` | Exports the Document with one of the plugin's formats and compares the file byte for byte, line endings aside. |
 | `{"expectDocument": "<fixture.ass>"}` | Compares the Document, saved as ASS, with the fixture, line endings and a BOM aside. |
 | `{"answer": {…}}` | Answers the next dialog, quick pick or input box: `{"button", "values"}` for a dialog, `{"pick": [ids]}`, `{"text"}`, `{"button"}` or `{"back": true}` for a quick pick or input box, or `{"dismiss": true}`. A prompt with no answer waiting is dismissed and fails its step. |
+| `{"import": "<format>", "file": "<path>", "expect": …}` | Reads a file with one of the plugin's formats. |
+| `{"setting": "<id>", "value": …}` | Changes one of the plugin's settings, as the user does in the plugin manager. |
+| `{"select": [ids]}` | Selects Lines. |
+| `{"grant": "<folder id>", "folder": "<path>", "writable": true}` | Gives the plugin a folder that its manifest asks for. |
 
-`run`, `call`, `complete` and `hover` may expect an error instead with `"error": "<text>"`: the step passes when it fails with that text in its message, or with that error code for `call`.
+Any step may expect an error instead with `"error": "<text>"`: the step passes when it fails with that text in its message, or with that error code for `call`.
 
 **Type hints.** `hikarisub --export-docs <dir>` also writes `hikari.lua`, LuaLS `---@meta` annotations for the `hikari` global and every operation, and `hikari.d.ts`, TypeScript types for every operation, event and protocol message, both generated from `api.json`. [docs/types/](types/) holds both for this version.
 

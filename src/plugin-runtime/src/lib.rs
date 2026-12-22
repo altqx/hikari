@@ -21,6 +21,7 @@ pub mod net;
 pub mod output;
 pub mod package;
 pub mod package_file;
+pub mod permission_text;
 pub mod popups;
 pub mod process;
 pub mod program_downloads;

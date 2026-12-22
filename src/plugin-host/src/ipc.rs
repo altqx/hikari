@@ -1,10 +1,9 @@
+use crate::callbacks::{AnswerCalls, ServiceCallbacks};
 use crate::i18n::PluginCatalog;
-use crate::widget_json::{dialog_json, panel_tree_json};
-use crate::wit::hikari::plugin::types::{ApiError, LogLevel, Tier};
-use crate::wit::hikari::plugin::ui::{DialogSpec, WidgetTree};
+use crate::wit::hikari::plugin::types::Tier;
 use crate::{
-    DEFAULT_MEMORY_CAP_BYTES, HostCallbacks, HostError, PluginInstance, PluginPermissions,
-    SharedEngine, read_proc_memory_kb,
+    DEFAULT_MEMORY_CAP_BYTES, HostError, PluginInstance, PluginPermissions, SharedEngine,
+    read_proc_memory_kb,
 };
 use hikari_helper_framing::{Decoder, Header, Outcome, encode, kind};
 use hikari_plugin_protocol::manifest::TrustTier;
@@ -19,18 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-fn to_wit_tier(tier: TrustTier) -> Tier {
+pub(crate) fn to_wit_tier(tier: TrustTier) -> Tier {
     match tier {
         TrustTier::Restricted => Tier::Restricted,
         TrustTier::Unrestricted => Tier::Unrestricted,
-    }
-}
-
-fn log_level_name(level: LogLevel) -> &'static str {
-    match level {
-        LogLevel::Info => "info",
-        LogLevel::Warning => "warning",
-        LogLevel::Error => "error",
     }
 }
 
@@ -46,9 +37,6 @@ struct IpcCallbacks {
 
 impl IpcCallbacks {
     fn roundtrip(&self, call: &ServiceCall) -> Result<ServiceReply, String> {
-        if !self.bidirectional {
-            return Err("host service bridge unavailable".into());
-        }
         let call_id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
         let payload = serde_json::to_vec(call).map_err(|e| e.to_string())?;
         let header = Header {
@@ -74,8 +62,41 @@ impl IpcCallbacks {
             }
         }
     }
+}
 
-    fn answer(&self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+impl IpcCallbacks {
+    /// Without a parent that answers, settings stay in this process and what needs no answer passes.
+    fn answer_alone(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+        match call {
+            ServiceCall::SettingGet { id } => self
+                .local_settings
+                .get(id)
+                .cloned()
+                .ok_or_else(|| PluginRpcError::refused("not_found", "The setting isn’t set.")),
+            ServiceCall::SettingSet { id, value_json } => {
+                self.local_settings.insert(id.clone(), value_json.clone());
+                Ok("{}".to_owned())
+            }
+            ServiceCall::ApiCall { .. }
+            | ServiceCall::DialogAsk { .. }
+            | ServiceCall::QuickPick { .. }
+            | ServiceCall::InputBox { .. }
+            | ServiceCall::FilesCall { .. }
+            | ServiceCall::NetCall { .. }
+            | ServiceCall::JobCancelled { .. } => Err(PluginRpcError::refused(
+                "ipc_error",
+                "host service bridge unavailable",
+            )),
+            _ => Ok("{}".to_owned()),
+        }
+    }
+}
+
+impl AnswerCalls for IpcCallbacks {
+    fn answer(&mut self, call: &ServiceCall) -> Result<String, PluginRpcError> {
+        if !self.bidirectional {
+            return self.answer_alone(call);
+        }
         let reply = self
             .roundtrip(call)
             .map_err(|message| PluginRpcError::refused("ipc_error", message))?;
@@ -86,153 +107,6 @@ impl IpcCallbacks {
             ServiceReply { error, .. } => Err(error
                 .unwrap_or_else(|| PluginRpcError::refused("error", "the service call failed"))),
         }
-    }
-
-    fn text(&self, call: &ServiceCall) -> Result<String, String> {
-        self.answer(call).map_err(|error| error.message)
-    }
-
-    fn done(&self, call: &ServiceCall) -> Result<(), String> {
-        if !self.bidirectional {
-            return Ok(());
-        }
-        self.text(call).map(|_| ())
-    }
-}
-
-fn refusal(error: PluginRpcError) -> ApiError {
-    ApiError {
-        code: error.kind,
-        message: error.message,
-        data_json: error.data.map(|data| data.to_string()),
-    }
-}
-
-impl HostCallbacks for IpcCallbacks {
-    fn api_call(&mut self, operation: &str, params_json: &str) -> Result<String, ApiError> {
-        self.answer(&ServiceCall::ApiCall {
-            operation: operation.to_owned(),
-            params_json: params_json.to_owned(),
-        })
-        .map_err(refusal)
-    }
-
-    fn notify(&mut self, level: LogLevel, toast: bool, text: &str) {
-        let _ = self.answer(&ServiceCall::Notify {
-            level: log_level_name(level).to_owned(),
-            toast,
-            text: text.to_owned(),
-        });
-    }
-
-    fn setting_get(&mut self, id: &str) -> Option<String> {
-        if !self.bidirectional {
-            return self.local_settings.get(id).cloned();
-        }
-        self.answer(&ServiceCall::SettingGet { id: id.to_owned() })
-            .ok()
-    }
-
-    fn setting_set(&mut self, id: &str, value_json: &str) -> Result<(), String> {
-        if !self.bidirectional {
-            self.local_settings
-                .insert(id.to_owned(), value_json.to_owned());
-            return Ok(());
-        }
-        self.done(&ServiceCall::SettingSet {
-            id: id.to_owned(),
-            value_json: value_json.to_owned(),
-        })
-    }
-
-    fn timer_schedule(&mut self, id: u64, ms: u32, repeating: bool) -> Result<(), String> {
-        self.done(&ServiceCall::TimerSchedule { id, ms, repeating })
-    }
-
-    fn timer_cancel(&mut self, id: u64) {
-        let _ = self.answer(&ServiceCall::TimerCancel { id });
-    }
-
-    fn job_begin(&mut self, id: u64, title: &str, cancellable: bool) -> Result<(), String> {
-        self.done(&ServiceCall::JobBegin {
-            id,
-            title: title.to_owned(),
-            cancellable,
-        })
-    }
-
-    fn job_progress(&mut self, id: u64, fraction: f64, text: &str) -> Result<(), String> {
-        self.done(&ServiceCall::JobProgress {
-            id,
-            fraction: if fraction.is_finite() { fraction } else { -1.0 },
-            text: text.to_owned(),
-        })
-    }
-
-    fn job_cancelled(&mut self, id: u64) -> bool {
-        self.answer(&ServiceCall::JobCancelled { id })
-            .is_ok_and(|answer| answer == "true")
-    }
-
-    fn edit_lock(&mut self) -> Result<(), String> {
-        self.done(&ServiceCall::EditLock)
-    }
-
-    fn edit_unlock(&mut self) {
-        let _ = self.answer(&ServiceCall::EditUnlock);
-    }
-
-    fn subscribe(&mut self, event: &str) -> Result<(), String> {
-        self.done(&ServiceCall::Subscribe {
-            event: event.to_owned(),
-        })
-    }
-
-    fn panel_render(&mut self, panel_id: &str, tree: &WidgetTree) -> Result<(), String> {
-        self.done(&ServiceCall::PanelRender {
-            panel_id: panel_id.to_owned(),
-            tree_json: panel_tree_json(tree)?.to_string(),
-        })
-    }
-
-    fn dialog_show(&mut self, dialog_id: &str, spec: &DialogSpec) -> Result<(), String> {
-        self.done(&ServiceCall::DialogShow {
-            dialog_id: dialog_id.to_owned(),
-            spec_json: dialog_json(spec)?.to_string(),
-        })
-    }
-
-    fn dialog_ask(&mut self, dialog_id: &str, spec: &DialogSpec) -> Result<String, String> {
-        self.text(&ServiceCall::DialogAsk {
-            dialog_id: dialog_id.to_owned(),
-            spec_json: dialog_json(spec)?.to_string(),
-        })
-    }
-
-    fn quick_pick(&mut self, spec_json: &str) -> Result<String, String> {
-        self.text(&ServiceCall::QuickPick {
-            spec_json: spec_json.to_owned(),
-        })
-    }
-
-    fn input_box(&mut self, spec_json: &str) -> Result<String, String> {
-        self.text(&ServiceCall::InputBox {
-            spec_json: spec_json.to_owned(),
-        })
-    }
-
-    fn files_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        self.text(&ServiceCall::FilesCall {
-            operation: operation.to_owned(),
-            params_json: params_json.to_owned(),
-        })
-    }
-
-    fn net_call(&mut self, operation: &str, params_json: &str) -> Result<String, String> {
-        self.text(&ServiceCall::NetCall {
-            operation: operation.to_owned(),
-            params_json: params_json.to_owned(),
-        })
     }
 }
 
@@ -344,7 +218,7 @@ pub fn run_server(
                     .as_deref()
                     .and_then(|d| PluginCatalog::load_for_locale(d, &locale).ok())
                     .unwrap_or_default();
-                let callbacks = Box::new(IpcCallbacks {
+                let callbacks = Box::new(ServiceCallbacks(IpcCallbacks {
                     stdout: Arc::clone(&stdout),
                     service_rx: Arc::clone(&svc_rx),
                     next_call_id: Arc::clone(&next_call_id),
@@ -352,7 +226,7 @@ pub fn run_server(
                     run: header.run,
                     local_settings: parse_settings_map(&settings_json),
                     bidirectional,
-                });
+                }));
                 match component {
                     Ok(comp) => match engine.instantiate(
                         &comp,
@@ -572,6 +446,7 @@ fn send_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::HostCallbacks as _;
     use hikari_plugin_protocol::wire::encode_request_frame;
     use std::io::Cursor;
 
@@ -645,7 +520,7 @@ mod tests {
         replies.send((1, ServiceReply::refused(refused))).unwrap();
         replies.send((2, ServiceReply::value(&json!(3)))).unwrap();
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let mut callbacks = IpcCallbacks {
+        let mut callbacks = ServiceCallbacks(IpcCallbacks {
             stdout: Arc::new(Mutex::new(Box::new(SharedWriter(Arc::clone(&sent))))),
             service_rx: Arc::new(Mutex::new(service_rx)),
             next_call_id: Arc::new(AtomicU64::new(1)),
@@ -653,7 +528,7 @@ mod tests {
             run: 1,
             local_settings: HashMap::from([("size".to_owned(), "1".to_owned())]),
             bidirectional: true,
-        };
+        });
         assert_eq!(
             callbacks.setting_set("size", "9"),
             Err("no such setting".to_owned())

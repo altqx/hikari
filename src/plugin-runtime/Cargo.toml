@@ -19,6 +19,7 @@ flate2.workspace = true
 hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-helper-framing.workspace = true
+hikari-i18n.workspace = true
 hikari-minisign.workspace = true
 hikari-net-sys = { path = "../net-sys" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }

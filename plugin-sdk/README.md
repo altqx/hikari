@@ -18,11 +18,11 @@ rustup target add wasm32-wasip2
 cargo build --manifest-path plugin-sdk/Cargo.toml --workspace --target wasm32-wasip2 --release --locked
 ```
 
-Run the `--test-plugin` harness against any built component with `hikari-plugin-host`:
+Run a plugin's tests with `hikarisub --test-plugin <folder> <tests.jsonl>`. In a source tree, `hikari-plugin-host` takes the same arguments, and `--wasm` names a component that isn't in the plugin's folder yet:
 
 ```bash
 hikari-plugin-host --test-plugin plugin-sdk/examples/ass-tags \
-  --script plugin-sdk/examples/ass-tags/tests/harness.jsonl \
+  plugin-sdk/examples/ass-tags/tests/harness.jsonl \
   --document plugin-sdk/examples/ass-tags/tests/sample.ass \
   --wasm plugin-sdk/target/wasm32-wasip2/release/hikari_plugin_ass_tags.wasm
 ```

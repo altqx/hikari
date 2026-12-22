@@ -118,7 +118,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         eprintln!(
-            "usage: hikari-plugin-host --serve [--bidirectional] | --test-plugin <dir> --script <jsonl> [--document <ass>] [--wasm <wasm>] [--timeout-ms <ms>] [--json] | --bench-memory <wasm...>"
+            "usage: hikari-plugin-host --serve [--bidirectional] | --test-plugin <folder> <tests.jsonl> [--document <fixture.ass>] [--wasm <file>] [--timeout <ms>] [--json] | --bench-memory <wasm...>"
         );
         return ExitCode::from(2);
     }
@@ -135,51 +135,11 @@ fn main() -> ExitCode {
             }
         }
         "--test-plugin" => {
-            let mut h = HarnessArgs::default();
-            let mut i = 1;
-            if i < args.len() && !args[i].starts_with("--") {
-                h.folder = PathBuf::from(&args[i]);
-                i += 1;
-            }
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--script" if i + 1 < args.len() => {
-                        h.script = PathBuf::from(&args[i + 1]);
-                        i += 2;
-                    }
-                    "--document" if i + 1 < args.len() => {
-                        h.document = Some(PathBuf::from(&args[i + 1]));
-                        i += 2;
-                    }
-                    "--wasm" if i + 1 < args.len() => {
-                        h.wasm_override = Some(PathBuf::from(&args[i + 1]));
-                        i += 2;
-                    }
-                    "--timeout-ms" if i + 1 < args.len() => {
-                        if let Ok(ms) = args[i + 1].parse::<u64>() {
-                            h.step_timeout_ms = ms;
-                        }
-                        i += 2;
-                    }
-                    "--json" => {
-                        h.json = true;
-                        i += 1;
-                    }
-                    other => {
-                        h.problem = Some(format!("unknown argument: {other}"));
-                        break;
-                    }
-                }
-            }
-            if h.problem.is_none()
-                && (h.folder.as_os_str().is_empty() || h.script.as_os_str().is_empty())
-            {
-                h.problem =
-                    Some("--test-plugin needs a plugin folder and --script <tests.jsonl>".into());
-            }
             let mut stdout = std::io::stdout();
-            let code = run_plugin_tests(&h, &mut stdout);
-            ExitCode::from(code as u8)
+            ExitCode::from(run_plugin_tests(
+                &HarnessArgs::parse(&args[1..]),
+                &mut stdout,
+            ))
         }
         "--bench-memory" => {
             let mut wasm_pool: Vec<PathBuf> = Vec::new();

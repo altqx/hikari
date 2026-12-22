@@ -12,12 +12,16 @@ layer = "L4-helper"
 
 [dependencies]
 hikari-api = { path = "../api" }
+hikari-ass.workspace = true
 hikari-base64.workspace = true
+hikari-document.workspace = true
 hikari-helper-framing.workspace = true
+hikari-i18n.workspace = true
 hikari-os-hooks.workspace = true
 hikari-plugin-host-sys.workspace = true
 hikari-plugin-protocol.workspace = true
 hikari-plugin-runtime = { path = "../plugin-runtime" }
+hikari-vcs = { path = "../vcs" }
 serde.workspace = true
 serde_json.workspace = true
 wasmtime.workspace = true

@@ -59,7 +59,7 @@ use std::env;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -235,6 +235,7 @@ enum AppMode {
     ExportDocs(Option<PathBuf>),
     CrashMonitor { socket: PathBuf, dump_dir: PathBuf },
     Mcp(McpSwitch),
+    TestPlugin(Vec<String>),
     Desktop(Config),
 }
 
@@ -268,7 +269,7 @@ impl Config {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+        let mut collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
         if collected.first().map(String::as_str) == Some(CRASH_MONITOR_FLAG) && collected.len() >= 3
         {
             return AppMode::CrashMonitor {
@@ -312,6 +313,7 @@ impl Config {
                     let target = &other["--export-docs=".len()..];
                     return AppMode::ExportDocs((!target.is_empty()).then(|| target.into()));
                 }
+                "--test-plugin" => return AppMode::TestPlugin(collected.split_off(idx)),
                 "--quit-after-first-frame" => quit_after_first_frame = true,
                 "--no-single-instance" => no_single_instance = true,
                 "--strict-services" => strict_services = true,
@@ -1347,6 +1349,22 @@ fn setup_crash_capture(
     })
 }
 
+fn test_plugin(args: &[String]) -> ExitCode {
+    let name = format!("hikari-plugin-host{}", std::env::consts::EXE_SUFFIX);
+    let ended = std::env::current_exe()
+        .and_then(|own| Command::new(own.with_file_name(name)).args(args).status());
+    match ended {
+        Ok(status) => {
+            let code = status.code().and_then(|code| u8::try_from(code).ok());
+            ExitCode::from(code.unwrap_or(2))
+        }
+        Err(err) => {
+            eprintln!("hikarisub --test-plugin: {err}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     #[cfg(windows)]
     if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
@@ -1389,6 +1407,10 @@ fn main() -> ExitCode {
             };
         }
         AppMode::Mcp(switch) => return switch.run(),
+        AppMode::TestPlugin(args) => {
+            print_to_callers_terminal();
+            return test_plugin(&args);
+        }
         AppMode::Desktop(cfg) => cfg,
     };
 
