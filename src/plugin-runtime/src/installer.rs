@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hikari_plugin_protocol::manifest::{
     Manifest, MinHikariVersion, compare_versions, parse_manifest, setting_refusal,
@@ -154,6 +155,15 @@ fn change_from(installed: Option<&InstalledPlugin>, version: &str) -> Change {
         Ordering::Equal => Change::Reinstall,
         Ordering::Less => Change::Downgrade,
     }
+}
+
+static REGISTRY_CHANGES: Mutex<()> = Mutex::new(());
+
+/// Keeps other changes to `plugins.json` out from reading it until the new text is saved.
+fn changing_registry() -> MutexGuard<'static, ()> {
+    REGISTRY_CHANGES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 fn write_files(root: &Path, files: &[PackageFile]) -> Result<(), String> {
@@ -488,6 +498,7 @@ impl Installer {
         if review.source != Source::Dev {
             return Err("not a dev plugin review".to_owned());
         }
+        let _changing = changing_registry();
         let mut stored = load_registry(&self.folders.registry)?;
         let manifest = &review.package.manifest;
         let key = dev_key(&manifest.id);
@@ -531,6 +542,28 @@ impl Installer {
         if review.source == Source::Dev {
             return Err("a dev plugin is loaded, not installed".to_owned());
         }
+        fs::create_dir_all(&self.folders.plugins)
+            .map_err(|e| format!("cannot create {}: {e}", self.folders.plugins.display()))?;
+        let staging = self
+            .folders
+            .plugins
+            .join(format!(".staging-{}", review.package.manifest.id));
+        let _ = remove_path_all(&staging);
+        let done = write_files(&staging, &review.package.files)
+            .and_then(|()| self.put_in_place(&staging, review, retrusted));
+        if done.is_err() {
+            let _ = remove_path_all(&staging);
+        }
+        done
+    }
+
+    fn put_in_place(
+        &self,
+        staging: &Path,
+        review: &InstallReview,
+        retrusted: bool,
+    ) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let manifest = &review.package.manifest;
         let existing = registry.get(&manifest.id).cloned();
@@ -539,33 +572,18 @@ impl Installer {
             return Err("the signing key changed; trust the new key to install".to_owned());
         }
 
-        fs::create_dir_all(&self.folders.plugins)
-            .map_err(|e| format!("cannot create {}: {e}", self.folders.plugins.display()))?;
-        let staging = self
-            .folders
-            .plugins
-            .join(format!(".staging-{}", manifest.id));
-        let _ = remove_path_all(&staging);
-        if let Err(err) = write_files(&staging, &review.package.files) {
-            let _ = remove_path_all(&staging);
-            return Err(err);
-        }
-
         let other_version = existing
             .as_ref()
             .is_some_and(|e| e.version != manifest.version);
         let previous = self.previous_folder(&manifest.id);
         let target = self.folders.plugins.join(&manifest.id);
         let old_dir = self.folders.plugins.join(format!(".old-{}", manifest.id));
-        if let Err(err) = swap_in(
-            &staging,
+        swap_in(
+            staging,
             &target,
             &old_dir,
             other_version.then_some(previous.as_path()),
-        ) {
-            let _ = remove_path_all(&staging);
-            return Err(err);
-        }
+        )?;
         if existing.is_none() {
             let _ = remove_path_all(&previous);
         }
@@ -615,6 +633,7 @@ impl Installer {
     }
 
     pub fn roll_back(&self, id: &str, skip_left: bool) -> Result<String, String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let entry = registry
             .get_mut(id)
@@ -647,6 +666,7 @@ impl Installer {
     }
 
     pub fn edit(&self, id: &str, change: impl FnOnce(&mut InstalledPlugin)) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let key = key_in(&registry, id);
         let entry = registry
@@ -739,6 +759,7 @@ impl Installer {
     }
 
     pub fn uninstall(&self, id: &str, remove_data: bool) -> Result<(), String> {
+        let _changing = changing_registry();
         let mut registry = load_registry(&self.folders.registry)?;
         let key = key_in(&registry, id);
         let entry = registry

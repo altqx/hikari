@@ -642,6 +642,9 @@ fn sync_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut A
             .collect()
     });
     let wanted: BTreeSet<String> = plugins.iter().map(|(id, _)| id.clone()).collect();
+    tracked
+        .started
+        .retain(|id| wanted.contains(id) && !replaced.contains(id));
     for (id, _) in &tracked.plugins {
         if !wanted.contains(id) {
             global.programs.end(id);

@@ -347,3 +347,32 @@ fn a_package_with_only_old_code_is_refused() {
     let refused = inst.review(b"pkg", files, None).unwrap_err();
     assert_eq!(refused.kind, InstallRefusalKind::OldCode);
 }
+
+#[test]
+fn changes_made_at_the_same_time_are_all_kept() {
+    let dir = TempDir::new("inst-parallel");
+    let inst = make_installer(&dir);
+    let ids: Vec<String> = (0..4).map(|n| format!("com.example.p{n}")).collect();
+    let reviews: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let files = package_files(id, "1.0.0", "");
+            inst.review(&package_bytes(id, "1.0.0"), files, None)
+                .unwrap()
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for (id, review) in ids.iter().zip(&reviews) {
+            let inst = &inst;
+            scope.spawn(move || {
+                inst.install(review, false).unwrap();
+                for _ in 0..20 {
+                    inst.edit(id, |plugin| plugin.installed += 1).unwrap();
+                }
+            });
+        }
+    });
+    let kept = inst.registry().unwrap();
+    assert_eq!(kept.len(), ids.len());
+    assert!(kept.values().all(|plugin| plugin.installed >= 21));
+}
