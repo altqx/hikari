@@ -10,12 +10,14 @@ use hikari_shell::{
 use hikari_updates::ExitAction;
 use serde_json::{Value, json};
 
+mod ass_conversion;
 mod autosave;
 mod crash_window;
 mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 mod local_time;
+mod message_box;
 mod recent;
 mod release_notes;
 mod report_issue;
@@ -24,6 +26,7 @@ pub(crate) mod session;
 pub(crate) mod telemetry;
 mod updates_ui;
 
+pub(crate) use ass_conversion::convert_for_save;
 pub(crate) use crash_window::ai_component_rolled_back;
 pub(crate) use file_menu::admit_window_close;
 use help_dialogs::{AboutDialog, CreditsDialog};
@@ -54,6 +57,15 @@ struct Lifecycle {
 impl Global for Lifecycle {}
 
 static EXIT_ACTION: Mutex<Option<ExitAction>> = Mutex::new(None);
+
+fn style_catalog_folder(cx: &App) -> PathBuf {
+    cx.try_global::<Lifecycle>()
+        .and_then(|l| l.user_folder.as_deref())
+        .map_or_else(
+            || std::env::temp_dir().join("hikarisub-catalogs"),
+            |folder| folder.join("catalogs"),
+        )
+}
 
 pub(crate) fn crash_folder(user_folder: &Path) -> PathBuf {
     user_folder.join("crashes")

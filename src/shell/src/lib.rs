@@ -100,11 +100,11 @@ pub use editbox_selection::{
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
-    OpenFolderRequest, SaveFileRequest, VIDEO_EXTENSIONS, all_files_filter, audio_filters,
-    ensure_default_extension, filter_matching_paths, is_video_extension, keyframes_filters,
-    lyrics_filters, path_to_file_url, picker_folder, session_load_filters, session_save_filters,
-    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
-    with_picker_folder,
+    OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
+    audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
+    is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
+    session_load_filters, session_save_filters, subtitles_filters, text_filters, timecodes_filters,
+    video_file_patterns, video_filters, with_picker_folder,
 };
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,

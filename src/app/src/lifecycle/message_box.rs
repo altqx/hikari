@@ -1,0 +1,163 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+};
+use hikari_shell::controls::FooterRole;
+use hikari_shell::{DialogContent, DialogWindowSpec, Modality};
+
+use super::dialog_window::{
+    accept, body_text, close, default_button, footer, icon, open_hosted, palette, plain_button,
+};
+use super::saving::Answered;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+/// The button Enter presses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DefaultButton {
+    Accept,
+    Reject,
+}
+
+/// qt-final's `MessageBox.qml` with one or two buttons.
+pub(super) struct Message {
+    pub(super) id: &'static str,
+    pub(super) severity: Severity,
+    pub(super) title: SharedString,
+    pub(super) text: SharedString,
+    pub(super) detail: Vec<SharedString>,
+    pub(super) accept: SharedString,
+    pub(super) reject: Option<SharedString>,
+    pub(super) default: DefaultButton,
+}
+
+struct MessageView {
+    message: Message,
+    default: FocusHandle,
+    answered: Option<Answered>,
+}
+
+fn answer(view: &gpui::Entity<MessageView>, yes: bool, cx: &mut App) {
+    let id = view.read(cx).message.id;
+    if yes {
+        accept(id, cx);
+    }
+    if let Some(answered) = view.update(cx, |view, _| view.answered.take()) {
+        answered(yes, cx);
+    }
+}
+
+/// Asks over the main window; closing the box answers no.
+pub(super) fn ask(message: Message, answered: Answered, cx: &mut App) {
+    open_hosted(message.id, cx, move |_, cx| {
+        let default = cx.focus_handle().tab_stop(true);
+        let mut spec = DialogWindowSpec::new("", message.title.clone());
+        spec.modality = Modality::Window;
+        spec.default_button = Some(default.clone());
+        let view = cx.new(|_| MessageView {
+            message,
+            default,
+            answered: Some(answered),
+        });
+        let on_enter = view.clone();
+        spec.on_enter = Some(Rc::new(move |_, cx| {
+            let message = &on_enter.read(cx).message;
+            match message.default {
+                DefaultButton::Accept => answer(&on_enter, true, cx),
+                DefaultButton::Reject => close(message.id, cx),
+            }
+        }));
+        let on_reject = view.clone();
+        spec.on_reject = Some(Rc::new(move |_, cx| answer(&on_reject, false, cx)));
+        (view, spec)
+    });
+}
+
+impl MessageView {
+    fn button(
+        &self,
+        which: DefaultButton,
+        id: &'static str,
+        label: SharedString,
+        press: impl Fn(&mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        if self.message.default == which {
+            default_button(id, label, &self.default, move |_, _, cx| press(cx)).into_any_element()
+        } else {
+            plain_button(id, label, true, cx, move |_, _, cx| press(cx)).into_any_element()
+        }
+    }
+}
+
+impl Render for MessageView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx);
+        let (role, colour, accent) = match self.message.severity {
+            Severity::Info => ("notice-info", p.raw_text, p.raw_accent),
+            Severity::Warning => ("notice-warning", p.raw_warning, p.raw_warning),
+            Severity::Error => ("notice-error", p.raw_danger, p.raw_danger),
+        };
+        let mut row = div().flex().gap(px(16.0)).w(px(420.0)).mt(px(8.0));
+        if let Some(glyph) = icon(role, 32.0, colour, accent, window, cx) {
+            row = row.child(div().flex_none().child(glyph));
+        }
+        let detail = self.message.detail.iter().cloned();
+        body_text(
+            row.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .mt(px(4.0))
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.message.text.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .text_color(p.muted)
+                            .children(detail.map(|line| div().child(line))),
+                    ),
+            ),
+        )
+    }
+}
+
+impl DialogContent for MessageView {
+    fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let id = self.message.id;
+        let view = cx.entity();
+        let accept = self.button(
+            DefaultButton::Accept,
+            "message-box-accept",
+            self.message.accept.clone(),
+            move |cx| answer(&view, true, cx),
+            cx,
+        );
+        let mut buttons = vec![(FooterRole::Accept, accept)];
+        if let Some(label) = self.message.reject.clone() {
+            let reject = self.button(
+                DefaultButton::Reject,
+                "message-box-reject",
+                label,
+                move |cx| close(id, cx),
+                cx,
+            );
+            buttons.push((FooterRole::Reject, reject));
+        }
+        footer(buttons)
+    }
+}
