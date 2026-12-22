@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui::{
-    App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, Global,
-    Keystroke, Modifiers, MouseButton, Subscription, Window,
+    App, BorrowAppContext as _, ClipboardItem, Context, CursorStyle, Entity, EntityId,
+    EventEmitter, Global, Keystroke, Modifiers, MouseButton, Subscription, Window,
 };
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
@@ -97,6 +97,34 @@ fn new_name(name: &str, renamed: &[Renamed]) -> String {
     })
 }
 
+/// What the active tool last read, so it reads again when any of it changes.
+#[derive(Default, PartialEq, Eq)]
+struct SeenLine {
+    session: Option<EntityId>,
+    revision: u64,
+    active: Option<LineId>,
+    draft: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl SeenLine {
+    fn now(cx: &App) -> Self {
+        let Some(entity) = editable_session_entity(cx) else {
+            return Self::default();
+        };
+        let session = entity.read(cx).session();
+        let active = session.selection().active;
+        Self {
+            session: Some(entity.entity_id()),
+            revision: session.revision(),
+            active,
+            draft: session
+                .draft_record()
+                .filter(|line| Some(line.id) == active)
+                .map(|line| (line.text, line.translation)),
+        }
+    }
+}
+
 /// Stateful GPUI controller bridging `hikari-visual-tools` to `hikari-shell` and the video canvas.
 pub struct VisualToolsController {
     family: Family,
@@ -112,7 +140,7 @@ pub struct VisualToolsController {
     pointer_in_picture: bool,
     last_pointer: Option<(i32, i32)>,
     last_copied_coords: Option<String>,
-    last_active_line: Option<LineId>,
+    seen: SeenLine,
     last_video_time_ms: i64,
     was_blocked: bool,
     cached_overlay: Overlay,
@@ -139,7 +167,7 @@ impl VisualToolsController {
             pointer_in_picture: false,
             last_pointer: None,
             last_copied_coords: None,
-            last_active_line: None,
+            seen: SeenLine::default(),
             last_video_time_ms: 0,
             was_blocked: false,
             cached_overlay: Overlay::default(),
@@ -308,6 +336,7 @@ impl VisualToolsController {
     }
 
     pub fn pick_lines(&mut self, lines: Vec<LineId>, cx: &mut Context<Self>) {
+        self.follow_document(cx);
         self.host.picker.pick(lines);
         let mut bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.targets_changed(&mut bridge);
@@ -652,18 +681,7 @@ impl VisualToolsController {
             self.cached_overlay = Overlay::default();
         }
 
-        let active_line = editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
-        let line_changed = active_line != self.last_active_line;
-        if line_changed {
-            self.last_active_line = active_line;
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            if bridge.gesture().is_some() {
-                bridge.cancel_gesture();
-            }
-            self.tool.reset(&mut bridge);
-            bridge.flush_preview(Some(self.tool.as_ref()));
-            self.host.dirty_overlay = true;
-        }
+        self.follow_document(cx);
 
         if self.viewport_needs_reset && !self.gesture_active() {
             self.viewport_needs_reset = false;
@@ -692,6 +710,36 @@ impl VisualToolsController {
             self.was_blocked = false;
             bridge.state.dirty_overlay = true;
             bridge.flush_preview(Some(self.tool.as_ref()));
+        }
+    }
+
+    fn follow_document(&mut self, cx: &mut Context<Self>) {
+        let now = SeenLine::now(cx);
+        let kept_revision = self
+            .host
+            .committed_revision
+            .take()
+            .filter(|_| self.tool.keeps_state_after_commit());
+        if now == self.seen {
+            return;
+        }
+        let before = std::mem::replace(&mut self.seen, now);
+        let other_document = before.session != self.seen.session;
+        let other_line = other_document || before.active != self.seen.active;
+        let edited =
+            before.revision != self.seen.revision && kept_revision != Some(self.seen.revision);
+        let typed = before.draft != self.seen.draft && !self.gesture_active();
+        if other_line {
+            self.escape(cx);
+        }
+        if other_document {
+            self.host.picker.clear();
+        }
+        if other_line || edited || typed {
+            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+            self.tool.reset(&mut bridge);
+            bridge.flush_preview(Some(self.tool.as_ref()));
+            self.host.dirty_overlay = true;
         }
     }
 
@@ -727,8 +775,7 @@ impl VisualToolsController {
             self.sync_session(cx);
             return;
         }
-        self.last_active_line =
-            editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
+        self.follow_document(cx);
         if self.family == family {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             self.tool.selected(&mut bridge);
@@ -1590,7 +1637,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use gpui::AppContext as _;
+    use gpui::{App, AppContext as _};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, StagedOpen, SubtitleDocument};
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
@@ -1987,6 +2034,65 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     tools.select_family(Family::Drawing, cx);
                     assert_eq!(tools.shape_choice(cx), 1);
                 });
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    #[test]
+    fn the_tool_follows_undo_typing_and_the_shown_document() {
+        fn first_tab_line(text: &str) -> SubtitleDocument {
+            let script = TL_SCRIPT
+                .replace("TLMode: Yes\nTLMode Style: O\n", "")
+                .replace("Gate", text);
+            SubtitleDocument::new(load_ass(script.as_bytes()).document)
+        }
+
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                crate::register(cx);
+                let tools = cx.global::<VisualToolsHandle>().0.clone();
+
+                let open = |text: &str, cx: &mut App| {
+                    let document = first_tab_line(text);
+                    let line = document.lines().next().expect("line").id;
+                    let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+                    let entity = workspace.read(cx).session_entity(id).expect("session");
+                    entity.update(cx, |ent, cx| ent.set_selection(Selection::single(line), cx));
+                    (entity, line)
+                };
+                let x = |cx: &mut App| {
+                    tools.update(cx, |tools, cx| {
+                        let values = tools.values(cx);
+                        values.into_iter().find(|v| v.name == "x").map(|v| v.text)
+                    })
+                };
+
+                let (first, line) = open("{\\pos(100,100)}Gate", cx);
+                tools.update(cx, |tools, cx| tools.select_family(Family::Position, cx));
+                let placed = x(cx).expect("x value");
+
+                first.update(cx, |ent, cx| {
+                    ent.edit_draft_text(line, b"{\\pos(300,100)}Gate".to_vec(), cx)
+                });
+                let typed = x(cx).expect("x value");
+                assert_ne!(typed, placed);
+                first.update(cx, |ent, cx| ent.commit_draft(cx));
+                assert_eq!(x(cx).as_ref(), Some(&typed));
+                first.update(cx, |ent, cx| ent.undo(cx));
+                assert_eq!(x(cx), Some(placed));
+
+                tools.update(cx, |tools, cx| tools.pick_lines(vec![line], cx));
+                let (_, other) = open("{\\pos(300,100)}Gate", cx);
+                assert_eq!(other, line);
+                assert_eq!(x(cx), Some(typed));
+                assert_eq!(tools.read(cx).batch_count(), 0);
             });
             Ok(())
         })

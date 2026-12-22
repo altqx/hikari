@@ -32,6 +32,7 @@ pub(crate) struct CachedPreviewBase {
 pub(crate) struct VisualHostState {
     pub view: VideoView,
     pub gesture: Option<Gesture>,
+    pub committed_revision: Option<u64>,
     pub preview_base_cache: Option<CachedPreviewBase>,
     pub picker: BatchPicker,
     pub pointer_shape: PointerShape,
@@ -65,6 +66,7 @@ impl Default for VisualHostState {
         Self {
             view: VideoView::default(),
             gesture: None,
+            committed_revision: None,
             preview_base_cache: None,
             picker: BatchPicker::default(),
             pointer_shape: PointerShape::Arrow,
@@ -427,8 +429,12 @@ impl VisualHost for VisualHostBridge<'_> {
             }
             res
         });
-        if let Err(refusal) = result {
-            self.state.blocked_refusal = Some(refusal);
+        match result {
+            Ok(()) => {
+                self.state.committed_revision =
+                    Some(session_entity.read(self.cx).session().revision());
+            }
+            Err(refusal) => self.state.blocked_refusal = Some(refusal),
         }
         result
     }
