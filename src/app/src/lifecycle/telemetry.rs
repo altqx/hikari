@@ -296,13 +296,20 @@ pub(crate) fn follow_dock(dock: &Entity<DockWorkspace>, cx: &mut App) {
     .detach();
 }
 
+fn layout_name(cx: &App) -> String {
+    match crate::panels::current_saved_layout(cx) {
+        Some(_) => "saved".to_owned(),
+        None => crate::panels::base_preset(cx).to_ascii_lowercase(),
+    }
+}
+
 pub(crate) fn app_started(window: &Window, startup: Duration, cx: &mut App) {
     let facts = StartFacts {
         package: super::crash_window::usage_package().to_owned(),
         screens: i32::try_from(cx.displays().len()).unwrap_or(1).max(1),
         scale: f64::from(window.scale_factor()),
         startup_ms: i64::try_from(startup.as_millis()).unwrap_or(i64::MAX),
-        layout: "editing".to_owned(),
+        layout: layout_name(cx),
     };
     with_analytics(cx, |a| a.app_started(&facts));
     if cx.has_global::<Telemetry>() {
@@ -315,7 +322,7 @@ pub(crate) fn start_facts(cx: &App) -> StartFacts {
         .and_then(|t| t.facts.clone())
         .unwrap_or_else(|| StartFacts {
             package: super::crash_window::usage_package().to_owned(),
-            layout: "editing".to_owned(),
+            layout: layout_name(cx),
             ..StartFacts::default()
         })
 }

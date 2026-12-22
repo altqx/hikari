@@ -562,6 +562,11 @@ pub(crate) fn current_preset(cx: &App) -> Option<String> {
         .then(|| panels.preset.clone())
 }
 
+pub(crate) fn base_preset(cx: &App) -> String {
+    cx.try_global::<Panels>()
+        .map_or_else(|| PRESET_EDITING.to_owned(), |panels| panels.preset.clone())
+}
+
 pub(crate) fn in_node_effects(cx: &App) -> bool {
     cx.try_global::<Panels>()
         .is_some_and(|p| p.before_node_effects.is_some())

@@ -16,6 +16,8 @@ use hikari_shell::{
 use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
 
+use crate::lifecycle::telemetry;
+
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
     dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
@@ -227,7 +229,10 @@ pub(super) fn register(cx: &mut App) {
         for (id, preset) in LAYOUT_PRESET_COMMANDS {
             ensure(reg, id);
             reg.register_handler(id, move |_, _, cx| {
-                in_main_window(cx, move |_, window, cx| apply_preset(preset, window, cx));
+                in_main_window(cx, move |_, window, cx| {
+                    apply_preset(preset, window, cx);
+                    telemetry::with_analytics(cx, |a| a.layout_changed(preset));
+                });
                 ok()
             });
             reg.set_availability(id, locked_reason);
@@ -241,7 +246,9 @@ pub(super) fn register(cx: &mut App) {
             if let Some(name) = args.get("name").and_then(Value::as_str) {
                 let name = name.to_owned();
                 in_main_window(cx, move |_, window, cx| {
-                    apply_saved_layout(&name, window, cx);
+                    if apply_saved_layout(&name, window, cx) {
+                        telemetry::with_analytics(cx, |a| a.layout_changed("saved"));
+                    }
                 });
             }
             ok()
