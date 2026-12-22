@@ -9,6 +9,7 @@ mod popover;
 mod range;
 mod style;
 mod surface;
+mod tier_save;
 mod toggle;
 mod tooltip;
 
@@ -43,6 +44,7 @@ pub use surface::{
     DialogCard, FieldError, FooterLayout, FooterRole, GroupBox, footer_order, footer_order_in,
     frame, list_surface, popover_surface,
 };
+pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
