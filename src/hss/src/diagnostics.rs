@@ -137,6 +137,14 @@ pub enum HssDiagnosticKind {
     IncludeChaptersDropped {
         file: String,
     },
+    /// An `automation:` path that an ASS can't hold, left out of the compiled one.
+    ScriptPathDoesNotFitAss {
+        path: String,
+    },
+    /// A script the `.ass` named without saying where it is, so it wasn't found until the import took it as beside the file.
+    ScriptFoundByImport {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
