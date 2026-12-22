@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::{env, fs, process};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -14,7 +14,7 @@ use hikari_plugin_protocol::manifest::Manifest;
 use hikari_plugin_runtime::api_hosts::plugin_caller;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::programs::PluginPrograms;
-use hikari_plugins_ui::PLUGIN_SERVICES;
+use hikari_plugins_ui::{PLUGIN_SERVICES, PluginRuntimeGlobal};
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{
     Defaults, MemoryStorage, SettingType, UserFolderEnv, WindowId, find_setting, ids,
@@ -884,4 +884,41 @@ fn a_plugin_edits_only_what_it_was_granted_and_its_open_group_becomes_one_step(
     assert_eq!(marked(cx), []);
     let refused = call("files.read", json!({ "file": handle }), cx).unwrap_err();
     assert_eq!(refused.code, errors::NOT_GRANTED);
+}
+
+#[gpui::test]
+fn only_the_package_the_user_approved_is_installed(cx: &mut TestAppContext) {
+    let root = env::temp_dir().join(format!("hikari-agent-package-{}", process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let package = root.join("hello.hikariplugin");
+    fs::write(&package, include_bytes!("fixtures/hello.hikariplugin")).unwrap();
+    let runtime = PluginRuntimeGlobal::new(Some(root.join("user")));
+    let host = cx.update(|cx| {
+        cx.set_global(runtime.clone());
+        install_api_host(None, cx)
+    });
+    let path = package.to_string_lossy().into_owned();
+    let file = cx.update(|cx| with_api_host(cx, |api, _| api.grant_file("ai", &path, false)));
+    let ask = |operation: &str, approved: Option<&str>, cx: &mut TestAppContext| {
+        let mut caller = ApiCaller::new("ai", "AI", true);
+        caller.approved_package = approved.map(str::to_owned);
+        let (answer, heard) = mpsc::channel();
+        let done = Box::new(move |result| answer.send(result).unwrap());
+        host.submit(&caller, operation, json!({ "file": file }), done);
+        cx.run_until_parked();
+        heard.try_recv().unwrap()
+    };
+    let installed = || runtime.with_state(|state| state.plugins.contains_key("org.example.hello"));
+
+    let review = ask("plugins.review", None, cx).unwrap();
+    assert_eq!(review["change"], "install");
+    assert!(!installed());
+
+    let other = ask("plugins.install", Some("another digest"), cx).unwrap_err();
+    assert_eq!(other.data, Some(json!({ "reason": "not_installed" })));
+    assert!(!installed());
+
+    ask("plugins.install", review["digest"].as_str(), cx).unwrap();
+    assert!(installed());
+    fs::remove_dir_all(&root).unwrap();
 }

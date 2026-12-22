@@ -23,8 +23,8 @@ use serde_json::Value;
 
 use super::{PluginEntry, PluginNews, Shared, lock, plugins_may_connect};
 use crate::api_host::{
-    PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
-    marks_of_caller, subscribe_caller,
+    PluginAnswer, call_about_package, call_for_plugin, clear_marks_of_caller, end_open_group,
+    forget_caller, marks_of_caller, subscribe_caller,
 };
 
 fn refusal(kind: &str, message: impl Into<String>) -> ServiceReply {
@@ -185,6 +185,16 @@ impl AppPluginApi {
         let reply = match (entry, serde_json::from_str::<Value>(params_json)) {
             (None, _) => refusal("unavailable", "Plugin is not running."),
             (_, Err(_)) => refusal("invalid_params", "params aren't JSON"),
+            (Some(entry), Ok(params)) if is_about_package(operation) => {
+                let caller = plugin_caller(&entry.manifest);
+                let operation = operation.to_owned();
+                cx.spawn(async move |cx| {
+                    let result = call_about_package(caller, operation, params, cx).await;
+                    cx.update(|cx| answer_plugin(&call, &answer_of(result), cx));
+                })
+                .detach();
+                return;
+            }
             (Some(entry), Ok(params)) => {
                 match self.call_api(call.plugin(), &entry, operation, params, cx) {
                     PluginAnswer::Now(result) => answer_of(result),

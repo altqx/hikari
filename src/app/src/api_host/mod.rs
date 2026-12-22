@@ -1,5 +1,6 @@
 mod commands;
 mod grid;
+mod packages;
 mod panels;
 mod plugin_calls;
 mod plugins;
@@ -41,6 +42,8 @@ use serde_json::Value;
 use crate::automation_plugins::formats::file_format;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
+use packages::PackageDesk;
+pub(crate) use packages::{call_about_package, is_about_package};
 use panels::{PanelsPort, watch_panels};
 pub(crate) use plugin_calls::{
     PluginAnswer, call_for_plugin, clear_marks_of_caller, end_open_group, forget_caller,
@@ -186,6 +189,7 @@ fn return_documents(open: OpenDocuments, cx: &mut App) {
 struct PluginReach<'a> {
     programs: Option<&'a mut dyn ProgramHost>,
     problems: Option<&'a mut Problems>,
+    packages: Option<&'a mut PackageDesk>,
 }
 
 pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R) -> R {
@@ -242,6 +246,7 @@ fn with_plugin_reach<R>(
             cx: app,
             after: Rc::clone(&after),
             facts: command_facts,
+            packages: reach.packages,
         };
         let mut panels_port = PanelsPort::new(app, Rc::clone(&after));
         let mut settings_port = has_settings.then(|| SettingsPort {
@@ -537,6 +542,18 @@ pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(job) = receiver.next().await {
             match job {
+                Job::Call {
+                    caller,
+                    operation,
+                    params,
+                    reply,
+                } if is_about_package(&operation) => {
+                    cx.spawn(async move |cx| {
+                        let result = call_about_package(caller, operation, params, cx).await;
+                        reply(result.map_err(|err| map_error(*err)));
+                    })
+                    .detach();
+                }
                 Job::Call {
                     caller,
                     operation,

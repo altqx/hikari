@@ -93,6 +93,7 @@ pub(crate) fn call_for_plugin(
     let reach = PluginReach {
         programs: Some(&mut port as &mut dyn ProgramHost),
         problems,
+        packages: None,
     };
     let result = with_plugin_reach(cx, reach, |api, host| {
         api.call(host, &caller, operation, &params)

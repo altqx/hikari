@@ -14,19 +14,32 @@ use hikari_plugins_ui::{
 use serde_json::{Value, json};
 
 use super::AfterCallQueue;
+use super::packages::PackageDesk;
 use super::ports::AppCell;
 
 const MANIFEST_FILE: &str = "hikari-plugin.json";
 const LARGEST_MANIFEST: u64 = 1024 * 1024;
 
-pub(super) struct PluginsPort<'a, 'b> {
+pub(super) struct PluginsPort<'a, 'b, 'p> {
     pub(super) cx: AppCell<'a, 'b>,
     pub(super) after: AfterCallQueue,
     /// Read before the call, which holds the open documents while it runs.
     pub(super) facts: ConditionFacts,
+    pub(super) packages: Option<&'p mut PackageDesk>,
 }
 
-impl PluginsPort<'_, '_> {
+impl PluginsPort<'_, '_, '_> {
+    fn about_package(
+        &mut self,
+        package: &str,
+        approved: Option<&str>,
+    ) -> Result<PluginReview, String> {
+        match self.packages.as_deref_mut() {
+            Some(desk) => desk.answer(package, approved),
+            None => Err("This call can't wait for a package to be read.".to_owned()),
+        }
+    }
+
     fn known<R>(&self, read: impl FnOnce(&[ManagedPluginSnapshot]) -> R) -> R {
         let mut plugins: Vec<ManagedPluginSnapshot> = self.cx.read(|cx| {
             cx.try_global::<PluginRuntimeGlobal>()
@@ -52,7 +65,7 @@ impl PluginsPort<'_, '_> {
     }
 }
 
-impl PluginHost for PluginsPort<'_, '_> {
+impl PluginHost for PluginsPort<'_, '_, '_> {
     fn plugins(&self) -> Vec<PluginState> {
         self.known(|plugins| {
             plugins
@@ -149,11 +162,11 @@ impl PluginHost for PluginsPort<'_, '_> {
         }
     }
 
-    fn review(&mut self, _: &str) -> Result<PluginReview, String> {
-        Err("HikariSub can't review this package yet.".to_owned())
+    fn review(&mut self, package: &str) -> Result<PluginReview, String> {
+        self.about_package(package, None)
     }
 
-    fn install(&mut self, _: &str, _: &str) -> Result<PluginReview, String> {
-        Err("HikariSub can't install this package yet.".to_owned())
+    fn install(&mut self, package: &str, digest: &str) -> Result<PluginReview, String> {
+        self.about_package(package, Some(digest))
     }
 }
