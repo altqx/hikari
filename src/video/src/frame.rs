@@ -515,9 +515,20 @@ impl Default for FramePool {
     }
 }
 
+/// The step at which opening a video failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoOpenStage {
+    Read,
+    Indexing,
+    NoVideoTrack,
+    Source,
+    Convert,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VideoDecodeError {
     NotOpen,
+    Open(VideoOpenStage, String),
     OutOfRange { frame: i64, frame_count: i64 },
     UnsupportedFormat(String),
     Backend(String),
@@ -530,7 +541,9 @@ impl fmt::Display for VideoDecodeError {
             Self::OutOfRange { frame, frame_count } => {
                 write!(f, "frame {frame} is out of range (0..{frame_count})")
             }
-            Self::UnsupportedFormat(msg) | Self::Backend(msg) => f.write_str(msg),
+            Self::Open(_, msg) | Self::UnsupportedFormat(msg) | Self::Backend(msg) => {
+                f.write_str(msg)
+            }
         }
     }
 }
@@ -569,4 +582,15 @@ pub trait VideoDecoder: Send {
 /// Factory injected by L4 `hikari-app` to open concrete L1 video decoders without coupling L3 to L1.
 pub trait VideoDecoderFactory: Send + Sync + 'static {
     fn open(&self, path: &Path) -> Result<Box<dyn VideoDecoder>, VideoDecodeError>;
+
+    /// Opens `path`, calling `progress` with the bytes done and in total while it indexes;
+    /// returning false from it cancels the open.
+    fn open_with_progress(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(i64, i64) -> bool,
+    ) -> Result<Box<dyn VideoDecoder>, VideoDecodeError> {
+        let _ = progress;
+        self.open(path)
+    }
 }

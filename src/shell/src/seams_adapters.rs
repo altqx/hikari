@@ -46,6 +46,11 @@ pub struct MediaSessionEntity {
 
 impl EventEmitter<MediaSessionChanged> for MediaSessionEntity {}
 
+/// Whether karaoke tap timing is on in the Audio panel.
+pub struct TapTimingOn(pub bool);
+
+impl Global for TapTimingOn {}
+
 impl Default for MediaSessionEntity {
     fn default() -> Self {
         Self::new()
