@@ -1,39 +1,33 @@
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::future::Future;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{App, Context, Entity, EventEmitter, Global, Subscription, Task, WeakEntity};
-use hikari_document::{CommandRefusal, DocumentId, DocumentSession, LineId};
+use hikari_document::{CommandRefusal, DocumentId};
 use hikari_grammar::{
-    CheckedText, GrammarFinding, HarperClient, byte_to_utf16, checked_text, display_offset,
-    group_ids, group_of_rule, linter_switches, project, raw_range, replace_grammar, rules,
+    CheckedText, GrammarFinding, HarperClient, checked_text, group_ids, group_of_rule,
+    linter_switches, raw_range, rules, utf16_to_byte,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_seams::{EditorField, ProblemMarker, ProblemSeverity};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CurrentMisspell, DocumentSessionEntity, I18nHandle, LogNoticeRequest, LogSeverity,
-    ProblemsEntity, SettingsChanged, SettingsEntity, WorkspaceHandle, post_notice,
+    CurrentMisspell, DocumentSessionEntity, GrammarMark, I18nHandle, LogNoticeRequest, LogSeverity,
+    SettingsChanged, SettingsEntity, WorkspaceHandle, post_notice,
 };
-use hikari_spelling::{WordTier, read_word_list};
+use hikari_spelling::WordTier;
 use hikari_subtitle::SubtitleFormat;
 use serde_json::{Map, Value, json};
 
-use crate::controller::{
-    AddedWordAction, EditorCheckMenuSpec, EditorRole, EditorSpellContext, SpellingServiceEntity,
-    SpellingUiEvent,
-};
+use crate::controller::{SpellingServiceEntity, SpellingUiEvent};
 use crate::grammar_walk::{GrammarWalk, GrammarWalkFinding};
 
 pub const GRAMMAR_MAX_LINE_UTF16: usize = 4096;
-pub const GRAMMAR_PROBLEMS_SOURCE: &str = "grammar";
-const MAX_CACHED_EDITOR_RESULTS: usize = 128;
+const TYPING_PAUSE: Duration = Duration::from_millis(300);
 
 const GROUP_SETTING_IDS: [&str; 15] = [
     ids::GRAMMAR_GROUP_PROPER_NOUNS,
@@ -369,23 +363,6 @@ impl GrammarBackend for HarperGrammarBackend {
     }
 }
 
-/// Mapped grammar finding ready for editor underlines, context menus, and the Grammar panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GrammarFindingView {
-    pub line_id: Option<LineId>,
-    pub line_number: usize,
-    pub rule: String,
-    pub group_index: usize,
-    pub group_name: String,
-    pub message: String,
-    pub text: String,
-    pub suggestions: Vec<String>,
-    pub word: bool,
-    pub checked_range_utf16: Range<usize>,
-    pub raw_range_bytes: Range<usize>,
-    pub shown_range_utf16: Range<usize>,
-}
-
 /// The grammar check of a window's document, as the Spellchecker panel shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GrammarWalkViewState {
@@ -422,6 +399,14 @@ pub struct GrammarServiceHandle(pub Entity<GrammarServiceEntity>);
 
 impl Global for GrammarServiceHandle {}
 
+/// The text of the line edited in a window, as it was sent to the checker.
+#[derive(PartialEq, Eq)]
+struct EditedLine {
+    window: WindowId,
+    raw: String,
+    format: SubtitleFormat,
+}
+
 struct RunningWalk {
     walk: GrammarWalk,
     document: DocumentId,
@@ -442,7 +427,6 @@ impl RunningWalk {
 pub struct GrammarServiceEntity {
     settings: Entity<SettingsEntity>,
     spelling: Option<Entity<SpellingServiceEntity>>,
-    problems: Option<Entity<ProblemsEntity>>,
     window: WindowId,
     backend: Arc<dyn GrammarBackend>,
     grammar_dir: PathBuf,
@@ -451,9 +435,8 @@ pub struct GrammarServiceEntity {
     groups_on: [bool; 15],
     config: Option<GrammarConfig>,
     checker_stopped: bool,
-    editor_cache: HashMap<(u8, String), Vec<GrammarFindingView>>,
-    editor_marks: [Vec<GrammarFindingView>; 2],
-    editor_check: Option<Task<()>>,
+    line_check: Option<(EditedLine, Task<()>)>,
+    line_marks: Option<(EditedLine, Vec<GrammarMark>)>,
     walks: HashMap<WindowId, RunningWalk>,
     _settings_sub: Subscription,
     _spelling_sub: Option<Subscription>,
@@ -465,7 +448,6 @@ impl GrammarServiceEntity {
     pub fn new(
         settings: Entity<SettingsEntity>,
         spelling: Option<Entity<SpellingServiceEntity>>,
-        problems: Option<Entity<ProblemsEntity>>,
         grammar_dir: PathBuf,
         backend: Arc<dyn GrammarBackend>,
         cx: &mut Context<Self>,
@@ -476,7 +458,6 @@ impl GrammarServiceEntity {
         let mut entity = Self {
             settings,
             spelling,
-            problems,
             window: WindowId(0),
             backend,
             grammar_dir,
@@ -485,9 +466,8 @@ impl GrammarServiceEntity {
             groups_on,
             config: None,
             checker_stopped: false,
-            editor_cache: HashMap::new(),
-            editor_marks: [Vec::new(), Vec::new()],
-            editor_check: None,
+            line_check: None,
+            line_marks: None,
             walks: HashMap::new(),
             _settings_sub: settings_sub,
             _spelling_sub: spelling_sub,
@@ -603,8 +583,7 @@ impl GrammarServiceEntity {
             return;
         }
         let before = self.config.replace(config.clone());
-        self.editor_cache.clear();
-        self.editor_check = None;
+        self.forget_line();
         self.backend.configure(&config);
         if self.dialect.is_on() {
             self.sync_user_words(cx);
@@ -621,8 +600,6 @@ impl GrammarServiceEntity {
             }
             self.pump_walks(cx);
         } else {
-            self.editor_marks = [Vec::new(), Vec::new()];
-            self.sync_problems(cx);
             for running in self.walks.values_mut() {
                 if running.walk.waits_for_answers() {
                     running.stop();
@@ -673,8 +650,7 @@ impl GrammarServiceEntity {
 
     /// `harper-ls` reads its dictionaries for each check, so checks in flight are asked again.
     fn check_again(&mut self, cx: &mut Context<Self>) {
-        self.editor_cache.clear();
-        self.editor_check = None;
+        self.forget_line();
         for running in self.walks.values_mut() {
             running.checks.clear();
             running.walk.ask_again();
@@ -694,7 +670,7 @@ impl GrammarServiceEntity {
     }
 
     fn checker_stopped(&mut self, reason: &str, cx: &mut Context<Self>) {
-        self.editor_check = None;
+        self.line_check = None;
         for (&window, running) in &mut self.walks {
             if running.walk.waits_for_answers() {
                 running.stop();
@@ -722,201 +698,72 @@ impl GrammarServiceEntity {
         post_notice(cx, request);
     }
 
-    /// Checks one editor field (`role`), skipping outsized lines (> 4096 UTF-16) and deduplicating against spellchecker marks.
-    pub fn check_editor(
+    /// The findings in `raw`, the text of the line edited in `window`. A new text is checked once
+    /// typing pauses, and [`GrammarUiEvent::MarksChanged`] tells when its findings are here.
+    pub fn line_marks(
         &mut self,
-        role: EditorRole,
-        ctx: &EditorSpellContext,
-        translation_mode: bool,
+        window: WindowId,
+        raw: &str,
+        format: SubtitleFormat,
         cx: &mut Context<Self>,
-    ) {
-        self.editor_check = None;
-        let checks_role = (role == EditorRole::Translation) == translation_mode;
-        let checked = (self.dialect.is_on()
-            && checks_role
-            && !ctx.is_comment
-            && ctx.raw_text.encode_utf16().count() <= GRAMMAR_MAX_LINE_UTF16)
-            .then(|| checked_text(&ctx.raw_text, ctx.format))
-            .filter(|checked| !checked.text.trim().is_empty());
-        let Some(checked) = checked else {
-            self.show_editor_marks(role, Vec::new(), cx);
-            return;
-        };
-        let cache_key = (ctx.format as u8, ctx.raw_text.clone());
-        if let Some(cached) = self.editor_cache.get(&cache_key) {
-            let marks = remap_for_display(cached.clone(), ctx);
-            self.show_editor_marks(role, marks, cx);
-            return;
+    ) -> Vec<GrammarMark> {
+        let same =
+            |line: &EditedLine| line.window == window && line.raw == raw && line.format == format;
+        if let Some((_, marks)) = self.line_marks.as_ref().filter(|(line, _)| same(line)) {
+            self.line_check = None;
+            return marks.clone();
         }
-        let answer = self.backend.check(&checked.text);
-        let ctx = ctx.clone();
-        self.editor_check = Some(cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                GrammarAnswer::Found(findings) => {
-                    this.checker_stopped = false;
-                    let findings = this.map_editor_findings(&ctx, &checked, findings, cx);
-                    if this.editor_cache.len() >= MAX_CACHED_EDITOR_RESULTS {
-                        this.editor_cache.clear();
-                    }
-                    this.editor_cache.insert(cache_key, findings.clone());
-                    this.show_editor_marks(role, remap_for_display(findings, &ctx), cx);
-                }
-                GrammarAnswer::Dropped => {}
-                GrammarAnswer::Stopped(reason) => {
-                    this.show_editor_marks(role, Vec::new(), cx);
-                    this.checker_stopped(&reason, cx);
-                }
-            });
-        }));
-    }
-
-    fn map_editor_findings(
-        &self,
-        ctx: &EditorSpellContext,
-        checked: &CheckedText,
-        findings: Vec<GrammarFinding>,
-        cx: &App,
-    ) -> Vec<GrammarFindingView> {
-        let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        if self.line_check.as_ref().is_some_and(|(line, _)| same(line)) {
             return Vec::new();
-        };
-        map_findings(
-            &ctx.raw_text,
-            checked,
-            findings,
-            &self.groups_on,
-            &self.active_spell_ranges(&ctx.raw_text, ctx.format, cx),
-            &self.known_grammar_words(),
-            i18n.read(cx).runtime(),
-        )
+        }
+        self.line_check = None;
+        let checkable = self.dialect.is_on()
+            && window == self.window
+            && raw.encode_utf16().count() <= GRAMMAR_MAX_LINE_UTF16;
+        let checked = checkable
+            .then(|| checked_text(raw, format))
+            .filter(|checked| !checked.text.trim().is_empty());
+        if let Some(checked) = checked {
+            let backend = Arc::clone(&self.backend);
+            let check = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TYPING_PAUSE).await;
+                let answer = backend.check(&checked.text).await;
+                let _ = this.update(cx, |this, cx| this.line_answered(&checked, answer, cx));
+            });
+            let line = EditedLine {
+                window,
+                raw: raw.to_owned(),
+                format,
+            };
+            self.line_check = Some((line, check));
+        }
+        Vec::new()
     }
 
-    fn show_editor_marks(
+    fn line_answered(
         &mut self,
-        role: EditorRole,
-        marks: Vec<GrammarFindingView>,
+        checked: &CheckedText,
+        answer: GrammarAnswer,
         cx: &mut Context<Self>,
     ) {
-        self.editor_marks[role as usize] = marks;
-        self.sync_problems(cx);
-        cx.emit(GrammarUiEvent::MarksChanged);
-        cx.notify();
-    }
-
-    pub fn editor_marks(&self, role: EditorRole) -> &[GrammarFindingView] {
-        &self.editor_marks[role as usize]
-    }
-
-    pub fn editor_mark_ranges_utf16(&self, role: EditorRole) -> Vec<Range<usize>> {
-        self.editor_marks[role as usize]
-            .iter()
-            .map(|f| f.shown_range_utf16.clone())
-            .collect()
-    }
-
-    pub fn editor_grammar_at(
-        &self,
-        role: EditorRole,
-        shown_pos_utf16: usize,
-    ) -> Option<&GrammarFindingView> {
-        self.editor_marks[role as usize].iter().find(|f| {
-            shown_pos_utf16 >= f.shown_range_utf16.start
-                && shown_pos_utf16 <= f.shown_range_utf16.end
-        })
-    }
-
-    /// Builds the right-click context menu model for a grammar finding at `shown_pos_utf16`.
-    pub fn editor_menu_at(
-        &self,
-        role: EditorRole,
-        shown_pos_utf16: usize,
-        i18n: &I18n,
-    ) -> Option<EditorCheckMenuSpec> {
-        let finding = self.editor_grammar_at(role, shown_pos_utf16)?;
-        let mut detail_args = FluentArgs::new();
-        detail_args.set("arg1", finding.group_name.clone());
-        let ignore_detail = i18n.format("spelling-turns-off", &detail_args);
-        let add_actions = if finding.word {
-            self.add_word_actions(&finding.text, i18n)
-        } else {
-            Vec::new()
+        let Some((line, _)) = self.line_check.take() else {
+            return;
         };
-        Some(EditorCheckMenuSpec {
-            word: finding.text.clone(),
-            shown_range_utf16: finding.shown_range_utf16.clone(),
-            raw_range_bytes: finding.raw_range_bytes.clone(),
-            suggestions: finding.suggestions.clone(),
-            add_actions,
-            is_grammar: true,
-            grammar_message: Some(finding.message.clone()),
-            grammar_rule: Some(finding.rule.clone()),
-            grammar_group_index: Some(finding.group_index),
-            grammar_group_name: Some(finding.group_name.clone()),
-            ignore_rule_detail: Some(ignore_detail),
-        })
-    }
-
-    pub fn add_word_actions(&self, word: &str, i18n: &I18n) -> Vec<AddedWordAction> {
-        let mut args = FluentArgs::new();
-        args.set("arg1", word.to_owned());
-        if self.project_root.is_some() {
-            vec![
-                AddedWordAction {
-                    label: i18n.format("spelling-add-to-project-dictionary-e8d39f52", &args),
-                    tier: WordTier::Project,
-                    icon_role: "dictionary-add",
-                },
-                AddedWordAction {
-                    label: i18n.format("spelling-add-to-my-dictionary-47a1594c", &args),
-                    tier: WordTier::Mine,
-                    icon_role: "dictionary-add",
-                },
-            ]
-        } else {
-            vec![AddedWordAction {
-                label: i18n.format("spelling-add-to-dictionary-9899acc9", &args),
-                tier: WordTier::Mine,
-                icon_role: "dictionary-add",
-            }]
+        match answer {
+            GrammarAnswer::Found(findings) => {
+                self.checker_stopped = false;
+                let marks = line_marks(&line.raw, checked, findings, cx);
+                self.line_marks = Some((line, marks));
+                cx.emit(GrammarUiEvent::MarksChanged);
+            }
+            GrammarAnswer::Dropped => {}
+            GrammarAnswer::Stopped(reason) => self.checker_stopped(&reason, cx),
         }
     }
 
-    pub fn replace_editor_grammar(
-        &mut self,
-        session: &mut DocumentSession,
-        role: EditorRole,
-        shown_pos_utf16: usize,
-        replacement: &str,
-    ) -> Result<bool, CommandRefusal> {
-        let Some(finding) = self.editor_grammar_at(role, shown_pos_utf16).cloned() else {
-            return Ok(false);
-        };
-        let Some(line_id) = session.selection().active else {
-            return Ok(false);
-        };
-        let translation = role == EditorRole::Translation;
-        let raw = session
-            .document()
-            .line(line_id)
-            .map(|l| {
-                if translation {
-                    String::from_utf8_lossy(&l.translation).into_owned()
-                } else {
-                    String::from_utf8_lossy(&l.text).into_owned()
-                }
-            })
-            .unwrap_or_default();
-        replace_grammar(
-            session,
-            line_id,
-            translation,
-            &raw,
-            finding.checked_range_utf16.start,
-            finding.checked_range_utf16.end,
-            replacement,
-        )
-        .map(|_| true)
+    fn forget_line(&mut self) {
+        self.line_check = None;
+        self.line_marks = None;
     }
 
     /// Starts checking the whole of `document` from its active line, for `window`.
@@ -1026,7 +873,7 @@ impl GrammarServiceEntity {
         let group_name = finding
             .as_ref()
             .and_then(|finding| group_of_rule(&finding.rule))
-            .map(|group| i18n.get(GROUP_TITLE_FTL[group]).into_owned())
+            .map(|group| group_name(group, i18n))
             .unwrap_or_default();
         GrammarWalkViewState {
             on,
@@ -1155,65 +1002,6 @@ impl GrammarServiceEntity {
             cx.emit(GrammarUiEvent::WalkChanged(window));
         }
     }
-
-    fn active_spell_ranges(
-        &self,
-        raw_text: &str,
-        format: SubtitleFormat,
-        cx: &gpui::App,
-    ) -> Vec<Range<usize>> {
-        let Some(spelling) = &self.spelling else {
-            return Vec::new();
-        };
-        let s = spelling.read(cx);
-        if !s.spelling_on() || !s.has_backend() || !s.ready() {
-            return Vec::new();
-        }
-        s.raw_marks(raw_text, format)
-            .into_iter()
-            .map(|m| m.range)
-            .collect()
-    }
-
-    fn known_grammar_words(&self) -> BTreeSet<String> {
-        std::iter::once(self.user_dictionary_path())
-            .chain(self.project_dictionary_path())
-            .flat_map(|file| read_word_list(&file))
-            .map(|word| word.to_lowercase())
-            .collect()
-    }
-
-    fn sync_problems(&self, cx: &mut Context<Self>) {
-        let Some(problems) = self.problems.clone() else {
-            return;
-        };
-        let mut markers = Vec::new();
-        for (role_idx, list) in self.editor_marks.iter().enumerate() {
-            let field = if role_idx == EditorRole::Translation as usize {
-                EditorField::Translation
-            } else {
-                EditorField::Text
-            };
-            for f in list {
-                let Some(line) = f.line_id else {
-                    continue;
-                };
-                markers.push(ProblemMarker {
-                    line,
-                    field,
-                    byte_range: Some(f.raw_range_bytes.clone()),
-                    severity: ProblemSeverity::Info,
-                    code: Cow::Owned(f.rule.clone()),
-                    message_ftl: Cow::Borrowed("spelling-grammar-check"),
-                    fallback_text: f.message.clone(),
-                    fixes: Vec::new(),
-                });
-            }
-        }
-        problems.update(cx, |p, cx| {
-            p.replace_source(GRAMMAR_PROBLEMS_SOURCE, markers, 0, cx);
-        });
-    }
 }
 
 fn read_grammar_settings(
@@ -1228,86 +1016,45 @@ fn read_grammar_settings(
     (dialect, groups)
 }
 
-fn is_spelling_rule(rule: &str) -> bool {
-    rule.eq_ignore_ascii_case("SpellCheck") || rule.eq_ignore_ascii_case("Spelling")
+fn group_name(group: usize, i18n: &I18n) -> String {
+    GROUP_TITLE_FTL
+        .get(group)
+        .map(|title| i18n.get(title).into_owned())
+        .unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn map_findings(
-    raw_text: &str,
+fn line_marks(
+    raw: &str,
     checked: &CheckedText,
-    raw_findings: Vec<GrammarFinding>,
-    groups_on: &[bool; 15],
-    spell_ranges: &[Range<usize>],
-    added_words: &BTreeSet<String>,
-    i18n: &I18n,
-) -> Vec<GrammarFindingView> {
-    let groups = grammar_groups_metadata(groups_on, i18n);
-    let mut out = Vec::new();
-    for f in raw_findings {
-        let group_index = group_of_rule(&f.rule).unwrap_or(14);
-        if !groups_on[group_index] {
-            continue;
-        }
-        let Some(raw_bytes) = raw_range(checked, f.start, f.end) else {
-            continue;
-        };
-        let snippet = raw_text
-            .get(raw_bytes.clone())
-            .unwrap_or_default()
-            .to_owned();
-        let is_word = f.word || is_spelling_rule(&f.rule);
-        if is_word {
-            if added_words.contains(&snippet.to_lowercase()) {
-                continue;
-            }
-            let covered_by_spell = spell_ranges
-                .iter()
-                .any(|sr| sr.start < raw_bytes.end && raw_bytes.start < sr.end);
-            if covered_by_spell {
-                continue;
-            }
-        }
-        let raw_s = byte_to_utf16(raw_text, raw_bytes.start);
-        let raw_e = byte_to_utf16(raw_text, raw_bytes.end);
-        let group_name = groups
-            .get(group_index)
-            .map(|g| g.title.clone())
-            .unwrap_or_default();
-        out.push(GrammarFindingView {
-            line_id: None,
-            line_number: 0,
-            rule: f.rule,
-            group_index,
-            group_name,
-            message: f.message,
-            text: snippet,
-            suggestions: f.suggestions,
-            word: is_word,
-            checked_range_utf16: f.start..f.end,
-            raw_range_bytes: raw_bytes,
-            shown_range_utf16: raw_s..raw_e,
-        });
-    }
-    out
-}
-
-fn remap_for_display(
-    mut findings: Vec<GrammarFindingView>,
-    ctx: &EditorSpellContext,
-) -> Vec<GrammarFindingView> {
-    if ctx.show_tags || ctx.format != SubtitleFormat::Ass {
-        return findings;
-    }
-    let proj = project(&ctx.raw_text);
-    let shown_len = proj.text.encode_utf16().count();
-    for f in &mut findings {
-        let s = display_offset(&proj, f.raw_range_bytes.start).min(shown_len);
-        let e = display_offset(&proj, f.raw_range_bytes.end).min(shown_len);
-        f.shown_range_utf16 = s..e;
-    }
-    findings.retain(|f| f.shown_range_utf16.start < f.shown_range_utf16.end);
-    findings
+    findings: Vec<GrammarFinding>,
+    cx: &App,
+) -> Vec<GrammarMark> {
+    let i18n = cx.try_global::<I18nHandle>().map(|h| h.0.clone());
+    let mut marks: Vec<GrammarMark> = findings
+        .into_iter()
+        .filter_map(|found| {
+            let range = raw_range(checked, found.start, found.end)?;
+            raw.get(range.clone())?;
+            let start = utf16_to_byte(&checked.text, found.start)?;
+            let end = utf16_to_byte(&checked.text, found.end)?;
+            let group = group_of_rule(&found.rule);
+            let name = group
+                .zip(i18n.as_ref())
+                .map(|(group, i18n)| group_name(group, i18n.read(cx).runtime()));
+            Some(GrammarMark {
+                range,
+                checked: found.start..found.end,
+                text: checked.text[start..end].to_owned(),
+                message: found.message,
+                suggestions: found.suggestions,
+                word: found.word,
+                group,
+                group_name: name.unwrap_or_default(),
+            })
+        })
+        .collect();
+    marks.sort_by_key(|mark| (mark.range.start, mark.range.end));
+    marks
 }
 
 #[cfg(test)]
@@ -1382,9 +1129,7 @@ mod tests {
                 .unwrap();
             let folder = std::env::temp_dir();
             let backend = backend.clone();
-            cx.new(|cx| {
-                GrammarServiceEntity::new(settings.clone(), None, None, folder, backend, cx)
-            })
+            cx.new(|cx| GrammarServiceEntity::new(settings.clone(), None, folder, backend, cx))
         });
         let problems = Rc::new(RefCell::new(Vec::new()));
         let seen = problems.clone();
@@ -1405,6 +1150,24 @@ mod tests {
             cx.update(|cx| grammar.read(cx).walk_state(WINDOW, &i18n, cx))
         };
         let rule = |state: &GrammarWalkViewState| state.finding.as_ref().map(|f| f.rule.clone());
+
+        let line = |raw: &str, cx: &mut TestAppContext| {
+            grammar.update(cx, |g, cx| {
+                g.line_marks(WINDOW, raw, SubtitleFormat::Ass, cx)
+            })
+        };
+        assert_eq!(line("an  c", cx), []);
+        assert_eq!(line("{\\i1}an  cat", cx), []);
+        cx.executor().advance_clock(TYPING_PAUSE);
+        cx.run_until_parked();
+        assert_eq!(backend.0.lock().unwrap().len(), 1);
+        backend.answer(two_findings);
+        cx.run_until_parked();
+        let marks = line("{\\i1}an  cat", cx);
+        assert_eq!(
+            (marks[0].range.clone(), marks[1].range.clone()),
+            (5..7, 7..9)
+        );
 
         start(cx);
         backend.answer(two_findings);

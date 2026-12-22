@@ -8,15 +8,13 @@ pub mod settings_page;
 pub mod windows;
 
 pub use controller::{
-    AddedWordAction, EditorCheckMenuSpec, EditorSpellContext, SPELL_CHECK_COMMAND_ID,
-    SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle, SpellingUiEvent,
-    SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
+    SPELL_CHECK_COMMAND_ID, SpellingServiceAdapter, SpellingServiceEntity, SpellingServiceHandle,
+    SpellingUiEvent, SpellingWalkViewState, WalkOp, WalkStep, dictionary_display_name,
 };
 pub use grammar::{
     GRAMMAR_MAX_LINE_UTF16, GrammarAnswer, GrammarBackend, GrammarCheck, GrammarDialect,
-    GrammarFindingView, GrammarGroupInfo, GrammarProblem, GrammarServiceEntity,
-    GrammarServiceHandle, GrammarUiEvent, GrammarWalkViewState, HarperGrammarBackend,
-    grammar_groups_metadata,
+    GrammarGroupInfo, GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
+    GrammarWalkViewState, HarperGrammarBackend, grammar_groups_metadata,
 };
 pub use grammar_walk::GrammarWalkFinding;
 pub use panel::{

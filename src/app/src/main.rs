@@ -802,21 +802,13 @@ fn install_standard_globals(
         existing.0.clone()
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
-        let problems = cx.global::<ProblemsHandle>().0.clone();
         let grammar_dir = grammar_working_dir(user_folder);
         let backend = Arc::new(HarperGrammarBackend::new(
             harper_program_path(),
             grammar_dir.clone(),
         ));
         let entity = cx.new(|cx| {
-            GrammarServiceEntity::new(
-                settings,
-                Some(spelling.clone()),
-                Some(problems),
-                grammar_dir,
-                backend,
-                cx,
-            )
+            GrammarServiceEntity::new(settings, Some(spelling.clone()), grammar_dir, backend, cx)
         });
         cx.set_global(GrammarServiceHandle(entity.clone()));
         entity

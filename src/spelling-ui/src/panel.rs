@@ -417,7 +417,7 @@ impl SpellCheckerPanel {
             .grammar
             .update(cx, |grammar, cx| grammar.walk_ignore_rule(window, cx));
         if let Some(group) = group {
-            post_rule_group_off(group, &self.i18n, &self.grammar, cx);
+            post_rule_group_off(group, &self.grammar, cx);
         }
     }
 
@@ -1238,12 +1238,14 @@ fn post_toast(
 }
 
 /// Says that a grammar rule group was turned off, with Undo and a way to its settings.
-fn post_rule_group_off(
+pub(crate) fn post_rule_group_off(
     group: usize,
-    i18n: &Entity<I18nEntity>,
     grammar: &Entity<GrammarServiceEntity>,
     cx: &mut App,
 ) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
     let runtime = i18n.read(cx).runtime();
     let Some(info) = grammar.read(cx).groups(runtime).into_iter().nth(group) else {
         return;
