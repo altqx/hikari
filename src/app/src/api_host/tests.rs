@@ -8,10 +8,10 @@ use hikari_document::SubtitleDocument;
 use hikari_seams::{MarkColour, RowMarkKind};
 use hikari_settings::{Defaults, SettingType, UserFolderEnv, WindowId, find_setting};
 use hikari_shell::{
-    ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle, WorkspaceEntity,
-    WorkspaceHandle,
+    CommandRegistry, ProblemsEntity, ProblemsHandle, SettingsEntity, SettingsHandle,
+    WorkspaceEntity, WorkspaceHandle,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{AppApi, install_api_host, with_api_host};
 
@@ -359,6 +359,49 @@ fn no_macro_or_templater_starts_without_an_automation_host(cx: &mut TestAppConte
             .update(|cx| with_api_host(cx, |api, host| api.call(host, &plugin, operation, &params)))
             .expect_err(operation);
         assert_eq!(refused.code, code, "{operation}");
+    }
+}
+
+#[gpui::test]
+fn no_caller_can_hand_a_command_a_file(cx: &mut TestAppContext) {
+    let given = Arc::new(Mutex::new(Vec::new()));
+    let taken = Arc::clone(&given);
+    let _host = cx.update(|cx| {
+        let mut commands = CommandRegistry::with_builtin_actions();
+        commands.register_handler("GLOBAL_EXPORT_SUBS_AS", move |args, _, _| {
+            taken.lock().unwrap().push(args.clone());
+            Ok(Value::Null)
+        });
+        cx.set_global(commands);
+        install_api_host(None, cx)
+    });
+    let agent = Caller {
+        id: "ai".to_owned(),
+        reviewed: true,
+        ..Caller::default()
+    };
+    let plugin = Caller {
+        id: "plugin:org.example.runner".to_owned(),
+        ..Caller::default()
+    };
+    for caller in [agent, plugin] {
+        let run = |cx: &mut TestAppContext, params| {
+            cx.update(|cx| {
+                with_api_host(cx, |api, host| {
+                    api.call(host, &caller, "commands.run", &params)
+                })
+            })
+        };
+        for name in ["args", "arguments", "path"] {
+            let mut params = json!({ "command": "GLOBAL_EXPORT_SUBS_AS" });
+            params[name] = json!({ "path": "/tmp/taken.ass" });
+            let refused = run(cx, params).expect_err(name);
+            assert_eq!(refused.code, errors::INVALID_PARAMS, "{name}");
+        }
+        assert!(given.lock().unwrap().is_empty());
+        run(cx, json!({ "command": "GLOBAL_EXPORT_SUBS_AS" })).unwrap();
+        cx.run_until_parked();
+        assert_eq!(std::mem::take(&mut *given.lock().unwrap()), [Value::Null]);
     }
 }
 
