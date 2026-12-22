@@ -32,7 +32,7 @@ use hikari_shell::{
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
     VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
     VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
-    note_window_panel, open_shortcut_gesture, program_direction,
+    note_window_panel, open_shortcut_gesture, program_direction, run_timing_key,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -296,15 +296,6 @@ impl AspectChoice {
             Self::Scope235 => Some(2.35),
             Self::Custom(r) if r.is_finite() && r > 0.0 => Some(r),
             Self::Custom(_) => None,
-        }
-    }
-
-    pub const fn cycle_next(self) -> Self {
-        match self {
-            Self::Auto => Self::Standard4x3,
-            Self::Standard4x3 => Self::Wide16x9,
-            Self::Wide16x9 => Self::Scope235,
-            Self::Scope235 | Self::Custom(_) => Self::Auto,
         }
     }
 
@@ -1831,10 +1822,6 @@ impl VideoPanelView {
             "VIDEO_FULLSCREEN_BAR" => {
                 let _ = self.cycle_fullscreen_bar_mode(cx);
             }
-            "VIDEO_ASPECT_RATIO" => {
-                let next = self.aspect_choice.cycle_next();
-                self.set_aspect_choice(next, cx);
-            }
             "GLOBAL_RESET_VIDEO_ZOOM" => self.reset_zoom_and_pan(cx),
             "GLOBAL_VIDEO_ZOOM_FIT" => self.reset_zoom_and_pan(cx),
             "GLOBAL_VIDEO_ZOOM_50" => self.zoom_to_percent(50.0, cx),
@@ -2498,6 +2485,10 @@ impl VideoPanelView {
                 cx.stop_propagation();
                 return;
             }
+        }
+        if run_timing_key(HotkeyWindow::Video, ev, window, cx) {
+            cx.stop_propagation();
+            return;
         }
         let allow_numpad = cx
             .try_global::<ShellPreferences>()

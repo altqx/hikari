@@ -1,7 +1,5 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -10,14 +8,13 @@ use gpui::{
     SharedString, Stateful, Subscription, Task, Window, anchored, deferred, div, point, prelude::*,
     px, rgb,
 };
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
-use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
-    MediaSessionHandle, Modality, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    colour_to_rgba, open_dialog_window,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, Modality,
+    PreviewSource, SettingsHandle, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle,
+    colour_to_rgba, hide_from_video, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_theme::ThemeMetrics;
@@ -35,8 +32,6 @@ use crate::widgets::{Palette, icon, tip_builder, tool_button};
 
 const FIELD_WIDTH: f32 = 56.0;
 const SHORT_FIELD_WIDTH: f32 = 48.0;
-
-static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
 
 const PALETTE: [((u8, u8, u8), &str); 16] = [
     ((255, 255, 255), "colours-white"),
@@ -452,56 +447,17 @@ fn check_layers(o: &LayerOptions, cx: &App) -> Status {
     }
 }
 
-fn preview_bytes(o: &LayerOptions, cx: &App) -> Option<Vec<u8>> {
-    let entity = editable_session_entity(cx)?;
-    let hidden = hidden_lines(cx);
-    let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
-    let session = entity.read(cx).session();
-    let plan = plan_layers(
-        session.document(),
-        &session.selection().selected,
-        o,
-        Some(&shown),
-    )
-    .ok()
-    .filter(|p| !p.sources.is_empty())?;
-    let mut doc = session.document().clone();
-    if !apply_layer_plan(&mut doc, &plan) {
-        return None;
-    }
-    let hide_original = cx.try_global::<SettingsHandle>().is_some_and(|h| {
-        h.0.read(cx)
-            .boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, WindowId(0))
-    });
-    Some(encode_ass(
-        doc.parts(),
-        SaveOptions {
-            renderer: true,
-            hide_original_on_video: hide_original,
-        },
-    ))
-}
-
-fn set_preview(bytes: Vec<u8>, cx: &mut App) {
-    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    let revision = PREVIEW_REVISION.fetch_add(1, Ordering::Relaxed);
-    media.update(cx, |m, mcx| {
-        m.set_preview_override(
-            VideoPreviewOverride::active(Arc::from(bytes), revision),
-            mcx,
-        );
-    });
-}
-
-fn clear_preview(cx: &mut App) {
-    let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
-        return;
-    };
-    media.update(cx, |m, mcx| {
-        m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-    });
+fn preview_change(o: LayerOptions, session: &DocumentSession) -> VideoChange {
+    let selected = session.selection().selected.clone();
+    Rc::new(move |document, cx| {
+        let hidden = hidden_lines(cx);
+        let shown = |id: LineId| hidden.as_ref().is_none_or(|h| !h.contains(&id));
+        let mut changed = document.clone();
+        if let Ok(plan) = plan_layers(document, &selected, &o, Some(&shown)) {
+            let _ = apply_layer_plan(&mut changed, &plan);
+        }
+        changed
+    })
 }
 
 enum BuildFailure {
@@ -678,7 +634,7 @@ impl BlurGlowWindow {
         }
         subscriptions.push(cx.on_release(|this, cx| {
             if this.preview_shown {
-                clear_preview(cx);
+                hide_from_video(PreviewSource::Layers, cx);
             }
         }));
         let mut this = Self {
@@ -748,15 +704,16 @@ impl BlurGlowWindow {
         }
         if self.preview
             && self.status(cx).can_apply
-            && let Some(bytes) = preview_bytes(&self.form.options(), cx)
+            && let Some(session) = editable_session_entity(cx)
         {
-            set_preview(bytes, cx);
+            let change = preview_change(self.form.options(), session.read(cx).session());
+            show_on_video(PreviewSource::Layers, &session, change, cx);
             self.preview_shown = true;
             return;
         }
         if self.preview_shown {
             self.preview_shown = false;
-            clear_preview(cx);
+            hide_from_video(PreviewSource::Layers, cx);
         }
     }
 
@@ -772,7 +729,7 @@ impl BlurGlowWindow {
         self.preview_task = None;
         if self.preview_shown {
             self.preview_shown = false;
-            clear_preview(cx);
+            hide_from_video(PreviewSource::Layers, cx);
         }
         if let Some(handle) = self.handle.borrow().clone() {
             handle.reject(cx);
@@ -787,7 +744,7 @@ impl BlurGlowWindow {
         let held = self.preview_shown;
         if held {
             self.preview_shown = false;
-            clear_preview(cx);
+            hide_from_video(PreviewSource::Layers, cx);
         }
         match build_layers_now(&self.form.options(), cx) {
             Ok(_) => {
@@ -1929,7 +1886,7 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
         }
     }));
     spec.on_reject = Some(Rc::new(|_, cx| {
-        clear_preview(cx);
+        hide_from_video(PreviewSource::Layers, cx);
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return false;

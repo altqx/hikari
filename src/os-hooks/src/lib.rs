@@ -50,7 +50,7 @@ pub use sandbox::{
 pub use screen_sampler::{NativeScreenSampler, PortalPickOutcome};
 pub use single_instance::{
     AcquireOutcome, InstanceEndpoint, SingleInstancePayload, SingleInstanceServer, WakeFn,
-    acquire_or_forward, session_scope_key,
+    acquire_if_free, acquire_or_forward, session_scope_key,
 };
 pub use single_instance_host::{
     DecodeStatus, HANDOFF_ACK, HANDOFF_COMMIT, HANDOFF_MAGIC, HANDOFF_TAKEN, RawClientStream,
