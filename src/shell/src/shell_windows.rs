@@ -1,10 +1,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use gpui::{App, AppContext as _, Entity, Global, Window, WindowId as GpuiWindowId};
+use gpui::{App, AppContext as _, Entity, Global, WeakEntity, Window, WindowId as GpuiWindowId};
 use hikari_settings::WindowId;
 
 use crate::adapters::SharedSessionEntity;
-use crate::seams_adapters::WorkspaceHandle;
+use crate::seams_adapters::{MediaSessionEntity, MediaSessionHandle, WorkspaceHandle};
 
 #[derive(Default)]
 struct ShellWindows {
@@ -106,6 +106,42 @@ pub fn shared_session(window: WindowId, cx: &mut App) -> Option<Entity<SharedSes
     Some(shared)
 }
 
+/// The frame, times, timecodes, keyframes, clock and preview of `window`'s video. `None` once the
+/// window has closed.
+// MUST KILL: every window gets the one app-wide record until media is per window (#2340)
+pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessionEntity>> {
+    let open = cx
+        .try_global::<ShellWindows>()
+        .is_none_or(|windows| windows.next == 0 || windows.open.contains(&window));
+    let media = cx.try_global::<MediaSessionHandle>().filter(|_| open)?;
+    Some(media.0.clone())
+}
+
+struct WindowPanels<V>(Vec<(GpuiWindowId, WeakEntity<V>)>);
+
+impl<V: 'static> Global for WindowPanels<V> {}
+
+/// Lets [`panel_in`] find `panel`, which was built for `window`'s dock.
+pub fn note_window_panel<V: 'static>(panel: &Entity<V>, window: &Window, cx: &mut App) {
+    if !cx.has_global::<WindowPanels<V>>() {
+        cx.set_global(WindowPanels::<V>(Vec::new()));
+    }
+    let panels = &mut cx.global_mut::<WindowPanels<V>>().0;
+    panels.retain(|(_, known)| known.upgrade().is_some());
+    panels.push((window.window_handle().window_id(), panel.downgrade()));
+}
+
+/// The newest panel of type `V` built for the shell window `window`, shown or not; never another
+/// window's.
+pub fn panel_in<V: 'static>(window: WindowId, cx: &App) -> Option<Entity<V>> {
+    let panels = &cx.try_global::<WindowPanels<V>>()?.0;
+    panels
+        .iter()
+        .rev()
+        .filter(|(built_for, _)| shell_window_of(*built_for, cx) == Some(window))
+        .find_map(|(_, panel)| panel.upgrade())
+}
+
 /// The open shell window that takes over when `closing` closes; `closing` itself if it is the last.
 pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
     cx.try_global::<ShellWindows>()
@@ -178,6 +214,31 @@ mod tests {
 
     fn id(window: WindowHandle<Empty>) -> GpuiWindowId {
         gpui::AnyWindowHandle::from(window).window_id()
+    }
+
+    #[gpui::test]
+    fn a_panel_belongs_to_the_window_it_was_built_for_until_that_closes(cx: &mut TestAppContext) {
+        let [first, second] = std::array::from_fn(|_| cx.add_window(|_, _| Empty));
+        let [(first_id, _kept), (second_id, second_panel)] = [first, second].map(|window| {
+            window
+                .update(cx, |_, window, cx| {
+                    let shell = register_shell_window(window, cx);
+                    let panel = cx.new(|_| Empty);
+                    note_window_panel(&panel, window, cx);
+                    (shell, panel)
+                })
+                .expect("open")
+        });
+        let found = |window, cx: &mut TestAppContext| cx.update(|cx| panel_in::<Empty>(window, cx));
+        assert_ne!(found(first_id, cx), found(second_id, cx));
+        assert_eq!(found(second_id, cx), Some(second_panel.clone()));
+
+        second
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+        cx.run_until_parked();
+        assert_eq!(found(second_id, cx), None);
+        assert!(found(first_id, cx).is_some());
     }
 
     #[gpui::test]

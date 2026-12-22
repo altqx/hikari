@@ -17,7 +17,7 @@ pub mod view;
 
 pub use commands::{
     ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
-    video_loaded,
+    video_loaded, video_panel_in,
 };
 pub use context_menu::{
     RecentMenuFile, VideoContextMenuInputs, VideoContextMenuItem, VideoContextMenuModel,

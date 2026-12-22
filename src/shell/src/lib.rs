@@ -35,6 +35,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -61,7 +62,6 @@ pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
-pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
@@ -178,6 +178,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
@@ -258,8 +259,8 @@ pub use settings_page::{
     SpellingProjectChoicesFn, SpellingProjectChoicesSource, spelling_project_choices,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
-    shared_session, shell_window_of,
+    adopt_window, command_window, is_shell_window_open, media_session_in, next_shell_window,
+    note_window_panel, panel_in, register_shell_window, shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, PluginStatusItem, PluginStatusTone, ProgressClock, ProgressSlot,
@@ -269,10 +270,8 @@ pub use status_bar::{
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
 };
-pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
-pub use title_bar::{
-    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+pub use theme_bridge::{
+    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,

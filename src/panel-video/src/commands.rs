@@ -1,5 +1,6 @@
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
-use hikari_shell::{CommandAvailability, CommandError, CommandRegistry};
+use hikari_settings::WindowId;
+use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, panel_in};
 use serde_json::{Value, json};
 
 use crate::snapshot::VideoSnapshotMode;
@@ -36,6 +37,11 @@ pub fn active_video_panel(cx: &App) -> Option<Entity<VideoPanelView>> {
     cx.try_global::<ActiveVideoPanelHandle>()
         .and_then(|h| h.0.as_ref())
         .and_then(WeakEntity::upgrade)
+}
+
+/// The Video panel of the shell window `window`, shown or not.
+pub fn video_panel_in(window: WindowId, cx: &App) -> Option<Entity<VideoPanelView>> {
+    panel_in(window, cx)
 }
 
 fn with_active_video(
