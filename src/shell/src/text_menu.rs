@@ -399,3 +399,13 @@ impl<S: TextMenuInput> TextMenu<S> {
         show_context_menu(window, cx, spec);
     }
 }
+
+/// Gives `frame`, which draws `input`, the text menu the shared fields have.
+pub fn with_text_menu<S: TextMenuInput, E: InteractiveElement + ParentElement>(
+    frame: E,
+    input: &Entity<S>,
+    window: &mut Window,
+    cx: &mut App,
+) -> E {
+    TextMenu::new(input, window, cx).attach(frame, cx)
+}

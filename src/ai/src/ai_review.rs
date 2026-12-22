@@ -426,7 +426,7 @@ impl AiReview {
             false,
             |doc: &mut SubtitleDocument| undo_items(doc, &newest_first),
         );
-        session.run(command)?;
+        session.run_keeping_marks(command)?;
         for (change_idx, item_idx) in picked {
             let item = &mut self.changes[change_idx].items[item_idx];
             item.settled = true;
@@ -526,7 +526,7 @@ impl AiReview {
                 false,
                 |doc: &mut SubtitleDocument| undo_items(doc, &newest_first),
             );
-            session.run(command)?;
+            session.run_keeping_marks(command)?;
             for (change_idx, item_idx) in picked {
                 let item = &mut self.changes[change_idx].items[item_idx];
                 item.settled = true;
