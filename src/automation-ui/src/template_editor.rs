@@ -2,35 +2,27 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    Render, SharedString, Subscription, Window, div, prelude::*, px,
-};
-use hikari_a11y::ControlA11yExt;
 use hikari_ass::ass_line_text;
 use hikari_automation::karaoke_templates::{
     MODE_KARAOK, MODE_KEY, MODE_STOCK, Mode, decided_mode as document_decided_mode, karaok_effect,
     mode_of_line,
 };
 use hikari_automation::{
-    KaraokeTemplaterPort, PreviewRun, TemplateKind, TemplatePreviewWindow, is_karaoke_line,
-    line_of_macro, macro_line_of, macro_snapshot_of, template_kind_of, template_owners,
-    template_owners_snapshot, template_preview_document, template_preview_line_of,
-    template_preview_lines, template_preview_snapshot, template_preview_styles,
-    template_preview_window,
+    InsertOrigin, KaraokeTemplaterPort, PreviewRun, SharedLuaTrust, TemplateKind,
+    TemplatePreviewWindow, is_karaoke_line, line_of_macro, macro_line_of, macro_snapshot_of,
+    template_holds_lua, template_kind_of, template_owners, template_owners_snapshot,
+    template_preview_document, template_preview_line_of, template_preview_lines,
+    template_preview_snapshot, template_preview_styles, template_preview_window,
 };
 use hikari_dock::DockPanelMeta;
-use hikari_document::{Command, DocumentSession, Selection, SubtitleDocument};
+use hikari_document::{Command, DocumentSession, Selection, SessionSerial, SubtitleDocument};
 use hikari_editor_core::syntax::{SyntaxRun, TextState, colour_runs as editor_colour_runs};
 use hikari_i18n::{FluentArgs, I18n, Pseudo};
 use hikari_lua_protocol::{MacroDialogueLine, MacroSnapshot, MacroStyleLine};
-use hikari_node_effects::{flatten_graph, graph_name_of, node_field, parse_graph};
-use hikari_shell::{I18nEntity, LocaleChanged, active_theme, colour_to_rgba};
-use hikari_subtitle::{IntField, Line, LineFields, LineId, Record, SectionKind, SharedLine};
-use hikari_theme::ThemeMetrics;
+use hikari_subtitle::{IntField, Line, LineFields, LineId, Record, SharedLine};
 
 use crate::template_presets::{
-    EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
+    BUILTIN_PRESETS, EffectParts, LnUse, PluginKaraokePreset, PresetListItem, TEMPLATE_VARIABLES,
     TemplateCompletion, VALUE_SEPARATOR, char_range, compute_completions, effect_in_mode,
     effect_parts, effect_with_class, effect_with_modifier, has_modifier, list_presets,
     load_preset_at, lua_message, stock_effect_of, strip_ass_tags_plain,
@@ -64,23 +56,6 @@ pub fn template_editor_panel_meta(i18n: &I18n) -> DockPanelMeta {
     )
 }
 
-/// Identifies an open document tab and its load generation so reload revokes stale trust and edits.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DocumentKey {
-    pub document_id: u64,
-    pub load_generation: u64,
-}
-
-impl DocumentKey {
-    pub const fn new(document_id: u64, load_generation: u64) -> Self {
-        Self {
-            document_id,
-            load_generation,
-        }
-    }
-}
-
-pub type SharedDocumentSession = Rc<RefCell<DocumentSession>>;
 pub type SharedTemplater = Rc<RefCell<dyn KaraokeTemplaterPort>>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,21 +122,13 @@ struct PendingEdit {
     effect: Option<Vec<u8>>,
     style: Option<Vec<u8>>,
     layer: Option<i64>,
-    document: DocumentKey,
+    document: SessionSerial,
     base: Option<Line>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct TrustState {
-    templates: String,
-    fields: BTreeSet<String>,
-    head: String,
-    graph_lua: BTreeSet<String>,
 }
 
 enum PreviewInboxKind {
     Owners {
-        key: DocumentKey,
+        key: SessionSerial,
         revision: u64,
     },
     Match {
@@ -261,32 +228,6 @@ fn template_key_of(line: &Line) -> String {
     )
 }
 
-fn form_of(line: &Line) -> String {
-    let m = macro_line_of(line);
-    format!("{}:{}{}\n{}", m.style.len(), m.style, m.effect, m.text)
-}
-
-fn field_of(line: &Line, whole: bool) -> String {
-    let m = macro_line_of(line);
-    let mut field = format!("{}:{}{}", m.style.len(), m.style, m.actor);
-    if field.contains('!') {
-        field.push('\n');
-        field.push_str(&m.raw);
-        field.push('\x1f');
-        field.push_str(&m.text);
-        field.push('\x1f');
-        field.push_str(&m.translation);
-    } else if whole {
-        field.push('\n');
-        field.push_str(&m.effect);
-        field.push('\x1f');
-        field.push_str(&m.text);
-        field.push('\x1f');
-        field.push_str(&m.translation);
-    }
-    field
-}
-
 fn generated_key(doc: &SubtitleDocument) -> String {
     let mut out = String::new();
     for line in doc.lines() {
@@ -305,129 +246,21 @@ fn generated_key(doc: &SubtitleDocument) -> String {
     out
 }
 
-fn head_of(doc: &SubtitleDocument) -> String {
-    let mut out = String::new();
-    let push_bytes = |out: &mut String, bytes: &[u8]| {
-        out.push_str(&bytes.len().to_string());
-        out.push(':');
-        out.push_str(&String::from_utf8_lossy(bytes));
-    };
-    for section in &doc.parts().sections {
-        for record in section.records.iter() {
-            if section.kind == SectionKind::ScriptInfo {
-                if let Record::Property(prop) = record {
-                    out.push('I');
-                    push_bytes(&mut out, &prop.key);
-                    push_bytes(&mut out, &prop.value);
-                }
-            } else if section.kind == SectionKind::Styles
-                && let Record::Style(style) = record
-            {
-                out.push('S');
-                push_bytes(&mut out, &style.name);
-                for field in &style.fields {
-                    push_bytes(&mut out, field);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn add_graph_lua(line: &Line, out: &mut BTreeSet<String>) {
-    let Ok(text) = std::str::from_utf8(&line.text) else {
-        return;
-    };
-    let Ok(graph) = parse_graph(text) else {
-        return;
-    };
-    let Ok(flat) = flatten_graph(&graph) else {
-        return;
-    };
-    for node in &flat.nodes {
-        if node.node_type == "lua.code" {
-            let entry = format!(
-                "{}\x1f{}\x1f{}",
-                node_field(node, "code"),
-                node_field(node, "inputs"),
-                node_field(node, "outputs")
-            );
-            out.insert(entry);
-        }
-    }
-}
-
-fn for_each_run_line(session: &DocumentSession, with_draft: bool, mut f: impl FnMut(&Line)) {
-    let draft = if with_draft {
-        session.draft_record()
-    } else {
-        None
-    };
-    for line in session.document().lines() {
-        if let Some(ref d) = draft
-            && d.id == line.id
-        {
-            f(d);
-        } else {
-            f(line);
-        }
-    }
-}
-
-fn trust_state_of(session: &DocumentSession, with_draft: bool) -> TrustState {
-    let mut out = TrustState::default();
-    let mut whole = false;
-    for_each_run_line(session, with_draft, |line| {
-        if let Some(kind) = template_kind_of(line) {
-            let form = form_of(line);
-            out.templates
-                .push_str(&format!("{}:{}:{form}", line.id.0, form.len()));
-            whole = whole || kind == TemplateKind::Code || macro_line_of(line).text.contains('!');
-        }
-        if !whole && is_karaoke_line(line) {
-            let m = macro_line_of(line);
-            whole = m.style.contains('!') || m.actor.contains('!');
-        }
-        if graph_name_of(line).is_some() {
-            add_graph_lua(line, &mut out.graph_lua);
-        }
-    });
-    if !out.templates.is_empty() {
-        for_each_run_line(session, with_draft, |line| {
-            if is_karaoke_line(line) {
-                out.fields.insert(field_of(line, whole));
-            }
-        });
-    }
-    if whole {
-        out.head = head_of(session.document());
-    }
-    out
-}
-
-fn trust_covers(chosen: &TrustState, now: &TrustState) -> bool {
-    chosen.templates == now.templates
-        && chosen.head == now.head
-        && now.fields.is_subset(&chosen.fields)
-        && now.graph_lua.is_subset(&chosen.graph_lua)
-}
-
-/// Controller for the Karaoke Template Editor panel: trust state, debounced edits, live preview,
+/// Controller for the Karaoke Template Editor panel: debounced edits, live preview,
 /// unmarked generated-line owner matching, completions, effect picker, mode switching, and presets.
 pub struct TemplateEditorController {
-    sessions: BTreeMap<DocumentKey, SharedDocumentSession>,
-    active_key: Option<DocumentKey>,
+    trust: SharedLuaTrust,
     host_state: Option<Box<dyn Fn() -> String>>,
     host_seen: String,
-    trusted: BTreeMap<DocumentKey, Vec<TrustState>>,
     templater: Option<SharedTemplater>,
     plugin_presets: Vec<PluginKaraokePreset>,
     editable: bool,
     shown: bool,
     was_available: bool,
     preview_on_video: bool,
-    seen_document: Option<DocumentKey>,
-    seen_revision: u64,
+    seen_document: Option<SessionSerial>,
+    seen_revision: Option<u64>,
+    seen_active: Option<LineId>,
     seen_draft: String,
     apply_revision: u64,
     current: Option<LineId>,
@@ -436,6 +269,8 @@ pub struct TemplateEditorController {
     commit_delay_ms: u32,
     preview_timer_active: bool,
     commit_timer_active: bool,
+    preview_timer_starts: u64,
+    commit_timer_starts: u64,
     source: Option<LineId>,
     last_source: Option<LineId>,
     owners: BTreeMap<LineId, LineId>,
@@ -458,36 +293,28 @@ pub struct TemplateEditorController {
     preview_snapshot: Option<MacroSnapshot>,
     preview_seen: Option<SubtitleDocument>,
     preview_snapshot_key: String,
-    baselines: BTreeMap<DocumentKey, BTreeMap<LineId, String>>,
+    baselines: BTreeMap<SessionSerial, BTreeMap<LineId, String>>,
     source_unknown: bool,
-    applied_elsewhere: BTreeMap<DocumentKey, String>,
+    applied_elsewhere: BTreeMap<SessionSerial, String>,
     last_apply: Option<TemplateApplySummary>,
-    applying_on: Option<DocumentKey>,
+    applying_on: Option<SessionSerial>,
     outcome: Option<TemplateApplyOutcome>,
     values: BTreeMap<String, String>,
     inbox: Rc<RefCell<Vec<PreviewInboxItem>>>,
     document_edited_count: u64,
-    other_document_edited: Vec<DocumentKey>,
     video_changed_count: u64,
     document_trusted_count: u64,
     i18n_language: String,
     i18n_pseudo: Pseudo,
 }
 
-impl Default for TemplateEditorController {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl TemplateEditorController {
-    pub fn new() -> Self {
+    /// `trust` is shared with the Node effects editor: trusting a document in one trusts it in both.
+    pub fn new(trust: SharedLuaTrust) -> Self {
         Self {
-            sessions: BTreeMap::new(),
-            active_key: None,
+            trust,
             host_state: None,
             host_seen: String::new(),
-            trusted: BTreeMap::new(),
             templater: None,
             plugin_presets: Vec::new(),
             editable: false,
@@ -495,7 +322,8 @@ impl TemplateEditorController {
             was_available: false,
             preview_on_video: true,
             seen_document: None,
-            seen_revision: 0,
+            seen_revision: None,
+            seen_active: None,
             seen_draft: String::new(),
             apply_revision: 0,
             current: None,
@@ -504,6 +332,8 @@ impl TemplateEditorController {
             commit_delay_ms: 800,
             preview_timer_active: false,
             commit_timer_active: false,
+            preview_timer_starts: 0,
+            commit_timer_starts: 0,
             source: None,
             last_source: None,
             owners: BTreeMap::new(),
@@ -535,7 +365,6 @@ impl TemplateEditorController {
             values: BTreeMap::new(),
             inbox: Rc::new(RefCell::new(Vec::new())),
             document_edited_count: 0,
-            other_document_edited: Vec::new(),
             video_changed_count: 0,
             document_trusted_count: 0,
             i18n_language: String::new(),
@@ -549,29 +378,6 @@ impl TemplateEditorController {
         self.i18n_pseudo = i18n.pseudo();
     }
 
-    pub fn attach_session(&mut self, key: DocumentKey, session: SharedDocumentSession) {
-        self.sessions.insert(key, session);
-        if self.active_key.is_none() {
-            self.active_key = Some(key);
-        }
-    }
-
-    pub fn detach_session(&mut self, key: DocumentKey) {
-        self.sessions.remove(&key);
-        if self.active_key == Some(key) {
-            self.active_key = None;
-        }
-    }
-
-    pub fn set_active_document(&mut self, key: Option<DocumentKey>) {
-        self.active_key = key;
-        self.refresh();
-    }
-
-    pub fn active_document_key(&self) -> Option<DocumentKey> {
-        self.active_key
-    }
-
     pub fn set_host_state(&mut self, state: Box<dyn Fn() -> String>) {
         self.host_state = Some(state);
         self.host_seen = self.host_state.as_ref().map_or_else(String::new, |f| f());
@@ -579,7 +385,6 @@ impl TemplateEditorController {
 
     pub fn set_templater(&mut self, templater: Option<SharedTemplater>) {
         self.templater = templater;
-        self.refresh();
     }
 
     pub fn set_plugin_presets(&mut self, presets: Vec<PluginKaraokePreset>) {
@@ -607,16 +412,27 @@ impl TemplateEditorController {
         self.preview_timer_active
     }
 
+    /// Goes up each time the wait before a commit starts again.
+    pub fn commit_timer_starts(&self) -> u64 {
+        self.commit_timer_starts
+    }
+
+    /// Goes up each time the wait before a preview starts again.
+    pub fn preview_timer_starts(&self) -> u64 {
+        self.preview_timer_starts
+    }
+
+    fn start_commit_timer(&mut self) {
+        self.commit_timer_active = true;
+        self.commit_timer_starts += 1;
+    }
+
     pub fn commit_timer_active(&self) -> bool {
         self.commit_timer_active
     }
 
     pub fn document_edited_count(&self) -> u64 {
         self.document_edited_count
-    }
-
-    pub fn other_document_edited(&self) -> &[DocumentKey] {
-        &self.other_document_edited
     }
 
     pub fn video_changed_count(&self) -> u64 {
@@ -627,33 +443,18 @@ impl TemplateEditorController {
         self.document_trusted_count
     }
 
-    fn active_session(&self) -> Option<SharedDocumentSession> {
-        let key = self.active_key?;
-        self.sessions.get(&key).cloned()
-    }
-
-    fn session_of(&self, key: DocumentKey) -> Option<SharedDocumentSession> {
-        self.sessions.get(&key).cloned()
-    }
-
-    fn document_key(&self) -> DocumentKey {
-        self.active_key.unwrap_or_default()
-    }
-
-    fn run_document(&self) -> Option<SubtitleDocument> {
-        let session = self.active_session()?;
-        let s = session.borrow();
-        let mut doc = s.document().clone();
-        if let Some(draft) = s.draft_record() {
+    fn run_document(session: &DocumentSession) -> SubtitleDocument {
+        let mut doc = session.document().clone();
+        if let Some(draft) = session.draft_record() {
             doc.replace_line(SharedLine::new(draft));
         }
-        Some(doc)
+        doc
     }
 
-    fn pending_document(&self) -> Option<SubtitleDocument> {
-        let mut doc = self.run_document()?;
+    fn pending_document(&self, session: &DocumentSession) -> SubtitleDocument {
+        let mut doc = Self::run_document(session);
         if let Some(ref p) = self.pending
-            && p.document == self.document_key()
+            && p.document == session.serial()
             && (p.effect.is_some() || p.style.is_some() || p.layer.is_some())
             && let Some(existing) = doc.line(p.line).map(|l| (**l).clone())
         {
@@ -661,49 +462,37 @@ impl TemplateEditorController {
             fields.text = None;
             doc.replace_line(SharedLine::new(edited_line(existing, &fields)));
         }
-        Some(doc)
+        doc
     }
 
-    fn current_record(&self) -> Option<Line> {
+    fn current_record(&self, session: &DocumentSession) -> Option<Line> {
         let id = self.current?;
-        let session = self.active_session()?;
-        let s = session.borrow();
-        let mut out: Line = (**s.document().line(id)?).clone();
-        if let Some(draft) = s.draft_record()
+        let mut out: Line = (**session.document().line(id)?).clone();
+        if let Some(draft) = session.draft_record()
             && draft.id == id
         {
             out = draft;
         }
         if let Some(ref pending) = self.pending
             && pending.line == id
-            && pending.document == self.document_key()
+            && pending.document == session.serial()
         {
             return Some(edited_line(out, pending));
         }
         Some(out)
     }
 
-    fn pending_session(&self) -> Option<SharedDocumentSession> {
-        let pending = self.pending.as_ref()?;
-        if pending.document == self.document_key() {
-            self.active_session()
-        } else {
-            self.session_of(pending.document)
-        }
-    }
-
-    fn pending_overwritten(&self) -> bool {
+    fn pending_overwritten(&self, session: &DocumentSession) -> bool {
         let Some(ref pending) = self.pending else {
             return false;
         };
         let Some(ref base) = pending.base else {
             return false;
         };
-        let Some(session) = self.pending_session() else {
+        if pending.document != session.serial() {
             return false;
-        };
-        let s = session.borrow();
-        if let Some(now) = s.document().line(pending.line) {
+        }
+        if let Some(now) = session.document().line(pending.line) {
             return (pending.text.is_some()
                 && (now.text != base.text || now.translation != base.translation))
                 || (pending.effect.is_some() && now.effect != base.effect)
@@ -713,97 +502,85 @@ impl TemplateEditorController {
         false
     }
 
-    fn take_baseline(&mut self) {
-        let key = self.document_key();
-        let session = self.active_session();
-        let baseline = self.baselines.entry(key).or_default();
-        baseline.clear();
-        if let Some(session) = session {
-            let s = session.borrow();
-            for line in s.document().lines() {
-                if template_kind_of(line).is_some() {
-                    baseline.insert(line.id, template_key_of(line));
-                }
-            }
-        }
+    fn take_baseline(&mut self, session: &DocumentSession) {
+        let baseline = session
+            .document()
+            .lines()
+            .filter(|line| template_kind_of(line).is_some())
+            .map(|line| (line.id, template_key_of(line)))
+            .collect();
+        self.baselines.insert(session.serial(), baseline);
     }
 
     pub fn shown(&self) -> bool {
         self.shown
     }
 
-    pub fn set_shown(&mut self, shown: bool) {
+    pub fn set_shown(&mut self, shown: bool, session: &mut DocumentSession) {
         if shown == self.shown {
             return;
         }
         self.shown = shown;
         if shown {
             self.preview_snapshot_key.clear();
-            self.refresh();
-            self.schedule_preview();
+            self.refresh(session);
+            self.schedule_preview(session);
         } else {
-            self.commit();
+            self.commit(session);
             self.preview_timer_active = false;
             self.stop_runs();
         }
         self.video_changed_count += 1;
     }
 
+    pub fn set_shown_without_document(&mut self, shown: bool) {
+        self.shown = shown;
+    }
+
     pub fn available(&self) -> bool {
-        self.active_session().is_some()
-            && self
-                .templater
-                .as_ref()
-                .is_some_and(|t| t.borrow().available())
+        self.templater
+            .as_ref()
+            .is_some_and(|t| t.borrow().available())
     }
 
     pub fn editable(&self) -> bool {
         self.editable
     }
 
-    pub fn template_count(&self) -> usize {
-        let Some(session) = self.active_session() else {
-            return 0;
-        };
-        let s = session.borrow();
-        s.document()
+    pub fn template_count(&self, session: &DocumentSession) -> usize {
+        session
+            .document()
             .lines()
             .filter(|l| template_kind_of(l) == Some(TemplateKind::Template))
             .count()
     }
 
-    pub fn code_count(&self) -> usize {
-        let Some(session) = self.active_session() else {
-            return 0;
-        };
-        let s = session.borrow();
-        s.document()
+    pub fn code_count(&self, session: &DocumentSession) -> usize {
+        session
+            .document()
             .lines()
             .filter(|l| template_kind_of(l) == Some(TemplateKind::Code))
             .count()
     }
 
-    pub fn karaoke_count(&self) -> usize {
-        let Some(session) = self.active_session() else {
-            return 0;
-        };
-        let s = session.borrow();
-        s.document().lines().filter(|l| is_karaoke_line(l)).count()
+    pub fn karaoke_count(&self, session: &DocumentSession) -> usize {
+        session
+            .document()
+            .lines()
+            .filter(|l| is_karaoke_line(l))
+            .count()
     }
 
-    pub fn templates(&self) -> Vec<TemplateListRow> {
-        let Some(session) = self.active_session() else {
-            return Vec::new();
-        };
-        let s = session.borrow();
-        let baseline = self.baselines.get(&self.document_key());
+    pub fn templates(&self, session: &DocumentSession) -> Vec<TemplateListRow> {
+        let baseline = self.baselines.get(&session.serial());
         let mut out = Vec::new();
-        for (idx, line) in s.document().lines().enumerate() {
+        for (idx, line) in session.document().lines().enumerate() {
             let Some(kind) = template_kind_of(line) else {
                 continue;
             };
             let record: Line = if self.current == Some(line.id) {
-                self.current_record().unwrap_or_else(|| (**line).clone())
+                self.current_record(session)
+                    .unwrap_or_else(|| (**line).clone())
             } else {
                 (**line).clone()
             };
@@ -843,53 +620,50 @@ impl TemplateEditorController {
         self.current
     }
 
-    pub fn set_current(&mut self, id: Option<LineId>) {
+    pub fn set_current(&mut self, id: Option<LineId>, session: &mut DocumentSession) {
         if id == self.current {
             return;
         }
-        self.commit();
+        self.commit(session);
         self.current = id;
         self.preview_snapshot_key.clear();
-        self.schedule_preview();
+        self.schedule_preview(session);
     }
 
-    pub fn current_number(&self) -> usize {
+    pub fn current_number(&self, session: &DocumentSession) -> usize {
         let Some(cur) = self.current else {
             return 0;
         };
-        let Some(session) = self.active_session() else {
-            return 0;
-        };
-        let s = session.borrow();
-        s.document()
+        session
+            .document()
             .lines()
             .position(|l| l.id == cur)
             .map_or(0, |i| i + 1)
     }
 
-    pub fn current_is_code(&self) -> bool {
-        self.current_record()
+    pub fn current_is_code(&self, session: &DocumentSession) -> bool {
+        self.current_record(session)
             .is_some_and(|r| template_kind_of(&r) == Some(TemplateKind::Code))
     }
 
-    pub fn effect(&self) -> String {
-        self.current_record()
+    pub fn effect(&self, session: &DocumentSession) -> String {
+        self.current_record(session)
             .map(|r| String::from_utf8_lossy(&r.effect).into_owned())
             .unwrap_or_default()
     }
 
-    pub fn style(&self) -> String {
-        self.current_record()
+    pub fn style(&self, session: &DocumentSession) -> String {
+        self.current_record(session)
             .map(|r| String::from_utf8_lossy(&r.style).into_owned())
             .unwrap_or_default()
     }
 
-    pub fn layer(&self) -> i64 {
-        self.current_record().map_or(0, |r| r.layer.value)
+    pub fn layer(&self, session: &DocumentSession) -> i64 {
+        self.current_record(session).map_or(0, |r| r.layer.value)
     }
 
-    pub fn text(&self) -> String {
-        self.current_record()
+    pub fn text(&self, session: &DocumentSession) -> String {
+        self.current_record(session)
             .map(|r| {
                 let bytes = if r.translation.is_empty() {
                     &r.text
@@ -901,13 +675,9 @@ impl TemplateEditorController {
             .unwrap_or_default()
     }
 
-    pub fn styles(&self) -> Vec<String> {
-        let Some(session) = self.active_session() else {
-            return Vec::new();
-        };
-        let s = session.borrow();
+    pub fn styles(&self, session: &DocumentSession) -> Vec<String> {
         let mut out = Vec::new();
-        for section in &s.document().parts().sections {
+        for section in &session.document().parts().sections {
             for record in section.records.iter() {
                 if let Record::Style(st) = record {
                     out.push(String::from_utf8_lossy(&st.name).into_owned());
@@ -932,13 +702,13 @@ impl TemplateEditorController {
         self.run_error.clone()
     }
 
-    pub fn problem_range(&self) -> Option<(usize, usize)> {
+    pub fn problem_range(&self, session: &DocumentSession) -> Option<(usize, usize)> {
         let cur = self.current?;
         for issue in &self.issues {
             if issue.line != cur || issue.start < 1 {
                 continue;
             }
-            return char_range(&self.text(), issue.start, issue.length);
+            return char_range(&self.text(session), issue.start, issue.length);
         }
         None
     }
@@ -955,48 +725,43 @@ impl TemplateEditorController {
         self.source_unknown
     }
 
-    fn source_record(&self) -> Option<Line> {
+    fn source_record(&self, session: &DocumentSession) -> Option<Line> {
         let source_id = self.source?;
-        let session = self.active_session()?;
-        let s = session.borrow();
-        let mut out: Line = if let Some(draft) = s.draft_record()
+        let mut out: Line = if let Some(draft) = session.draft_record()
             && draft.id == source_id
         {
             draft
         } else {
-            (**s.document().line(source_id)?).clone()
+            (**session.document().line(source_id)?).clone()
         };
         if let Some(ref pending) = self.pending
             && pending.line == out.id
-            && pending.document == self.document_key()
+            && pending.document == session.serial()
         {
             out = edited_line(out, pending);
         }
         Some(out)
     }
 
-    pub fn source_number(&self) -> usize {
+    pub fn source_number(&self, session: &DocumentSession) -> usize {
         let Some(source_id) = self.source else {
             return 0;
         };
-        let Some(session) = self.active_session() else {
-            return 0;
-        };
-        let s = session.borrow();
-        s.document()
+        session
+            .document()
             .lines()
             .position(|l| l.id == source_id)
             .map_or(0, |i| i + 1)
     }
 
-    pub fn source_style(&self) -> String {
-        self.source_record()
+    pub fn source_style(&self, session: &DocumentSession) -> String {
+        self.source_record(session)
             .map(|r| String::from_utf8_lossy(&r.style).into_owned())
             .unwrap_or_default()
     }
 
-    pub fn source_text(&self) -> String {
-        self.source_record()
+    pub fn source_text(&self, session: &DocumentSession) -> String {
+        self.source_record(session)
             .map(|r| {
                 let bytes = if r.translation.is_empty() {
                     &r.text
@@ -1008,12 +773,12 @@ impl TemplateEditorController {
             .unwrap_or_default()
     }
 
-    pub fn source_start_ms(&self) -> i64 {
-        self.source_record().map_or(0, |r| line_ms(&r).0)
+    pub fn source_start_ms(&self, session: &DocumentSession) -> i64 {
+        self.source_record(session).map_or(0, |r| line_ms(&r).0)
     }
 
-    pub fn source_end_ms(&self) -> i64 {
-        self.source_record().map_or(0, |r| line_ms(&r).1)
+    pub fn source_end_ms(&self, session: &DocumentSession) -> i64 {
+        self.source_record(session).map_or(0, |r| line_ms(&r).1)
     }
 
     pub fn preview_lines(&self) -> Vec<PreviewLineRow> {
@@ -1066,31 +831,29 @@ impl TemplateEditorController {
         self.video_changed_count += 1;
     }
 
-    pub fn video_preview(&self) -> bool {
+    pub fn video_preview(&self, session: &DocumentSession) -> bool {
         let Some(source_id) = self.source else {
-            return false;
-        };
-        let Some(session) = self.active_session() else {
             return false;
         };
         self.shown
             && self.preview_on_video
             && self.preview.is_some()
-            && session.borrow().document().line(source_id).is_some()
+            && session.document().line(source_id).is_some()
     }
 
-    pub fn video_window(&self, time_ms: i64, playing: bool) -> TemplatePreviewWindow {
-        if !self.video_preview() {
+    pub fn video_window(
+        &self,
+        time_ms: i64,
+        playing: bool,
+        session: &DocumentSession,
+    ) -> TemplatePreviewWindow {
+        if !self.video_preview(session) {
             return TemplatePreviewWindow::default();
         }
         let Some(source_id) = self.source else {
             return TemplatePreviewWindow::default();
         };
-        let Some(session) = self.active_session() else {
-            return TemplatePreviewWindow::default();
-        };
-        let s = session.borrow();
-        let Some(source_line) = s.document().line(source_id) else {
+        let Some(source_line) = session.document().line(source_id) else {
             return TemplatePreviewWindow::default();
         };
         let (mut from, mut to) = line_ms(source_line);
@@ -1104,7 +867,7 @@ impl TemplateEditorController {
             }
         }
         if playing && (time_ms < from || time_ms >= to) {
-            for l in s.document().lines() {
+            for l in session.document().lines() {
                 ends.push(line_ms(l).1);
             }
             ends.sort_unstable();
@@ -1117,14 +880,14 @@ impl TemplateEditorController {
         doc: &SubtitleDocument,
         time_ms: i64,
         playing: bool,
+        session: &DocumentSession,
     ) -> Option<SubtitleDocument> {
-        if !self.video_preview() {
+        if !self.video_preview(session) {
             return None;
         }
         let source_id = self.source?;
         let preview = self.preview.as_ref()?;
-        let session = self.active_session()?;
-        let owners_known = self.owners_revision == Some(session.borrow().revision());
+        let owners_known = self.owners_revision == Some(session.revision());
         let empty_replaced = BTreeSet::new();
         let replaced = self.replaced.get(&source_id).unwrap_or(&empty_replaced);
         let empty_owners = BTreeMap::new();
@@ -1138,41 +901,33 @@ impl TemplateEditorController {
             source_id,
             preview,
             replaced,
-            self.video_window(time_ms, playing),
+            self.video_window(time_ms, playing, session),
             owners,
             &self.preview_styles,
         ))
     }
 
-    pub fn preview_pending(&self) -> bool {
+    pub fn preview_pending(&self, session: &DocumentSession) -> bool {
         self.shown
-            && self.trusted()
+            && self.trusted(session)
             && (self.preview_timer_active || self.previewing || self.owners_asked.is_some())
     }
 
-    pub fn can_apply(&self) -> bool {
-        let Some(session) = self.active_session() else {
-            return false;
-        };
+    pub fn can_apply(&self, session: &DocumentSession) -> bool {
         self.available()
             && self.editable
-            && !session.borrow().is_read_only()
-            && self.template_count() > 0
+            && !session.is_read_only()
+            && self.template_count(session) > 0
             && !self.has_problems()
-            && !self.preview_pending()
+            && !self.preview_pending(session)
     }
 
-    pub fn can_apply_selected(&self) -> bool {
-        if !self.can_apply() {
+    pub fn can_apply_selected(&self, session: &DocumentSession) -> bool {
+        if !self.can_apply(session) {
             return false;
         }
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        let Some(doc) = self.run_document() else {
-            return false;
-        };
-        let selected = session.borrow().selection().selected.clone();
+        let doc = Self::run_document(session);
+        let selected = session.selection().selected.clone();
         let karaoke: BTreeSet<LineId> = doc
             .lines()
             .filter(|l| is_karaoke_line(l))
@@ -1185,69 +940,35 @@ impl TemplateEditorController {
         })
     }
 
-    fn trusted_in(&self, session: &DocumentSession, key: DocumentKey, with_draft: bool) -> bool {
-        let Some(states) = self.trusted.get(&key) else {
-            return false;
-        };
-        let now = trust_state_of(session, with_draft);
-        states.iter().any(|chosen| trust_covers(chosen, &now))
+    pub fn trusted(&self, session: &DocumentSession) -> bool {
+        self.trust.borrow().trusts(session)
     }
 
-    fn trust_session(&mut self, session: &DocumentSession, key: DocumentKey) {
-        let states = self.trusted.entry(key).or_default();
-        let now = trust_state_of(session, true);
-        if !states.iter().any(|chosen| trust_covers(chosen, &now)) {
-            states.push(now);
-        }
-    }
-
-    fn trust_current(&mut self) {
-        let key = self.document_key();
-        if let Some(session) = self.active_session() {
-            let s = session.borrow();
-            self.trust_session(&s, key);
-        }
-    }
-
-    pub fn trusted(&self) -> bool {
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        self.trusted_in(&session.borrow(), self.document_key(), true)
-    }
-
-    pub fn trust_document(&mut self) {
-        if self.active_session().is_none() || self.trusted() {
+    pub fn trust_document(&mut self, session: &DocumentSession) {
+        if self.trusted(session) {
             return;
         }
-        self.trust_current();
-        self.preview_snapshot_key.clear();
-        self.update_source();
-        self.schedule_preview();
+        self.trust.borrow_mut().trust(session);
+        self.trust_changed(session);
         self.document_trusted_count += 1;
     }
 
-    /// Runs a node-effects edit on the active document while preserving prior trust if trusted.
-    pub fn edit_keeping_trust(&mut self, edit: impl FnOnce() -> bool) -> bool {
-        let chosen = self.trusted();
-        if !edit() {
-            return false;
-        }
-        if chosen {
-            self.trust_current();
-        }
-        true
+    /// Starts the preview that waited for trust, wherever the user gave it.
+    pub fn trust_changed(&mut self, session: &DocumentSession) {
+        self.preview_snapshot_key.clear();
+        self.update_source(session);
+        self.schedule_preview(session);
     }
 
-    pub fn changed_number(&self) -> usize {
-        self.templates()
+    pub fn changed_number(&self, session: &DocumentSession) -> usize {
+        self.templates(session)
             .into_iter()
             .find(|row| row.changed)
             .map_or(0, |row| row.number)
     }
 
-    pub fn changed_count(&self) -> usize {
-        self.templates()
+    pub fn changed_count(&self, session: &DocumentSession) -> usize {
+        self.templates(session)
             .into_iter()
             .filter(|row| row.changed)
             .count()
@@ -1258,20 +979,20 @@ impl TemplateEditorController {
     }
 
     pub fn applying(&self) -> bool {
-        self.applying_on == Some(self.document_key())
+        self.applying_on.is_some() && self.applying_on == self.seen_document
     }
 
     pub fn outcome(&self) -> Option<&TemplateApplyOutcome> {
         self.outcome.as_ref()
     }
 
-    pub fn outcome_range(&self) -> Option<(usize, usize)> {
+    pub fn outcome_range(&self, session: &DocumentSession) -> Option<(usize, usize)> {
         let outcome = self.outcome.as_ref()?;
         let issue = outcome.issue.as_ref()?;
         if self.current != Some(issue.line) {
             return None;
         }
-        let text = self.text();
+        let text = self.text(session);
         if issue.start >= 1 {
             return char_range(&text, issue.start, issue.length);
         }
@@ -1295,65 +1016,54 @@ impl TemplateEditorController {
         &self.values
     }
 
-    fn decided_mode(&self) -> Option<Mode> {
-        let session = self.active_session()?;
-        let s = session.borrow();
-        document_decided_mode(s.document())
+    fn decided_mode(&self, session: &DocumentSession) -> Option<Mode> {
+        document_decided_mode(session.document())
     }
 
-    pub fn mode_undecided(&self) -> bool {
-        self.active_session().is_some() && self.decided_mode().is_none()
+    pub fn mode_undecided(&self, session: &DocumentSession) -> bool {
+        self.decided_mode(session).is_none()
     }
 
-    pub fn karaok_mode(&self) -> bool {
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        let default_mode = if session.borrow().is_new_document() {
+    pub fn karaok_mode(&self, session: &DocumentSession) -> bool {
+        let default_mode = if session.is_new_document() {
             Mode::KaraOK
         } else {
             Mode::Stock
         };
-        self.decided_mode().unwrap_or(default_mode) == Mode::KaraOK
+        self.decided_mode(session).unwrap_or(default_mode) == Mode::KaraOK
     }
 
-    pub fn karaok_presets_usable(&self) -> bool {
-        self.karaok_mode() || self.mode_undecided()
+    pub fn karaok_presets_usable(&self, session: &DocumentSession) -> bool {
+        self.karaok_mode(session) || self.mode_undecided(session)
     }
 
-    pub fn mode_in_file(&self) -> bool {
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        let s = session.borrow();
-        s.document()
+    pub fn mode_in_file(&self, session: &DocumentSession) -> bool {
+        session
+            .document()
             .script_info(MODE_KEY.as_bytes())
             .and_then(|v| std::str::from_utf8(v).ok())
             .and_then(mode_of_line)
             .is_some()
     }
 
-    fn current_mode(&self) -> Mode {
-        if self.karaok_mode() {
+    fn current_mode(&self, session: &DocumentSession) -> Mode {
+        if self.karaok_mode(session) {
             Mode::KaraOK
         } else {
             Mode::Stock
         }
     }
 
-    pub fn set_karaok_mode(&mut self, kara_ok: bool) -> bool {
-        self.commit();
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        if !self.editable || (self.mode_in_file() && self.karaok_mode() == kara_ok) {
+    pub fn set_karaok_mode(&mut self, kara_ok: bool, session: &mut DocumentSession) -> bool {
+        self.commit(session);
+        if !self.editable || (self.mode_in_file(session) && self.karaok_mode(session) == kara_ok) {
             return false;
         }
-        let chosen = self.trusted();
+        let chosen = self.trusted(session);
         let value = if kara_ok { MODE_KARAOK } else { MODE_STOCK }
             .as_bytes()
             .to_vec();
-        let rev = session.borrow().revision();
+        let rev = session.revision();
         let cmd = Command::new(
             b"Set template mode".to_vec(),
             rev,
@@ -1361,50 +1071,43 @@ impl TemplateEditorController {
             false,
             move |doc: &mut SubtitleDocument| doc.set_script_info(MODE_KEY.as_bytes(), value),
         );
-        if session.borrow_mut().run(cmd).is_err() {
+        if session.run(cmd).is_err() {
             return false;
         }
         if chosen {
-            self.trust_current();
+            self.trust.borrow_mut().trust(session);
         }
-        self.seen_revision = session.borrow().revision();
+        self.seen_revision = Some(session.revision());
         self.document_edited_count += 1;
-        self.schedule_preview();
+        self.schedule_preview(session);
         true
     }
 
-    fn edit(&mut self, change: PendingEdit) {
+    fn edit(&mut self, change: PendingEdit, session: &mut DocumentSession) {
         let Some(cur_id) = self.current else {
             return;
         };
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        if !self.editable || session.borrow().document().line(cur_id).is_none() {
+        if !self.editable || session.document().line(cur_id).is_none() {
             return;
         }
         if let Some(ref p) = self.pending
-            && (p.line != cur_id || p.document != self.document_key())
+            && (p.line != cur_id || p.document != session.serial())
         {
-            self.commit();
+            self.commit(session);
             if self.pending.is_some() {
                 return;
             }
         }
         let effect_changed = change.effect.is_some();
         if self.pending.is_none() {
-            let base = session
-                .borrow()
-                .document()
-                .line(cur_id)
-                .map(|l| (**l).clone());
+            let base = session.document().line(cur_id).map(|l| (**l).clone());
             self.pending = Some(PendingEdit {
                 line: cur_id,
                 text: None,
                 effect: None,
                 style: None,
                 layer: None,
-                document: self.document_key(),
+                document: session.serial(),
                 base,
             });
         }
@@ -1424,108 +1127,108 @@ impl TemplateEditorController {
         }
         self.last_apply = None;
         self.outcome = None;
-        self.commit_timer_active = true;
+        self.start_commit_timer();
         if effect_changed {
-            self.update_source();
+            self.update_source(session);
         }
-        self.schedule_preview();
+        self.schedule_preview(session);
     }
 
-    pub fn set_text(&mut self, text: impl Into<String>) {
+    pub fn set_text(&mut self, text: impl Into<String>, session: &mut DocumentSession) {
         let text = text.into();
-        if text != self.text() {
-            self.edit(PendingEdit {
-                line: LineId(0),
-                text: Some(text.into_bytes()),
-                effect: None,
-                style: None,
-                layer: None,
-                document: self.document_key(),
-                base: None,
-            });
+        if text != self.text(session) {
+            self.edit(
+                PendingEdit {
+                    line: LineId(0),
+                    text: Some(text.into_bytes()),
+                    effect: None,
+                    style: None,
+                    layer: None,
+                    document: session.serial(),
+                    base: None,
+                },
+                session,
+            );
         }
     }
 
-    pub fn set_effect(&mut self, effect: impl Into<String>) {
+    pub fn set_effect(&mut self, effect: impl Into<String>, session: &mut DocumentSession) {
         let effect = effect.into();
-        if effect != self.effect() {
-            self.edit(PendingEdit {
+        if effect != self.effect(session) {
+            self.edit(
+                PendingEdit {
+                    line: LineId(0),
+                    text: None,
+                    effect: Some(effect.into_bytes()),
+                    style: None,
+                    layer: None,
+                    document: session.serial(),
+                    base: None,
+                },
+                session,
+            );
+        }
+    }
+
+    pub fn set_style(&mut self, style: impl Into<String>, session: &mut DocumentSession) {
+        let style = style.into();
+        if style == self.style(session) {
+            return;
+        }
+        self.edit(
+            PendingEdit {
                 line: LineId(0),
                 text: None,
-                effect: Some(effect.into_bytes()),
-                style: None,
+                effect: None,
+                style: Some(style.into_bytes()),
                 layer: None,
-                document: self.document_key(),
+                document: session.serial(),
                 base: None,
-            });
-        }
+            },
+            session,
+        );
+        self.commit(session);
     }
 
-    pub fn set_style(&mut self, style: impl Into<String>) {
-        let style = style.into();
-        if style == self.style() {
+    pub fn set_layer(&mut self, layer: i64, session: &mut DocumentSession) {
+        if layer == self.layer(session) {
             return;
         }
-        self.edit(PendingEdit {
-            line: LineId(0),
-            text: None,
-            effect: None,
-            style: Some(style.into_bytes()),
-            layer: None,
-            document: self.document_key(),
-            base: None,
-        });
-        self.commit();
+        self.edit(
+            PendingEdit {
+                line: LineId(0),
+                text: None,
+                effect: None,
+                style: None,
+                layer: Some(layer),
+                document: session.serial(),
+                base: None,
+            },
+            session,
+        );
+        self.commit(session);
     }
 
-    pub fn set_layer(&mut self, layer: i64) {
-        if layer == self.layer() {
-            return;
-        }
-        self.edit(PendingEdit {
-            line: LineId(0),
-            text: None,
-            effect: None,
-            style: None,
-            layer: Some(layer),
-            document: self.document_key(),
-            base: None,
-        });
-        self.commit();
-    }
-
-    pub fn commit(&mut self) {
+    pub fn commit(&mut self, session: &mut DocumentSession) {
         let Some(change) = self.pending.clone() else {
             return;
         };
-        let Some(session) = self.pending_session() else {
-            self.pending = None;
-            self.commit_timer_active = false;
-            return;
-        };
-        if self.pending_overwritten() {
-            self.pending = None;
-            self.commit_timer_active = false;
-            return;
-        }
-        if session.borrow().document().line(change.line).is_none() {
+        if change.document != session.serial()
+            || self.pending_overwritten(session)
+            || session.document().line(change.line).is_none()
+        {
             self.pending = None;
             self.commit_timer_active = false;
             return;
         }
-        if session.borrow().draft_line() == Some(change.line) {
-            let committed = session.borrow_mut().commit_draft();
-            if !committed && session.borrow().draft_line() == Some(change.line) {
-                self.commit_timer_active = true;
+        if session.draft_line() == Some(change.line) {
+            let committed = session.commit_draft();
+            if !committed && session.draft_line() == Some(change.line) {
+                self.start_commit_timer();
                 return;
             }
         }
-        let Some(was) = session
-            .borrow()
-            .document()
-            .line(change.line)
-            .map(|l| (**l).clone())
-        else {
+        let Some(was) = session.document().line(change.line).map(|l| (**l).clone()) else {
             self.pending = None;
             self.commit_timer_active = false;
             return;
@@ -1536,9 +1239,8 @@ impl TemplateEditorController {
             self.commit_timer_active = false;
             return;
         }
-        let chosen = template_kind_of(&was).is_some()
-            && self.trusted_in(&session.borrow(), change.document, true);
-        let rev = session.borrow().revision();
+        let chosen = template_kind_of(&was).is_some() && self.trusted(session);
+        let rev = session.revision();
         let mut touches = BTreeSet::new();
         touches.insert(change.line);
         let next_for_cmd = next;
@@ -1549,68 +1251,65 @@ impl TemplateEditorController {
             false,
             move |doc: &mut SubtitleDocument| doc.replace_line(SharedLine::new(next_for_cmd)),
         );
-        if session.borrow_mut().run(cmd).is_err() {
-            self.commit_timer_active = true;
+        if session.run(cmd).is_err() {
+            self.start_commit_timer();
             return;
         }
         self.pending = None;
         self.commit_timer_active = false;
         if chosen {
-            let s = session.borrow();
-            self.trust_session(&s, change.document);
+            self.trust.borrow_mut().trust(session);
         }
-        if change.document == self.document_key() {
-            self.seen_revision = session.borrow().revision();
-            self.document_edited_count += 1;
-        } else {
-            self.other_document_edited.push(change.document);
-            self.document_edited_count += 1;
-        }
+        self.seen_revision = Some(session.revision());
+        self.document_edited_count += 1;
     }
 
-    pub fn flush_commit_timer(&mut self) {
+    pub fn flush_commit_timer(&mut self, session: &mut DocumentSession) {
         if self.commit_timer_active {
             self.commit_timer_active = false;
-            self.commit();
+            self.commit(session);
         }
     }
 
-    pub fn flush_preview_timer(&mut self) {
+    pub fn flush_preview_timer(&mut self, session: &DocumentSession) {
         if self.preview_timer_active {
             self.preview_timer_active = false;
-            self.run_preview();
+            self.run_preview(session);
         }
     }
 
-    pub fn poll_completions(&mut self) {
-        self.drain_preview_inbox();
+    pub fn poll_completions(&mut self, session: &DocumentSession) {
+        self.drain_preview_inbox(session);
     }
 
-    pub fn apply(&mut self, selected_only: bool) -> bool {
-        self.commit();
+    /// Commits the pending edit and tells whether the templater may run on the document now. The
+    /// user's click on Apply trusts the document as it is at that moment.
+    pub fn ready_to_apply(&mut self, selected_only: bool, session: &mut DocumentSession) -> bool {
+        self.commit(session);
         if self.preview_timer_active {
             self.preview_timer_active = false;
-            self.run_preview();
+            self.run_preview(session);
         }
         let allowed = if selected_only {
-            self.can_apply_selected()
+            self.can_apply_selected(session)
         } else {
-            self.can_apply()
+            self.can_apply(session)
         };
-        if !allowed || self.pending.is_some() {
-            return false;
+        let ready = allowed && self.pending.is_none();
+        if ready {
+            self.trust.borrow_mut().trust(session);
         }
-        let Some(templater) = self.templater.clone() else {
-            return false;
-        };
-        let res = templater.borrow_mut().apply(selected_only);
-        drop(templater);
-        res
+        ready
     }
 
-    pub fn applied(&mut self, report: &str, ran_on: Option<DocumentKey>) {
+    pub fn applied(
+        &mut self,
+        report: &str,
+        ran_on: Option<SessionSerial>,
+        session: &mut DocumentSession,
+    ) {
         if let Some(key) = ran_on
-            && key != self.document_key()
+            && key != session.serial()
         {
             self.applied_elsewhere.insert(key, report.to_owned());
             return;
@@ -1618,13 +1317,9 @@ impl TemplateEditorController {
         let Some(obj) = parse_report(report) else {
             return;
         };
-        let Some(session) = self.active_session() else {
-            return;
-        };
         let (lines_snapshot, rev) = {
-            let s = session.borrow();
-            let v: Vec<Line> = s.document().lines().map(|l| (**l).clone()).collect();
-            (v, s.revision())
+            let v: Vec<Line> = session.document().lines().map(|l| (**l).clone()).collect();
+            (v, session.revision())
         };
         self.stats.clear();
         if let Some(arr) = obj.get("templates").and_then(|v| v.as_array()) {
@@ -1712,30 +1407,36 @@ impl TemplateEditorController {
                     code_line: if is_code { code_line } else { 0 },
                 });
                 if template_kind_of(line).is_some() {
-                    self.set_current(Some(line.id));
+                    self.set_current(Some(line.id), session);
                 }
             }
         }
         if obj.get("mode").and_then(|v| v.as_str()) != Some("selected") {
-            self.take_baseline();
+            self.take_baseline(session);
         }
-        self.trust_current();
         self.apply_revision = rev;
         self.replaced.clear();
         self.matched.clear();
         self.preview_snapshot_key.clear();
     }
 
-    pub fn run_started(&mut self, ran_on: DocumentKey) {
+    pub fn run_started(&mut self, ran_on: SessionSerial) {
         self.applying_on = Some(ran_on);
-        if ran_on == self.document_key() {
+        if self.seen_document == Some(ran_on) {
             self.outcome = None;
         }
     }
 
-    pub fn run_ended(&mut self, ended: &str, text: &str, run_id: i32, ran_on: DocumentKey) {
+    pub fn run_ended(
+        &mut self,
+        ended: &str,
+        text: &str,
+        run_id: i32,
+        ran_on: SessionSerial,
+        session: &DocumentSession,
+    ) {
         self.applying_on = None;
-        if ran_on != self.document_key() {
+        if ran_on != session.serial() {
             return;
         }
         if matches!(ended, "refused" | "failed" | "lost" | "stopped") {
@@ -1759,31 +1460,35 @@ impl TemplateEditorController {
                 issue: None,
                 code_line: 0,
             });
-            if let Some(session) = self.active_session() {
-                self.apply_revision = session.borrow().revision();
-            }
+            self.apply_revision = session.revision();
         } else if let Some(ref mut outcome) = self.outcome {
             outcome.run_id = run_id;
         }
     }
 
-    pub fn insert_template(&mut self, effect: &str) -> bool {
+    pub fn insert_template(&mut self, effect: &str, session: &mut DocumentSession) -> bool {
         let d = MacroDialogueLine {
-            effect: self.effect_in_mode(effect),
+            effect: self.effect_in_mode(effect, session),
             ..Default::default()
         };
-        let write_mode = self.karaok_mode() && self.mode_undecided();
-        self.insert_lines(b"New template", vec![d], write_mode)
+        let write_mode = self.karaok_mode(session) && self.mode_undecided(session);
+        self.insert_lines(
+            b"New template",
+            vec![d],
+            InsertOrigin::Editor,
+            write_mode,
+            session,
+        )
     }
 
-    pub fn insert_preset(&mut self, index: usize) -> bool {
+    pub fn insert_preset(&mut self, index: usize, session: &mut DocumentSession) -> bool {
         let Some(preset) = load_preset_at(index, &self.plugin_presets) else {
             return false;
         };
-        if preset.kara_ok && !self.karaok_presets_usable() {
+        if preset.kara_ok && !self.karaok_presets_usable(session) {
             return false;
         }
-        let translate = self.karaok_mode() && !preset.kara_ok;
+        let translate = self.karaok_mode(session) && !preset.kara_ok;
         let lines: Vec<MacroDialogueLine> = preset
             .lines
             .iter()
@@ -1798,48 +1503,56 @@ impl TemplateEditorController {
                 ..Default::default()
             })
             .collect();
-        let write_mode = (self.karaok_mode() || preset.kara_ok) && self.mode_undecided();
-        self.insert_lines(b"New template from preset", lines, write_mode)
+        let write_mode =
+            (self.karaok_mode(session) || preset.kara_ok) && self.mode_undecided(session);
+        let origin = if index < BUILTIN_PRESETS.len() {
+            InsertOrigin::Shipped
+        } else {
+            InsertOrigin::Plugin
+        };
+        self.insert_lines(
+            b"New template from preset",
+            lines,
+            origin,
+            write_mode,
+            session,
+        )
     }
 
     fn insert_lines(
         &mut self,
         command_name: &[u8],
         made: Vec<MacroDialogueLine>,
+        origin: InsertOrigin,
         write_karaok_mode: bool,
+        session: &mut DocumentSession,
     ) -> bool {
-        self.commit();
-        let Some(session) = self.active_session() else {
-            return false;
-        };
+        self.commit(session);
         if !self.editable || made.is_empty() {
             return false;
         }
-        let first_karaoke_id = {
-            let s = session.borrow();
-            s.document()
-                .lines()
-                .find(|l| is_karaoke_line(l))
-                .map(|l| l.id)
-        };
+        let first_karaoke_id = session
+            .document()
+            .lines()
+            .find(|l| is_karaoke_line(l))
+            .map(|l| l.id);
         if let Some(first_id) = first_karaoke_id
-            && session.borrow().draft_line() == Some(first_id)
+            && session.draft_line() == Some(first_id)
         {
-            let committed = session.borrow_mut().commit_draft();
-            if !committed && session.borrow().draft_line().is_some() {
+            let committed = session.commit_draft();
+            if !committed && session.draft_line().is_some() {
                 return false;
             }
         }
         let (before, style) = {
-            let s = session.borrow();
-            let first = s.document().lines().find(|l| is_karaoke_line(l));
+            let first = session.document().lines().find(|l| is_karaoke_line(l));
             if let Some(line) = first {
                 (
                     Some(line.id),
                     String::from_utf8_lossy(&line.style).into_owned(),
                 )
             } else {
-                let first_style = self.styles().into_iter().next().unwrap_or_default();
+                let first_style = self.styles(session).into_iter().next().unwrap_or_default();
                 (None, first_style)
             }
         };
@@ -1851,8 +1564,9 @@ impl TemplateEditorController {
                 line_of_macro(&d)
             })
             .collect();
-        let chosen = self.trusted();
-        let rev = session.borrow().revision();
+        let keeps_trust = origin.keeps_lua_trust() || !fresh.iter().any(template_holds_lua);
+        let chosen = keeps_trust && self.trusted(session);
+        let rev = session.revision();
         let mut touches = BTreeSet::new();
         if let Some(b) = before {
             touches.insert(b);
@@ -1887,121 +1601,87 @@ impl TemplateEditorController {
                 true
             },
         );
-        if session.borrow_mut().run(cmd).is_err() {
+        if session.run(cmd).is_err() {
             return false;
         }
         let Some(first_added) = *added.borrow() else {
             return false;
         };
         if chosen {
-            self.trust_current();
+            self.trust.borrow_mut().trust(session);
         }
-        self.seen_revision = session.borrow().revision();
+        self.seen_revision = Some(session.revision());
         self.current = Some(first_added);
         self.document_edited_count += 1;
-        self.schedule_preview();
+        self.schedule_preview(session);
         true
     }
 
-    pub fn host_changed(&mut self) {
+    pub fn host_changed(&mut self, session: &DocumentSession) {
         let now = self.host_state.as_ref().map_or_else(String::new, |f| f());
         if now == self.host_seen {
             return;
         }
         self.host_seen = now;
         self.preview_snapshot_key.clear();
-        self.schedule_preview();
+        self.schedule_preview(session);
     }
 
-    pub fn refresh(&mut self) {
-        let active_key = self.active_key;
-        if active_key != self.seen_document {
-            self.commit();
-            self.seen_document = active_key;
-            self.pending = None;
-            self.commit_timer_active = false;
-            self.current = None;
-            self.source = None;
-            self.last_source = None;
-            self.preview = None;
-            self.own.clear();
-            self.issues.clear();
-            self.run_error.clear();
-            self.stats.clear();
-            self.replaced.clear();
-            self.matched.clear();
-            self.owners.clear();
-            self.owners_revision = None;
-            self.values.clear();
-            self.last_apply = None;
-            self.outcome = None;
-            self.preview_snapshot_key.clear();
-            self.stop_runs();
+    pub fn refresh(&mut self, session: &mut DocumentSession) {
+        if self.seen_document != Some(session.serial()) {
+            self.start_over(Some(session.serial()));
         }
-        let Some(session) = self.active_session() else {
-            self.video_changed_count += 1;
-            return;
-        };
-        if self.pending.is_some() && self.pending_overwritten() {
+        if self.pending.is_some() && self.pending_overwritten(session) {
             self.pending = None;
             self.commit_timer_active = false;
         }
-        let key = self.document_key();
+        let key = session.serial();
         if !self.baselines.contains_key(&key) {
-            self.take_baseline();
+            self.take_baseline(session);
         }
         if let Some(report) = self.applied_elsewhere.remove(&key) {
-            self.applied(&report, None);
+            self.applied(&report, None, session);
         }
-        let (active_line, first_template, active_is_template, current_valid, rev, drafted) = {
-            let s = session.borrow();
-            let doc = s.document();
-            let active = s.selection().active;
-            let active_is_tpl = active
-                .and_then(|id| doc.line(id))
-                .is_some_and(|l| template_kind_of(l).is_some());
-            let cur_valid = self
-                .current
-                .and_then(|id| doc.line(id))
-                .is_some_and(|l| template_kind_of(l).is_some());
-            let first_tpl = doc
-                .lines()
-                .find(|l| template_kind_of(l).is_some())
-                .map(|l| l.id);
-            let drafted = match s.draft_record() {
-                Some(d) => format!(
-                    "{}\n{}\x1f{}",
-                    d.id.0,
-                    macro_line_of(&d).raw,
-                    String::from_utf8_lossy(&d.translation)
-                ),
-                None => String::new(),
-            };
-            (
-                active,
-                first_tpl,
-                active_is_tpl,
-                cur_valid,
-                s.revision(),
-                drafted,
-            )
+        let active = session.selection().active;
+        let active_template = active
+            .and_then(|id| session.document().line(id))
+            .is_some_and(|l| template_kind_of(l).is_some());
+        if std::mem::replace(&mut self.seen_active, active) != active && active_template {
+            self.set_current(active, session);
+        }
+        self.follow(session);
+    }
+
+    fn follow(&mut self, session: &DocumentSession) {
+        let is_template = |id| {
+            session
+                .document()
+                .line(id)
+                .is_some_and(|l| template_kind_of(l).is_some())
         };
-        if active_is_template && active_line != self.current {
-            self.set_current(active_line);
-        }
-        if self.current.is_some() && !current_valid {
+        if self.current.is_some_and(|id| !is_template(id)) {
             self.pending = None;
             self.current = None;
         }
         if self.current.is_none() {
-            self.current = first_template;
+            self.current = session
+                .document()
+                .lines()
+                .find(|l| template_kind_of(l).is_some())
+                .map(|l| l.id);
         }
-        {
-            let s = session.borrow();
-            self.replaced
-                .retain(|id, _| s.document().line(*id).is_some());
-        }
-        self.update_source();
+        let rev = session.revision();
+        let drafted = session.draft_record().map_or_else(String::new, |d| {
+            format!(
+                "{}\n{}\x1f{}",
+                d.id.0,
+                macro_line_of(&d).raw,
+                String::from_utf8_lossy(&d.translation)
+            )
+        });
+        self.replaced
+            .retain(|id, _| session.document().line(*id).is_some());
+        self.update_source(session);
         let ready = self.available();
         let became_ready = ready && !self.was_available;
         let unloaded = !ready && self.was_available;
@@ -2009,7 +1689,7 @@ impl TemplateEditorController {
         if became_ready {
             self.preview_snapshot_key.clear();
         }
-        if (!self.trusted() || unloaded)
+        if (!self.trusted(session) || unloaded)
             && (self.preview.is_some()
                 || self.previewing
                 || !self.issues.is_empty()
@@ -2017,37 +1697,53 @@ impl TemplateEditorController {
         {
             self.clear_preview();
         }
-        if rev != self.seen_revision || became_ready || drafted != self.seen_draft {
+        if self.seen_revision != Some(rev) || became_ready || drafted != self.seen_draft {
             self.seen_draft = drafted;
-            self.seen_revision = rev;
+            self.seen_revision = Some(rev);
             if rev != self.apply_revision {
                 self.last_apply = None;
                 self.outcome = None;
             }
-            self.schedule_preview();
+            self.schedule_preview(session);
         }
-        self.host_changed();
+        self.host_changed(session);
     }
 
-    fn update_source(&mut self) {
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        let (doc, active, rev) = {
-            let s = session.borrow();
-            let needs_drafted = s.draft_record().is_some()
-                || self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|p| p.document == self.document_key());
-            let doc = if needs_drafted {
-                self.pending_document()
-                    .unwrap_or_else(|| s.document().clone())
-            } else {
-                s.document().clone()
-            };
-            (doc, s.selection().active, s.revision())
-        };
+    /// Shows no templates: the window has no document. Commit to the old one before this.
+    pub fn document_closed(&mut self) {
+        self.start_over(None);
+        self.video_changed_count += 1;
+    }
+
+    fn start_over(&mut self, document: Option<SessionSerial>) {
+        self.seen_document = document;
+        self.seen_revision = None;
+        self.seen_active = None;
+        self.pending = None;
+        self.commit_timer_active = false;
+        self.current = None;
+        self.source = None;
+        self.last_source = None;
+        self.preview = None;
+        self.own.clear();
+        self.issues.clear();
+        self.run_error.clear();
+        self.stats.clear();
+        self.replaced.clear();
+        self.matched.clear();
+        self.owners.clear();
+        self.owners_revision = None;
+        self.values.clear();
+        self.last_apply = None;
+        self.outcome = None;
+        self.preview_snapshot_key.clear();
+        self.stop_runs();
+    }
+
+    fn update_source(&mut self, session: &DocumentSession) {
+        let doc = self.pending_document(session);
+        let active = session.selection().active;
+        let rev = session.revision();
         let mut source = hikari_automation::template_preview_source(&doc, active, self.last_source);
         let active_line = active.and_then(|id| doc.line(id));
         let mut unknown = false;
@@ -2065,7 +1761,7 @@ impl TemplateEditorController {
                         source = None;
                     }
                 }
-            } else if self.owners_asked == Some(rev) || self.ask_owners() {
+            } else if self.owners_asked == Some(rev) || self.ask_owners(session) {
                 return;
             }
         }
@@ -2087,7 +1783,7 @@ impl TemplateEditorController {
         self.values.clear();
         self.preview_snapshot_key.clear();
         self.video_changed_count += 1;
-        self.schedule_preview();
+        self.schedule_preview(session);
     }
 
     fn clear_preview(&mut self) {
@@ -2111,23 +1807,17 @@ impl TemplateEditorController {
         }
     }
 
-    fn ask_owners(&mut self) -> bool {
-        let Some(session) = self.active_session() else {
-            return false;
-        };
-        let key = self.document_key();
+    fn ask_owners(&mut self, session: &DocumentSession) -> bool {
+        let key = session.serial();
         if !self.shown
             || !self.available()
-            || !self.trusted()
-            || !self.trusted_in(&session.borrow(), key, false)
+            || !self.trusted(session)
+            || !self.trust.borrow().trusts_without_draft(session)
         {
             return false;
         }
-        let (snapshot, revision) = {
-            let s = session.borrow();
-            (template_owners_snapshot(s.document()), s.revision())
-        };
-        let Some(snapshot) = snapshot else {
+        let revision = session.revision();
+        let Some(snapshot) = template_owners_snapshot(session.document()) else {
             self.owners.clear();
             self.owners_revision = Some(revision);
             return false;
@@ -2149,44 +1839,43 @@ impl TemplateEditorController {
                 });
             }),
         );
-        self.drain_preview_inbox();
+        self.drain_preview_inbox(session);
         true
     }
 
-    fn pending_texts(&self) -> BTreeMap<LineId, Vec<u8>> {
+    fn pending_texts(&self, session: &DocumentSession) -> BTreeMap<LineId, Vec<u8>> {
         let mut out = BTreeMap::new();
         if let Some(ref p) = self.pending
             && let Some(ref text) = p.text
-            && p.document == self.document_key()
+            && p.document == session.serial()
         {
             out.insert(p.line, text.clone());
         }
         out
     }
 
-    fn schedule_preview(&mut self) {
-        if !self.shown || self.templater.is_none() || !self.trusted() {
+    fn schedule_preview(&mut self, session: &DocumentSession) {
+        if !self.shown || self.templater.is_none() || !self.trusted(session) {
             return;
         }
         self.preview_timer_active = true;
+        self.preview_timer_starts += 1;
     }
 
-    fn run_preview(&mut self) {
+    fn run_preview(&mut self, session: &DocumentSession) {
         if self.owners_asked.is_some() {
             return;
         }
-        if !self.shown || !self.available() || self.source.is_none() || !self.trusted() {
+        if !self.shown || !self.available() || self.source.is_none() || !self.trusted(session) {
             self.running = false;
             self.previewing = false;
             if self.want_values {
                 let generation = self.generation;
-                self.run_values(generation);
+                self.run_values(generation, session);
             }
             return;
         }
-        let Some(seen) = self.pending_document() else {
-            return;
-        };
+        let seen = self.pending_document(session);
         if !seen
             .lines()
             .any(|l| template_kind_of(l) == Some(TemplateKind::Template))
@@ -2203,12 +1892,13 @@ impl TemplateEditorController {
             self.previewing = false;
             if self.want_values {
                 let generation = self.generation;
-                self.run_values(generation);
+                self.run_values(generation, session);
             }
             return;
         }
         let source_id = self.source.expect("source checked above");
-        let Some(snapshot) = template_preview_snapshot(&seen, source_id, &self.pending_texts())
+        let Some(snapshot) =
+            template_preview_snapshot(&seen, source_id, &self.pending_texts(session))
         else {
             return;
         };
@@ -2237,9 +1927,7 @@ impl TemplateEditorController {
             }
         }
         key.push('\n');
-        if let Some(session) = self.active_session() {
-            key.push_str(&generated_key(session.borrow().document()));
-        }
+        key.push_str(&generated_key(session.document()));
         if key == self.preview_snapshot_key && !self.running {
             return;
         }
@@ -2250,10 +1938,10 @@ impl TemplateEditorController {
         let generation = self.generation;
         self.running = true;
         self.previewing = true;
-        self.run_chain(generation);
+        self.run_chain(generation, session);
     }
 
-    fn run_chain(&mut self, generation: u64) {
+    fn run_chain(&mut self, generation: u64, session: &DocumentSession) {
         let Some(doc) = self.preview_seen.clone() else {
             return;
         };
@@ -2266,22 +1954,13 @@ impl TemplateEditorController {
             .filter(|l| is_generated_fx_line(l) && l.generated_from.0 == 0)
             .map(|l| l.id)
             .collect();
-        let Some(session) = self.active_session() else {
-            return;
+        let generated = if unmarked.is_empty() {
+            String::new()
+        } else {
+            generated_key(session.document())
         };
-        let (generated, file_chosen, rev) = {
-            let s = session.borrow();
-            let generated_text = if unmarked.is_empty() {
-                String::new()
-            } else {
-                generated_key(s.document())
-            };
-            (
-                generated_text,
-                self.trusted_in(&s, self.document_key(), false),
-                s.revision(),
-            )
-        };
+        let file_chosen = self.trust.borrow().trusts_without_draft(session);
+        let rev = session.revision();
         if !marked
             && !unmarked.is_empty()
             && file_chosen
@@ -2292,7 +1971,7 @@ impl TemplateEditorController {
                 ..Default::default()
             };
             sel.selected.insert(source);
-            let whole = macro_snapshot_of(session.borrow().document(), &sel);
+            let whole = macro_snapshot_of(session.document(), &sel);
             let whole_clone = whole.clone();
             let inbox = Rc::clone(&self.inbox);
             if let Some(templater) = self.templater.clone() {
@@ -2310,7 +1989,7 @@ impl TemplateEditorController {
                         });
                     }),
                 );
-                self.drain_preview_inbox();
+                self.drain_preview_inbox(session);
             }
             return;
         }
@@ -2318,7 +1997,7 @@ impl TemplateEditorController {
             && !unmarked.is_empty()
             && self.replaced.get(&source).is_none_or(BTreeSet::is_empty)
             && self.owners_revision != Some(rev)
-            && self.ask_owners()
+            && self.ask_owners(session)
         {
             return;
         }
@@ -2340,11 +2019,17 @@ impl TemplateEditorController {
                     });
                 }),
             );
-            self.drain_preview_inbox();
+            self.drain_preview_inbox(session);
         }
     }
 
-    fn handle_previewed(&mut self, generation: u64, preview: PreviewRun, snapshot: MacroSnapshot) {
+    fn handle_previewed(
+        &mut self,
+        generation: u64,
+        preview: PreviewRun,
+        snapshot: MacroSnapshot,
+        session: &DocumentSession,
+    ) {
         let Some(source) = self.source else {
             return;
         };
@@ -2429,17 +2114,17 @@ impl TemplateEditorController {
         self.previewing = false;
         self.video_changed_count += 1;
         if !worked
-            || self.current_is_code()
+            || self.current_is_code(session)
             || self.current.is_none()
             || self.preview.as_ref().is_none_or(Vec::is_empty)
         {
-            self.finish_chain(generation);
+            self.finish_chain(generation, session);
             return;
         }
         let cur_id = self.current.expect("current checked above");
         let mut without = snapshot;
         let Some(pos) = without.dialogues.iter().position(|d| d.id == cur_id.0) else {
-            self.finish_chain(generation);
+            self.finish_chain(generation, session);
             return;
         };
         if self.source == Some(cur_id) {
@@ -2462,7 +2147,7 @@ impl TemplateEditorController {
         }
     }
 
-    fn handle_mark_own(&mut self, generation: u64, without: PreviewRun) {
+    fn handle_mark_own(&mut self, generation: u64, without: PreviewRun, session: &DocumentSession) {
         if let Some(result) = without.result
             && let Some(ref preview) = self.preview
             && let Some(source) = self.source
@@ -2483,39 +2168,37 @@ impl TemplateEditorController {
                 }
             }
         }
-        self.finish_chain(generation);
+        self.finish_chain(generation, session);
     }
 
-    fn finish_chain(&mut self, generation: u64) {
+    fn finish_chain(&mut self, generation: u64, session: &DocumentSession) {
         self.running = false;
         self.previewing = false;
         if self.want_values {
-            self.run_values(generation);
+            self.run_values(generation, session);
         }
     }
 
-    pub fn request_values(&mut self) {
+    pub fn request_values(&mut self, session: &DocumentSession) {
         self.want_values = true;
         if !self.running && !self.preview_timer_active {
             let generation = self.generation;
-            self.run_values(generation);
+            self.run_values(generation, session);
         }
     }
 
-    fn run_values(&mut self, generation: u64) {
-        if self.active_session().is_none()
-            || self.source.is_none()
+    fn run_values(&mut self, generation: u64, session: &DocumentSession) {
+        if self.source.is_none()
             || !self.available()
-            || !self.trusted()
+            || !self.trusted(session)
             || self.owners_asked.is_some()
         {
             return;
         }
         let source_id = self.source.expect("source checked above");
-        let Some(doc) = self.pending_document() else {
-            return;
-        };
-        let Some(mut snapshot) = template_preview_snapshot(&doc, source_id, &self.pending_texts())
+        let doc = self.pending_document(session);
+        let Some(mut snapshot) =
+            template_preview_snapshot(&doc, source_id, &self.pending_texts(session))
         else {
             return;
         };
@@ -2558,11 +2241,11 @@ impl TemplateEditorController {
                     });
                 }),
             );
-            self.drain_preview_inbox();
+            self.drain_preview_inbox(session);
         }
     }
 
-    fn drain_preview_inbox(&mut self) {
+    fn drain_preview_inbox(&mut self, session: &DocumentSession) {
         loop {
             let next = {
                 let mut q = self.inbox.borrow_mut();
@@ -2581,21 +2264,18 @@ impl TemplateEditorController {
             match item.kind {
                 PreviewInboxKind::Owners { key, revision } => {
                     self.owners_asked = None;
-                    if let Some(session) = self.active_session()
-                        && self.document_key() == key
-                        && session.borrow().revision() == revision
-                    {
+                    if session.serial() == key && session.revision() == revision {
                         self.owners = item
                             .run
                             .result
                             .as_ref()
-                            .map(|res| template_owners(session.borrow().document(), res))
+                            .map(|res| template_owners(session.document(), res))
                             .unwrap_or_default();
                         self.owners_revision = Some(revision);
                     }
                     self.preview_snapshot_key.clear();
-                    self.refresh();
-                    self.schedule_preview();
+                    self.follow(session);
+                    self.schedule_preview(session);
                 }
                 PreviewInboxKind::Match {
                     whole,
@@ -2605,7 +2285,7 @@ impl TemplateEditorController {
                     if item.run.result.is_none() {
                         self.preview_snapshot_key.clear();
                         if let Some(snap) = self.preview_snapshot.clone() {
-                            self.handle_previewed(item.generation, item.run, snap);
+                            self.handle_previewed(item.generation, item.run, snap, session);
                         }
                         continue;
                     }
@@ -2623,13 +2303,13 @@ impl TemplateEditorController {
                         .map(|d| LineId(d.id))
                         .collect();
                     self.replaced.insert(source, gone);
-                    self.run_chain(item.generation);
+                    self.run_chain(item.generation, session);
                 }
                 PreviewInboxKind::Main { snapshot } => {
-                    self.handle_previewed(item.generation, item.run, snapshot);
+                    self.handle_previewed(item.generation, item.run, snapshot, session);
                 }
                 PreviewInboxKind::Without => {
-                    self.handle_mark_own(item.generation, item.run);
+                    self.handle_mark_own(item.generation, item.run, session);
                 }
                 PreviewInboxKind::Values { source } => {
                     self.running = false;
@@ -2657,32 +2337,34 @@ impl TemplateEditorController {
         }
     }
 
-    pub fn ln_use(&self) -> LnUse {
+    pub fn ln_use(&self, session: &DocumentSession) -> LnUse {
         let mut use_state = LnUse::default();
-        if let Some(session) = self.active_session() {
-            let s = session.borrow();
-            for line in s.document().lines() {
-                if template_kind_of(line) != Some(TemplateKind::Code) {
-                    continue;
-                }
-                let text = String::from_utf8_lossy(&line.text);
-                use_state.loaded |= text.contains("ln.kara");
-                use_state.initialised |= text.contains("ln.init(");
+        for line in session.document().lines() {
+            if template_kind_of(line) != Some(TemplateKind::Code) {
+                continue;
             }
+            let text = String::from_utf8_lossy(&line.text);
+            use_state.loaded |= text.contains("ln.kara");
+            use_state.initialised |= text.contains("ln.init(");
         }
         use_state
     }
 
-    pub fn completions(&self, text: &str, cursor_chars: usize) -> Vec<TemplateCompletion> {
-        let is_code = self.current_is_code();
-        let ln_use = self.ln_use();
+    pub fn completions(
+        &self,
+        text: &str,
+        cursor_chars: usize,
+        session: &DocumentSession,
+    ) -> Vec<TemplateCompletion> {
+        let is_code = self.current_is_code(session);
+        let ln_use = self.ln_use(session);
         with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
             compute_completions(i18n, text, cursor_chars, is_code, ln_use, &self.values)
         })
     }
 
-    pub fn colour_runs(&self, text: &str) -> Vec<SyntaxRun> {
-        let state = if self.current_is_code() {
+    pub fn colour_runs(&self, text: &str, session: &DocumentSession) -> Vec<SyntaxRun> {
+        let state = if self.current_is_code(session) {
             TextState::Code
         } else {
             TextState::Template
@@ -2690,35 +2372,46 @@ impl TemplateEditorController {
         editor_colour_runs(text, state)
     }
 
-    pub fn effect_in_mode(&self, stock_effect_text: &str) -> String {
-        effect_in_mode(stock_effect_text, self.current_mode())
+    pub fn effect_in_mode(&self, stock_effect_text: &str, session: &DocumentSession) -> String {
+        effect_in_mode(stock_effect_text, self.current_mode(session))
     }
 
-    pub fn stock_effect_of(&self, effect: &str) -> String {
-        stock_effect_of(effect, self.current_mode())
+    pub fn stock_effect_of(&self, effect: &str, session: &DocumentSession) -> String {
+        stock_effect_of(effect, self.current_mode(session))
     }
 
-    pub fn effect_parts(&self, effect: &str) -> EffectParts {
-        effect_parts(effect, self.current_mode())
+    pub fn effect_parts(&self, effect: &str, session: &DocumentSession) -> EffectParts {
+        effect_parts(effect, self.current_mode(session))
     }
 
-    pub fn effect_with_class(&self, effect: &str, class_name: &str) -> String {
-        effect_with_class(effect, class_name, self.current_mode())
+    pub fn effect_with_class(
+        &self,
+        effect: &str,
+        class_name: &str,
+        session: &DocumentSession,
+    ) -> String {
+        effect_with_class(effect, class_name, self.current_mode(session))
     }
 
-    pub fn effect_with_modifier(&self, effect: &str, word: &str, on: bool) -> String {
-        effect_with_modifier(effect, word, on, self.current_mode())
+    pub fn effect_with_modifier(
+        &self,
+        effect: &str,
+        word: &str,
+        on: bool,
+        session: &DocumentSession,
+    ) -> String {
+        effect_with_modifier(effect, word, on, self.current_mode(session))
     }
 
     pub fn has_modifier(&self, effect: &str, word: &str) -> bool {
         has_modifier(effect, word)
     }
 
-    pub fn video_badge_text(&self) -> Option<String> {
-        if !self.video_preview() {
+    pub fn video_badge_text(&self, session: &DocumentSession) -> Option<String> {
+        if !self.video_preview(session) {
             return None;
         }
-        let number = self.source_number();
+        let number = self.source_number(session);
         let kept = self.preview_kept();
         Some(with_i18n(&self.i18n_language, self.i18n_pseudo, |i18n| {
             let status = if kept {
@@ -2739,283 +2432,11 @@ impl TemplateEditorController {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TemplateEditorPanelEvent {
-    ApplyRequested { selected_only: bool },
-    StopRequested,
-    TrustRequested,
-    NavigateToLine(LineId),
-}
-
-/// GPUI Dock panel view hosting [`TemplateEditorController`] beside the Line Editor.
-pub struct TemplateEditorPanelView {
-    controller: TemplateEditorController,
-    i18n: Option<Entity<I18nEntity>>,
-    focus_handle: FocusHandle,
-    panel_width: f32,
-    _i18n_sub: Option<Subscription>,
-}
-
-impl EventEmitter<TemplateEditorPanelEvent> for TemplateEditorPanelView {}
-
-impl Focusable for TemplateEditorPanelView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl TemplateEditorPanelView {
-    pub fn new(
-        mut controller: TemplateEditorController,
-        i18n: Option<Entity<I18nEntity>>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let i18n_sub = if let Some(ref entity) = i18n {
-            controller.set_i18n_runtime(entity.read(cx).runtime());
-            Some(cx.subscribe(entity, |this, entity, _: &LocaleChanged, cx| {
-                this.controller.set_i18n_runtime(entity.read(cx).runtime());
-                cx.notify();
-            }))
-        } else {
-            None
-        };
-        Self {
-            controller,
-            i18n,
-            focus_handle: cx.focus_handle(),
-            panel_width: 720.0,
-            _i18n_sub: i18n_sub,
-        }
-    }
-
-    pub fn controller(&self) -> &TemplateEditorController {
-        &self.controller
-    }
-
-    pub fn controller_mut(&mut self) -> &mut TemplateEditorController {
-        &mut self.controller
-    }
-
-    pub fn set_panel_width(&mut self, width: f32) {
-        self.panel_width = width;
-    }
-
-    pub fn preview_folded(&self) -> bool {
-        self.controller.preview_folds_at_width(self.panel_width)
-    }
-
-    fn tr_shared(&self, id: &str, cx: &App) -> SharedString {
-        if let Some(ref entity) = self.i18n {
-            SharedString::from(entity.read(cx).get(id).into_owned())
-        } else {
-            with_i18n(
-                &self.controller.i18n_language,
-                self.controller.i18n_pseudo,
-                |i18n| SharedString::from(i18n.get(id).into_owned()),
-            )
-        }
-    }
-}
-
-impl Render for TemplateEditorPanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let bg = colour_to_rgba(roles.background());
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let danger = colour_to_rgba(roles.danger());
-
-        let title = self.tr_shared("template-editor-template-editor", cx);
-        let apply_label = self.tr_shared("template-editor-apply-templates", cx);
-        let stop_label = self.tr_shared("template-editor-stop", cx);
-        let preview_label = self.tr_shared("template-editor-preview", cx);
-        let empty_label = self.tr_shared("template-editor-no-templates-in-this-file", cx);
-        let problem_label = self.tr_shared("template-editor-problem", cx);
-
-        let rows = self.controller.templates();
-        let preview_rows = self.controller.preview_lines();
-        let current_id = self.controller.current();
-        let can_apply = self.controller.can_apply();
-        let applying = self.controller.applying();
-        let problem = self.controller.problem();
-        let folded = self.preview_folded();
-
-        let mut list = div()
-            .id("template-editor-list")
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(4.0));
-        if rows.is_empty() {
-            list = list.child(div().text_color(muted).child(empty_label));
-        } else {
-            for (idx, row) in rows.into_iter().enumerate() {
-                let is_selected = current_id == Some(row.id);
-                let row_id = row.id;
-                let row_bg = if is_selected { raised } else { bg };
-                list = list.child(
-                    div()
-                        .id(("template-row", idx))
-                        .px(px(ThemeMetrics::SPACING[1]))
-                        .py(px(4.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(row_bg)
-                        .border_1()
-                        .border_color(if row.problem { danger } else { border })
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _window, cx| {
-                                this.controller.set_current(Some(row_id));
-                                cx.notify();
-                            }),
-                        )
-                        .child(SharedString::from(format!(
-                            "{}: {}",
-                            row.number, row.effect
-                        ))),
-                );
-            }
-        }
-
-        let action_btn = if applying {
-            div()
-                .id("template-editor-stop-btn")
-                .a11y_button(stop_label.clone())
-                .px(px(ThemeMetrics::SPACING[2]))
-                .py(px(4.0))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(danger)
-                .text_color(on_accent)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _: &MouseDownEvent, _window, cx| {
-                        cx.emit(TemplateEditorPanelEvent::StopRequested);
-                    }),
-                )
-                .child(stop_label)
-        } else {
-            div()
-                .id("template-editor-apply-btn")
-                .a11y_button(apply_label.clone())
-                .px(px(ThemeMetrics::SPACING[2]))
-                .py(px(4.0))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(if can_apply { accent } else { raised })
-                .text_color(if can_apply { on_accent } else { muted })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |_this, _: &MouseDownEvent, _window, cx| {
-                        if can_apply {
-                            cx.emit(TemplateEditorPanelEvent::ApplyRequested {
-                                selected_only: false,
-                            });
-                        }
-                    }),
-                )
-                .child(apply_label)
-        };
-
-        let mut root = div()
-            .id("hikari-template-editor-panel")
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .bg(bg)
-            .text_color(text)
-            .p(px(ThemeMetrics::SPACING[2]))
-            .flex()
-            .flex_col()
-            .gap(px(ThemeMetrics::SPACING[1]))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .id("template-editor-title")
-                            .a11y_static_text(title.clone())
-                            .child(title),
-                    )
-                    .child(action_btn),
-            );
-
-        if !problem.is_empty() {
-            root = root.child(
-                div()
-                    .id("template-editor-problem-banner")
-                    .px(px(ThemeMetrics::SPACING[1]))
-                    .py(px(4.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .border_1()
-                    .border_color(danger)
-                    .text_color(danger)
-                    .child(SharedString::from(format!("{problem_label}: {problem}"))),
-            );
-        }
-
-        let mut preview_box = div()
-            .id("template-editor-preview")
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .p(px(ThemeMetrics::SPACING[1]))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(raised)
-            .border_1()
-            .border_color(border)
-            .child(div().text_color(muted).child(preview_label));
-        for (idx, p) in preview_rows.into_iter().enumerate() {
-            preview_box = preview_box.child(
-                div()
-                    .id(("template-preview-row", idx))
-                    .text_color(if p.own { accent } else { text })
-                    .child(SharedString::from(format!(
-                        "L{} {}–{} {}",
-                        p.layer, p.start, p.end, p.text
-                    ))),
-            );
-        }
-
-        let body = if folded {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(px(ThemeMetrics::SPACING[1]))
-                .child(list.flex_1())
-                .child(preview_box.flex_1())
-        } else {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_row()
-                .gap(px(ThemeMetrics::SPACING[1]))
-                .child(list.flex_1())
-                .child(preview_box.flex_1())
-        };
-
-        root.child(body)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hikari_ass::load_ass;
-    use hikari_document::DocumentSession;
+    use hikari_document::{DocumentSession, Selection};
 
     const SAMPLE_ASS: &str = "\
 [Script Info]
@@ -3034,85 +2455,203 @@ Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template line,{\\pos(100,200)}
 Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,karaoke,{\\k50}Ha{\\k50}lo
 ";
 
-    fn sample_session() -> SharedDocumentSession {
+    fn sample_session() -> DocumentSession {
         let loaded = load_ass(SAMPLE_ASS.as_bytes());
-        let doc = SubtitleDocument::new(loaded.document);
-        Rc::new(RefCell::new(DocumentSession::new(doc, false)))
+        DocumentSession::new(SubtitleDocument::new(loaded.document), false)
     }
 
-    #[test]
-    fn untrusted_templates_require_trust_and_external_rewrites_revoke_trust() {
-        let session = sample_session();
-        let mut ctrl = TemplateEditorController::new();
-        ctrl.attach_session(DocumentKey::new(1, 0), Rc::clone(&session));
+    #[derive(Default)]
+    struct CountingTemplater {
+        runs: usize,
+    }
+
+    impl KaraokeTemplaterPort for CountingTemplater {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn preview(&mut self, _: &MacroSnapshot, _: Box<dyn FnOnce(PreviewRun)>) {
+            self.runs += 1;
+        }
+
+        fn cancel_preview(&mut self) {}
+    }
+
+    fn shown_for(session: &mut DocumentSession) -> TemplateEditorController {
+        let mut ctrl = TemplateEditorController::new(SharedLuaTrust::default());
         ctrl.set_editable(true);
-        ctrl.set_shown(true);
+        ctrl.refresh(session);
+        ctrl.set_shown(true, session);
+        ctrl
+    }
 
-        assert!(!ctrl.trusted());
-        assert_eq!(ctrl.templates().len(), 2);
-
-        ctrl.trust_document();
-        assert!(ctrl.trusted());
-
-        let tpl_id = ctrl.templates()[1].id;
-        let rev = session.borrow().revision();
-        let cmd = Command::new(
+    fn rewrite(session: &mut DocumentSession, id: LineId, text: &'static [u8]) {
+        let edit = Command::new(
             b"external".to_vec(),
-            rev,
+            session.revision(),
             BTreeSet::new(),
             false,
-            move |doc| {
-                let Some(mut line) = doc.line(tpl_id).map(|l| (**l).clone()) else {
-                    return false;
-                };
-                line.text = b"{\\pos(999,999)}".to_vec();
+            move |doc: &mut SubtitleDocument| {
+                let mut line = (**doc.line(id).expect("open")).clone();
+                line.text = text.to_vec();
                 line.edited = true;
                 doc.replace_line(SharedLine::new(line))
             },
         );
-        session
-            .borrow_mut()
-            .run(cmd)
-            .expect("external edit succeeds");
-        ctrl.refresh();
-        assert!(!ctrl.trusted());
+        session.run(edit).expect("edits");
+    }
+
+    #[test]
+    fn inserted_templates_with_lua_ask_unless_their_origin_is_the_users_or_ours() {
+        for (origin, keeps) in [
+            (InsertOrigin::Editor, true),
+            (InsertOrigin::Shipped, true),
+            (InsertOrigin::OwnLibrary { lua_approved: true }, true),
+            (
+                InsertOrigin::OwnLibrary {
+                    lua_approved: false,
+                },
+                false,
+            ),
+            (InsertOrigin::ProjectLibrary, false),
+            (InsertOrigin::Plugin, false),
+            (InsertOrigin::Clipboard, false),
+        ] {
+            for (text, keeps) in [("{\\blur2}", true), ("{\\frz!syl.i!}", keeps)] {
+                let mut session = sample_session();
+                let mut ctrl = shown_for(&mut session);
+                ctrl.trust_document(&session);
+                let made = MacroDialogueLine {
+                    effect: "template syl".to_owned(),
+                    text: text.to_owned(),
+                    ..Default::default()
+                };
+                assert!(ctrl.insert_lines(b"insert", vec![made], origin, false, &mut session));
+                assert_eq!(ctrl.trusted(&session), keeps, "{text} from {origin:?}");
+                ctrl.trust_document(&session);
+                assert!(ctrl.trusted(&session));
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_that_reports_late_does_not_trust_what_others_changed_meanwhile() {
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        ctrl.set_templater(Some(Rc::new(RefCell::new(CountingTemplater::default()))));
+        ctrl.refresh(&mut session);
+        assert!(ctrl.ready_to_apply(false, &mut session));
+        assert!(ctrl.trusted(&session));
+
+        let code = ctrl.templates(&session)[0].id;
+        rewrite(&mut session, code, b"x = 2");
+        ctrl.refresh(&mut session);
+        let document = session.serial();
+        ctrl.applied(
+            r#"{"report":"karaoke-templater","generated":1}"#,
+            Some(document),
+            &mut session,
+        );
+        assert!(ctrl.last_apply().is_some());
+        assert!(!ctrl.trusted(&session));
+
+        assert!(session.undo());
+        assert!(ctrl.trusted(&session));
+    }
+
+    #[test]
+    fn trust_covers_one_document_and_the_templates_it_held() {
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        let templater = Rc::new(RefCell::new(CountingTemplater::default()));
+        ctrl.set_templater(Some(templater.clone()));
+        ctrl.refresh(&mut session);
+        ctrl.flush_preview_timer(&session);
+        ctrl.request_values(&session);
+        assert_eq!(ctrl.templates(&session).len(), 2);
+        assert!(!ctrl.trusted(&session));
+        assert_eq!(templater.borrow().runs, 0);
+
+        ctrl.trust_document(&session);
+        ctrl.flush_preview_timer(&session);
+        assert!(ctrl.trusted(&session));
+        assert_eq!(templater.borrow().runs, 1);
+        assert!(!ctrl.trusted(&sample_session()));
+
+        let template = ctrl.templates(&session)[1].id;
+        rewrite(&mut session, template, b"{\\pos(999,999)}");
+        ctrl.refresh(&mut session);
+        ctrl.flush_preview_timer(&session);
+        assert!(!ctrl.trusted(&session));
+        assert_eq!(templater.borrow().runs, 1);
+    }
+
+    #[test]
+    fn a_second_file_at_the_same_revision_is_previewed_too() {
+        let plain = SAMPLE_ASS.replace("code once,x = 1", ",");
+        let open = || {
+            DocumentSession::new(
+                SubtitleDocument::new(load_ass(plain.as_bytes()).document),
+                false,
+            )
+        };
+        let (mut first, mut second) = (open(), open());
+        let mut ctrl = shown_for(&mut first);
+        ctrl.trust_document(&first);
+        ctrl.trust_document(&second);
+        ctrl.set_templater(Some(Rc::new(RefCell::new(CountingTemplater::default()))));
+        ctrl.refresh(&mut first);
+        ctrl.flush_preview_timer(&first);
+        assert_eq!(first.revision(), second.revision());
+
+        let starts = ctrl.preview_timer_starts();
+        ctrl.refresh(&mut second);
+        assert!(ctrl.preview_timer_starts() > starts);
+    }
+
+    #[test]
+    fn typing_stays_in_the_chosen_template_while_the_grid_is_on_another() {
+        let mut session = sample_session();
+        let ids: Vec<LineId> = session.document().lines().map(|l| l.id).collect();
+        session.set_selection(Selection::single(ids[0]));
+        let mut ctrl = shown_for(&mut session);
+        ctrl.set_current(Some(ids[1]), &mut session);
+        ctrl.set_text("{\\blur2}", &mut session);
+        ctrl.commit(&mut session);
+        ctrl.refresh(&mut session);
+        assert_eq!(ctrl.current(), Some(ids[1]));
+
+        session.set_selection(Selection::single(ids[1]));
+        ctrl.refresh(&mut session);
+        session.set_selection(Selection::single(ids[0]));
+        ctrl.refresh(&mut session);
+        assert_eq!(ctrl.current(), Some(ids[0]));
     }
 
     #[test]
     fn pending_template_edit_commits_as_one_undo_step_and_roundtrips_undo_redo() {
-        let session = sample_session();
-        let mut ctrl = TemplateEditorController::new();
-        ctrl.attach_session(DocumentKey::new(1, 0), Rc::clone(&session));
-        ctrl.set_editable(true);
-        ctrl.set_shown(true);
-        ctrl.trust_document();
+        let mut session = sample_session();
+        let mut ctrl = shown_for(&mut session);
+        ctrl.trust_document(&session);
 
-        let tpl_id = ctrl.templates()[1].id;
-        ctrl.set_current(Some(tpl_id));
-        let before_rev = session.borrow().revision();
-
-        ctrl.set_text("{\\pos(320,180)}");
+        let template = ctrl.templates(&session)[1].id;
+        ctrl.set_current(Some(template), &mut session);
+        let before = session.revision();
+        ctrl.set_text("{\\pos(320,180)}", &mut session);
         assert!(ctrl.commit_timer_active());
-        assert_eq!(session.borrow().revision(), before_rev);
+        assert_eq!(session.revision(), before);
 
-        ctrl.flush_commit_timer();
+        ctrl.flush_commit_timer(&mut session);
         assert!(!ctrl.commit_timer_active());
-        assert_eq!(
-            session.borrow().document().line(tpl_id).unwrap().text,
-            b"{\\pos(320,180)}"
-        );
+        let text = |s: &DocumentSession| s.document().line(template).expect("kept").text.clone();
+        assert_eq!(text(&session), b"{\\pos(320,180)}");
+        assert!(ctrl.trusted(&session));
 
-        assert!(session.borrow_mut().undo());
-        ctrl.refresh();
-        assert_eq!(
-            session.borrow().document().line(tpl_id).unwrap().text,
-            b"{\\pos(100,200)}"
-        );
-        assert!(session.borrow_mut().redo());
-        ctrl.refresh();
-        assert_eq!(
-            session.borrow().document().line(tpl_id).unwrap().text,
-            b"{\\pos(320,180)}"
-        );
+        assert!(session.undo());
+        ctrl.refresh(&mut session);
+        assert_eq!(text(&session), b"{\\pos(100,200)}");
+        assert!(session.redo());
+        ctrl.refresh(&mut session);
+        assert_eq!(text(&session), b"{\\pos(320,180)}");
     }
 }
