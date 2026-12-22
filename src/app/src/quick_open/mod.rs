@@ -8,6 +8,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Subscription,
     Task, Window, div,
 };
+use hikari_automation_ui::{AutomationRuntimeEvent, AutomationRuntimeHandle};
 use hikari_document::{DraftChange, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_panel_explorer::{ProjectFileSearch, open_project_file};
@@ -84,6 +85,7 @@ struct Listing {
     entries: Vec<(QuickPickItem, Target)>,
     foot: String,
     empty: String,
+    checking: bool,
 }
 
 fn tr(id: &str, cx: &App) -> String {
@@ -125,6 +127,8 @@ pub(crate) struct QuickOpen {
     foot: String,
     project_files: Vec<ScannedFile>,
     search: Option<Task<()>>,
+    checking_macros: bool,
+    macro_changes: Option<Subscription>,
     _picked: Subscription,
 }
 
@@ -140,6 +144,8 @@ impl QuickOpen {
             foot: String::new(),
             project_files: Vec::new(),
             search: None,
+            checking_macros: false,
+            macro_changes: None,
         }
     }
 
@@ -175,6 +181,7 @@ impl QuickOpen {
         if !open {
             self.built = None;
             self.find_project_files(window, cx);
+            self.follow_macros(window, cx);
         }
         self.refresh(window, cx);
     }
@@ -188,11 +195,22 @@ impl QuickOpen {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.search = None;
                     this.project_files = found;
-                    if this.built == Some(Mode::Files) {
-                        this.built = None;
+                    this.rebuild(Mode::Files, window, cx);
+                    if let Some(mode) = this.built {
+                        this.describe(mode, window, cx);
                     }
-                    this.refresh(window, cx);
                 });
+            })
+        });
+    }
+
+    fn follow_macros(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let runtime = cx.try_global::<AutomationRuntimeHandle>();
+        self.macro_changes = runtime.map(|handle| handle.0.clone()).map(|runtime| {
+            cx.subscribe_in(&runtime, window, |this, _, event, window, cx| {
+                if matches!(event, AutomationRuntimeEvent::Changed) {
+                    this.rebuild(Mode::Commands, window, cx);
+                }
             })
         });
     }
@@ -215,12 +233,35 @@ impl QuickOpen {
         }
         let text = self.pick.read(cx).text().to_owned();
         let (mode, query) = parse(&text);
+        let entered = self.built.replace(mode) != Some(mode);
+        if entered && mode == Mode::Commands {
+            commands::check_macros(cx);
+        }
+        self.fill(mode, query, entered, window, cx);
+    }
+
+    /// Lists `mode` again when it is the one shown.
+    fn rebuild(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.built == Some(mode) && self.pick.read(cx).is_open() {
+            let text = self.pick.read(cx).text().to_owned();
+            self.fill(mode, parse(&text).1, true, window, cx);
+        }
+    }
+
+    fn fill(
+        &mut self,
+        mode: Mode,
+        query: &str,
+        rebuild: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let follows_query = matches!(mode, Mode::Lines | Mode::Time);
-        let rebuild = self.built.replace(mode) != Some(mode) || follows_query;
-        let items = rebuild.then(|| {
+        let items = (rebuild || follows_query).then(|| {
             let listing = self.list(mode, query, cx);
             self.foot = listing.foot;
             self.empty = listing.empty;
+            self.checking_macros = listing.checking;
             let (items, targets): (Vec<_>, Vec<_>) = listing.entries.into_iter().unzip();
             let ids = items.iter().map(|item| item.id.clone());
             self.targets = ids.zip(targets).collect();
@@ -268,7 +309,7 @@ impl QuickOpen {
         };
         let (name, placeholder) = (tr(name, cx), tr(placeholder, cx));
         let count_text = tr_count(counted, self.pick.read(cx).model().count(), cx);
-        let busy = self.search.is_some();
+        let busy = self.search.is_some() || (mode == Mode::Commands && self.checking_macros);
         self.pick.update(cx, |pick, cx| {
             pick.configure(
                 |options| {

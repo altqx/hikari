@@ -101,6 +101,7 @@ pub(super) fn files(project_files: &[ScannedFile], cx: &App) -> Listing {
         entries,
         foot,
         empty: tr("quick-pick-no-matching-files", cx),
+        checking: false,
     }
 }
 
@@ -221,7 +222,7 @@ pub(super) fn styles(cx: &App) -> Listing {
     Listing {
         entries,
         empty: tr(NO_MATCHES, cx),
-        foot: String::new(),
+        ..Listing::default()
     }
 }
 
@@ -267,7 +268,7 @@ pub(super) fn view(cx: &mut App) -> Listing {
     Listing {
         entries,
         empty: tr(NO_MATCHES, cx),
-        foot: String::new(),
+        ..Listing::default()
     }
 }
 
@@ -280,6 +281,6 @@ pub(super) fn help(cx: &App) -> Listing {
     Listing {
         entries: entries.into(),
         empty: tr(NO_MATCHES, cx),
-        foot: String::new(),
+        ..Listing::default()
     }
 }

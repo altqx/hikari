@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use gpui::App;
+use hikari_automation_ui::{AutomationRuntimeHandle, macro_command_id};
 use hikari_hotkeys::shown_keys;
 use hikari_i18n::I18n;
+use hikari_lua_protocol::ScriptState;
 use hikari_panel_grid::context_menu::{GridMenuToggles, grid_row_menu};
 use hikari_panel_grid::{column_menu_items, grid_panel_menu_items};
 use hikari_shell::{
@@ -97,10 +99,52 @@ fn command_items(cx: &App) -> Vec<QuickPickItem> {
     items
 }
 
+/// Asks the scripts which macros can run, as opening the Automation menu does.
+pub(super) fn check_macros(cx: &mut App) {
+    if let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() {
+        let runtime = runtime.0.clone();
+        runtime.update(cx, |runtime, cx| runtime.menu_opened(cx));
+    }
+}
+
+/// The macros' rows, and whether some of them still wait for their check.
+fn macro_items(cx: &App) -> (Vec<QuickPickItem>, bool) {
+    let Some(runtime) = cx.try_global::<AutomationRuntimeHandle>() else {
+        return (Vec::new(), false);
+    };
+    let runtime = runtime.0.read(cx);
+    let registry = cx.global::<CommandRegistry>();
+    let mut items = Vec::new();
+    let mut checking = false;
+    for script in runtime.scripts() {
+        if !matches!(script.state, ScriptState::Ready | ScriptState::Running) {
+            continue;
+        }
+        for (ordinal, script_macro) in script.info.macros.iter().enumerate() {
+            let id = macro_command_id(&script.path, ordinal);
+            let check = runtime.macro_check(&script.path, ordinal, cx);
+            checking |= check.note.is_some();
+            let mut item = QuickPickItem::new(&id, &script_macro.name);
+            item.description = tr("quick-pick-automation", cx);
+            item.tooltip = check.help.unwrap_or_default();
+            item.checked = check.active;
+            item.disabled = match check.reason {
+                Some(reason) => reason,
+                None if registry.availability(&id, cx).is_enabled() => String::new(),
+                None => tr(NOT_AVAILABLE, cx),
+            };
+            items.push(item);
+        }
+    }
+    (items, checking)
+}
+
 pub(super) fn commands(cx: &App) -> Listing {
     let recent = recent_commands(cx);
+    let (macros, checking) = macro_items(cx);
     let (mut used, mut rest): (Vec<_>, Vec<_>) = command_items(cx)
         .into_iter()
+        .chain(macros)
         .partition(|item| recent.contains(&item.id));
     used.sort_by_key(|item| recent.iter().position(|id| *id == item.id));
     rest.sort_by(|a, b| collate(&a.label, &b.label));
@@ -127,5 +171,6 @@ pub(super) fn commands(cx: &App) -> Listing {
             .collect(),
         empty: tr("quick-pick-no-matching-commands", cx),
         foot: String::new(),
+        checking,
     }
 }
