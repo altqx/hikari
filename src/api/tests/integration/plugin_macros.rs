@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use hikari_api::{
     Api, ApiEvent, ApiHost, ApiResult, AppPlaces, AutomationHost, Caller, CommandHost,
     CommandState, DialogAnswer, DocumentHost, FileHost, KeyframesHost, LuaRun, MacroInfo,
-    MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginFile, PluginHost, PluginReview,
-    PluginRun, PluginState, Problems, RowMarks, ScaffoldedPlugin, SmallFrames, StatusItemChange,
-    StatusItemSet, VideoFrameData, VideoFrameRequest, WorkspaceDocument, errors,
+    MacroRequest, MacroStart, MediaHost, PluginCommandInfo, PluginHost, PluginReview, PluginRun,
+    PluginState, Problems, RowMarks, SmallFrames, StatusItemChange, StatusItemSet, VideoFrameData,
+    VideoFrameRequest, WorkspaceDocument, errors,
 };
 use hikari_ass::load_ass;
 use hikari_automation::BUILTIN_KARAOKE_TEMPLATER;
@@ -268,18 +268,6 @@ impl PluginHost for FakePlugins {
         }
         self.status_changes.push(change.clone());
         StatusItemSet::Set
-    }
-
-    fn scaffold(
-        &mut self,
-        _plugin: &str,
-        _files: &[PluginFile],
-    ) -> Result<ScaffoldedPlugin, String> {
-        Err("unsupported".to_owned())
-    }
-
-    fn scaffolded_package(&self, _plugin: &str) -> Option<String> {
-        None
     }
 
     fn review(&mut self, _package: &str) -> Result<PluginReview, String> {

@@ -10,9 +10,8 @@ use hikari_api::{
     AiReviewHost, AppPlaces, FileHost, SettingInfo, SettingRefusal, SettingsHost, StagedFile,
 };
 use hikari_api::{
-    Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginFile, PluginHost,
-    PluginReview, PluginRun, PluginState, ScaffoldedPlugin, SkillOrigin, StatusItemChange,
-    StatusItemSet, errors, is_skill_name,
+    Api, ApiHost, Caller, FolderSkills, FormatInfo, PluginCommandInfo, PluginHost, PluginReview,
+    PluginRun, PluginState, SkillOrigin, StatusItemChange, StatusItemSet, errors, is_skill_name,
 };
 #[cfg(unix)]
 use serde_json::Value;
@@ -97,7 +96,6 @@ struct FakePlugins {
     list: Vec<PluginState>,
     formats: Vec<FormatInfo>,
     manifests: HashMap<String, String>,
-    scaffolded: HashMap<String, Vec<PluginFile>>,
     reviewed: Vec<String>,
     run_outcome: PluginRun,
 }
@@ -125,20 +123,6 @@ impl PluginHost for FakePlugins {
         } else {
             StatusItemSet::Set
         }
-    }
-
-    fn scaffold(&mut self, plugin: &str, files: &[PluginFile]) -> Result<ScaffoldedPlugin, String> {
-        self.scaffolded.insert(plugin.to_owned(), files.to_vec());
-        Ok(ScaffoldedPlugin {
-            folder: format!("/ai/plugins/{plugin}"),
-            package: format!("/ai/plugins/{plugin}.hikariplugin"),
-        })
-    }
-
-    fn scaffolded_package(&self, plugin: &str) -> Option<String> {
-        self.scaffolded
-            .contains_key(plugin)
-            .then(|| format!("/ai/plugins/{plugin}.hikariplugin"))
     }
 
     fn review(&mut self, package: &str) -> Result<PluginReview, String> {
@@ -306,7 +290,6 @@ fn sample_plugins() -> FakePlugins {
             can_export: true,
         }],
         manifests,
-        scaffolded: HashMap::new(),
         reviewed: Vec::new(),
         run_outcome: PluginRun::Ran,
     }
@@ -331,7 +314,7 @@ fn plugins_list_gives_tier_and_commands() {
 }
 
 #[test]
-fn a_scaffolded_or_granted_package_installs_only_with_the_digest_the_user_approved() {
+fn a_granted_package_installs_only_with_the_digest_the_user_approved() {
     let mut api = Api::new();
     let mut plugins = sample_plugins();
     let mut caller = Caller {
@@ -349,22 +332,18 @@ fn a_scaffolded_or_granted_package_installs_only_with_the_digest_the_user_approv
     };
 
     let plugin = json!({ "plugin": "com.example.test" });
-    let nothing = call(&caller, "plugins.review", plugin.clone()).unwrap_err();
+    let package = json!({ "file": granted });
+    let nothing = call(&caller, "plugins.review", plugin).unwrap_err();
     assert_eq!(nothing.code, errors::NOT_FOUND);
-    let made = call(
-        &caller,
-        "plugins.scaffold",
-        json!({
-            "plugin": "com.example.test",
-            "name": "Test",
-            "commands": [{ "id": "count", "title": "Count \"words\"" }]
-        }),
-    )
-    .unwrap();
-    assert_eq!(made["files"], json!(["hikari-plugin.json", "main.lua"]));
-    assert_eq!(made["manifest"]["authors"], json!(["Hikari AI"]));
+    let scaffold = json!({
+        "plugin": "com.example.test",
+        "name": "Test",
+        "commands": [{ "id": "count", "title": "Count" }]
+    });
+    let made = call(&caller, "plugins.scaffold", scaffold).unwrap_err();
+    assert_eq!(made.code, errors::UNAVAILABLE);
 
-    call(&caller, "plugins.review", json!({ "file": granted })).unwrap();
+    call(&caller, "plugins.review", package.clone()).unwrap();
     let path = call(
         &caller,
         "plugins.review",
@@ -372,30 +351,17 @@ fn a_scaffolded_or_granted_package_installs_only_with_the_digest_the_user_approv
     )
     .unwrap_err();
     assert_eq!(path.code, errors::NOT_GRANTED);
-    let unasked = call(&caller, "plugins.install", plugin.clone()).unwrap_err();
+    let unasked = call(&caller, "plugins.install", package.clone()).unwrap_err();
     assert_eq!(unasked.code, errors::NOT_GRANTED);
     caller.approved_package = "changed-digest".to_owned();
-    let changed = call(&caller, "plugins.install", plugin.clone()).unwrap_err();
+    let changed = call(&caller, "plugins.install", package.clone()).unwrap_err();
     assert_eq!(changed.data, json!({ "reason": "not_installed" }));
     caller.approved_package = "deadbeef".to_owned();
-    let installed = call(&caller, "plugins.install", plugin).unwrap();
+    let installed = call(&caller, "plugins.install", package).unwrap();
     assert_eq!(installed["installed"], json!(true));
     assert_eq!(installed["tier"], "restricted");
 
     assert_eq!(plugins.reviewed, ["/downloads/test.hikariplugin"]);
-    let files = &plugins.scaffolded["com.example.test"];
-    assert!(files[0].content.starts_with(
-        "{\n  \"id\": \"com.example.test\",\n  \"name\": \"Test\",\n  \"version\": \"0.1.0\",\n  \"api\": 1,"
-    ));
-    assert_eq!(
-        files[1].content,
-        concat!(
-            "hikari.commands.register(\"count\", function()\n",
-            "    local info = hikari.call(\"documents.get\", {})\n",
-            "    hikari.notify(\"Count \\\"words\\\": \" .. info.title .. \" has \" .. info.lineCount .. \" lines.\")\n",
-            "end)\n",
-        )
-    );
 }
 
 #[test]

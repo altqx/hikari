@@ -57,10 +57,10 @@ pub use host::{
     KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
     MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
     PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
-    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, ScaffoldedPlugin,
-    SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange,
-    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
-    VideoFrameRequest, WorkspaceDocument,
+    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, SettingInfo,
+    SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange, StatusItemSet,
+    TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData, VideoFrameRequest,
+    WorkspaceDocument,
 };
 pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
