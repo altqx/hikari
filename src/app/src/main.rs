@@ -28,7 +28,6 @@ mod update_transport;
 mod video_dialogs;
 mod video_source;
 mod video_wiring;
-mod visual_preview_wiring;
 mod windows;
 
 use std::env;
@@ -700,7 +699,6 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
-    visual_preview_wiring::install_visual_preview_wiring(cx);
     video_dialogs::install(cx);
     motion_wiring::install(cx);
     typeset_wiring::install(cx);
