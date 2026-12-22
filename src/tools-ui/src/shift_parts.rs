@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, Entity, Focusable as _, FontWeight, IntoElement, KeyDownEvent, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, canvas, div, prelude::*,
-    px,
+    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, accesskit, canvas, div,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::{FluentArgs, FluentValue};
@@ -888,7 +888,21 @@ fn preview_row(
             c.text,
         ),
     };
+    let mut spoken = FluentArgs::new();
+    spoken.set("arg1", (line.row + 1) as i64);
+    spoken.set("arg2", time_text(line.start_before));
+    spoken.set("arg3", time_text(line.start));
+    spoken.set("arg4", time_text(line.end_before));
+    spoken.set("arg5", time_text(line.end));
+    spoken.set("arg6", words.to_string());
+    let spoken: SharedString = crate::with_app_i18n(cx, |i18n| {
+        i18n.format("time-shift-line-start-to-end-to", &spoken)
+            .into()
+    });
     div()
+        .id(("shift-preview-row", line.row))
+        .role(accesskit::Role::ListItem)
+        .aria_label(spoken)
         .w_full()
         .flex()
         .items_start()
@@ -1011,6 +1025,8 @@ pub fn shift_preview(
                 .child(
                     div()
                         .id("shift-preview-rows")
+                        .role(accesskit::Role::List)
+                        .aria_label(text("time-shift-preview", cx))
                         .flex_1()
                         .min_w_0()
                         .h_full()
