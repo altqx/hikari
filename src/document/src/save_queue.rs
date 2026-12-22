@@ -81,6 +81,12 @@ struct Report<R> {
     wake: Option<WakeFn>,
 }
 
+impl<R> Report<R> {
+    fn answer(mut self, result: R) {
+        self.result = Some(result);
+    }
+}
+
 impl<R> Drop for Report<R> {
     fn drop(&mut self) {
         let _ = self.to.send((self.ticket, self.result.take()));
@@ -153,13 +159,13 @@ impl<R: Send + 'static, W> SaveQueue<R, W> {
             let Some(work) = entry.work.take() else {
                 continue;
             };
-            let mut report = Report {
+            let report = Report {
                 ticket: entry.ticket,
                 result: None,
                 to: self.report.clone(),
                 wake: self.wake.clone(),
             };
-            self.pool.submit(move || report.result = Some(work()));
+            self.pool.submit(move || report.answer(work()));
         }
     }
 
