@@ -643,6 +643,7 @@ pub fn render(
     let mut frame = div()
         .id("node-add-popup")
         .occlude()
+        .child(hikari_shell::covers_web_views())
         .w(px(width as f32))
         .h(px(height as f32))
         .flex()

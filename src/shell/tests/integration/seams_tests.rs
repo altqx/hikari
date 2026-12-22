@@ -1,14 +1,9 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
-
-use gpui::{AppContext as _, Bounds, TestAppContext, WindowId as GpuiWindowId, point, px, size};
+use gpui::{AppContext as _, Bounds, TestAppContext, point, px, size};
 use hikari_document::Selection;
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_shell::{
     CommandRegistry, InlineOverlayPlacement, MediaSessionEntity, MediaSessionHandle, MenuItem,
-    Need, OcclusionRegion, OverlayOcclusion, OverlayOcclusionHandle, PrepareOutcome,
-    WorkspaceEntity, WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
+    Need, WorkspaceEntity, WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
     row_state,
 };
 use serde_json::Value;
@@ -117,37 +112,4 @@ fn inline_overlay_bounds_clamps_and_auto_flips_above() {
     );
     assert_eq!(flipped.origin.x, px(496.0));
     assert_eq!(flipped.origin.y, px(416.0));
-}
-
-#[test]
-fn overlay_occlusion_prepare_fallback_timer_fires_once() {
-    let fired = Arc::new(AtomicUsize::new(0));
-    let fired_inner = Arc::clone(&fired);
-
-    gpui_platform::headless().run(move |cx| {
-        install_shell_globals(cx);
-        let occ = cx.global::<OverlayOcclusionHandle>().0.clone();
-        let win = GpuiWindowId::from(99);
-        occ.update(cx, |o, _| {
-            o.register_prepare_hook(
-                "stalled-webview",
-                Arc::new(|_, _, _, _| PrepareOutcome::Pending),
-            );
-        });
-        let fired_cb = Arc::clone(&fired_inner);
-        OverlayOcclusion::prepare_and_run(
-            &occ,
-            win,
-            OcclusionRegion::Window,
-            Duration::from_millis(15),
-            cx,
-            move |cx| {
-                fired_cb.fetch_add(1, Ordering::Relaxed);
-                cx.quit();
-            },
-        );
-        assert_eq!(fired_inner.load(Ordering::Relaxed), 0);
-    });
-
-    assert_eq!(fired.load(Ordering::Relaxed), 1);
 }

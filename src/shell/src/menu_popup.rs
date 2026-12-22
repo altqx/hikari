@@ -1000,6 +1000,7 @@ fn render_level<V: MenuPopupHost>(
         .id((props.id_prefix, level))
         .a11y_menu(a11y_name)
         .occlude()
+        .child(crate::covers_web_views())
         .flex()
         .flex_col()
         .min_w(px(POPUP_MIN_WIDTH))

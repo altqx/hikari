@@ -86,6 +86,13 @@ pub enum IpcEnvelope {
         #[serde(default)]
         payload: Value,
     },
+    PageOpened,
+    ViewFailed,
+    LimitsCheckStarted,
+    LimitsChecked {
+        #[serde(default)]
+        contained: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,7 +242,10 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     }});
     obs.observe(document, {{ childList: true }});
   }}
-  document.addEventListener('DOMContentLoaded', () => applyCssVars(api.theme));
+  document.addEventListener('DOMContentLoaded', () => {{
+    applyCssVars(api.theme);
+    post({{ kind: 'page_opened' }});
+  }});
 
   window.addEventListener('error', (ev) => {{
     post({{
@@ -259,6 +269,7 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     return origWarn.apply(this, args);
   }};
 
+  let dialogWasOpen = false;
   window.addEventListener('keydown', (e) => {{
     const target = e.target;
     const editable = target && (
@@ -270,8 +281,8 @@ pub fn build_init_script(payload: &InitPayload) -> String {
     const isSave = (e.ctrlKey || e.metaKey) && !e.altKey && key === 's';
     const isPalette = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === 'p';
     const isUndo = (e.ctrlKey || e.metaKey) && !e.altKey && key === 'z';
-    const isEscape = key === 'escape';
-    if (isSave || isPalette || isEscape || (!editable && isUndo)) {{
+    if (key === 'escape') dialogWasOpen = !!document.querySelector('dialog[open]');
+    if (isSave || isPalette || (!editable && isUndo)) {{
       e.preventDefault();
       post({{
         kind: 'shortcut',
@@ -282,6 +293,14 @@ pub fn build_init_script(payload: &InitPayload) -> String {
       }});
     }}
   }}, true);
+
+  window.addEventListener('keydown', (e) => {{
+    if (e.key !== 'Escape' || e.isComposing || dialogWasOpen) return;
+    setTimeout(() => {{
+      if (e.defaultPrevented) return;
+      post({{ kind: 'shortcut', key: e.key, ctrl: false, shift: false, alt: false }});
+    }});
+  }});
 }})();"#
     )
 }
@@ -294,6 +313,15 @@ pub fn reply_script(reply: &RpcResponse) -> String {
 pub fn theme_push_script(theme: &ThemeTokens) -> String {
     let encoded = serde_json::to_string(theme).expect("theme serializes");
     format!("window.__hikariTheme({encoded});")
+}
+
+/// Sent by a backend whose web view has died.
+pub const VIEW_FAILED_MESSAGE: &str = r#"{"kind":"view_failed"}"#;
+
+/// Leaves no history entry to go back to.
+pub fn open_page_script(url: &str) -> String {
+    let encoded = serde_json::to_string(url).expect("a URL serializes");
+    format!("location.replace({encoded});")
 }
 
 pub fn locale_push_script(locale: &str) -> String {

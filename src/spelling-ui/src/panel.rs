@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelState};
 use hikari_grammar::project;
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{Tier, WindowId, ids, remember_save_tier, remembered_save_tier};
+use hikari_settings::{Tier, WindowId, ids};
 use hikari_shell::controls::{
     Button, ComboPopupList, ControlColours, FieldLook, TextField, TierSaveArrow, field_frame, over,
     paint_chevron, rgba, with_tooltip,
@@ -23,7 +23,8 @@ use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, panel_padding_px, set_current_misspell, shell_window_of,
+    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, remember_dictionary_tier,
+    set_current_misspell, shell_window_of,
 };
 use hikari_spelling::WordTier;
 use hikari_theme::Colour;
@@ -43,8 +44,6 @@ pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
 
 // MUST KILL: body text size duplicated until the typography UiFont reaches L3 crates.
 const BODY_TEXT_PX: f32 = 13.33;
-
-const DICTIONARY_TIER_LIST: &str = "dictionary";
 
 /// Active tab inside the Spellchecker dock panel (`Spelling` or `Grammar`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -465,15 +464,8 @@ impl SpellCheckerPanel {
             )
     }
 
-    /// Where "Add to dictionary" saves; `None` without a project, which leaves only the user's.
     fn dictionary_tier(&self, cx: &App) -> Option<Tier> {
-        self.spelling.read(cx).project_root()?;
-        let rows = cx
-            .global::<SettingsHandle>()
-            .0
-            .read(cx)
-            .list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-        Some(remembered_save_tier(&rows, DICTIONARY_TIER_LIST).unwrap_or(Tier::Project))
+        dictionary_tier(self.window(cx), cx)
     }
 
     fn add_word(&mut self, cx: &mut Context<Self>) {
@@ -1106,15 +1098,6 @@ impl SpellCheckerPanel {
             .child(actions)
             .into_any_element()
     }
-}
-
-fn remember_dictionary_tier(tier: Tier, cx: &mut App) {
-    let settings = cx.global::<SettingsHandle>().0.clone();
-    settings.update(cx, |settings, cx| {
-        let rows = settings.list(ids::WORKSPACE_SAVE_TIERS, WindowId(0));
-        let rows = remember_save_tier(rows, DICTIONARY_TIER_LIST, tier);
-        let _ = settings.set(ids::WORKSPACE_SAVE_TIERS, rows, cx);
-    });
 }
 
 fn open_setting(setting: &str, cx: &mut App) {

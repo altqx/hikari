@@ -522,6 +522,7 @@ impl Render for ModelPickerView {
         let panel = list_surface(&c)
             .id("modelPicker")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .w(px(width))
             .h(px(height))
             .p(px(PADDING - 1.0))
