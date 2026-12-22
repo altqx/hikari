@@ -64,6 +64,7 @@ pub use surface::{
 pub use tier_chip::TierChip;
 pub use tier_save::{TierHandler, TierSaveArrow, TierSaveButton, TierSaveMenu};
 pub use tier_transfer::{TierTransfer, tier_transfer_items, tier_transfer_menu};
+pub(crate) use toggle::label_width;
 pub use toggle::{
     CheckBox, CheckState, IndexHandler, RadioButton, Segment, SegmentedButtons, Tab, TabBar,
     ToggleHandler,
