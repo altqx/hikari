@@ -25,10 +25,12 @@ use hikari_workspace::project_credentials::ProjectCredentials;
 use hikari_workspace::project_file::ProjectFile;
 use hikari_workspace::project_keys::resolve_project_key;
 use hikari_workspace::{
-    FolderPlace, RecentFiles, RecentKind, WindowRequest, folder_trusted, nearest_project_root,
-    place_folder, project_key, project_name,
+    FolderPlace, OpenEntryPoint, RecentFiles, RecentKind, WindowRequest, folder_trusted,
+    nearest_project_root, place_folder, project_key, project_name,
 };
 use serde_json::{Value, json};
+
+use crate::background_open::{OpenPlace, OpenTarget, open_subtitles};
 
 pub(crate) const OPEN_FOLDER: &str = "GLOBAL_OPEN_FOLDER";
 pub(crate) const CLOSE_PROJECT: &str = "GLOBAL_CLOSE_PROJECT";
@@ -45,8 +47,8 @@ const OFFER_OPEN: &str = "project.offer_open";
 const OFFER_CLOSE: &str = "project.offer_close";
 const MAIN: WindowId = WindowId(0);
 
-/// Opens a further shell window and returns its handle; `None` when the app can't.
-pub(crate) type WindowOpener = Arc<dyn Fn(&mut App) -> Option<AnyWindowHandle>>;
+/// Opens a further shell window that takes the request; `false` when the app can't.
+pub(crate) type WindowOpener = fn(ForwardedRequest, &mut App) -> bool;
 
 struct Projects {
     recent: RecentFiles,
@@ -369,18 +371,25 @@ fn activate(window: WindowId, cx: &mut App) {
     }
 }
 
-fn open_window_beside(cx: &mut App) -> Option<WindowId> {
-    let opener = cx.global::<Projects>().opener.clone()?;
-    let handle = opener(cx)?;
-    let projects = projects(cx)?;
-    Some(projects.read(cx).settings_window(handle.window_id()))
+fn open_window_for(root: &Path, files: Vec<String>, cx: &mut App) -> bool {
+    let Some(open) = cx.global::<Projects>().opener else {
+        return false;
+    };
+    let request = ForwardedRequest {
+        files: std::iter::once(display(root)).chain(files).collect(),
+        window: hikari_shell::WindowRequest::Current,
+        ..ForwardedRequest::default()
+    };
+    open(request, cx)
 }
 
-/// qt-final `Application::openFolder`.
+/// qt-final `Application::openFolder`. A new window also takes `files`, and the answer then says
+/// `opening` instead of naming a window.
 pub(crate) fn open_folder(
     path: &Path,
     window: WindowId,
     request: WindowRequest,
+    files: Vec<String>,
     cx: &mut App,
 ) -> Value {
     let Some(root) = canonical_folder(path) else {
@@ -396,11 +405,12 @@ pub(crate) fn open_folder(
             window
         }
         FolderPlace::NewWindow => {
-            let Some(opened) = open_window_beside(cx) else {
-                return json!({ "ok": false });
-            };
-            bind(opened, &root, cx);
-            opened
+            if open_window_for(&root, files, cx) {
+                return json!({ "ok": true, "opening": true, "root": display(&root) });
+            }
+            // MUST KILL: only one main window can open, so the folder takes the current one.
+            bind(window, &root, cx);
+            window
         }
     };
     activate(target, cx);
@@ -409,7 +419,7 @@ pub(crate) fn open_folder(
 
 fn pick_folder(window: WindowId, cx: &mut App) {
     choose_folder("project-open-folder", cx, move |folder, cx| {
-        open_folder(&folder, window, WindowRequest::Default, cx);
+        open_folder(&folder, window, WindowRequest::Default, Vec::new(), cx);
     });
 }
 
@@ -550,10 +560,16 @@ fn reopen_tabs(window: WindowId, cx: &mut App) -> Result<Value, CommandError> {
         return Ok(json!({ "opened": 0 }));
     };
     activate(window, cx);
-    for path in &paths {
-        CommandRegistry::dispatch_global("GLOBAL_OPEN_SUBS", &json!({ "file": path }), None, cx)?;
-    }
-    Ok(json!({ "opened": paths.len() }))
+    let opened = paths.len();
+    let target = OpenTarget {
+        window: Some(window),
+        place: OpenPlace::UntouchedTab,
+        past_failures: true,
+        ..OpenTarget::default()
+    };
+    let paths = paths.into_iter().map(PathBuf::from).collect();
+    open_subtitles(paths, OpenEntryPoint::SessionFile, target, cx);
+    Ok(json!({ "opened": opened }))
 }
 
 fn finish_close_project(window: WindowId, cx: &mut App) -> Value {
@@ -610,6 +626,11 @@ fn window_request(args: &Value) -> WindowRequest {
     }
 }
 
+fn string_list(value: &Value) -> Vec<String> {
+    let items = value.as_array().into_iter().flatten();
+    items.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 fn command_window(window: Option<&mut Window>, cx: &App) -> WindowId {
     match (window, projects(cx)) {
         (Some(window), Some(p)) => p
@@ -628,6 +649,7 @@ fn register_commands(cx: &mut App) {
                     Path::new(folder),
                     target,
                     window_request(args),
+                    args.get("files").map(string_list).unwrap_or_default(),
                     cx,
                 )),
                 _ => {
@@ -815,7 +837,7 @@ fn open_offered(window: WindowId, cx: &mut App) -> Value {
         .and_then(|bars| bars.offer.as_ref().map(|(root, _)| root.clone()));
     update_bars(window, cx, |bars| bars.offer = None);
     match offered {
-        Some(root) => open_folder(&root, window, WindowRequest::Reuse, cx),
+        Some(root) => open_folder(&root, window, WindowRequest::Reuse, Vec::new(), cx),
         None => json!({ "ok": false }),
     }
 }
@@ -846,18 +868,15 @@ fn note_documents(ws: &Entity<WorkspaceEntity>, cx: &mut App) {
     }
 }
 
-fn window_title(window: WindowId, cx: &App) -> String {
+pub(crate) fn window_title(window: WindowId, cx: &App) -> String {
     let project = projects(cx)
         .and_then(|p| p.read(cx).project(window).map(|p| p.name.clone()))
         .unwrap_or_default();
     let editing = workspace(cx).and_then(|ws| {
         let ws = ws.read(cx);
-        let doc = ws.active_document()?;
+        let doc = ws.active_in(window)?;
         Some(
-            ws.destination(doc)
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .or_else(|| ws.title(doc).map(str::to_owned))
+            ws.name(doc)
                 .unwrap_or_else(|| tr(cx, "documents-untitled", &[])),
         )
     });
@@ -902,6 +921,7 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
     });
     register_commands(cx);
     register_bar_sources(cx);
+    cx.on_window_closed(forget_closed_window).detach();
     if let Some(ws) = workspace(cx) {
         cx.observe(&ws, |ws, cx| {
             note_documents(&ws, cx);
@@ -914,6 +934,25 @@ pub(crate) fn install(user_folder: Option<&Path>, opener: Option<WindowOpener>, 
     }
     if let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) {
         cx.observe(&i18n, |_, cx| refresh_titles(cx)).detach();
+    }
+}
+
+/// Lets a closed window's project open elsewhere. The last window keeps it for the session file.
+fn forget_closed_window(cx: &mut App, closed: gpui::WindowId) {
+    let windows = &cx.global::<Projects>().windows;
+    let window = windows
+        .iter()
+        .find(|(_, handle)| handle.window_id() == closed)
+        .map(|(&window, _)| window);
+    let Some(window) = window.filter(|_| windows.len() > 1) else {
+        return;
+    };
+    cx.update_global::<Projects, _>(|p, _| {
+        p.windows.remove(&window);
+        p.bars.remove(&window);
+    });
+    if let Some(registry) = projects(cx) {
+        registry.update(cx, |p, cx| p.set_project(window, None, cx));
     }
 }
 
@@ -953,6 +992,9 @@ fn take_launch_folders(cx: &mut App) -> (Vec<PathBuf>, bool, WindowRequest) {
 /// Binds a new shell window to `settings_window`; folders given at launch open as its project.
 /// Call before the window's views drain the launch queue.
 pub(crate) fn attach_window(settings_window: WindowId, window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<Projects>() {
+        return;
+    }
     let handle = window.window_handle();
     if let Some(registry) = projects(cx) {
         registry.update(cx, |p, _| {
@@ -965,7 +1007,7 @@ pub(crate) fn attach_window(settings_window: WindowId, window: &mut Window, cx: 
     window.set_window_title(&window_title(settings_window, cx));
     let (folders, pick, request) = take_launch_folders(cx);
     for folder in folders {
-        open_folder(&folder, settings_window, request, cx);
+        open_folder(&folder, settings_window, request, Vec::new(), cx);
     }
     if pick {
         pick_folder(settings_window, cx);

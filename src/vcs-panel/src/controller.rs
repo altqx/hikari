@@ -290,11 +290,11 @@ impl MergeTabState {
         base: &str,
         ours: &str,
         theirs: &str,
-    ) -> Self {
-        let result = merge_ass_three_way(base.as_bytes(), ours.as_bytes(), theirs.as_bytes());
+    ) -> Option<Self> {
+        let result = merge_ass_three_way(base.as_bytes(), ours.as_bytes(), theirs.as_bytes())?;
         let line_resolutions = vec![None; result.line_conflicts.len()];
         let header_resolutions = vec![None; result.header_conflicts.len()];
-        Self {
+        Some(Self {
             path,
             yours_label: yours_label.into(),
             theirs_label: theirs_label.into(),
@@ -303,7 +303,7 @@ impl MergeTabState {
             line_resolutions,
             header_resolutions,
             active_conflict_index: 0,
-        }
+        })
     }
 
     pub fn tab_title(&self) -> String {

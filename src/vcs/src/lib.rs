@@ -5,6 +5,7 @@ pub mod api;
 pub mod askpass;
 pub mod ass_diff;
 pub mod ass_merge;
+mod ass_rows;
 pub mod attributes;
 pub mod drivers;
 pub mod engine;
