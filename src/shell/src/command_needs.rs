@@ -9,6 +9,8 @@ use crate::seams_adapters::{MediaSessionHandle, WorkspaceHandle};
 pub enum Need {
     Document,
     AssDocument,
+    /// Any open document but the protected reference.
+    EditableDocument,
     ActiveLine,
     /// An active line outside the protected reference document.
     EditableLine,
@@ -24,6 +26,7 @@ impl Need {
             Self::Audio => media_has(cx, |timeline| timeline.audio().is_some()),
             Self::Document
             | Self::AssDocument
+            | Self::EditableDocument
             | Self::ActiveLine
             | Self::EditableLine
             | Self::Selection => {
@@ -39,6 +42,7 @@ impl Need {
                         session.parts().format,
                         SubtitleFormat::Ass | SubtitleFormat::PlainText
                     ),
+                    Self::EditableDocument => !session.session().is_protected(),
                     Self::ActiveLine => session.selection().active.is_some(),
                     Self::EditableLine => {
                         session.selection().active.is_some() && !session.session().is_protected()

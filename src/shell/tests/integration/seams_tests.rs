@@ -15,8 +15,9 @@ use serde_json::Value;
 
 #[gpui::test]
 fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppContext) {
-    const COMMANDS: [(&str, &[Need]); 6] = [
+    const COMMANDS: [(&str, &[Need]); 7] = [
         ("needs.document", &[Need::Document, Need::AssDocument]),
+        ("needs.editable_document", &[Need::EditableDocument]),
         ("needs.line", &[Need::ActiveLine, Need::Selection]),
         ("needs.editable_line", &[Need::EditableLine]),
         ("needs.video", &[Need::Video]),
@@ -48,7 +49,7 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
             })
         };
 
-        assert_eq!(runs(cx), [false; 6]);
+        assert_eq!(runs(cx), [false; 7]);
 
         media.update(cx, |media, cx| {
             media.update_timeline(
@@ -58,18 +59,21 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
                 cx,
             )
         });
-        assert_eq!(runs(cx), [false, false, false, true, false, false]);
+        assert_eq!(runs(cx), [false, false, false, false, true, false, false]);
 
         let id = ws.update(cx, |ws, cx| ws.create_new(cx));
-        assert_eq!(runs(cx), [true, true, true, true, true, false]);
+        assert_eq!(runs(cx), [true, true, true, true, true, true, false]);
 
         let session = ws.read(cx).session_entity(id).expect("open document");
         session.update(cx, |s, cx| {
             s.update_session(cx, |s| s.set_protected(true));
         });
-        assert_eq!(runs(cx), [true, true, false, true, true, false]);
+        assert_eq!(runs(cx), [true, false, true, false, true, true, false]);
 
-        session.update(cx, |s, cx| s.set_selection(Selection::default(), cx));
+        session.update(cx, |s, cx| {
+            s.update_session(cx, |s| s.set_protected(false));
+            s.set_selection(Selection::default(), cx);
+        });
         media.update(cx, |media, cx| {
             media.update_timeline(
                 |timeline| {
@@ -79,7 +83,7 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
                 cx,
             )
         });
-        assert_eq!(runs(cx), [true, false, false, false, false, true]);
+        assert_eq!(runs(cx), [true, true, false, false, false, false, true]);
     });
 }
 

@@ -33,6 +33,7 @@ const ITEM_SPACING: f32 = 6.0;
 const INDICATOR_SIZE: f32 = 14.0;
 const ICON_SIZE: f32 = 16.0;
 const ARROW_SLOT: f32 = 20.0;
+const ARROW_OPACITY: f32 = 0.72;
 const KEYS_GAP: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 3.0;
 const SEPARATOR_INSET: f32 = 5.0;
@@ -1251,8 +1252,7 @@ fn render_row<V: MenuPopupHost>(
         line = line.flex_row_reverse();
     }
     line = line
-        .child(indicator(state, lit, painter))
-        .child(space(ITEM_SPACING))
+        .child(space(INDICATOR_SIZE + ITEM_SPACING))
         .child(icon_slot(
             content.icon.as_ref(),
             state.enabled,
@@ -1309,7 +1309,18 @@ fn render_row<V: MenuPopupHost>(
             },
         ));
     }
-    row = row.py(px(ITEM_PADDING)).child(line);
+    let mark = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(indicator(state, lit, painter));
+    row = row.py(px(ITEM_PADDING)).child(line).child(if rtl {
+        mark.right(px(ITEM_PADDING))
+    } else {
+        mark.left(px(ITEM_PADDING))
+    });
 
     if let Some(reason) = content.reason.clone() {
         let lead = ITEM_PADDING + INDICATOR_SIZE + ICON_SIZE + 2.0 * ITEM_SPACING;
@@ -1474,6 +1485,7 @@ fn icon_slot(
 fn submenu_arrow(rtl: bool, colour: Rgba) -> AnyElement {
     div()
         .flex_none()
+        .opacity(ARROW_OPACITY)
         .w(px(ARROW_SLOT))
         .h_full()
         .child(

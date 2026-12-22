@@ -108,7 +108,7 @@ const PANEL_COMMANDS: [PanelCommand; 12] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
-    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::Show).needs(&[Need::ActiveLine]),
+    PanelCommand::new("GLOBAL_HISTORY", ids::HISTORY, Opens::Show).needs(&[Need::Document]),
     PanelCommand::new("GLOBAL_SEARCH", ids::SEARCH, Opens::Find { replace: false })
         .needs(&[Need::ActiveLine]),
     PanelCommand::new(
