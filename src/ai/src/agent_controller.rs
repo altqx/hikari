@@ -871,12 +871,11 @@ impl AgentController {
             .expect("settings")
             .list(setting_ids::AI_MODELS_RECENT);
         let mut request = ModelPickerRequest {
-            groups: Vec::new(),
             recent,
             current: current.to_owned(),
             filter: filter.to_owned(),
-            empty_choice: None,
             settings_row: true,
+            ..ModelPickerRequest::default()
         };
         let offered = self.ai.offered_agents();
         let st = self.state.lock().expect("agent ctrl");

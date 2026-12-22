@@ -8,11 +8,13 @@ pub mod drivers;
 pub mod engine;
 pub mod env;
 pub mod error;
+pub mod file_change;
 pub mod history;
 pub mod hosts;
 pub mod porcelain;
 pub mod progress;
 pub mod runner;
+pub mod text_diff;
 pub mod types;
 
 pub use api::{
@@ -23,8 +25,8 @@ pub use askpass::{AskpassBridge, AskpassPrompt, askpass_client_exchange};
 pub use ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
     RemovedAnchor, StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, VCS_ROW_MARKS_SOURCE,
-    VcsRowMarksProjection, build_patched_ass, diff_ass, diff_ass_text, diff_lines_q875,
-    project_vcs_row_marks, publish_vcs_row_marks, tokenize_ass_text,
+    VcsRowMarksProjection, apply_rows, diff_ass, diff_ass_text, diff_lines_q875,
+    project_vcs_row_marks, publish_vcs_row_marks, revert_rows, tokenize_ass_text,
 };
 pub use ass_merge::{
     AssMergeResult, ConflictResolution, HeaderConflict, HeaderResolution, LineConflict,
@@ -41,10 +43,12 @@ pub use env::{
     guarded_untrusted_args, parse_git_version,
 };
 pub use error::{VcsFailure, VcsProblem};
+pub use file_change::{ChangedPart, Compared, FileChange, FileVersion};
 pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
+pub use text_diff::{TextHunk, apply_hunks, diff_text, revert_hunks, text_lines};
 pub use types::{
     BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
     RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit, VcsFile,
