@@ -84,6 +84,8 @@ hikari-spelling = { path = "../spelling" }
 hikari-spelling-ui = { path = "../spelling-ui" }
 hikari-task-pool.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
+hikari-telemetry = { path = "../telemetry" }
+image = { workspace = true, features = ["png"] }
 hikari-text-services.workspace = true
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
@@ -92,7 +94,6 @@ hikari-updates.workspace = true
 hikari-vcs = { path = "../vcs" }
 hikari-vcs-panel = { path = "../vcs-panel" }
 hikari-video = { path = "../video" }
-image.workspace = true
 smallvec.workspace = true
 hikari-visual-overlay.workspace = true
 hikari-visual-tools.workspace = true

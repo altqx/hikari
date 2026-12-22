@@ -474,6 +474,7 @@ impl AgentPanelView {
         let card = div()
             .id("agentCitationHover")
             .occlude()
+            .child(hikari_shell::covers_web_views())
             .w(width)
             .p(px(12.0))
             .flex()
