@@ -359,7 +359,11 @@ impl VirtualTableCache {
             let mut emitted_active = false;
             let ordered_rows = planned_rows(&range, active_coords.map(|(r, _)| r))
                 .into_iter()
-                .chain(edge_rows(&range, row_count));
+                .chain(nearby_rows(
+                    &range,
+                    active_coords.map(|(r, _)| r),
+                    row_count,
+                ));
             let mut budget = self.capacity;
 
             if let Some((active_row, active_col)) = active_coords
@@ -551,11 +555,20 @@ fn planned_rows(range: &Range<usize>, active_row: Option<usize>) -> Vec<usize> {
     rows
 }
 
-fn edge_rows(viewport: &Range<usize>, row_count: usize) -> impl Iterator<Item = usize> {
+fn nearby_rows(
+    viewport: &Range<usize>,
+    active_row: Option<usize>,
+    row_count: usize,
+) -> impl Iterator<Item = usize> {
     let edge = if viewport.is_empty() { 0 } else { EDGE_ROWS };
     let above = viewport.start.saturating_sub(edge)..viewport.start;
     let below = viewport.end..viewport.end.saturating_add(edge).min(row_count);
-    above.chain(below)
+    let sent = above.start..below.end;
+    let around_active = active_row
+        .filter(|_| edge > 0)
+        .map_or(0..0, |row| row.saturating_sub(1)..(row + 2).min(row_count))
+        .filter(move |row| !sent.contains(row));
+    above.chain(below).chain(around_active)
 }
 
 fn build_cell(
@@ -905,6 +918,28 @@ mod tests {
             };
             grid.active = Some((active, 12));
             assert_eq!(rows(&grid, active), expected);
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_can_step_from_the_active_line_after_it_is_scrolled_away() {
+        let mut grid = FakeGrid::new(60);
+        grid.viewport = ViewportWindow {
+            first_row: 40,
+            visible_rows: 10,
+            total_rows: 60,
+        };
+        for (active, expected) in [(0, vec![0, 1]), (7, vec![6, 7, 8]), (34, vec![33, 34])] {
+            grid.active = Some((active, 12));
+            let mut rows: Vec<_> = VirtualTableCache::default()
+                .sync_frame(&grid)
+                .cells
+                .iter()
+                .map(|cell| cell.visible_row)
+                .filter(|row| *row < 35)
+                .collect();
+            rows.dedup();
+            assert_eq!(rows, expected);
         }
     }
 
