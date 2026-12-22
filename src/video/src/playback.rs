@@ -1397,7 +1397,8 @@ impl VideoSession {
         let Some(decision) = decision else {
             return Ok(None);
         };
-        if decision.frame_changed || self.current_presented.is_none() {
+        let shown = self.current_presented.as_ref().map(|p| p.frame.index);
+        if shown.is_none() || (decision.frame_changed && shown != Some(decision.target_frame)) {
             if let Some(slot) = self
                 .ring
                 .take_for_frame(decision.target_frame, &mut self.pool)
