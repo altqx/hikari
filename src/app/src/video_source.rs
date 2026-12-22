@@ -795,10 +795,14 @@ impl LiveState {
         self.session.give_back(self.shown_pictures.free.drain(..));
     }
 
+    fn drop_pictures(&mut self) {
+        self.cached_video = None;
+        self.shown_pictures.clear();
+    }
+
     fn sync_cached_frames(&mut self, force_video_rebuild: bool) {
         let Some(presented) = self.session.current_presented() else {
-            self.cached_video = None;
-            self.shown_pictures.clear();
+            self.drop_pictures();
             let prev_s = self.cached_subtitle.take();
             self.gpui_pool.retire(prev_s);
             return;
@@ -1022,6 +1026,7 @@ impl LiveVideoFrameSource {
         s.path = Some(path.to_path_buf());
         s.path_label = label;
         s.session.open_threaded_decoder(decoder, now)?;
+        s.drop_pictures();
         s.last_pts_us = None;
         s.metrics.reset();
         s.refresh_meta();
@@ -1041,6 +1046,7 @@ impl LiveVideoFrameSource {
         s.path = None;
         s.path_label = path_label.into();
         s.session.open_decoder(decoder, now)?;
+        s.drop_pictures();
         let _ = s.session.fill_lookahead();
         s.last_pts_us = None;
         s.metrics.reset();
@@ -1214,10 +1220,9 @@ impl LiveVideoFrameSource {
         s.path = None;
         s.path_label.clear();
         s.cached_meta = None;
-        s.cached_video = None;
+        s.drop_pictures();
         s.cached_subtitle = None;
         s.gpui_pool.clear();
-        s.shown_pictures.clear();
         s.subtitle_pool
             .lock()
             .unwrap_or_else(|e| e.into_inner())
