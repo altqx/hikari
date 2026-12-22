@@ -1,0 +1,367 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui::{App, Global};
+use hikari_audio_core::AudioBox;
+use hikari_document::DocumentId;
+use hikari_panel_video::{VideoFrameSource as _, active_video_panel};
+use hikari_shell::{
+    ActiveDocumentChanged, MediaSessionHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+};
+use hikari_video::sources::{dummy_video_audio_frames, is_dummy_video, parse_dummy_video};
+
+use crate::audio_wiring::{
+    AppAudioHandle, cancel_audio_open, close_audio, open_audio_file_in_background,
+};
+use crate::media_association::show_saved_view;
+use crate::media_commands::{
+    read_tab_timecodes, show_tab_frame_times, show_tab_keyframes, warn_short_timecodes,
+};
+use crate::tab_media::{MediaFile, TabMedia, shown_video_position, tab_media, update_tab_media};
+use crate::video_follow::line_to_open_video_at;
+use crate::video_open::{
+    OpenedFor, VideoAudio, cancel_video_open, close_shown_video, start_video_open,
+};
+use crate::video_wiring::LiveVideoHandle;
+
+#[derive(Default)]
+struct MediaTabs {
+    shown: Option<DocumentId>,
+    /// The shown tab's keyframes file is to replace the keyframes of the next video it opens.
+    keyframes_wait: bool,
+    asked_by_user: bool,
+    launch_videos: HashMap<PathBuf, PathBuf>,
+}
+
+impl Global for MediaTabs {}
+
+/// Shows each tab's own video, audio, keyframes and timecodes while that tab is the current one.
+pub(crate) fn install_media_tabs(cx: &mut App) {
+    cx.set_global(MediaTabs::default());
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&workspace, |workspace, event: &WorkspaceChanged, cx| {
+        if let WorkspaceChanged::Opened(document) = event {
+            let path = workspace.read(cx).destination(*document).map(PathBuf::from);
+            let videos = &mut cx.default_global::<MediaTabs>().launch_videos;
+            if let Some(video) = path.and_then(|path| videos.remove(&path)) {
+                give_tab_video(*document, video, cx);
+            }
+        }
+    })
+    .detach();
+    cx.subscribe(&workspace, |_, _: &ActiveDocumentChanged, cx| {
+        follow_current_tab(cx);
+    })
+    .detach();
+}
+
+/// The document whose media is loaded.
+pub(crate) fn media_document(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<MediaTabs>()?.shown
+}
+
+pub(crate) fn shown_media(cx: &App) -> Option<&TabMedia> {
+    tab_media(media_document(cx)?, cx)
+}
+
+/// Changes the record of the document whose media is loaded, if there is one.
+pub(crate) fn update_shown_media<R>(
+    cx: &mut App,
+    change: impl FnOnce(&mut TabMedia) -> R,
+) -> Option<R> {
+    let document = media_document(cx)?;
+    Some(update_tab_media(document, cx, change))
+}
+
+pub(crate) fn is_dummy_media(name: &str) -> bool {
+    is_dummy_video(name) || AudioBox::is_dummy_name(name)
+}
+
+/// A dummy's name as it is, and any other path made absolute.
+pub(crate) fn media_path(path: PathBuf) -> PathBuf {
+    if is_dummy_media(&path.to_string_lossy()) {
+        return path;
+    }
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// The name of the audio a video comes with; empty for no video.
+pub(crate) fn audio_of_video(video: &str) -> String {
+    match parse_dummy_video(video) {
+        Some(dummy) if is_dummy_video(video) => {
+            AudioBox::dummy_name(dummy_video_audio_frames(&dummy, AudioBox::DUMMY_RATE))
+        }
+        _ => video.to_owned(),
+    }
+}
+
+fn workspace_document(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_document()
+}
+
+/// The document that takes media opened now. At Home that is a new one.
+pub(crate) fn document_for_media(cx: &mut App) -> Option<DocumentId> {
+    let workspace = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone())?;
+    if workspace.read(cx).active_document().is_none() {
+        workspace.update(cx, WorkspaceEntity::create_new);
+    }
+    follow_current_tab(cx);
+    media_document(cx)
+}
+
+/// Gives a subtitle file that is still being opened the video it was started with.
+pub(crate) fn pair_launch_video(subtitles: PathBuf, video: PathBuf, cx: &mut App) {
+    cx.default_global::<MediaTabs>()
+        .launch_videos
+        .insert(subtitles, video);
+}
+
+pub(crate) fn open_video_in_new_tab(video: PathBuf, cx: &mut App) {
+    let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let document = workspace.update(cx, WorkspaceEntity::create_new);
+    give_tab_video(document, video, cx);
+}
+
+fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
+    let video = media_path(video).to_string_lossy().into_owned();
+    update_tab_media(document, cx, |media| media.set_video(video));
+}
+
+/// Swaps the loaded media when another document has become the current one.
+pub(crate) fn follow_current_tab(cx: &mut App) {
+    let current = workspace_document(cx);
+    let previous = media_document(cx);
+    if previous == current {
+        return;
+    }
+    if let Some(previous) = previous
+        && let Some(position) = shown_video_position(previous, cx)
+    {
+        update_tab_media(previous, cx, |media| media.position_ms = position);
+    }
+    cancel_video_open(cx);
+    close_shown_video(cx);
+    let tabs = cx.default_global::<MediaTabs>();
+    tabs.shown = current;
+    tabs.keyframes_wait = false;
+    tabs.asked_by_user = false;
+    match current {
+        Some(document) => show_media_of(document, previous.is_none(), cx),
+        None => close_audio(cx),
+    }
+}
+
+fn show_media_of(document: DocumentId, from_home: bool, cx: &mut App) {
+    let Some(media) = tab_media(document, cx).cloned() else {
+        if !from_home {
+            close_audio(cx);
+        }
+        let audio = loaded_audio(cx);
+        update_tab_media(document, cx, |media| media.set_audio(audio));
+        return;
+    };
+    read_tab_timecodes(document, cx);
+    let wanted = if media.audio.is_empty() {
+        audio_of_video(&media.video)
+    } else {
+        media.audio.clone()
+    };
+    if !wanted.is_empty() && loaded_audio(cx) == wanted {
+        cancel_audio_open(cx);
+    } else {
+        close_audio(cx);
+        if !media.audio.is_empty() {
+            open_audio_file_in_background(PathBuf::from(&media.audio), cx);
+        }
+    }
+    show_tab_video(cx);
+}
+
+/// Opens the shown document's video where it was left.
+fn show_tab_video(cx: &mut App) {
+    let Some(media) = shown_media(cx).cloned() else {
+        return;
+    };
+    cx.default_global::<MediaTabs>().keyframes_wait = !media.keyframes.is_empty();
+    if media.video.is_empty() {
+        return;
+    }
+    let audio = if media.audio.is_empty() && loaded_audio(cx) != audio_of_video(&media.video) {
+        VideoAudio::Own
+    } else {
+        VideoAudio::KeepLoaded
+    };
+    start_video_open(
+        PathBuf::from(&media.video),
+        audio,
+        OpenedFor::Tab,
+        move |_, cx| {
+            if media.position_ms > 0 {
+                seek_shown_video_to_ms(media.position_ms, cx);
+            }
+        },
+        cx,
+    );
+}
+
+/// Loads a file that was just put in `document`'s record, if that document is shown.
+pub(crate) fn reopen_tab_media(document: DocumentId, file: MediaFile, cx: &mut App) {
+    if media_document(cx) != Some(document) {
+        return;
+    }
+    match file {
+        MediaFile::Video => {
+            cancel_video_open(cx);
+            close_shown_video(cx);
+            show_tab_video(cx);
+        }
+        MediaFile::Audio => {
+            let audio = shown_media(cx).map(|media| media.audio.clone());
+            if let Some(audio) = audio.filter(|audio| !audio.is_empty()) {
+                open_audio_file_in_background(PathBuf::from(audio), cx);
+            }
+        }
+        MediaFile::Keyframes => {
+            if video_is_shown(cx) {
+                show_tab_keyframes(cx);
+            } else {
+                keep_keyframes_for_next_video(cx);
+            }
+        }
+        MediaFile::Timecodes => {
+            read_tab_timecodes(document, cx);
+            show_tab_frame_times(cx);
+            warn_short_timecodes(cx);
+        }
+    }
+}
+
+pub(crate) fn video_is_shown(cx: &App) -> bool {
+    cx.try_global::<LiveVideoHandle>()
+        .is_some_and(|live| live.0.metadata().is_some())
+}
+
+pub(crate) fn keep_keyframes_for_next_video(cx: &mut App) {
+    cx.default_global::<MediaTabs>().keyframes_wait = true;
+}
+
+/// Records the video the user is opening, before it is known to open.
+pub(crate) fn video_asked(path: &Path, cx: &mut App) {
+    let Some(document) = document_for_media(cx) else {
+        return;
+    };
+    let shown_at = shown_video_position(document, cx);
+    let tabs = cx.default_global::<MediaTabs>();
+    tabs.asked_by_user = true;
+    let keyframes_wait = tabs.keyframes_wait;
+    let video = path.to_string_lossy().into_owned();
+    update_tab_media(document, cx, |media| {
+        let left_at = shown_at.filter(|_| media.video == video);
+        media.set_video(video);
+        media.position_ms = left_at.unwrap_or(0);
+        if !keyframes_wait {
+            media.keyframes.clear();
+        }
+    });
+}
+
+/// Forgets a video that did not open, as it was never this document's.
+pub(crate) fn asked_video_not_shown(cx: &mut App) {
+    update_shown_media(cx, |media| media.set_video(String::new()));
+}
+
+/// Gives the video that has just opened what its document holds for it.
+pub(crate) fn video_shown(frame_count: i64, cx: &mut App) {
+    show_tab_frame_times(cx);
+    warn_short_timecodes(cx);
+    if std::mem::take(&mut cx.default_global::<MediaTabs>().keyframes_wait) {
+        show_tab_keyframes(cx);
+    }
+    if std::mem::take(&mut cx.default_global::<MediaTabs>().asked_by_user)
+        && let Some(ms) = line_to_open_video_at(cx)
+        && let Some((frame, _)) = live_frames(ms, cx)
+    {
+        seek_shown_video(frame, cx);
+    }
+    let view = update_shown_media(cx, |media| {
+        (media.file_frame.take(), media.file_aspect.take())
+    });
+    if let Some((frame, aspect)) = view {
+        let frame = frame
+            .map(i64::from)
+            .filter(|frame| *frame > 0 && *frame < frame_count);
+        show_saved_view(frame, aspect, cx);
+    }
+}
+
+fn live_frames(ms: i64, cx: &App) -> Option<(i64, i64)> {
+    cx.try_global::<LiveVideoHandle>()?.0.line_frames(ms, ms)
+}
+
+fn seek_shown_video_to_ms(ms: i64, cx: &mut App) {
+    let frame = cx
+        .try_global::<LiveVideoHandle>()
+        .and_then(|live| live.0.timing_snapshot())
+        .map(|(timebase, _, _)| timebase.frame_shown_at(i32::try_from(ms).unwrap_or(i32::MAX)));
+    if let Some(frame) = frame {
+        seek_shown_video(i64::from(frame), cx);
+    }
+}
+
+/// Shows `frame` at once, without waiting for the seek to settle.
+pub(crate) fn seek_shown_video(frame: i64, cx: &mut App) {
+    let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    match active_video_panel(cx) {
+        Some(panel) => panel.update(cx, |panel, cx| panel.seek_to_frame(frame, cx)),
+        None => live.on_seek_requested(frame),
+    }
+    live.on_seek_settled();
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        media.update(cx, |media, cx| media.set_current_frame(Some(frame), cx));
+    }
+}
+
+fn loaded_audio(cx: &App) -> String {
+    cx.try_global::<AppAudioHandle>()
+        .and_then(|handle| handle.path.as_ref())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Records the audio the user is opening, before it is known to open.
+pub(crate) fn audio_asked(path: &Path, cx: &mut App) {
+    if document_for_media(cx).is_none() {
+        return;
+    }
+    let audio = path.to_string_lossy().into_owned();
+    update_shown_media(cx, |media| {
+        media.audio = if audio == audio_of_video(&media.video) {
+            String::new()
+        } else {
+            audio
+        };
+    });
+}
+
+/// Records the audio that is loaded now, after one was opened or failed to.
+pub(crate) fn audio_settled(cx: &mut App) {
+    let audio = loaded_audio(cx);
+    update_shown_media(cx, |media| media.set_audio(audio));
+}
+
+pub(crate) fn audio_closed_by_user(cx: &mut App) {
+    update_shown_media(cx, |media| {
+        let had_audio = !media.opened_audio.is_empty();
+        media.set_audio(String::new());
+        media.mark_dropped(MediaFile::Audio, had_audio);
+    });
+}

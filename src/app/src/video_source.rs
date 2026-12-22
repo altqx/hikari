@@ -973,8 +973,17 @@ impl LiveVideoFrameSource {
         swapped
     }
 
-    pub fn open_path(&self, path: &Path, now: Instant) -> Result<(), VideoDecodeError> {
-        let decoder = self.decoder_factory.open(path)?;
+    pub fn decoder_factory(&self) -> Arc<dyn VideoDecoderFactory> {
+        Arc::clone(&self.decoder_factory)
+    }
+
+    /// Shows the video `decoder` opened from `path`.
+    pub fn show_opened(
+        &self,
+        path: &Path,
+        decoder: Box<dyn VideoDecoder>,
+        now: Instant,
+    ) -> Result<(), VideoDecodeError> {
         let label = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -1265,7 +1274,8 @@ impl VideoFrameSource for LiveVideoFrameSource {
             }
             if let Ok(Some(_)) = s.session.on_vsync(now) {
                 let _ = s.session.fill_lookahead();
-            } else if pts_us > 0
+            } else if s.session.failed_frame().is_none()
+                && pts_us > 0
                 && Some(pts_us) != s.last_pts_us
                 && let Some(target) = s.session.frame_at_us(pts_us)
                 && target != s.session.current_frame()
@@ -1290,6 +1300,11 @@ impl VideoFrameSource for LiveVideoFrameSource {
         s.last_polled_video_gen = s.video_generation;
         s.last_polled_sub_gen = s.subtitle_generation;
         changed
+    }
+
+    fn failed_frame(&self) -> Option<i64> {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.session.failed_frame()
     }
 
     fn presented_frame(&self) -> Option<i64> {
@@ -1430,6 +1445,7 @@ mod tests {
         timecodes: Timecodes,
         keyframes: Vec<i64>,
         use_gpu: bool,
+        bad_frame: Option<i64>,
         decoded: Arc<Mutex<Vec<i64>>>,
     }
 
@@ -1455,6 +1471,7 @@ mod tests {
                 timecodes,
                 keyframes: vec![0, 10],
                 use_gpu,
+                bad_frame: None,
                 decoded: Arc::default(),
             }
         }
@@ -1527,6 +1544,9 @@ mod tests {
             frame: i64,
             pool: &mut FramePool,
         ) -> Result<VideoFrame, VideoDecodeError> {
+            if self.bad_frame == Some(frame) {
+                return Err(VideoDecodeError::Backend("damaged".to_owned()));
+            }
             self.decoded.lock().unwrap().push(frame);
             let w = self.meta.width as u32;
             let h = self.meta.height as u32;
@@ -1822,6 +1842,40 @@ mod tests {
         assert_eq!(poll(2_000, None), Some(50));
         assert_eq!(poll(2_090, Some(1_050)), Some(52));
         assert_eq!(*sound.plays.lock().unwrap(), [0, 2_110]);
+    }
+
+    #[test]
+    fn playback_names_the_frame_it_cannot_decode_until_play_is_pressed_again() {
+        let source = LiveVideoFrameSource::new(
+            Arc::new(UnusedDecoderFactory),
+            Arc::new(FakeSubtitleFactory {
+                renders: Arc::default(),
+            }),
+        );
+        let t0 = Instant::now();
+        let mut decoder = FakeDecoder::new(20, false);
+        decoder.bad_frame = Some(5);
+        source
+            .open_decoder(Box::new(decoder), "damaged.mkv", t0)
+            .expect("open");
+        let at = |ms| t0 + Duration::from_millis(ms);
+
+        source.poll_vsync(at(0), 0, true);
+        source.poll_vsync(at(170), 170_000, true);
+        assert_eq!(
+            (source.presented_frame(), source.failed_frame()),
+            (Some(4), None)
+        );
+        source.poll_vsync(at(210), 210_000, true);
+        assert_eq!(
+            (source.presented_frame(), source.failed_frame()),
+            (Some(4), Some(5))
+        );
+
+        source.on_play_pause_requested();
+        assert!(!source.is_playing());
+        source.on_play_pause_requested();
+        assert_eq!(source.failed_frame(), None);
     }
 
     #[test]

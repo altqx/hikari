@@ -601,8 +601,8 @@ fn open_into_active(cx: &mut App) {
     else {
         return;
     };
-    let _ = handle.update(cx, |shell, window, cx| {
-        crate::video_wiring::drain_launch_files(&shell.dock, window, cx);
+    let _ = handle.update(cx, |_, window, cx| {
+        crate::video_wiring::drain_launch_files(cx);
         window.activate_window();
     });
 }

@@ -401,6 +401,7 @@ impl VideoPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.show_asked_jump_to(window, cx);
         let mut root = div()
             .id("video-fullscreen-window")
             .relative()

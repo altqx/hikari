@@ -34,10 +34,6 @@ pub use fit::{
     VideoResizeSinkHandle, VideoScrollSettings, compute_snapped_panel_size,
     compute_wheel_panel_size, install_video_resize_sink,
 };
-pub use hikari_video::follow::{
-    LineSelectionTrigger, MoveToActiveLine, PlayAfterSelection, VideoFollowDecision,
-    VideoFollowPlaySpan, VideoFollowPolicy,
-};
 pub use hikari_video::fullscreen::{FullscreenBarMode, FullscreenBarPosition, FullscreenMode};
 pub use hikari_video::properties::{
     LayoutResMismatch, Resolution, ResolutionMismatchPrompt, VideoColour, VideoOpenAutoAction,
@@ -45,8 +41,8 @@ pub use hikari_video::properties::{
     apply_video_open_auto_actions, evaluate_video_open_checks, resolutions_same_shape,
 };
 pub use hud::{
-    JumpToFieldState, RenderCostOverlayState, RenderCostSample, TransportIconDescriptor,
-    build_transport_icons, format_video_timecode, parse_jump_target,
+    RenderCostOverlayState, RenderCostSample, TransportIconDescriptor, build_transport_icons,
+    format_video_timecode,
 };
 pub use source::{
     DummyVideoFrameSource, SUBTITLE_SURFACE_ID, VIDEO_SURFACE_ID, VideoFrameSource,
@@ -54,11 +50,11 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, FullscreenLeave,
-    FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO, PlaybackPlayerBackend,
-    ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
-    VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoPanelRegistration, VideoPanelView,
-    ZoomPreset, install_video_fullscreen_leave_handler, install_video_fullscreen_opener,
-    register_video_panel, resolve_playback_player, resolve_subtitle_provider,
-    video_fullscreen_root, video_open_policy_from_settings,
+    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, CANCEL_VIDEO_OPEN_COMMAND,
+    FullscreenLeave, FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO,
+    PlaybackPlayerBackend, ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
+    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoIndexing,
+    VideoPanelRegistration, VideoPanelView, ZoomPreset, install_video_fullscreen_leave_handler,
+    install_video_fullscreen_opener, register_video_panel, resolve_playback_player,
+    resolve_subtitle_provider, video_fullscreen_root, video_open_policy_from_settings,
 };

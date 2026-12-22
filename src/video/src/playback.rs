@@ -665,8 +665,6 @@ pub struct VideoSession {
     applied_matrix: LegacyColourMatrix,
     player_colour: Option<MatrixInput>,
     is_dummy: bool,
-    player_failed: bool,
-    playback_failures: u32,
     keeps_planes: bool,
     fonts: Vec<FontLease>,
     ass_bytes: Vec<u8>,
@@ -701,8 +699,6 @@ impl VideoSession {
             applied_matrix: LegacyColourMatrix::default(),
             player_colour: None,
             is_dummy: false,
-            player_failed: false,
-            playback_failures: 0,
             keeps_planes: true,
             fonts: Vec::new(),
             ass_bytes: Vec::new(),
@@ -781,34 +777,6 @@ impl VideoSession {
 
     pub fn is_dummy(&self) -> bool {
         self.is_dummy
-    }
-
-    pub fn player_failed(&self) -> bool {
-        self.player_failed
-    }
-
-    pub fn playback_failures(&self) -> u32 {
-        self.playback_failures
-    }
-
-    pub fn reset_player_backend(&mut self) {
-        self.player_failed = false;
-    }
-
-    pub fn record_player_open_failed(&mut self, during_play: bool, now: Instant) {
-        self.pause(now);
-        if self.is_dummy {
-            return;
-        }
-        self.player_failed = true;
-        if during_play {
-            self.playback_failures = self.playback_failures.saturating_add(1);
-        }
-    }
-
-    pub fn record_player_no_frame(&mut self, now: Instant) {
-        self.pause(now);
-        self.playback_failures = self.playback_failures.saturating_add(1);
     }
 
     pub fn begin_loading(&mut self) {
@@ -1047,7 +1015,6 @@ impl VideoSession {
         self.decoder = Some(decoder);
         self.state = SessionState::Ready;
         self.last_error = None;
-        self.player_failed = false;
         self.failed_frame = None;
         self.refresh_applied_matrix();
         let initial = pending.unwrap_or(0);
@@ -1081,10 +1048,7 @@ impl VideoSession {
         if self.state != SessionState::Ready {
             return false;
         }
-        if self.player_failed && !self.is_dummy {
-            self.playback_failures = self.playback_failures.saturating_add(1);
-            return false;
-        }
+        self.failed_frame = None;
         self.clock.resume(now);
         true
     }
@@ -1113,9 +1077,6 @@ impl VideoSession {
     /// Plays from `start_ms` to the last frame before `end_ms` (optionally looping).
     pub fn play_line(&mut self, start_ms: i64, end_ms: i64, looped: bool, now: Instant) -> bool {
         if self.state != SessionState::Ready {
-            return false;
-        }
-        if self.player_failed && !self.is_dummy {
             return false;
         }
         let start_frame = self.frame_at_us(start_ms * 1_000).unwrap_or(0);
@@ -1410,8 +1371,9 @@ impl VideoSession {
                     self.frame_overlay(&slot.frame)
                 };
                 self.install_presented(slot.frame, overlay);
-            } else {
-                let _ = self.present_frame(decision.target_frame)?;
+            } else if let Err(error) = self.present_frame(decision.target_frame) {
+                self.failed_frame = Some(decision.target_frame);
+                return Err(error);
             }
         }
         if decision.at_end && self.clock.is_playing() && self.clock.loop_range_us().is_none() {

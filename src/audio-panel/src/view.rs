@@ -26,6 +26,7 @@ use hikari_document::{DocumentSession, LineId, Selection, SessionDiff};
 use hikari_i18n::FluentArgs;
 use hikari_seams::{AudioMetadata, MediaTimeline, PlaybackClock};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::line_advance::note_line_advanced;
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, Keymap, KeymapChanged, KeymapHandle, LocaleChanged, MenuItem,
@@ -754,6 +755,41 @@ impl AudioPanelView {
         true
     }
 
+    /// Shows the selection's start, or its end, when the waveform scrolls by itself.
+    pub fn scroll_to_line(&mut self, to_end: bool, cx: &mut Context<Self>) {
+        if self.display_options.auto_scroll {
+            let ms = if to_end {
+                self.selection_end_ms
+            } else {
+                self.selection_start_ms
+            };
+            self.view.centre_on(ms, SCROLLBAR_THICKNESS);
+            cx.notify();
+        }
+    }
+
+    /// Takes over the line that is active now, then plays its selection.
+    pub fn play_shown_line(&mut self, cx: &mut Context<Self>) {
+        self.on_workspace_session_changed(cx);
+        self.play_selection(cx);
+    }
+
+    /// Scrolls `ms` to the middle of the waveform, and puts the mark there when `mark` is set.
+    pub fn show_time(&mut self, ms: i32, mark: bool, cx: &mut Context<Self>) {
+        let samples = i64::from(self.view.samples());
+        if !self.view.has_source() || samples <= 0 {
+            return;
+        }
+        if mark {
+            self.timing.set_mark(ms);
+        }
+        let column =
+            self.view.sample_at_ms(i64::from(ms)) / samples - i64::from(self.view.width() / 2);
+        self.view
+            .update_position(column, false, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
     pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
         self.selection_start_ms = start_ms.max(0);
         self.selection_end_ms = end_ms.max(self.selection_start_ms);
@@ -1022,6 +1058,7 @@ impl AudioPanelView {
         self.refresh_live_session(cx);
         self.modified = false;
         if outcome.next.is_some() {
+            note_line_advanced(cx);
             self.load_active_line_timing();
             self.on_active_line_changed(cx);
         }
