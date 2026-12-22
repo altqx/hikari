@@ -6,7 +6,7 @@ use std::env;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -59,6 +59,12 @@ use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project
 
 const TICK: Duration = Duration::from_millis(250);
 const PLUGIN_API_VERSION: i64 = 1;
+
+enum ServersNews {
+    Plugins,
+    Documents,
+    Quit(oneshot::Sender<()>),
+}
 
 enum ProgramNews {
     Line(String, String),
@@ -129,8 +135,9 @@ impl LanguageProblemsSink for ProblemsSink {
 #[derive(Clone)]
 pub struct PluginProgramsGlobal {
     pub programs: Arc<PluginPrograms>,
-    servers: Arc<LanguageServers>,
+    servers: mpsc::Sender<ServersNews>,
     shared: Arc<Shared>,
+    installed: Arc<PluginProgramDownloads>,
     downloads: Arc<Mutex<PluginProgramDownloads>>,
 }
 
@@ -165,7 +172,11 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     log_missing_sandbox(cx);
     let programs_root = user_folder.join("plugin-programs");
     let transport = Arc::new(UreqTransport::new());
-    let resolver = PluginProgramDownloads::new(programs_root.clone(), transport.clone());
+    let installed = Arc::new(PluginProgramDownloads::new(
+        programs_root.clone(),
+        transport.clone(),
+    ));
+    let resolver = Arc::clone(&installed);
     let downloads = Arc::new(Mutex::new(PluginProgramDownloads::new(
         programs_root,
         transport,
@@ -240,8 +251,9 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     };
     let global = PluginProgramsGlobal {
         programs,
-        servers: Arc::new(LanguageServers::new(wiring)),
+        servers: keep_servers_current(LanguageServers::new(wiring)),
         shared,
+        installed,
         downloads,
     };
     cx.set_global(global.clone());
@@ -274,10 +286,14 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         cx.set_global(ExternalProblemsHandle(external));
     }
     cx.on_app_quit(|cx| {
+        let (tell, ended) = oneshot::channel();
         if let Some(global) = cx.try_global::<PluginProgramsGlobal>() {
             global.programs.end_all();
+            let _ = global.servers.send(ServersNews::Quit(tell));
         }
-        async {}
+        async {
+            let _ = ended.await;
+        }
     })
     .detach();
 
@@ -311,6 +327,25 @@ fn log_missing_sandbox(cx: &mut App) {
     let title = i18n.get("plugins-plugins").into_owned();
     let text = i18n.format("plugins-plugins-run-without-a-complete", &missing);
     log_line(cx, LogSeverity::Warning, title, text);
+}
+
+/// Starting a language server sets up its sandbox, which takes too long for the UI thread.
+fn keep_servers_current(servers: LanguageServers) -> mpsc::Sender<ServersNews> {
+    let (tell, news) = mpsc::channel();
+    thread::spawn(move || {
+        for changed in news {
+            match changed {
+                ServersNews::Plugins => servers.servers_changed(),
+                ServersNews::Documents => servers.sync(),
+                ServersNews::Quit(ended) => {
+                    drop(servers);
+                    let _ = ended.send(());
+                    return;
+                }
+            }
+        }
+    });
+    tell
 }
 
 fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
@@ -454,7 +489,7 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
     let active_before = tracked.active.map(|(doc, _)| doc);
     let docs_changed = sync_documents(global, tracked, cx);
     if docs_changed {
-        global.servers.sync();
+        let _ = global.servers.send(ServersNews::Documents);
     }
     start_plugins(global, tracked, cx);
     if docs_changed {
@@ -480,21 +515,16 @@ fn tick(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
 }
 
 fn start_plugins(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) {
-    let ready: Vec<String> = {
-        let Ok(downloads) = global.downloads.try_lock() else {
-            return;
-        };
-        tracked
-            .plugins
-            .iter()
-            .filter(|(id, entry)| {
-                !tracked.started.contains(id)
-                    && !tracked.fetching.contains(id)
-                    && downloads.missing(id, &entry.manifest).is_empty()
-            })
-            .map(|(id, _)| id.clone())
-            .collect()
-    };
+    let ready: Vec<String> = tracked
+        .plugins
+        .iter()
+        .filter(|(id, entry)| {
+            !tracked.started.contains(id)
+                && !tracked.fetching.contains(id)
+                && global.installed.missing(id, &entry.manifest).is_empty()
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
     for id in ready {
         start_plugin(&id, cx);
         tracked.started.insert(id);
@@ -682,11 +712,11 @@ fn sync_plugins(
         .collect();
     tracked.plugins = plugins;
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
-    global.servers.servers_changed();
+    let _ = global.servers.send(ServersNews::Plugins);
 
     let network = global.shared.network_allowed.load(Ordering::SeqCst);
     for (id, entry) in &tracked.plugins {
-        let missing = lock(&global.downloads).missing(id, &entry.manifest);
+        let missing = global.installed.missing(id, &entry.manifest);
         if missing.is_empty() || !tracked.fetching.insert(id.clone()) {
             continue;
         }
@@ -729,7 +759,7 @@ fn finish_downloads(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &m
         }
     }
     global.shared.revision.fetch_add(1, Ordering::SeqCst);
-    global.servers.servers_changed();
+    let _ = global.servers.send(ServersNews::Plugins);
 }
 
 fn sync_documents(global: &PluginProgramsGlobal, tracked: &mut Tracked, cx: &mut App) -> bool {
