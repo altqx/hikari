@@ -26,6 +26,7 @@ struct WindowFonts {
     folders: Vec<PathBuf>,
     listed: Arc<FolderFonts>,
     session: Arc<[MemoryFont]>,
+    unreadable: Vec<PathBuf>,
     loading: Option<Task<()>>,
     watch: Option<FolderWatch>,
 }
@@ -47,7 +48,7 @@ impl ProjectFontsEntity {
                 cx.subscribe(&projects, |this, _, event: &ProjectChanged, cx| {
                     let folders = font_folders(event.window, cx);
                     if folders != this.folders(event.window) {
-                        this.load(event.window, folders, true, cx);
+                        this.load(event.window, folders, cx);
                     }
                 })
             }),
@@ -72,7 +73,7 @@ impl ProjectFontsEntity {
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         let windows: Vec<WindowId> = self.windows.keys().copied().collect();
         for window in windows {
-            self.load(window, font_folders(window, cx), false, cx);
+            self.load(window, font_folders(window, cx), cx);
         }
     }
 
@@ -80,13 +81,7 @@ impl ProjectFontsEntity {
         self.windows.get(&window).map_or(&[], |w| &w.folders)
     }
 
-    fn load(
-        &mut self,
-        window: WindowId,
-        folders: Vec<PathBuf>,
-        warn: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn load(&mut self, window: WindowId, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         if folders.is_empty() {
             if self.windows.remove(&window).is_some() {
                 cx.emit(ProjectFontsChanged { window });
@@ -123,15 +118,15 @@ impl ProjectFontsEntity {
                     fonts.session = session.into();
                     cx.emit(ProjectFontsChanged { window });
                 }
-                if warn {
-                    warn_unreadable(window, &unreadable, cx);
-                }
+                let known = std::mem::replace(&mut fonts.unreadable, unreadable);
+                let new = fonts.unreadable.iter().filter(|f| !known.contains(f));
+                warn_unreadable(window, new, cx);
             });
         });
         let watched = FolderWatch::covers(&self.windows.entry(window).or_default().watch, &folders);
         let watch = (!watched).then(|| {
             FolderWatch::new(folders.clone(), cx, move |this: &mut Self, cx| {
-                this.load(window, font_folders(window, cx), false, cx);
+                this.load(window, font_folders(window, cx), cx);
             })
         });
         let fonts = self.windows.entry(window).or_default();
@@ -149,7 +144,7 @@ fn font_folders(window: WindowId, cx: &App) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn warn_unreadable(window: WindowId, folders: &[PathBuf], cx: &mut App) {
+fn warn_unreadable<'a>(window: WindowId, folders: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
     for folder in folders {
         let folder = folder.to_string_lossy().into_owned();
         let notice = LogNoticeRequest::new(
