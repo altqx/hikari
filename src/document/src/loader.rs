@@ -190,6 +190,7 @@ pub fn parse_subtitle_file(
     parse_loaded_bytes(
         bytes,
         &lowercase_extension(path),
+        path,
         options,
         &LoadShared::default(),
     )

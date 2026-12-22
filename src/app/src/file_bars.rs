@@ -17,6 +17,8 @@ use hikari_shell::{
 use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
 use serde_json::{Value, json};
 
+use crate::background_open::load_options;
+
 mod chooser;
 
 use crate::background_open::load_options;

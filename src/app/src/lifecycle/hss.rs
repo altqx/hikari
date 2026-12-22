@@ -28,16 +28,6 @@ pub(crate) fn load_hss(bytes: &[u8], path: &Path) -> Loaded {
     open_hss_file(bytes, path, nearest_project_root(path).as_deref())
 }
 
-/// The file at `path` as a Document, for the ways to open that don't go through a background load.
-pub(crate) fn load_file(bytes: &[u8], path: &Path) -> Option<Loaded> {
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
-    if is_hss_extension(extension) {
-        Some(load_hss(bytes, path))
-    } else {
-        load_subtitle(bytes, extension)
-    }
-}
-
 /// An autosave's own files, then the ones beside the document it copied.
 struct RecoveredFiles<'a> {
     files: &'a [(String, Vec<u8>)],
@@ -253,7 +243,7 @@ pub(crate) fn tell_local_paths(
 mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::{AutosaveRequest, AutosaveStatus};
-    use hikari_document::{RecoveryStore, start_background_autosave};
+    use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
@@ -262,6 +252,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::background_open::load_options;
     use crate::document_commands::save_document;
 
     const EPISODE: &str = "HikariSub Source 1
@@ -374,8 +365,12 @@ status: checked
             }
             assert_eq!(fs::read(fonts.join("Sign.ttf")).unwrap(), b"someone else's");
             let path = opened.dir.join("ep04.hss");
-            let reopened =
-                SubtitleDocument::new(load_hss(&fs::read(&path).unwrap(), &path).document);
+            let reopened = SubtitleDocument::new(
+                load_subtitle_file_sync(&path, None, &load_options())
+                    .unwrap()
+                    .loaded
+                    .document,
+            );
             assert_eq!(attached_files(reopened.parts())[0].bytes, b"mine");
             assert_eq!(fs::read_dir(&fonts).unwrap().count(), 2);
         });

@@ -11,6 +11,7 @@ use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
 use hikari_document::{
     DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
+    parse_subtitle_file,
 };
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
@@ -38,6 +39,7 @@ use hikari_video::timing::line_at_video_time;
 use hikari_vsfiltermod::{PROVIDER as VSFILTERMOD_PROVIDER, VsFilterModRendererFactory};
 use serde_json::json;
 
+use crate::background_open::load_options;
 use crate::media_tabs::{media_path, video_asked, video_shown};
 use crate::video_open::VideoAudio;
 use crate::video_source::{LiveVideoFrameSource, PlaybackMetricsSnapshot};
@@ -534,8 +536,8 @@ fn sync_media_timeline(source: &LiveVideoFrameSource, cx: &mut App) {
 /// Opens a regular subtitle file (bounded to [`MAX_SUBTITLE_BYTES`]) into `WorkspaceEntity` and pushes ASS bytes to [`LiveVideoHandle`].
 pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let bytes = read_bounded_regular_file(path, MAX_SUBTITLE_BYTES)?;
-    let loaded = crate::lifecycle::hss::load_file(&bytes, path)
-        .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
+    let loaded = parse_subtitle_file(&bytes, path, &load_options())
+        .map_err(|_| format!("unrecognized subtitle format: {}", path.display()))?;
     let line_count = loaded.document.lines().count();
     let encoded = renderer_script(&loaded.document, cx);
 
