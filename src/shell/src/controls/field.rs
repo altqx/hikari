@@ -1237,7 +1237,6 @@ pub struct SpinBox {
     max: i64,
     step: i64,
     decimals: u32,
-    format: Option<SpinFormat>,
     disabled: bool,
     aria_label: Option<SharedString>,
     hovered: Option<SpinArrow>,
@@ -1279,7 +1278,6 @@ impl SpinBox {
             max,
             step: 1,
             decimals: 0,
-            format: None,
             disabled: false,
             aria_label: None,
             hovered: None,
@@ -1354,6 +1352,7 @@ impl SpinBox {
         if changed {
             cx.emit(SpinBoxEvent::Changed(value));
         }
+        cx.notify();
     }
 
     pub fn step_by(&mut self, steps: i64, window: &mut Window, cx: &mut Context<Self>) {
