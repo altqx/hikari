@@ -136,20 +136,6 @@ fn simplify_whitespace(text: &str) -> String {
     out
 }
 
-fn unicode_char_classes() -> KaraokeCharClass {
-    let mut classes = KaraokeCharClass::ascii();
-    classes.space = Some(Arc::new(|c: u16| {
-        char::from_u32(u32::from(c)).is_some_and(char::is_whitespace)
-    }));
-    classes.lower = Some(Arc::new(|c: u16| {
-        char::from_u32(u32::from(c))
-            .and_then(|ch| ch.to_lowercase().next())
-            .and_then(|ch| u16::try_from(ch as u32).ok())
-            .unwrap_or(c)
-    }));
-    classes
-}
-
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     haystack
         .to_ascii_lowercase()
@@ -454,7 +440,7 @@ impl KanjiTimerController {
             return;
         }
         if self.timer.is_none() {
-            let mut timer = KanjiTimer::new(unicode_char_classes());
+            let mut timer = KanjiTimer::new(KaraokeCharClass::unicode());
             timer.set_suggest(self.suggest(settings));
             self.timer = Some(timer);
         }
