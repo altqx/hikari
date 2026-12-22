@@ -654,6 +654,19 @@ impl GridView {
         }
     }
 
+    /// Applies a deliberate switch of Translation mode, which `observe` can't tell from an undo.
+    pub fn update_original_columns(
+        &mut self,
+        after: &SubtitleDocument,
+        change: impl FnOnce(&mut OriginalColumns, &SubtitleDocument, bool),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.original_columns, after, self.prefs.show_original);
+        self.model.set_show_original(self.original_columns.shown());
+        self.recompute_layout();
+        cx.notify();
+    }
+
     pub fn reset_original_columns(&mut self) {
         self.original_columns = OriginalColumns::new();
     }

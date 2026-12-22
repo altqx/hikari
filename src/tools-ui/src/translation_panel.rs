@@ -1,5 +1,5 @@
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
@@ -53,6 +53,24 @@ pub fn translation_mode_available(cx: &App) -> bool {
             .is_some_and(|p| !p.as_os_str().is_empty())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationModeChange {
+    TurnedOn,
+    TurnedOff,
+    Pasted,
+}
+
+/// Tells the app that the user switched the active document's Translation mode; an undo doesn't.
+pub struct TranslationModeHook(pub fn(TranslationModeChange, &mut App));
+
+impl Global for TranslationModeHook {}
+
+pub(crate) fn translation_mode_changed(change: TranslationModeChange, cx: &mut App) {
+    if let Some(hook) = cx.try_global::<TranslationModeHook>().map(|h| h.0) {
+        hook(change, cx);
+    }
+}
+
 pub fn turn_on_translation_mode(cx: &mut App) -> bool {
     if !translation_mode_available(cx) {
         return false;
@@ -60,9 +78,13 @@ pub fn turn_on_translation_mode(cx: &mut App) -> bool {
     let Some(session) = active_session(cx) else {
         return false;
     };
-    session.update(cx, |doc, cx| {
+    let done = session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| turn_on_translation_mode_step(s).is_ok())
-    })
+    });
+    if done {
+        translation_mode_changed(TranslationModeChange::TurnedOn, cx);
+    }
+    done
 }
 
 pub fn turn_off_translation_mode_now(cx: &mut App) -> bool {
@@ -77,9 +99,13 @@ pub fn turn_off_translation_mode_of(document: DocumentId, cx: &mut App) -> bool 
 }
 
 fn turn_off(session: &Entity<DocumentSessionEntity>, cx: &mut App) -> bool {
-    session.update(cx, |doc, cx| {
+    let done = session.update(cx, |doc, cx| {
         doc.update_session(cx, |s| turn_off_translation_mode(s).is_ok())
-    })
+    });
+    if done && active_session(cx).as_ref() == Some(session) {
+        translation_mode_changed(TranslationModeChange::TurnedOff, cx);
+    }
+    done
 }
 
 /// Availability and checked state for `GLOBAL_TRANSLATION_MODE`; the app adds the handler,
