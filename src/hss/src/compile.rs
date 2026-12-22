@@ -1,4 +1,6 @@
-use crate::diagnostics::{HssDiagnostic, ReadOnlyReason};
+use crate::diagnostics::{
+    HssDiagnostic, HssDiagnosticKind, HssPosition, HssSeverity, ReadOnlyReason,
+};
 use crate::id::{HssId, derive_line_seed, lua_seed_53};
 use crate::includes::{IncludeError, IncludeLimits, IncludeResolver, path_from, resolve_includes};
 use crate::model::{
@@ -6,9 +8,9 @@ use crate::model::{
     KaraokeTag, LineBlock, MotionBlock, RUN_ORDER_VERSION, StyleBlock, TemplateBlock,
     TemplaterKind, TextDirection,
 };
-use crate::script_paths::script_paths_value;
-use crate::srv3::srv3_property;
+use crate::script_paths::{script_path_fits_ass, script_paths_value};
 use crate::time::format_hss_number;
+use crate::tool_info::srv3_value;
 use crate::writer::encode_hss;
 use hikari_ass::{
     KARA_FROM_KEY, SaveOptions, ass_line_text, encode_ass, extradata_line, extradata_prefix_text,
@@ -557,6 +559,16 @@ pub fn compile_to_ass(
         records: Chunked::from(script_info_records),
     });
 
+    let mut diagnostics = include_diags;
+    let unfit = doc.header.automation.iter();
+    let unfit = unfit.filter(|path| !script_path_fits_ass(path));
+    diagnostics.extend(unfit.map(|path| HssDiagnostic {
+        severity: HssSeverity::Warning,
+        pos: HssPosition::default(),
+        excerpt: path.clone(),
+        kind: HssDiagnosticKind::ScriptPathDoesNotFitAss { path: path.clone() },
+    }));
+
     let garbage_records = build_garbage_records(&doc.header, options.source_folder);
     if !garbage_records.is_empty() {
         sections.push(Section {
@@ -694,7 +706,7 @@ pub fn compile_to_ass(
         document,
         input_hash,
         output_hash,
-        diagnostics: include_diags,
+        diagnostics,
         not_run: blocks
             .iter()
             .filter_map(HssBlock::id)
@@ -1520,7 +1532,7 @@ fn build_script_info_records(
     }
     let srv3 = styles
         .iter()
-        .filter_map(|s| srv3_property(&s.name.replace(',', ";"), s.srv3.as_deref()?));
+        .filter_map(|s| srv3_value(&s.name.replace(',', ";"), s));
     for (i, value) in srv3.enumerate() {
         push_prop(&mut records, &format!("Hikari srv3 {}", i + 1), value);
     }

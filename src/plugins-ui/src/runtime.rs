@@ -18,8 +18,8 @@ use hikari_plugin_protocol::registry::{InstalledPlugin, Source};
 use hikari_plugin_protocol::surface::panel_tree_problem;
 use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::supervisor::{
-    HostLaunchConfig, HostProcessFactory, OsHostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor,
+    HostLaunchConfig, HostProcessFactory, NoHostProcessFactory, PluginRegistryBridge,
+    PluginRunState, PluginSupervisor, SupervisorHandle,
 };
 use hikari_seams::{EditorCompletionProvider, NodePluginProvider};
 use hikari_shell::KeymapHandle;
@@ -198,7 +198,7 @@ fn read_bounded_svg(root: &Path, relative: &str) -> Option<Vec<u8>> {
 
 pub struct PluginRuntimeState {
     pub user_dir: Option<PathBuf>,
-    pub supervisor: PluginSupervisor,
+    pub supervisor: SupervisorHandle,
     pub shortcuts: ScriptShortcutRegistry,
     pub built_in_hotkeys: HotkeyMap,
     pub plugins: BTreeMap<String, ManagedPluginSnapshot>,
@@ -217,8 +217,9 @@ pub struct PluginRuntimeState {
 
 impl PluginRuntimeState {
     fn new(user_dir: Option<PathBuf>, factory: Option<Arc<dyn HostProcessFactory>>) -> Self {
-        let supervisor =
-            PluginSupervisor::new(factory.unwrap_or_else(|| Arc::new(OsHostProcessFactory)));
+        let supervisor = SupervisorHandle::new(PluginSupervisor::new(
+            factory.unwrap_or_else(|| Arc::new(NoHostProcessFactory)),
+        ));
         Self {
             user_dir,
             supervisor,
@@ -310,7 +311,9 @@ impl PluginRuntimeState {
                 &package_root,
             );
             if let Some(cfg) = launch {
-                self.supervisor.register(snapshot.manifest.clone(), cfg);
+                self.supervisor
+                    .lock()
+                    .register(snapshot.manifest.clone(), cfg);
             }
         } else {
             self.unregister_plugin_contributions(bridge, &plugin_id);
@@ -367,7 +370,7 @@ impl PluginRuntimeState {
         plugin_id: &str,
     ) {
         bridge.remove_manifest(plugin_id);
-        self.supervisor.stop(plugin_id);
+        self.supervisor.lock().stop(plugin_id);
         let prefix = format!("plugin.{plugin_id}.");
         self.shortcuts.unregister_plugin_commands(&prefix);
         self.popups.close_of(plugin_id);
@@ -584,8 +587,8 @@ impl PluginRuntimeGlobal {
     /// Never called under `--quit-after-first-frame`, preserving zero plugin-host spawns at startup.
     pub fn mark_first_frame_ready(&self) {
         self.first_frame_ready.store(true, Ordering::SeqCst);
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.supervisor.mark_first_frame_rendered();
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.supervisor.lock().mark_first_frame_rendered();
     }
 
     pub fn is_first_frame_ready(&self) -> bool {
@@ -596,7 +599,7 @@ impl PluginRuntimeGlobal {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let ids: Vec<String> = guard.plugins.keys().cloned().collect();
         for id in ids {
-            guard.supervisor.stop(&id);
+            guard.supervisor.lock().stop(&id);
             guard.popups.close_of(&id);
         }
         guard.jobs.clear();
