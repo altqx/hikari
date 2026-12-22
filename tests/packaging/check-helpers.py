@@ -26,6 +26,15 @@ OUTCOME_OK = 0
 
 DEFAULT_HELPERS = ("media", "plugin", "lua")
 CONFINE_REFUSED = 0x4846
+NOTICES = (
+    "rust/THIRD-PARTY.txt",
+    "rust/COPYRIGHT-library.html",
+    "ill-clipper2/LICENSE",
+    "dependency-control/LICENSE",
+    "subinspector/LICENSE",
+    "luabins/LICENSE",
+    "lpeg/LICENSE",
+)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DICTIONARY_RE = re.compile(r"Dictionary/[^/]+\.(dic|aff)")
 
@@ -310,6 +319,14 @@ def check_bundled_automation(payload_dir: Path) -> str:
     return f"bundled-files.sha256 OK ({counts}, {len(native_mods)} native modules)"
 
 
+def check_notices(payload_dir: Path) -> str:
+    for name in NOTICES:
+        path = payload_dir / "licenses" / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"missing licence notice: {path}")
+    return f"licence notices OK ({len(NOTICES)} files)"
+
+
 def check_helpers(
     payload_dir: Path,
     helpers: tuple[str, ...] = DEFAULT_HELPERS,
@@ -334,6 +351,7 @@ def check_helpers(
             raise ValueError(f"unknown helper check: {helper}")
     if verify_automation and "lua" in helpers:
         results.append(check_bundled_automation(payload_dir))
+        results.append(check_notices(payload_dir))
     return results
 
 
@@ -346,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated helper checks to run (default: media,plugin,lua)",
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Per-helper handshake timeout in seconds")
-    parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256 and automation-native check")
+    parser.add_argument("--skip-automation", action="store_true", help="Skip bundled-files.sha256, automation-native and licence notice checks")
     args = parser.parse_args(argv)
 
     helpers = tuple(h.strip() for h in args.helpers.split(",") if h.strip())

@@ -3774,6 +3774,7 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-workspace",
  "jiff 1.1.1",
  "serde_json",
 ]
@@ -3862,6 +3863,7 @@ dependencies = [
  "hikari-task-pool",
  "hikari-test-support",
  "hikari-text-encoding",
+ "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
  "hikari-tools-ui",
@@ -4237,6 +4239,7 @@ dependencies = [
  "hikari-ass",
  "hikari-subtitle",
  "memchr",
+ "serde_json",
  "sha2 0.11.3",
 ]
 
@@ -4862,6 +4865,7 @@ dependencies = [
  "hikari-theme",
  "hikari-tools",
  "hikari-video",
+ "hikari-workspace",
  "serde_json",
 ]
 
@@ -5093,14 +5097,15 @@ dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
  "hikari-file-port",
+ "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",
  "hikari-tool-process",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "similar",
  "ureq",
+ "url",
 ]
 
 [[package]]
