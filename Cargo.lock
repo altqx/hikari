@@ -3853,7 +3853,6 @@ dependencies = [
  "icu_calendar",
  "icu_datetime",
  "icu_locale_core",
- "raw-window-handle",
  "rustls-native-certs",
  "serde",
  "serde_json",
