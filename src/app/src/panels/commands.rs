@@ -16,8 +16,6 @@ use hikari_shell::{
 use hikari_tools_ui::{FindReplacePanelView, is_empty_command_args, run_find_replace_command};
 use serde_json::{Value, json};
 
-use crate::assistant_wiring::layout_chosen;
-
 use super::{
     apply_preset, apply_saved_layout, current_preset, current_saved_layout, dismiss_layout_notice,
     dock, edge_slot, has_backup, hide_panel, ids, in_main_window, in_node_effects, is_locked,
@@ -234,10 +232,7 @@ pub(super) fn register(cx: &mut App) {
         for (id, preset) in LAYOUT_PRESET_COMMANDS {
             ensure(reg, id);
             reg.register_handler(id, move |_, _, cx| {
-                in_main_window(cx, move |_, window, cx| {
-                    apply_preset(preset, window, cx);
-                    layout_chosen(preset, cx);
-                });
+                in_main_window(cx, move |_, window, cx| apply_preset(preset, window, cx));
                 ok()
             });
             reg.set_availability(id, locked_reason);
