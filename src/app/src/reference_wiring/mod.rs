@@ -15,7 +15,7 @@ use hikari_shell::{
 use serde_json::{Value, json};
 
 pub(crate) use dock_panel::ReferenceRegistration;
-use dock_panel::{publish_navigation, publish_title};
+use dock_panel::{install_menu, publish_navigation, publish_title};
 
 const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 
@@ -219,6 +219,7 @@ pub(crate) fn install(cx: &mut App) {
                 }
             });
         });
+        install_menu(cx);
     }
 
     let mut state = ReferenceState::default();

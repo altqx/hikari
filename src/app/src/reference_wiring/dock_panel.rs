@@ -4,11 +4,16 @@ use gpui::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px, size,
 };
-use hikari_dock::{BasePanel, DockPlacement, Panel, PanelEvent};
+use hikari_dock::{BasePanel, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
 use hikari_panel_reference::{
-    PANEL_REFERENCE, ReferenceToolbar, ToolbarState, dock_title, file_title,
+    COMPARE_WITH_REFERENCE_COMMAND_ID, PANEL_REFERENCE, ReferenceToolbar, TOOLBAR_BUTTON_COMMAND,
+    ToolbarState, dock_title, file_title, toolbar_button_action,
 };
-use hikari_shell::{DockPanelEntry, I18nEntity, I18nHandle, PanelDescriptor, PanelRegistration};
+use hikari_shell::{
+    CommandDescriptor, CommandError, CommandRegistry, DockPanelEntry, HotkeyWindow, I18nEntity,
+    I18nHandle, MenuItem, PanelDescriptor, PanelRegistration, register_panel_menu,
+};
+use serde_json::Value;
 
 use super::panel::{build_reference_panel, handle_action};
 use super::{ReferenceState, workspace_entity};
@@ -44,10 +49,15 @@ impl Panel for ReferenceDockPanel {
 
     fn title_suffix(
         &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(self.toolbar.clone())
+        let room = cx
+            .try_global::<DockToolbarRoom>()
+            .map_or(f32::INFINITY, |room| room.0);
+        self.toolbar
+            .update(cx, |toolbar, cx| toolbar.fit(room, window, cx))
+            .then(|| self.toolbar.clone())
     }
 }
 
@@ -95,6 +105,53 @@ impl PanelRegistration for ReferenceRegistration {
         });
         DockPanelEntry::new(meta, panel)
     }
+}
+
+fn reference_toolbar(cx: &App) -> Option<Entity<ReferenceToolbar>> {
+    cx.try_global::<ReferenceState>()?
+        .toolbar
+        .as_ref()?
+        .upgrade()
+}
+
+pub(super) fn install_menu(cx: &mut App) {
+    let registry = cx.global_mut::<CommandRegistry>();
+    registry.register(CommandDescriptor::custom(
+        TOOLBAR_BUTTON_COMMAND,
+        HotkeyWindow::Global,
+    ));
+    registry.register_handler(TOOLBAR_BUTTON_COMMAND, |name, _, cx| {
+        let action = name
+            .as_str()
+            .and_then(toolbar_button_action)
+            .ok_or_else(|| CommandError::InvalidArgs("a Reference toolbar button".into()))?;
+        if let Some(toolbar) = reference_toolbar(cx) {
+            toolbar.update(cx, |_, cx| cx.emit(action));
+        }
+        Ok(Value::Null)
+    });
+    register_panel_menu(cx, PANEL_REFERENCE, |cx| {
+        let mut rows = reference_toolbar(cx)
+            .map(|toolbar| toolbar.read(cx).hidden_buttons(cx))
+            .unwrap_or_default();
+        if cx
+            .global::<CommandRegistry>()
+            .has_handler(COMPARE_WITH_REFERENCE_COMMAND_ID)
+        {
+            let label = cx
+                .global::<I18nHandle>()
+                .0
+                .read(cx)
+                .get("reference-compare-with-reference")
+                .into_owned();
+            rows.push(
+                MenuItem::literal(COMPARE_WITH_REFERENCE_COMMAND_ID, label)
+                    .icon("compare")
+                    .into(),
+            );
+        }
+        rows
+    });
 }
 
 /// Shows the current link state and match in the header toolbar.

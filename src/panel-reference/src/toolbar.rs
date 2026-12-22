@@ -1,13 +1,35 @@
 use gpui::{App, Context, Entity, EventEmitter, Render, SharedString, Window, div, prelude::*, px};
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::{Segment, SegmentedButtons, ToolButton};
-use hikari_shell::{I18nEntity, active_theme, colour_to_rgba};
+use hikari_shell::controls::{CONTROL_HEIGHT, Segment, SegmentedButtons, ToolButton};
+use hikari_shell::{I18nEntity, MenuItem, active_theme, colour_to_rgba};
+use serde_json::json;
 
 use crate::navigation::ReferenceNavigation;
 use crate::panel::ReferenceAction;
 
 const SPACING: f32 = 4.0;
+
+/// Runs the header button named by its argument, for the rows of [`ReferenceToolbar::hidden_buttons`].
+pub const TOOLBAR_BUTTON_COMMAND: &str = "reference.toolbar_button";
+
+const INDEPENDENT: &str = "independent";
+const LINKED: &str = "linked";
+const NEAREST: &str = "nearest";
+const PREVIOUS: &str = "previous";
+const NEXT: &str = "next";
+
+/// The action of the header button `name`.
+pub fn toolbar_button_action(name: &str) -> Option<ReferenceAction> {
+    match name {
+        INDEPENDENT => Some(ReferenceAction::SetLinked(false)),
+        LINKED => Some(ReferenceAction::SetLinked(true)),
+        NEAREST => Some(ReferenceAction::ShowNearest),
+        PREVIOUS => Some(ReferenceAction::StepMatch(-1)),
+        NEXT => Some(ReferenceAction::StepMatch(1)),
+        _ => None,
+    }
+}
 
 /// What the header row shows, read from [`ReferenceNavigation`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,6 +83,7 @@ impl ToolbarState {
 pub struct ReferenceToolbar {
     i18n: Entity<I18nEntity>,
     state: ToolbarState,
+    hidden: bool,
 }
 
 impl EventEmitter<ReferenceAction> for ReferenceToolbar {}
@@ -70,7 +93,62 @@ impl ReferenceToolbar {
         Self {
             i18n,
             state: ToolbarState::default(),
+            hidden: false,
         }
+    }
+
+    /// Hides the toolbar when the header has less than its least `room`; returns whether it shows.
+    pub fn fit(&mut self, room: f32, window: &Window, cx: &App) -> bool {
+        let buttons = if self.state.has_nearest { 3.0 } else { 2.0 };
+        let least = self.segments(cx).least_width(window)
+            + buttons * CONTROL_HEIGHT
+            + (buttons + 1.0) * SPACING;
+        self.hidden = room < least;
+        !self.hidden
+    }
+
+    /// Panel menu rows for the buttons of a toolbar that doesn't fit, empty while it shows.
+    pub fn hidden_buttons(&self, cx: &App) -> Vec<MenuItem> {
+        if !self.hidden {
+            return Vec::new();
+        }
+        let state = self.state;
+        let row = |name: &str, label_id: &str| {
+            MenuItem::literal(TOOLBAR_BUTTON_COMMAND, self.text(label_id, cx))
+                .args(json!(name))
+                .enabled(true)
+        };
+        let mut rows = vec![
+            row(INDEPENDENT, "reference-independent").checked(!state.linked),
+            row(LINKED, "reference-linked").checked(state.linked),
+        ];
+        if state.has_nearest {
+            rows.push(row(NEAREST, "reference-show-nearest-line").icon("go-to-selection"));
+        }
+        rows.push(
+            row(PREVIOUS, "reference-previous-match")
+                .icon("match-previous")
+                .enabled(state.can_step_previous()),
+        );
+        rows.push(
+            row(NEXT, "reference-next-match")
+                .icon("match-next")
+                .enabled(state.can_step_next()),
+        );
+        rows.into_iter().map(MenuItem::from).collect()
+    }
+
+    fn segments(&self, cx: &App) -> SegmentedButtons {
+        SegmentedButtons::new(
+            "referenceNavigation",
+            vec![
+                Segment::new(self.text("reference-independent", cx))
+                    .tip(self.text("reference-independent-navigation", cx)),
+                Segment::new(self.text("reference-linked", cx))
+                    .tip(self.text("reference-follow-the-editing-line", cx)),
+            ],
+            usize::from(self.state.linked),
+        )
     }
 
     pub fn set_state(&mut self, state: ToolbarState, cx: &mut Context<Self>) {
@@ -105,17 +183,7 @@ impl Render for ReferenceToolbar {
         let state = self.state;
         let status = state.status(cx, &self.i18n);
         let this = cx.entity().downgrade();
-        let segments = SegmentedButtons::new(
-            "referenceNavigation",
-            vec![
-                Segment::new(self.text("reference-independent", cx))
-                    .tip(self.text("reference-independent-navigation", cx)),
-                Segment::new(self.text("reference-linked", cx))
-                    .tip(self.text("reference-follow-the-editing-line", cx)),
-            ],
-            usize::from(state.linked),
-        )
-        .on_activate(move |index, _, cx| {
+        let segments = self.segments(cx).on_activate(move |index, _, cx| {
             this.update(cx, |_, cx| cx.emit(ReferenceAction::SetLinked(index == 1)))
                 .ok();
         });

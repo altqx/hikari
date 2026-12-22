@@ -17,4 +17,4 @@ pub use panel::{
     MIN_BODY_ROWS, MIN_BODY_WIDTH, PANEL_REFERENCE, ReferenceAction, ReferencePanel,
     clipboard_action, dock_title,
 };
-pub use toolbar::{ReferenceToolbar, ToolbarState};
+pub use toolbar::{ReferenceToolbar, TOOLBAR_BUTTON_COMMAND, ToolbarState, toolbar_button_action};
