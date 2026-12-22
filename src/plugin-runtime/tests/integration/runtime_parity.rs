@@ -438,7 +438,8 @@ fn supervisor_lazy_start_crash_isolation_and_cancel_escalation() {
 
 #[test]
 fn a_plugins_nodes_run_in_any_tier_until_it_is_off_or_unreadable() {
-    let root = std::env::temp_dir().join(format!("hikari-plugin-nodes-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("hikari-plugin-nodes-{}", std::process::id()));
+    let root = folder.join("glow");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("glow.lua"), "out = size").unwrap();
     let manifest = |file: &str| {
@@ -479,9 +480,18 @@ fn a_plugins_nodes_run_in_any_tier_until_it_is_off_or_unreadable() {
     bridge.upsert_manifest(manifest("gone.lua"), root.clone());
     assert!(matches!(block(), Some(NodePluginBlock::Unreadable { .. })));
 
+    #[cfg(unix)]
+    {
+        std::fs::write(folder.join("outside.lua"), "out = size").unwrap();
+        std::os::unix::fs::symlink("../outside.lua", root.join("link.lua")).unwrap();
+        bridge.upsert_manifest(manifest("link.lua"), root.clone());
+        assert!(bridge.list_nodes().nodes.is_empty());
+        assert!(matches!(block(), Some(NodePluginBlock::Unreadable { .. })));
+    }
+
     bridge.remove_manifest("com.example.glow");
     assert_eq!(bridge.list_nodes(), NodePluginListing::default());
-    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

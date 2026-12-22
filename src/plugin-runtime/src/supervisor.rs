@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use hikari_helper_framing::{Decoder, Header, encode, kind};
 use hikari_minisign::parse_public_key;
-use hikari_plugin_protocol::grants::{GrantScope, GrantSet};
+use hikari_plugin_protocol::grants::{GrantScope, GrantSet, path_inside};
 use hikari_plugin_protocol::manifest::{Manifest, NodeContribution, NodePort};
 use hikari_plugin_protocol::rpc::{
     PluginApiBridge, PluginLifecycleEvent, PluginRpcError, check_rpc_grant,
@@ -723,14 +723,15 @@ fn node_descriptors(
 }
 
 fn read_node_code(root: &Path, node: &NodeContribution) -> Result<String, NodePluginBlock> {
-    let unreadable = |_| NodePluginBlock::Unreadable {
+    let unreadable = || NodePluginBlock::Unreadable {
         node: node.id.clone(),
         file: node.file.clone(),
     };
+    let path = path_inside(root, &node.file).map_err(|_| unreadable())?;
     let mut code = Vec::new();
-    std::fs::File::open(root.join(&node.file))
+    std::fs::File::open(path)
         .and_then(|file| file.take(MAX_NODE_CODE_BYTES + 1).read_to_end(&mut code))
-        .map_err(unreadable)?;
+        .map_err(|_| unreadable())?;
     if code.len() as u64 > MAX_NODE_CODE_BYTES {
         return Err(NodePluginBlock::TooLarge {
             node: node.id.clone(),
