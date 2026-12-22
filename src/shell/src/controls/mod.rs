@@ -1,5 +1,6 @@
 //! Controls shared by every panel and dialog, each drawn like its `qt-final` `src/ui/style` counterpart.
 
+mod busy_ring;
 mod button;
 mod date_picker;
 mod field;
@@ -18,6 +19,7 @@ mod tier_transfer;
 mod toggle;
 mod tooltip;
 
+pub use busy_ring::busy_ring;
 pub use button::{
     Button, ButtonKind, ClickHandler, JoinedEdges, LinkButton, ToolButton, icon_element,
 };
