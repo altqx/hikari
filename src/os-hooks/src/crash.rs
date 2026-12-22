@@ -2,9 +2,11 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crash_handler::{CrashContext, CrashEventResult, CrashHandler};
@@ -12,8 +14,9 @@ use minidumper::{Client, LoopAction, MinidumpBinary, Server, ServerHandler, Sock
 
 pub const CRASH_MONITOR_FLAG: &str = "--crash-monitor";
 const MSG_SHUTDOWN: u32 = 0x5155_4954;
-const MONITOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const MONITOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const MONITOR_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const MONITOR_EXIT_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 pub enum CrashError {
@@ -21,6 +24,7 @@ pub enum CrashError {
     Minidumper(minidumper::Error),
     Handler(crash_handler::Error),
     MonitorTimeout,
+    MonitorEnded(ExitStatus),
 }
 
 impl fmt::Display for CrashError {
@@ -32,6 +36,7 @@ impl fmt::Display for CrashError {
             Self::MonitorTimeout => {
                 f.write_str("timed out connecting to out-of-process crash monitor")
             }
+            Self::MonitorEnded(status) => write!(f, "crash monitor ended early: {status}"),
         }
     }
 }
@@ -143,101 +148,179 @@ pub fn run_crash_monitor_server(
     Ok(())
 }
 
-/// Active in-process crash handler connected to an out-of-process `minidumper` monitor.
+type ClientSlot = Arc<OnceLock<Client>>;
+
+/// The started monitor process, held by the thread that connects to it.
+struct Monitor {
+    stop_connecting: Sender<()>,
+    connecting: JoinHandle<Child>,
+}
+
+/// Active in-process crash handler that asks an out-of-process `minidumper` monitor for dumps.
 pub struct CrashGuard {
     handler: Option<CrashHandler>,
-    client: Option<Arc<Client>>,
-    monitor_child: Option<Child>,
+    client: ClientSlot,
+    monitor: Option<Monitor>,
 }
 
 impl CrashGuard {
-    /// Connects to an already-running `minidumper` monitor and attaches `crash-handler`.
-    pub fn attach_to_server(
-        socket_path: &Path,
-        monitor_pid: Option<u32>,
-    ) -> Result<Self, CrashError> {
-        let client = Arc::new(Client::with_name(SocketName::Path(socket_path))?);
-        let client_for_crash = Arc::clone(&client);
-
-        // SAFETY: The closure runs in signal/exception context and only invokes
-        // minidumper::Client::request_dump, which is designed for crash-handler execution.
-        let event = unsafe {
-            crash_handler::make_crash_event(move |ctx: &CrashContext| {
-                CrashEventResult::Handled(client_for_crash.request_dump(ctx).is_ok())
-            })
-        };
-        let handler = CrashHandler::attach(event)?;
-
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        if let Some(pid) = monitor_pid {
-            handler.set_ptracer(Some(pid));
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let _ = monitor_pid;
-
+    /// Attaches `crash-handler` and connects to an already-running `minidumper` monitor. A process has one handler:
+    /// while another guard lives this fails without reaching the monitor, which ends once its last client leaves.
+    pub fn attach_to_server(socket_path: &Path) -> Result<Self, CrashError> {
+        let slot = ClientSlot::default();
+        let handler = attach_handler(&slot)?;
+        let _ = slot.set(Client::with_name(SocketName::Path(socket_path))?);
         Ok(Self {
             handler: Some(handler),
-            client: Some(client),
-            monitor_child: None,
+            client: slot,
+            monitor: None,
         })
     }
 
-    /// Spawns `<exe> --crash-monitor <socket_path> <dump_dir>`, waits for IPC readiness, and attaches. The monitor's
-    /// standard input is the pipe that tells it this process still runs.
-    pub fn spawn_monitor_and_attach(
-        exe: &Path,
+    /// Attaches `crash-handler`, starts `<this program> --crash-monitor <socket_path> <dump_dir>` and connects to it
+    /// in the background. The monitor's standard input is the pipe that tells it this process still runs.
+    ///
+    /// `on_settled` hears once whether crashes leave a dump from then on. Dropping the guard before that ends the
+    /// monitor, and `on_settled` is not called.
+    pub fn start(
         socket_path: &Path,
         dump_dir: &Path,
-    ) -> Result<Self, CrashError> {
-        let mut child = Command::new(exe)
-            .arg(CRASH_MONITOR_FLAG)
-            .arg(socket_path)
-            .arg(dump_dir)
-            .stdin(Stdio::piped())
-            .spawn()?;
+        on_settled: impl FnOnce(Result<(), CrashError>) + Send + 'static,
+    ) -> Option<Self> {
+        let slot = ClientSlot::default();
+        let started = attach_handler(&slot)
+            .and_then(|handler| Ok((handler, spawn_monitor(socket_path, dump_dir)?)));
+        let (handler, child) = match started {
+            Ok(started) => started,
+            Err(err) => {
+                on_settled(Err(err));
+                return None;
+            }
+        };
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        handler.set_ptracer(Some(child.id()));
+        Some(Self {
+            handler: Some(handler),
+            client: Arc::clone(&slot),
+            monitor: Some(Monitor::connect(
+                child,
+                socket_path.to_path_buf(),
+                slot,
+                on_settled,
+            )),
+        })
+    }
+}
 
-        let deadline = Instant::now() + MONITOR_CONNECT_TIMEOUT;
-        let pid = child.id();
-        loop {
-            match Self::attach_to_server(socket_path, Some(pid)) {
-                Ok(mut guard) => {
-                    guard.monitor_child = Some(child);
-                    return Ok(guard);
+fn attach_handler(slot: &ClientSlot) -> Result<CrashHandler, CrashError> {
+    let slot = Arc::clone(slot);
+    // SAFETY: The closure runs in signal/exception context and only reads an atomic and invokes
+    // minidumper::Client::request_dump, which is designed for crash-handler execution.
+    let event = unsafe {
+        crash_handler::make_crash_event(move |ctx: &CrashContext| {
+            CrashEventResult::Handled(
+                slot.get()
+                    .is_some_and(|client| client.request_dump(ctx).is_ok()),
+            )
+        })
+    };
+    Ok(CrashHandler::attach(event)?)
+}
+
+fn spawn_monitor(socket_path: &Path, dump_dir: &Path) -> io::Result<Child> {
+    Command::new(std::env::current_exe()?)
+        .arg(CRASH_MONITOR_FLAG)
+        .arg(socket_path)
+        .arg(dump_dir)
+        .stdin(Stdio::piped())
+        .spawn()
+}
+
+impl Monitor {
+    fn connect(
+        mut child: Child,
+        socket_path: PathBuf,
+        slot: ClientSlot,
+        on_settled: impl FnOnce(Result<(), CrashError>) + Send + 'static,
+    ) -> Self {
+        let (stop_connecting, stopped) = mpsc::channel();
+        let connecting = std::thread::spawn(move || {
+            match wait_for_monitor(&mut child, &socket_path, &stopped) {
+                Some(Ok(client)) => {
+                    let _ = slot.set(client);
+                    on_settled(Ok(()));
                 }
-                Err(_) if Instant::now() < deadline => {
-                    if let Ok(Some(_)) = child.try_wait() {
-                        return Err(CrashError::MonitorTimeout);
-                    }
-                    std::thread::sleep(MONITOR_POLL_INTERVAL);
+                Some(Err(err)) => {
+                    end_now(&mut child);
+                    let _ = fs::remove_file(&socket_path);
+                    on_settled(Err(err));
                 }
-                Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(err);
+                None => {
+                    end_now(&mut child);
+                    let _ = fs::remove_file(&socket_path);
                 }
             }
+            child
+        });
+        Self {
+            stop_connecting,
+            connecting,
         }
     }
+
+    fn stop_connecting(self) -> Option<Child> {
+        drop(self.stop_connecting);
+        self.connecting.join().ok()
+    }
+}
+
+/// Returns `None` when the guard is dropped first.
+fn wait_for_monitor(
+    child: &mut Child,
+    socket_path: &Path,
+    stopped: &Receiver<()>,
+) -> Option<Result<Client, CrashError>> {
+    let deadline = Instant::now() + MONITOR_CONNECT_TIMEOUT;
+    loop {
+        if let Ok(client) = Client::with_name(SocketName::Path(socket_path)) {
+            return Some(Ok(client));
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(Err(CrashError::MonitorEnded(status)));
+        }
+        if Instant::now() >= deadline {
+            return Some(Err(CrashError::MonitorTimeout));
+        }
+        if stopped.recv_timeout(MONITOR_POLL_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+            return None;
+        }
+    }
+}
+
+fn end_now(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Drop for CrashGuard {
     fn drop(&mut self) {
-        if let Some(client) = self.client.take() {
+        let child = self.monitor.take().and_then(Monitor::stop_connecting);
+        if let Some(client) = self.client.get() {
             let _ = client.send_message(MSG_SHUTDOWN, Vec::new());
-            drop(client);
         }
         drop(self.handler.take());
-        if let Some(mut child) = self.monitor_child.take() {
-            let deadline = Instant::now() + Duration::from_millis(500);
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
+        self.client = ClientSlot::default();
+        let Some(mut child) = child else {
+            return;
+        };
+        let deadline = Instant::now() + MONITOR_EXIT_GRACE;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            std::thread::sleep(Duration::from_millis(5));
         }
+        end_now(&mut child);
     }
 }
 
