@@ -1,7 +1,6 @@
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,10 +21,9 @@ use hikari_motion_data::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, I18nHandle, MediaSessionHandle, Modality, OpenFileRequest,
-    PreviewSource, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
-    colour_to_rgba, hide_from_video, open_dialog_window, show_on_video,
+    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
+    MediaSessionHandle, Modality, PreviewSource, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, colour_to_rgba, hide_from_video, open_dialog_window, show_on_video,
 };
 use hikari_subtitle::LineId;
 use hikari_video::analysis::{
@@ -39,6 +37,7 @@ use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::host::{editable_session_entity, line_texts};
+use crate::tracking_file::choose_tracking_file;
 use crate::views::translate;
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, fit, fitted_picture, icon, popup_menu,
@@ -51,9 +50,12 @@ pub struct AnalysisDecoders(pub Arc<dyn VideoDecoderFactory>);
 
 impl Global for AnalysisDecoders {}
 
-const TRACKING_FILE_LIMIT: u64 = 16 * 1024 * 1024;
-
-fn tr(cx: &App, id: &'static str, count: Option<i64>, args: &[(&'static str, String)]) -> String {
+pub(crate) fn tr(
+    cx: &App,
+    id: &'static str,
+    count: Option<i64>,
+    args: &[(&'static str, String)],
+) -> String {
     let mut fa = FluentArgs::new();
     if let Some(count) = count {
         fa.set("count", count);
@@ -288,19 +290,6 @@ fn row(gap: f32) -> Div {
     div().flex().flex_row().items_center().gap(px(gap))
 }
 
-fn read_tracking_file(path: &Path, cx: &App) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    if meta.len() > TRACKING_FILE_LIMIT {
-        return Err(translate(cx, "tracking-the-file-is-too-large").to_string());
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(text
-        .strip_prefix('\u{feff}')
-        .map(str::to_owned)
-        .unwrap_or(text))
-}
-
 fn clipboard_text(cx: &App) -> String {
     cx.read_from_clipboard()
         .and_then(|item| item.text())
@@ -342,46 +331,13 @@ fn set_field<T: DataFields>(this: &mut T, index: usize, text: String, cx: &mut C
 }
 
 fn open_tracking_file<T: DataFields>(index: usize, cx: &mut Context<T>) {
-    let Some(service) = cx.try_global::<FileDialogService>() else {
-        return;
-    };
-    let backend = service.backend().clone();
-    let this = cx.entity().downgrade();
-    let prompt = translate(cx, "tracking-open-tracking-data");
-    backend.open_files(
-        OpenFileRequest {
-            role: FileDialogRole::Custom("tracking"),
-            prompt_ftl: Cow::Borrowed("tracking-open-tracking-data"),
-            filters: vec![all_files_filter()],
-            multiple: false,
-            initial_dir: None,
-        },
-        PathBuf::new(),
-        prompt,
-        cx,
-        Box::new(move |outcome, cx| {
-            let FileDialogOutcome::Selected(paths) = outcome else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let read = read_tracking_file(&path, cx);
-            let _ = this.update(cx, |w, cx| match read {
-                Ok(text) => set_field(w, index, text, cx),
-                Err(err) => {
-                    let message = tr(
-                        cx,
-                        "tracking-could-not-read-the-file",
-                        None,
-                        &[("arg1", err)],
-                    );
-                    w.field(index).load_error = message;
-                    cx.notify();
-                }
-            });
-        }),
-    );
+    choose_tracking_file(cx, move |this, read, cx| match read {
+        Ok(text) => set_field(this, index, text, cx),
+        Err(message) => {
+            this.field(index).load_error = message;
+            cx.notify();
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
