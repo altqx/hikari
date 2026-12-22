@@ -816,7 +816,10 @@ impl SpellCheckerPanel {
         if std::mem::take(&mut self.focus_replacement)
             && (!grammar || self.focus_handle.contains_focused(window, cx))
         {
-            replacement.update(cx, |state, cx| state.focus(window, cx));
+            let field = replacement.clone();
+            window.defer(cx, move |window, cx| {
+                field.update(cx, |state, cx| state.focus(window, cx));
+            });
         }
         let i18n = self.i18n.read(cx).runtime();
         let replace_with = i18n.get("spelling-replace-with").into_owned();
@@ -1108,7 +1111,8 @@ impl Render for SpellCheckerPanel {
 impl SpellCheckerPanel {
     fn render_grammar_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.checking && std::mem::take(&mut self.focus_replacement) {
-            window.focus(&self.focus_handle, cx);
+            let panel = self.focus_handle.clone();
+            window.defer(cx, move |window, cx| window.focus(&panel, cx));
             self.focus_replacement = self.grammar_walk.walking;
         }
         let holder = div()
