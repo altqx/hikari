@@ -47,7 +47,7 @@ pub(crate) enum InputKind {
     Text,
 }
 
-enum RowControl {
+pub(crate) enum RowControl {
     Check,
     Number(NumberSpec),
     Choice {
@@ -454,16 +454,10 @@ impl SettingsPanelView {
             } else if page_id == "hotkeys" {
                 return self.render_shortcuts_content(div(), cx).into_any_element();
             } else {
-                let rows = self.visible_rows_for_page(&page_id, cx);
-                let mut sections: Vec<(String, Vec<VisibleSettingRow>)> = Vec::new();
-                for row in rows {
-                    match sections.last_mut() {
-                        Some((id, list)) if *id == row.section => list.push(row),
-                        _ => sections.push((row.section.clone(), vec![row])),
-                    }
-                }
-                for (index, (section, rows)) in sections.into_iter().enumerate() {
-                    column = column.child(self.render_section(index, &section, rows, window, cx));
+                for (index, (section, rows)) in
+                    self.page_sections(&page_id, cx).into_iter().enumerate()
+                {
+                    column = column.child(self.render_section(index, section, rows, window, cx));
                 }
             }
         }
@@ -489,10 +483,15 @@ impl SettingsPanelView {
             let i18n = self.i18n.read(cx);
             catalogue_section_title(section, &|id| i18n.runtime().get(id))
         };
-        let mut rows_column = div().flex().flex_col().gap(px(8.0));
-        for row in rows {
-            rows_column = rows_column.child(self.render_row(row, window, cx));
-        }
+        let body = self
+            .section_view(section, &rows, window, cx)
+            .unwrap_or_else(|| {
+                let mut column = div().flex().flex_col().gap(px(8.0));
+                for row in rows {
+                    column = column.child(self.render_row(row, window, cx));
+                }
+                column.into_any_element()
+            });
         div()
             .flex()
             .flex_col()
@@ -508,11 +507,11 @@ impl SettingsPanelView {
                     .text_color(rgba(c.text))
                     .child(title),
             )
-            .child(rows_column)
+            .child(body)
             .into_any_element()
     }
 
-    fn render_row(
+    pub(crate) fn render_row(
         &mut self,
         row: VisibleSettingRow,
         window: &mut Window,
@@ -644,7 +643,7 @@ impl SettingsPanelView {
             .into_any_element()
     }
 
-    fn render_control(
+    pub(crate) fn render_control(
         &mut self,
         id: &str,
         value: &SettingValue,
@@ -903,14 +902,11 @@ impl SettingsPanelView {
                 .set_offset(gpui::point(px(0.0), px(0.0)));
             return;
         };
-        let rows = self.visible_rows_for_page(parent_page_of(section), cx);
-        let mut seen: Vec<&str> = Vec::new();
-        for row in &rows {
-            if seen.last() != Some(&row.section.as_str()) {
-                seen.push(row.section.as_str());
-            }
-        }
-        if let Some(index) = seen.iter().position(|s| *s == section) {
+        if let Some(index) = self
+            .page_sections(parent_page_of(section), cx)
+            .iter()
+            .position(|(id, _)| *id == section)
+        {
             self.content_scroll.scroll_to_item(index + 1);
         }
     }
