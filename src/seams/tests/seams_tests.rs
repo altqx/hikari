@@ -9,7 +9,7 @@ use hikari_seams::{
     EditorFocusChannel, FontDiagnostic, FontEnvironment, FontFaceInfo, FontQuery, FontResolver,
     GlyphOutlinePort, GlyphStyle, JoinType, LineComparisonMarks, LuaNodeExecutor, MediaTimeline,
     MemoryFont, MemoryFontSource, MorphAnalyzer, MorphToken, NodeCall, NodeFailure,
-    NodePluginDescriptor, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
+    NodePluginListing, NodePluginProvider, NodePortSpec, NodePortType, NodeRows, NodeValue,
     PlaybackClock, PlaybackRangeUs, Point2D, ProblemFix, ProblemMarker, ProblemMarkersSnapshot,
     ProblemMarkersStore, ProblemSeverity, Rect2D, RegexCompileError, RegexEngine, RegexFlags,
     RegexMatch, RegexMatchError, RowMark, RowMarkKind, RowMarksStore, SERVICE_SLOTS, ServiceError,
@@ -463,8 +463,8 @@ impl TextMeasurePort for StubTextMeasure {
 
 struct StubNodePlugins;
 impl NodePluginProvider for StubNodePlugins {
-    fn list_nodes(&self) -> Vec<NodePluginDescriptor> {
-        Vec::new()
+    fn list_nodes(&self) -> NodePluginListing {
+        NodePluginListing::default()
     }
     fn generation(&self) -> u64 {
         1
