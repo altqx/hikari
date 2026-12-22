@@ -1218,6 +1218,7 @@ pub(crate) fn quit(cx: &mut App) {
         cx.quit();
         return;
     };
+    crate::windows::begin_quit(cx);
     let version = ui.read(cx).installer.ready_version.clone();
     UpdateInstallingWindow::open(version, cx);
     let (tx, mut rx) = unbounded::<ExitAction>();

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, BorrowAppContext, Bounds, Entity, Global, Pixels,
-    PlatformDisplay, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowId,
-    WindowOptions, point, px, size,
+    PlatformDisplay, QuitMode, Size, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
+    WindowId, WindowOptions, point, px, size,
 };
 use hikari_a11y::AnnouncementHostHandle;
 use hikari_dock::{ScreenRect, mostly_on_screens};
@@ -393,8 +393,15 @@ fn on_window_closed(cx: &mut App, id: WindowId) {
         Some(false)
     });
     if last.flatten() == Some(true) {
-        cx.quit();
+        crate::lifecycle::quit(cx);
     }
+}
+
+/// Keeps the app running while it closes its windows to quit, and their saved places as they were.
+/// The caller ends with `cx.quit()`.
+pub(crate) fn begin_quit(cx: &mut App) {
+    with_windows(cx, |windows| windows.quitting = true);
+    cx.set_quit_mode(QuitMode::Explicit);
 }
 
 fn close_window(window: Option<&mut Window>, cx: &mut App) {
