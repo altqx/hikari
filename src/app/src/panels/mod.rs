@@ -1,5 +1,6 @@
 mod api;
 mod commands;
+mod guide;
 mod hosted;
 mod ids;
 mod layout;
@@ -10,10 +11,13 @@ mod side_bars;
 mod status;
 mod view_menu;
 
+pub(crate) use guide::focused_guide_page;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -37,7 +41,8 @@ use hikari_panel_workspace::HistoryPanelView;
 use hikari_settings::{MemoryStorage, Settings, Tier};
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
-    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle, resize_edges,
+    PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, WorkspaceHandle,
+    dispatch_floating_shortcut, resize_edges,
 };
 use hikari_theme::{BuiltinTheme, ThemeMetrics};
 
@@ -430,6 +435,12 @@ pub(crate) fn build_dock(
             metas,
         );
         dock.set_dock_at_first_place(open_at_first_place);
+        dock.set_floating_key_handler(
+            Some(Arc::new(|_, event, main_window, window, cx| {
+                dispatch_floating_shortcut(event, main_window, window, cx)
+            })),
+            cx,
+        );
         for (name, width, height) in ids::MINIMUM_BODIES {
             dock.set_panel_min_size(name, Some(size(px(width), px(height))), window, cx);
         }

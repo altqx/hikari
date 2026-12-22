@@ -1100,6 +1100,7 @@ impl DockWorkspace {
             && ws.read(cx).floating_host.read(cx).floats_alone(panel_name)
             && ws.update(cx, |ws, cx| ws.return_to_sidebar(panel_name, window, cx));
         if returned {
+            Self::focus_on_next_frame(ws, panel_name, window);
             return Task::ready(Ok(false));
         }
         Self::handle_header_double_click(ws, panel_name, window, cx)
@@ -1121,14 +1122,33 @@ impl DockWorkspace {
         }
         let host = ws.read(cx).floating_host.clone();
         if host.read(cx).floats_alone(panel_name) {
-            return Task::ready(Self::dock_back_panel(ws, panel_name, window, cx).map(|()| false));
+            let docked = Self::dock_back_panel(ws, panel_name, window, cx);
+            if docked.is_ok() {
+                Self::focus_on_next_frame(ws, panel_name, window);
+            }
+            return Task::ready(docked.map(|()| false));
         }
         let floating = if host.read(cx).is_floating(panel_name) {
             FloatingHost::detach(&host, panel_name, cx)
         } else {
             Self::tear_out_panel(ws, panel_name, window, cx)
         };
-        cx.spawn(async move |_| floating.await.map(|_| true))
+        let main_window = window.window_handle();
+        let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+        cx.spawn(async move |cx| {
+            floating.await?;
+            let _ = main_window.update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx))
+            });
+            Ok(true)
+        })
+    }
+
+    fn focus_on_next_frame(ws: &Entity<Self>, panel_name: &str, window: &Window) {
+        let (ws, name) = (ws.downgrade(), panel_name.to_owned());
+        window.on_next_frame(move |window, cx| {
+            let _ = ws.update(cx, |ws, cx| ws.focus_panel(&name, window, cx));
+        });
     }
 
     pub fn set_panel_min_size(
@@ -1443,6 +1463,18 @@ impl DockWorkspace {
                     .catalog
                     .get(name)
                     .is_some_and(|entry| entry.focus_handle(cx).contains_focused(window, cx))
+        })
+    }
+
+    /// Like [`Self::focused_panel`], but focus in a group's header counts as its shown panel.
+    pub fn focused_panel_or_header(&self, window: &Window, cx: &App) -> Option<String> {
+        self.focused_panel(window, cx).or_else(|| {
+            let id = window.window_handle().window_id();
+            if id == self.main_window_id {
+                return self.a11y.header.focused_panel(window, cx);
+            }
+            let floating = self.floating_host.read(cx);
+            floating.window_header(id)?.focused_panel(window, cx)
         })
     }
 
@@ -2496,6 +2528,7 @@ mod tests {
         name: &'static str,
         focus: FocusHandle,
         field: FocusHandle,
+        header_field: Option<FocusHandle>,
     }
 
     impl EventEmitter<PanelEvent> for FieldPanel {}
@@ -2516,6 +2549,15 @@ mod tests {
         fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             self.name
         }
+
+        fn title_suffix(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> Option<impl IntoElement> {
+            let field = self.header_field.as_ref()?;
+            Some(div().size(px(20.0)).track_focus(field))
+        }
     }
 
     impl Render for FieldPanel {
@@ -2529,6 +2571,8 @@ mod tests {
 
     #[gpui::test]
     fn header_and_side_bar_keys_match_qt(cx: &mut TestAppContext) {
+        let header_field = cx.update(|cx| cx.focus_handle());
+        let editor_field = header_field.clone();
         let (ws, vcx) = cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
@@ -2537,6 +2581,7 @@ mod tests {
                     name,
                     focus: cx.focus_handle(),
                     field: cx.focus_handle(),
+                    header_field: (name == "Editor").then(|| header_field.clone()),
                 });
                 catalog.insert(DockPanelEntry::new(DockPanelMeta::new(name, name), panel));
             }
@@ -2594,6 +2639,16 @@ mod tests {
         assert!(!header_stops.contains(&Some("video".to_owned())));
         assert!(!strip_stops.contains(&Some("Search".to_owned())));
 
+        while in_header(vcx) != tab("Editor") {
+            vcx.update(|window, cx| window.focus_next(cx));
+            vcx.run_until_parked();
+        }
+        let under_focus = vcx.update(|window, cx| ws.read(cx).focused_panel_or_header(window, cx));
+        assert_eq!(under_focus.as_deref(), Some("Editor"));
+        vcx.update(|window, cx| window.focus(&editor_field, cx));
+        vcx.run_until_parked();
+        let under_focus = vcx.update(|window, cx| ws.read(cx).focused_panel_or_header(window, cx));
+        assert_eq!(under_focus.as_deref(), Some("Editor"));
         while in_header(vcx) != tab("Editor") {
             vcx.update(|window, cx| window.focus_next(cx));
             vcx.run_until_parked();
@@ -2729,6 +2784,7 @@ mod tests {
                     name,
                     focus: cx.focus_handle(),
                     field: cx.focus_handle(),
+                    header_field: None,
                 });
                 fields.insert(name, panel.read(cx).field.clone());
                 if name == "grid" {
@@ -2802,6 +2858,7 @@ mod tests {
                 name: "overlay",
                 focus: cx.focus_handle(),
                 field: cx.focus_handle(),
+                header_field: None,
             })
         });
         let cover = |vcx: &mut gpui::VisualTestContext, on: bool| {

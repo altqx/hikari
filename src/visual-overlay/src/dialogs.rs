@@ -3,17 +3,17 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_seams::Timecodes;
 use hikari_shell::{
-    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
+    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, guide_url, open_guide,
 };
 use hikari_visual_tools::{
-    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, ShapesEdition, Tier,
-    TrackingOptions, TrackingProblem, apply_tracking, check_tracking, parse_power_pin,
-    tracked_frames,
+    AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
+    ShapesEdition, Tier, TrackedFrames, TrackingOptions, TrackingProblem, apply_tracking,
+    check_tracking, derive_power_pin_track, parse_power_pin, tracked_frames,
 };
 
 use crate::controller::VisualToolsHandle;
 use crate::host::{editable_session_entity, session_supports_visual_tools};
-use crate::views::{family_hint_ftl, family_tooltip_ftl, translate};
+use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
 
 /// Returns the `hikari_shell::GUIDE_LINKS` panel surface ID for `family`.
 pub const fn family_guide_id(family: Family) -> &'static str {
@@ -48,6 +48,8 @@ pub struct PerspectiveTrackingDialogState {
     pub apply_enabled: bool,
     pub status_text: String,
     pub frame_count: i32,
+    pub first_frame: i32,
+    pub lines: String,
 }
 
 impl Default for PerspectiveTrackingDialogState {
@@ -63,6 +65,8 @@ impl Default for PerspectiveTrackingDialogState {
             apply_enabled: false,
             status_text: String::new(),
             frame_count: 0,
+            first_frame: 0,
+            lines: String::new(),
         }
     }
 }
@@ -87,7 +91,7 @@ fn exact_timebase_from_timecodes(tc: &Timecodes) -> LegacyTimebase {
 
 impl PerspectiveTrackingDialogState {
     /// Checks whether the perspective tracking action is enabled, returning the localized reason if not.
-    pub fn availability(cx: &App) -> Result<i32, String> {
+    pub fn availability(cx: &App) -> Result<TrackedFrames, String> {
         if !session_supports_visual_tools(cx) {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         }
@@ -105,10 +109,7 @@ impl PerspectiveTrackingDialogState {
         let Some(session_ent) = editable_session_entity(cx) else {
             return Err(translate(cx, "main-window-open-a-video-first").to_string());
         };
-        let frames = tracked_frames(session_ent.read(cx).session(), &timebase, None)
-            .map(|tf| tf.count)
-            .unwrap_or(0);
-        Ok(frames)
+        Ok(tracked_frames(session_ent.read(cx).session(), &timebase, None).unwrap_or_default())
     }
 
     /// Opens the dialog and auto-fills Power-Pin data from `clipboard_text` when valid.
@@ -118,7 +119,11 @@ impl PerspectiveTrackingDialogState {
         };
         self.visible = true;
         self.fit_flat = true;
-        self.frame_count = frames;
+        self.frame_count = frames.count;
+        self.first_frame = frames.first;
+        self.lines = editable_session_entity(cx)
+            .map(|s| crate::motion_window::lines_label(s.read(cx).session(), cx))
+            .unwrap_or_default();
         if let Some(clip_text) = clipboard_text
             && !clip_text.is_empty()
             && parse_power_pin(clip_text.as_bytes()).is_some()
@@ -261,7 +266,7 @@ impl ShapesEditorState {
     pub fn open(cx: &App) -> Self {
         let presets = cx
             .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).shape_presets())
+            .map(|h| h.0.read(cx).shape_presets().to_vec())
             .unwrap_or_else(hikari_visual_tools::default_shape_presets);
         Self {
             edition: ShapesEdition::new(presets, 0),
@@ -309,7 +314,7 @@ impl ShapesEditorState {
         if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
             let presets = self.edition.presets().to_vec();
             handle.0.update(cx, |ctrl, ccx| {
-                ctrl.set_shape_presets(presets, ccx);
+                ctrl.apply_shape_edition(presets, self.edition.renamed(), ccx);
             });
         }
     }
@@ -324,7 +329,7 @@ impl AllTagsEditorState {
     pub fn open(cx: &App) -> Self {
         let settings = cx
             .try_global::<VisualToolsHandle>()
-            .map(|h| h.0.read(cx).all_tags_settings())
+            .map(|h| h.0.read(cx).all_tags_settings().to_vec())
             .unwrap_or_else(hikari_visual_tools::default_all_tags);
         Self {
             edition: AllTagsEdition::new(settings, 0),
@@ -372,7 +377,7 @@ impl AllTagsEditorState {
         if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
             let settings = self.edition.usable();
             handle.0.update(cx, |ctrl, ccx| {
-                ctrl.set_all_tags_settings(settings, ccx);
+                ctrl.apply_tags_edition(settings, self.edition.renamed(), ccx);
             });
         }
     }
@@ -395,28 +400,27 @@ impl VisualToolGuideState {
     pub fn for_family(family: Family, cx: &App) -> Self {
         let title = translate(cx, family_tooltip_ftl(family)).to_string();
         let hint = translate(cx, family_hint_ftl(family)).to_string();
-        let (writes_tags, writes_note_ftl): (Option<&'static str>, Option<&'static str>) =
-            match family {
-                Family::Crosshair => (Some("\\pos"), Some("visual-tools-ctrl-click-writes-it")),
-                Family::Position => (Some("\\pos"), None),
-                Family::Move => (Some("\\move"), None),
-                Family::Scale => (Some("\\fscx \\fscy"), None),
-                Family::RotationZ => (Some("\\frz \\org"), None),
-                Family::RotationXY => (Some("\\frx \\fry \\org"), None),
-                Family::RectangleClip => (Some("\\clip \\iclip"), None),
-                Family::VectorClip => (Some("\\clip \\iclip"), None),
-                Family::Drawing => (Some("\\p1"), None),
-                Family::PositionShifter => {
-                    (None, Some("visual-tools-moves-the-positions-move-points"))
-                }
-                Family::Hydra => (None, Some("visual-tools-any-tag-from-its-list")),
-                Family::Perspective => (
-                    Some("\\pos \\org \\frz \\fry \\frx \\fax \\fscx \\fscy"),
-                    Some("visual-tools-and-the-border-and-shadow"),
-                ),
-                Family::Gradient => (None, Some("visual-tools-copies-of-the-line-in")),
-                Family::TextOnPath => (None, Some("visual-tools-a-line-for-each-letter")),
-            };
+        let writes_tags: Option<&'static str> = match family {
+            Family::Crosshair | Family::Position => Some("\\pos(x,y)"),
+            Family::Move => Some("\\move(x1,y1,x2,y2,t1,t2)"),
+            Family::Scale => Some("\\fscx \\fscy"),
+            Family::RotationZ => Some("\\frz \\org(x,y)"),
+            Family::RotationXY => Some("\\frx \\fry \\org(x,y)"),
+            Family::RectangleClip => Some("\\clip(x1,y1,x2,y2) \\iclip(x1,y1,x2,y2)"),
+            Family::VectorClip => Some("\\clip(m … l …)"),
+            Family::Drawing => Some("{\\p1}m … l …"),
+            Family::Perspective => Some("\\pos \\org \\frx \\fry \\frz \\fax \\fscx \\fscy"),
+            Family::PositionShifter | Family::Hydra | Family::Gradient | Family::TextOnPath => None,
+        };
+        let writes_note_ftl: Option<&'static str> = match family {
+            Family::Crosshair => Some("visual-tools-ctrl-click-writes-it"),
+            Family::PositionShifter => Some("visual-tools-moves-the-positions-move-points"),
+            Family::Hydra => Some("visual-tools-any-tag-from-its-list"),
+            Family::Perspective => Some("visual-tools-and-the-border-and-shadow"),
+            Family::Gradient => Some("visual-tools-copies-of-the-line-in"),
+            Family::TextOnPath => Some("visual-tools-a-line-for-each-letter"),
+            _ => None,
+        };
 
         let bullet_ids: &[&'static str] = match family {
             Family::Crosshair => &[
@@ -440,7 +444,7 @@ impl VisualToolGuideState {
                 "visual-tools-set-scale-by-rectangle-scales",
             ],
             Family::RotationZ => &[
-                "visual-tools-drag-round-the-origin-to",
+                "visual-tools-drag-round-the-origin-cross",
                 "visual-tools-drag-the-cross-itself-to",
                 "visual-tools-set-angle-from-2-points-a4d29775",
             ],
@@ -459,14 +463,18 @@ impl VisualToolGuideState {
                 "visual-tools-click-to-add-points-and",
                 "visual-tools-ctrl-click-selects-several-points",
                 "visual-tools-in-freehand-hold-the-button",
+                "visual-tools-invert-clip-switches-between-showing",
             ],
             Family::Drawing => &[
                 "visual-tools-choose-a-mode-move-points",
                 "visual-tools-click-to-add-points-and",
+                "visual-tools-ctrl-click-selects-several-points",
+                "visual-tools-in-freehand-hold-the-button",
                 "visual-tools-or-pick-a-shape-and",
             ],
             Family::PositionShifter => &[
                 "visual-tools-drag-to-move-everything-the",
+                "visual-tools-shift-locks-the-drag-to",
                 "visual-tools-or-type-an-amount-in",
             ],
             Family::Hydra => &[
@@ -510,12 +518,77 @@ impl VisualToolGuideState {
         }
     }
 
-    /// Opens the tool's online guide URL via [`UserGuideRouter`] if installed.
     pub fn open_online_guide(&self, cx: &App) -> String {
-        if let Some(router) = cx.try_global::<UserGuideRouter>() {
-            router.open_surface(GuideSurface::Panel, family_guide_id(self.family))
-        } else {
-            self.guide_url.clone()
-        }
+        open_guide(GuideSurface::Panel, family_guide_id(self.family), cx)
     }
+}
+
+fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
+    let Some(i18n) = cx.try_global::<hikari_shell::I18nHandle>() else {
+        return ftl_id.to_owned();
+    };
+    let mut args = hikari_i18n::FluentArgs::new();
+    args.set("arg1", i64::from(row));
+    i18n.0.read(cx).format(ftl_id, &args)
+}
+
+/// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
+pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
+    let open_first = || translate(cx, "tracking-open-a-video-first-tracking").to_string();
+    let Some(session_ent) = editable_session_entity(cx) else {
+        return Err(open_first());
+    };
+    let Some(media_handle) = cx.try_global::<MediaSessionHandle>() else {
+        return Err(open_first());
+    };
+    let media = media_handle.0.read(cx);
+    let Some(video) = media.timeline().video() else {
+        return Err(open_first());
+    };
+    let height = video.height;
+    let timecodes = media.timeline().timecodes();
+    let fps = match timecodes {
+        Timecodes::Cfr {
+            fps_num, fps_den, ..
+        } if *fps_num > 0 && *fps_den > 0 => *fps_num as f64 / *fps_den as f64,
+        Timecodes::Vfr {
+            default_frame_ms, ..
+        } if *default_frame_ms > 0.0 => 1000.0 / *default_frame_ms,
+        _ => 0.0,
+    };
+    let timebase = exact_timebase_from_timecodes(timecodes);
+    let text_measure = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .map(|reg| Arc::clone(reg.text_measure()))
+        .filter(|tm| !tm.is_noop());
+    let measure = PerspectiveTextMeasure {
+        port: text_measure.as_deref(),
+        leased: None,
+        falls_back_to_leased: None,
+    };
+    let derived = derive_power_pin_track(
+        session_ent.read(cx).session(),
+        &timebase,
+        fps,
+        height,
+        measure,
+        None,
+    );
+    let text = derived.map_err(|f| match f.problem {
+        PowerPinProblem::NoLines => translate(cx, "tracking-select-the-lines-to-copy").to_string(),
+        PowerPinProblem::Overlap => {
+            translate_row(cx, "tracking-line-overlaps-another-selected-line", f.row)
+        }
+        PowerPinProblem::Move => translate_row(cx, "tracking-line-has-move-which-a", f.row),
+        PowerPinProblem::Unmeasured => translate_row(cx, "tracking-line-s-text-can-t", f.row),
+    })?;
+    let frames = parse_power_pin(&text).map_or(0, |pin| pin.frames.len());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        String::from_utf8_lossy(&text).into_owned(),
+    ));
+    Ok(translate_count(
+        cx,
+        "tracking-copied-frame-s-of-power",
+        frames,
+    ))
 }
