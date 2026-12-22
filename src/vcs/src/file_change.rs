@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hikari_file_port::{PermitId, WriteOptions, WriteOutcome, write_atomic};
@@ -80,11 +80,13 @@ impl GitEngine {
         compared: Compared,
     ) -> Result<FileChange, VcsFailure> {
         let was_at = old_path.unwrap_or(path);
+        require_repository_path(path)?;
+        require_repository_path(was_at)?;
         let (old, new) = match &compared {
             Compared::WorkingTree => {
                 let [stored] = self.find_stored(repo, [format!(":0:{was_at}")])?;
                 let old = self.stored_as_on_disk(repo, was_at, stored)?;
-                (old, self.on_disk(&repo.join(path))?)
+                (old, self.on_disk(repo, path)?)
             }
             Compared::Staged => {
                 self.stored_sides(repo, format!("HEAD:{was_at}"), format!(":0:{path}"))?
@@ -267,7 +269,11 @@ impl GitEngine {
         Ok(version_of(out.stdout))
     }
 
-    fn on_disk(&self, path: &Path) -> Result<FileVersion, VcsFailure> {
+    fn on_disk(&self, repo: &Path, path: &str) -> Result<FileVersion, VcsFailure> {
+        if is_beyond_a_link(repo, path) {
+            return Err(outside_repository(path));
+        }
+        let path = &repo.join(path);
         let unreadable = |e: std::io::Error| {
             let message = format!("{} couldn't be read: {e}", path.display());
             VcsFailure::new(VcsProblem::NoFile, message)
@@ -320,6 +326,38 @@ impl ChangedPart<'_> {
             Self::Hunks(hunks) => revert_hunks(old, new, hunks),
         }
     }
+}
+
+fn require_repository_path(path: &str) -> Result<(), VcsFailure> {
+    let mut parts = Path::new(path).components().peekable();
+    let is_inside = parts.peek().is_some()
+        && parts.all(|part| match part {
+            Component::Normal(name) => !is_git_folder(&name.to_string_lossy()),
+            _ => false,
+        });
+    if is_inside {
+        Ok(())
+    } else {
+        Err(outside_repository(path))
+    }
+}
+
+/// Windows also reaches `.git` by its short name, and with dots or spaces after it.
+fn is_git_folder(name: &str) -> bool {
+    let name = name.trim_end_matches(['.', ' ']);
+    name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case("git~1")
+}
+
+fn is_beyond_a_link(repo: &Path, path: &str) -> bool {
+    let folders = Path::new(path).ancestors().skip(1);
+    folders
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .any(|folder| fs::symlink_metadata(repo.join(folder)).is_ok_and(|about| about.is_symlink()))
+}
+
+fn outside_repository(path: &str) -> VcsFailure {
+    let message = format!("{path} isn't a file of this repository.");
+    VcsFailure::new(VcsProblem::NoFile, message)
 }
 
 fn not_in_parts() -> VcsFailure {

@@ -182,6 +182,49 @@ fn a_part_is_refused_when_the_file_changed_the_folder_is_untrusted_or_the_fields
 }
 
 #[test]
+fn files_outside_the_repository_are_refused() {
+    let repo = TestRepo::new();
+    let absolute = repo.folder.join("a.ass").to_string_lossy().into_owned();
+    let outside = ["../a.ass", "sub/../../a.ass", &absolute, ".git/config", ""];
+    for (path, old_path) in outside
+        .iter()
+        .flat_map(|path| [(*path, None), ("a.ass", Some(*path))])
+    {
+        let compared = Compared::WorkingTree;
+        let refused = repo
+            .engine
+            .file_change(&repo.folder, path, old_path, compared);
+        assert_eq!(refused.unwrap_err().problem, VcsProblem::NoFile, "{path:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_became_a_link_is_not_followed() {
+    let (repo, elsewhere) = (TestRepo::new(), TestRepo::new());
+    fs::create_dir(repo.folder.join("sub")).unwrap();
+    repo.commit("sub/a.ass", EPISODE);
+    let edited = EPISODE.replace("First", "Mine");
+    repo.write("sub/a.ass", &edited);
+    let shown = repo.change("sub/a.ass", Compared::WorkingTree);
+
+    fs::remove_dir_all(repo.folder.join("sub")).unwrap();
+    elsewhere.write("a.ass", &edited);
+    std::os::unix::fs::symlink(&elsewhere.folder, repo.folder.join("sub")).unwrap();
+    let row = [row_with(&shown, "Mine")];
+    let part = ChangedPart::Lines(&row);
+    let compared = Compared::WorkingTree;
+    let read = repo
+        .engine
+        .file_change(&repo.folder, "sub/a.ass", None, compared);
+    assert_eq!(read.unwrap_err().problem, VcsProblem::NoFile);
+    let discarded = repo.engine.discard_part(&repo.folder, &shown, part);
+    assert_eq!(discarded.unwrap_err().problem, VcsProblem::NoFile);
+    let untouched = fs::read_to_string(elsewhere.folder.join("a.ass")).unwrap();
+    assert_eq!(untouched, edited);
+}
+
+#[test]
 fn line_endings_that_git_converts_are_no_change_and_hunks_are_stored_converted() {
     let repo = TestRepo::new();
     repo.git(&["config", "core.autocrlf", "true"]);

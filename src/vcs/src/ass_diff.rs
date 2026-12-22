@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use hikari_ass::{ass_line_text, load_ass};
@@ -1108,6 +1108,7 @@ fn chosen_rows(
     chosen: &[usize],
     sides: impl Fn(&LineDiffRow) -> (Option<usize>, Option<usize>),
 ) -> Vec<LineMove> {
+    let chosen: HashSet<usize> = chosen.iter().copied().collect();
     let rows = rows.iter().enumerate();
     rows.map(|(index, row)| {
         let (replaces, with) = sides(row);
