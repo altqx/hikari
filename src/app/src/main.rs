@@ -3,15 +3,18 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod ai_channel;
 mod ai_ports;
 #[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
+mod ai_updates;
 mod audio_wiring;
 mod automation_plugins;
 mod background_open;
 mod document_commands;
 mod lifecycle;
 mod projects;
+mod update_transport;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -399,7 +402,11 @@ fn install_ai_runtime(
         ..AiFeaturePorts::default()
     };
     ai_ports::sidecar_ports(user_folder, &mut ports);
+    let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
+    if has_ai_updater {
+        ai_updates::install(features.clone(), cx);
+    }
     let mcp_endpoint = user_folder.map(mcp_endpoint_file);
     let mcp = Arc::new(AiMcp::new(
         Arc::clone(&settings),
@@ -1040,7 +1047,6 @@ struct ShellWindow {
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
-    hotkey_capture: Entity<HotkeyCapturePopup>,
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
@@ -1072,7 +1078,6 @@ impl ShellWindow {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let toasts = cx.global::<ToastHandle>().0.clone();
-        let hotkey_capture = cx.global::<HotkeyCaptureHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
 
@@ -1222,7 +1227,6 @@ impl ShellWindow {
             sheets,
             toasts,
             context_menu,
-            hotkey_capture,
             announcements,
             _i18n_sub,
             _workspace_sub,
@@ -1250,7 +1254,6 @@ impl Render for ShellWindow {
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
             .child(self.context_menu.clone())
-            .child(self.hotkey_capture.clone())
             .child(self.announcements.read(cx).render_regions())
     }
 }

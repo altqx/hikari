@@ -16,7 +16,7 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_settings::{AutomationHotkey, HotkeyOverride, SettingValue, WindowId, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
-use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode};
+use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CommandsByKind, CustomShortcutKind,
@@ -287,6 +287,59 @@ pub fn format_accel(ks: &Keystroke) -> Option<String> {
     Some(out)
 }
 
+const SHIFTED_US_KEYS: &[(char, char)] = &[
+    (':', ';'),
+    ('<', ','),
+    ('>', '.'),
+    ('?', '/'),
+    ('"', '\''),
+    ('{', '['),
+    ('}', ']'),
+    ('|', '\\'),
+    ('~', '`'),
+    ('_', '-'),
+    ('+', '='),
+    ('!', '1'),
+    ('@', '2'),
+    ('#', '3'),
+    ('$', '4'),
+    ('%', '5'),
+    ('^', '6'),
+    ('&', '7'),
+    ('*', '8'),
+    ('(', '9'),
+    (')', '0'),
+];
+
+/// GPUI reports Shift with a digit or symbol key as the shifted character without Shift. Stored
+/// shortcuts name the unshifted US key with Shift (`"Shift-1"`), so this puts both back.
+fn with_held_shift(ks: &Keystroke, shift_held: bool) -> Cow<'_, Keystroke> {
+    let mut chars = ks.key.chars();
+    let (Some(key), None) = (chars.next(), chars.next()) else {
+        return Cow::Borrowed(ks);
+    };
+    if !shift_held || key.is_alphabetic() {
+        return Cow::Borrowed(ks);
+    }
+    let unshifted = SHIFTED_US_KEYS
+        .iter()
+        .find_map(|&(shifted, base)| (shifted == key).then_some(base))
+        .unwrap_or(key);
+    let mut ks = ks.clone();
+    ks.key = unshifted.to_string();
+    ks.modifiers.shift = true;
+    Cow::Owned(ks)
+}
+
+/// The key press now being handled, as stored shortcuts name it. Use it before [`capture_hotkey`]
+/// and [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
+pub fn pressed_keystroke<'a>(ks: &'a Keystroke, cx: &App) -> Cow<'a, Keystroke> {
+    let shift_held = cx
+        .try_global::<KeymapHandle>()
+        .is_some_and(|keymap| keymap.0.read(cx).keymap.shift_held);
+    with_held_shift(ks, shift_held)
+}
+
 /// Returns true when a focused text input should keep this keystroke rather than letting a hotkey steal it.
 pub fn text_field_owns_key(ks: &Keystroke, allow_numpad_hotkeys: bool) -> bool {
     let m = ks.modifiers;
@@ -394,6 +447,7 @@ pub struct Keymap {
     bindings: HashMap<String, [Option<String>; HOTKEY_WINDOWS]>,
     dispatch: HashMap<(HotkeyWindow, NormalizedKey), String>,
     generation: u64,
+    shift_held: bool,
 }
 
 impl Keymap {
@@ -527,7 +581,7 @@ impl Keymap {
         if in_text_field && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
-        let key = NormalizedKey::from_keystroke(ks)?;
+        let key = NormalizedKey::from_keystroke(&with_held_shift(ks, self.shift_held))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
         }
@@ -701,6 +755,10 @@ impl KeymapEntity {
 
     pub fn keymap(&self) -> &Keymap {
         &self.keymap
+    }
+
+    pub(crate) fn set_shift_held(&mut self, held: bool) {
+        self.keymap.shift_held = held;
     }
 
     pub fn hotkey_map(&self) -> &HotkeyMap {
@@ -1183,7 +1241,7 @@ impl KeymapEntity {
         if window == HotkeyWindow::Editor && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
-        let pressed = format_accel(ks)?;
+        let pressed = format_accel(&with_held_shift(ks, self.keymap.shift_held))?;
         let routed = |k: HotkeyKey| -> Option<HotkeyWindow> {
             let id = k.id;
             if k.window != HotkeyWindow::Audio {
@@ -1380,20 +1438,13 @@ impl HoveredPanelKeyRouter {
     }
 }
 
-/// Opens the global [`HotkeyCaptureHandle`] for a Shift+click shortcut gesture on a button or menu item.
-pub fn open_shortcut_gesture(
-    command_symbol: &str,
-    preferred_window: Option<HotkeyWindow>,
-    offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) -> bool {
+/// Opens the shortcut capture window for a Shift+click on a button or menu item, starting in the
+/// command's own window. Returns `false` when the symbol is unknown.
+pub fn open_shortcut_gesture(command_symbol: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(command_id) = hotkey_id_of(command_symbol) else {
         return false;
     };
-    let default_window = preferred_window.unwrap_or_else(|| hotkey_window_of(command_id));
-    open_hotkey_capture(command_id, default_window, offer_windows, mode, window, cx)
+    open_hotkey_capture(command_id, hotkey_window_of(command_id), true, window, cx)
 }
 
 /// Shift+click (primary) or Ctrl+click (`second`: the paired hotkey `id - 10`) on a panel button, as qt-final's
@@ -1413,22 +1464,14 @@ pub fn open_button_shortcut_gesture(
     if hotkey_name(id).is_none() {
         return false;
     }
-    open_hotkey_capture(
-        id,
-        hotkey_window,
-        false,
-        HotkeyCaptureMode::Compact,
-        Some(window),
-        cx,
-    )
+    open_hotkey_capture(id, hotkey_window, false, window, cx)
 }
 
 fn open_hotkey_capture(
     command_id: i32,
     default_window: HotkeyWindow,
     offer_windows: bool,
-    mode: HotkeyCaptureMode,
-    window: Option<&mut Window>,
+    window: &mut Window,
     cx: &mut App,
 ) -> bool {
     let Some(capture) = cx.try_global::<HotkeyCaptureHandle>().map(|h| h.0.clone()) else {
@@ -1442,7 +1485,6 @@ fn open_hotkey_capture(
             command_id,
             default_window,
             offer_windows,
-            mode,
             Box::new(move |accel, chosen_window, popup, cx| {
                 let conflict =
                     keymap
@@ -1472,7 +1514,6 @@ fn open_hotkey_capture(
                     });
                 }
             }),
-            None,
             window,
             cx,
         );

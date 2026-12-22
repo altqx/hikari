@@ -15,7 +15,6 @@ use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
 use crate::adapters::{I18nEntity, LocaleChanged};
 use crate::commands::CommandRegistry;
 use crate::dynamic_menu::fill_open_submenus;
-use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_help::set_menu_help;
@@ -772,12 +771,7 @@ impl MenuBarHost {
                 MenuKeyOutcome::Activate(item) => {
                     self.activate_item(item, Modifiers::default(), window, cx)
                 }
-                MenuKeyOutcome::Dismiss => {
-                    self.close(cx);
-                    if self.keyboard_title.is_some() {
-                        self.keyboard_title = Some(open);
-                    }
-                }
+                MenuKeyOutcome::Dismiss | MenuKeyOutcome::PastFirstRow => self.dismiss(cx),
                 MenuKeyOutcome::NextMenu => self.move_menu(1, cx),
                 MenuKeyOutcome::PreviousMenu => self.move_menu(-1, cx),
                 MenuKeyOutcome::Unhandled => return false,
@@ -843,14 +837,7 @@ impl MenuBarHost {
     ) {
         if shift_held {
             self.dismiss(cx);
-            let _ = open_shortcut_gesture(
-                &command_id,
-                None,
-                true,
-                HotkeyCaptureMode::Compact,
-                Some(window),
-                cx,
-            );
+            let _ = open_shortcut_gesture(&command_id, window, cx);
             return;
         }
         self.trigger_command(command_id, window, cx);

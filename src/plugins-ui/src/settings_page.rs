@@ -1056,17 +1056,6 @@ pub fn set_plugin_setting(
     Ok(())
 }
 
-/// Plugins that have a setting a Project can set, for the Project tab's page list.
-pub fn has_project_plugin_settings(cx: &App) -> bool {
-    cx.try_global::<PluginRuntimeGlobal>().is_some_and(|rt| {
-        rt.with_state(|st| {
-            st.plugins
-                .values()
-                .any(|p| p.manifest.settings.iter().any(projectable))
-        })
-    })
-}
-
 /// Registers the Settings › Plugins page (`order: 1150`, directly after Automation and before Shortcuts).
 pub struct PluginsSettingsPageRegistration;
 
@@ -1081,6 +1070,7 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
             sections: vec![SettingsSectionMeta {
                 id: Cow::Borrowed("plugins.installed"),
                 title_ftl: Cow::Borrowed("plugins-installed-plugins"),
+                literal_title: None,
                 keywords_ftl: None,
                 project: true,
                 setting_ids: Vec::new(),
@@ -1095,5 +1085,15 @@ impl SettingsPageRegistration for PluginsSettingsPageRegistration {
         cx: &mut App,
     ) -> AnyView {
         cx.new(|cx| PluginsSettingsPageView::new(state, cx)).into()
+    }
+
+    fn has_project_content(&self, cx: &App) -> bool {
+        cx.try_global::<PluginRuntimeGlobal>().is_some_and(|rt| {
+            rt.with_state(|st| {
+                st.plugins
+                    .values()
+                    .any(|plugin| plugin.manifest.settings.iter().any(projectable))
+            })
+        })
     }
 }

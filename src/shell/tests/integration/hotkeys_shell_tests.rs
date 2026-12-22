@@ -2,15 +2,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{
-    AppContext as _, BorrowAppContext as _, Context, FocusHandle, InteractiveElement as _,
-    IntoElement, Render, Styled as _, TestAppContext, Window, div,
+    AppContext as _, BorrowAppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div,
 };
 use hikari_hotkeys::{HotkeyAnswer, RegisteredPluginCommand, VIDEO_PLAY_PAUSE_ID, hotkey_id_of};
 use hikari_i18n::I18n;
 use hikari_settings::{AutomationHotkey, Defaults};
 use hikari_shell::{
-    CommandRegistry, HotkeyCaptureHandle, HotkeyWindow, Keymap, KeymapChanged, KeymapEntity,
-    KeymapHandle, SettingsEntity, install_shell_globals, parse_accel, route_shell_keys,
+    CommandRegistry, DialogHost, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, Keymap,
+    KeymapChanged, KeymapEntity, KeymapHandle, SettingsEntity, ensure_theme_initialized,
+    install_shell_globals, open_shortcut_gesture, parse_accel, route_shell_keys,
     text_field_owns_key,
 };
 
@@ -209,4 +211,77 @@ fn a_plugin_shortcut_runs_its_command_and_shows_in_its_menu_row(cx: &mut TestApp
     cx.run_until_parked();
     cx.simulate_keystrokes("ctrl-alt-h");
     assert_eq!(runs.load(Ordering::Relaxed), 1);
+}
+
+struct DialogRoot(Entity<DialogHost>);
+
+impl Render for DialogRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn shortcut_capture_takes_every_key_in_its_own_window(cx: &mut TestAppContext) {
+    let (capture, keymap) = cx.update(|cx| {
+        ensure_theme_initialized(cx);
+        install_shell_globals(cx);
+        (
+            cx.global::<HotkeyCaptureHandle>().0.clone(),
+            cx.global::<KeymapHandle>().0.clone(),
+        )
+    });
+    let (root, vcx) = cx.add_window_view(|_, cx| {
+        let i18n = cx.new(|_| I18nEntity::new(I18n::bundled()));
+        DialogRoot(cx.new(|_| DialogHost::new(i18n)))
+    });
+    let dialogs = root.read_with(vcx, |root, _| root.0.clone());
+    vcx.run_until_parked();
+    let open = |symbol: &str, vcx: &mut VisualTestContext| {
+        assert!(vcx.update(|window, cx| open_shortcut_gesture(symbol, window, cx)));
+        vcx.run_until_parked();
+        let window = dialogs
+            .read_with(vcx, |host, _| host.dialog_windows())
+            .first()
+            .copied()
+            .expect("the capture form opens in its own window");
+        VisualTestContext::from_window(window, vcx)
+    };
+    let closed = |vcx: &mut VisualTestContext| {
+        !capture.read_with(vcx, |capture, _| capture.is_open())
+            && !dialogs.read_with(vcx, |host, _| host.is_open())
+    };
+    let previous_frame_keys = |vcx: &mut VisualTestContext| {
+        keymap.read_with(vcx, |keymap, _| {
+            keymap
+                .shortcut_for("GLOBAL_PREVIOUS_FRAME", Some(HotkeyWindow::Global))
+                .map(str::to_owned)
+        })
+    };
+
+    let mut form = open("GLOBAL_PREVIOUS_FRAME", vcx);
+    assert_eq!(
+        capture.read_with(&form, |capture, _| capture.selected_window()),
+        HotkeyWindow::Global
+    );
+    form.simulate_keystrokes("ctrl-shift-f9");
+    form.run_until_parked();
+    assert!(closed(vcx));
+    assert_eq!(previous_frame_keys(vcx).as_deref(), Some("Ctrl-Shift-F9"));
+
+    let mut form = open("GLOBAL_NEXT_FRAME", vcx);
+    let on_keys = |form: &mut VisualTestContext| {
+        form.update(|window, cx| capture.read(cx).keys_focus_handle().is_focused(window))
+    };
+    form.simulate_keystrokes("tab");
+    assert!(on_keys(&mut form), "Tab is a key to capture");
+    form.simulate_keystrokes("ctrl-shift-f9");
+    form.run_until_parked();
+    assert!(capture.read_with(&form, |capture, _| capture.conflict().is_some()));
+    form.simulate_keystrokes("tab");
+    assert!(!on_keys(&mut form), "Tab reaches the answers to a conflict");
+    form.simulate_keystrokes("escape");
+    form.run_until_parked();
+    assert!(closed(vcx));
+    assert_eq!(previous_frame_keys(vcx).as_deref(), Some("Ctrl-Shift-F9"));
 }

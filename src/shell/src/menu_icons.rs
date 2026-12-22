@@ -328,7 +328,6 @@ const MENU_ICON_ROLES: &[(&str, &str)] = &[
     ("main-window-timing-helpers", "timing-helpers"),
     ("main-window-tracking", "tracking"),
     ("main-window-unload-video", "close-video"),
-    ("main-window-video", "open-video"),
     ("main-window-what-s-new-fd8b2ba2", "whats-new"),
     ("main-window-zoom-level", "zoom"),
     ("position-align-and-distribute", "align-distribute"),
