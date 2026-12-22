@@ -168,7 +168,7 @@ impl MarketClient {
         };
         let picture = image::load_from_memory(&file.data).ok()?;
         let mut picture = picture.thumbnail(width, height).into_rgba8();
-        for pixel in picture.chunks_exact_mut(4) {
+        for pixel in picture.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))

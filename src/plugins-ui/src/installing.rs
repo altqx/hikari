@@ -38,9 +38,11 @@ use crate::wiring::{
     PLUGIN_API_VERSION, PluginsPanelRequest, ask, load_plugin, plugin_name, plugins_changed, tr,
 };
 
+pub type PluginHook = dyn Fn(&str, &mut App);
+
 /// Ends everything the app runs from a plugin's folder, before its files change.
 #[derive(Clone)]
-pub struct PluginFilesGuard(pub Rc<dyn Fn(&str, &mut App)>);
+pub struct PluginFilesGuard(pub Rc<PluginHook>);
 
 impl Global for PluginFilesGuard {}
 
