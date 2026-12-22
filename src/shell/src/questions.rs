@@ -7,7 +7,7 @@ use crate::popup_kit::{
     MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoiceRole,
 };
 use crate::seams_adapters::{I18nHandle, SettingsHandle};
-use crate::shell_windows::{command_window, main_window_of, shell_window_of};
+use crate::shell_windows::{command_window, shell_window_handle, shell_window_of};
 
 const PROFILE: WindowId = WindowId(0);
 
@@ -171,7 +171,8 @@ fn window_to_ask_over(window: Option<AnyWindowHandle>, cx: &mut App) -> Option<g
         Some(shell) => shell,
         None => command_window(None, cx)?,
     };
-    main_window_of(shell, cx).filter(|window| has_layer(window, cx))
+    let main = shell_window_handle(shell, cx)?.window_id();
+    has_layer(&main, cx).then_some(main)
 }
 
 fn show_next(over: gpui::WindowId, cx: &mut App) {

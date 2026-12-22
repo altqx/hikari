@@ -30,7 +30,14 @@ use crate::app_log::{LogSeverity, notice as log_notice};
 use crate::i18n_layout::LayoutDirection;
 
 mod workspace_reference;
+mod workspace_tabs;
 mod workspace_windows;
+
+pub(crate) use workspace_tabs::run_view_command;
+use workspace_tabs::{ShownView, ViewTab};
+pub use workspace_tabs::{
+    TabId, TabView, ViewTabId, ViewTabState, ask_view_to_close, open_view_tab,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsChanged {
@@ -1389,7 +1396,11 @@ struct DocumentMeta {
 pub struct WorkspaceEntity {
     sessions: HashMap<DocumentId, Entity<DocumentSessionEntity>>,
     meta: HashMap<DocumentId, DocumentMeta>,
+    tab_order: Vec<TabId>,
     open_order: Vec<DocumentId>,
+    views: HashMap<ViewTabId, ViewTab>,
+    shown_views: HashMap<WindowId, ShownView>,
+    next_view: u64,
     active: Option<DocumentId>,
     active_window: WindowId,
     other_active: HashMap<WindowId, DocumentId>,
@@ -1429,7 +1440,11 @@ impl WorkspaceEntity {
         Self {
             sessions: HashMap::new(),
             meta: HashMap::new(),
+            tab_order: Vec::new(),
             open_order: Vec::new(),
+            views: HashMap::new(),
+            shown_views: HashMap::new(),
+            next_view: 0,
             active: None,
             active_window: WindowId(0),
             other_active: HashMap::new(),
@@ -1694,7 +1709,7 @@ impl WorkspaceEntity {
                 last_save: None,
             },
         );
-        self.open_order.push(id);
+        self.edit_tabs(|tabs| tabs.push(id.into()));
         self.document_windows.insert(id, window);
         cx.emit(WorkspaceChanged::Opened(id));
         self.show_in(window, Some(id), cx);
@@ -1794,14 +1809,7 @@ impl WorkspaceEntity {
         }
         self.meta.remove(&id);
         self.titles.remove(&id);
-        let at = self.tab_index(id);
-        self.open_order.retain(|&d| d != id);
-        if let Some(window) = self.document_windows.remove(&id)
-            && self.active_in(window) == Some(id)
-        {
-            let next = self.tab_taking_place(window, at);
-            self.show_in(window, next, cx);
-        }
+        self.drop_tab(id.into(), cx);
         self.reference_after_close(id, cx);
         cx.emit(WorkspaceChanged::Closed(id));
         cx.notify();
