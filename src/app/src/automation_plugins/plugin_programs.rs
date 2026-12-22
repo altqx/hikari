@@ -376,6 +376,7 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
             stream,
             data,
             encoding,
+            waiting,
         }) => emit_program_event(
             "program.output",
             json!({
@@ -384,6 +385,7 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
                 "data": data,
                 "encoding": encoding.as_str(),
             }),
+            Some(waiting),
             &plugin_id,
             cx,
         ),
@@ -395,6 +397,7 @@ fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
         }) => emit_program_event(
             "program.exited",
             json!({ "process": process, "exitCode": exit_code, "stopped": stopped }),
+            None,
             &plugin_id,
             cx,
         ),

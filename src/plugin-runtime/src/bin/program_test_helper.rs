@@ -58,6 +58,16 @@ fn main() -> ExitCode {
             let _ = out.flush();
             ExitCode::SUCCESS
         }
+        "count" => {
+            let mut out = io::stdout().lock();
+            for line in 0..66 * 1024 {
+                if writeln!(out, "{line:<1023}").is_err() {
+                    break;
+                }
+            }
+            let _ = out.flush();
+            ExitCode::SUCCESS
+        }
         "noisy" => {
             let mut err = io::stderr().lock();
             for i in 0..50 {

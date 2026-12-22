@@ -7,6 +7,7 @@ use futures::channel::mpsc;
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Subscription, Task};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::ServiceReply;
+use hikari_plugin_runtime::backlog::Waiting;
 use hikari_plugin_runtime::process::{
     HostLaunchConfig, HostLauncher, HostMessage, HostMessageSink, Notice, PendingCall,
     PluginProcess, ProcessState, StopReason, Via, Work,
@@ -277,9 +278,15 @@ pub fn deliver_to_plugin(
 }
 
 /// Queues an event of a program the plugin started, see [`PluginProcess::deliver_program_event`].
-pub(crate) fn deliver_program_event(plugin: &str, event: &str, data: Value, cx: &mut App) {
+pub(crate) fn deliver_program_event(
+    plugin: &str,
+    event: &str,
+    data: Value,
+    waiting: Option<Waiting>,
+    cx: &mut App,
+) {
     with_process(plugin, cx, |process, now| {
-        process.deliver_program_event(event, data, now);
+        process.deliver_program_event(event, data, waiting, now);
     });
 }
 

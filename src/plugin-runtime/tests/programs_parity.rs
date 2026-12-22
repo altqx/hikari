@@ -17,8 +17,8 @@ use hikari_plugin_protocol::manifest::{
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::package::this_platform;
 use hikari_plugin_runtime::programs::{
-    HandedFile, PluginProgramContext, PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent,
-    ProgramRunRequest,
+    HandedFile, MAX_EVENT_CHUNK_BYTES, MAX_WAITING_OUTPUT_BYTES, PluginProgramContext,
+    PluginPrograms, ProgramCaller, ProgramEncoding, ProgramEvent, ProgramRunRequest,
 };
 use hikari_seams::{
     ProcessHandle, ProcessStart, SandboxCoverage, SandboxLauncher, SandboxProfile, StartedProcess,
@@ -155,6 +155,7 @@ impl ProgramsFixture {
             make_prog("read", &["read"]),
             make_prog("flood", &["flood"]),
             make_prog("noisy", &["noisy"]),
+            make_prog("count", &["count"]),
             make_prog("sleep", &["sleep"]),
             Program {
                 network: true,
@@ -511,6 +512,49 @@ fn a_started_program_talks_through_events() {
         .send(&ProgramsFixture::caller(), &proc_id, Some("x"), false)
         .unwrap_err();
     assert_eq!(after.code(), "not_found");
+}
+
+#[test]
+fn a_program_waits_for_a_slow_plugin_and_loses_nothing() {
+    let f = ProgramsFixture::new("prog-slow-plugin");
+    let caller = ProgramsFixture::caller();
+    let request = ProgramRunRequest {
+        program: "count".to_owned(),
+        ..Default::default()
+    };
+    let process = f.programs.start(&caller, &request).unwrap();
+    let waiting = |events: &[ProgramEvent]| -> usize {
+        let sizes = events.iter().map(|event| match event {
+            ProgramEvent::Output { data, .. } => data.len(),
+            ProgramEvent::Exited { .. } => 0,
+        });
+        sizes.sum()
+    };
+    f.wait_for_events(|events| waiting(events) > MAX_WAITING_OUTPUT_BYTES - MAX_EVENT_CHUNK_BYTES);
+
+    let unread = "x".repeat(4 * 1024 * 1024);
+    f.programs
+        .send(&caller, &process, Some(&unread), false)
+        .unwrap();
+
+    let mut wrote = String::new();
+    let mut exit = None;
+    while exit.is_none() {
+        f.wait_for_events(|events| !events.is_empty());
+        let events = std::mem::take(&mut *f.events.lock().unwrap());
+        assert!(waiting(&events) <= MAX_WAITING_OUTPUT_BYTES);
+        for event in events {
+            assert_eq!(exit, None);
+            match event {
+                ProgramEvent::Output { data, .. } => wrote.push_str(&data),
+                ProgramEvent::Exited { exit_code, .. } => exit = Some(exit_code),
+            }
+        }
+    }
+    assert_eq!(exit, Some(0));
+    assert_eq!(wrote.lines().count(), 66 * 1024);
+    let in_order = |(at, line): (usize, &str)| line.split(' ').next() == Some(&at.to_string());
+    assert!(wrote.lines().enumerate().all(in_order));
 }
 
 #[test]

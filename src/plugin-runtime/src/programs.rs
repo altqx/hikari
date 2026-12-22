@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use hikari_plugin_protocol::manifest::{Confinement, Manifest, ProgramRun};
 use hikari_seams::{ProcessHandle, ProcessStart, SandboxProfile, StartedProcess};
 use serde_json::{Map, Value};
 
+use crate::backlog::{Backlog, Waiting};
 use crate::confinement::{
     ProgramConfinement, StartRefusal, base_environment, program_profile_name, start_confined,
 };
@@ -20,6 +21,9 @@ use crate::package::this_platform;
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EVENT_CHUNK_BYTES: usize = 64 * 1024;
+/// A program stops being read while this much of its plugin's program output waits.
+pub const MAX_WAITING_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_WAITING_INPUT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_STDERR_LINES_PER_MINUTE: usize = 20;
 pub const DEFAULT_TIMEOUT_MS: u64 = 60_000;
 pub const MAX_TIMEOUT_MS: u64 = 86_400_000;
@@ -109,7 +113,7 @@ impl ProgramError {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum ProgramEvent {
     Output {
         plugin_id: String,
@@ -117,6 +121,8 @@ pub enum ProgramEvent {
         stream: &'static str,
         data: String,
         encoding: ProgramEncoding,
+        /// Drop this once the plugin took the output.
+        waiting: Waiting,
     },
     Exited {
         plugin_id: String,
@@ -188,12 +194,52 @@ impl PluginLog {
     }
 }
 
+struct ProgramInput {
+    writes: mpsc::Sender<(Vec<u8>, Waiting)>,
+    backlog: Arc<Backlog>,
+}
+
+impl ProgramInput {
+    fn new(mut stdin: Box<dyn Write + Send>) -> Self {
+        let (writes, wanted) = mpsc::channel::<(Vec<u8>, Waiting)>();
+        thread::spawn(move || {
+            for (bytes, _waiting) in wanted {
+                if stdin
+                    .write_all(&bytes)
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        Self {
+            writes,
+            backlog: Backlog::new(MAX_WAITING_INPUT_BYTES),
+        }
+    }
+
+    fn send(&self, bytes: Vec<u8>) -> Result<(), ProgramError> {
+        let refused = |reason: &str, message: &str| ProgramError::Refused {
+            reason: reason.to_owned(),
+            message: message.to_owned(),
+        };
+        let waiting = self
+            .backlog
+            .try_add(bytes.len())
+            .ok_or_else(|| refused("too_much", "the program hasn't read its earlier input yet"))?;
+        self.writes
+            .send((bytes, waiting))
+            .map_err(|_| refused("write_failed", "the program no longer reads its stdin"))
+    }
+}
+
 type SharedChild = Arc<Mutex<Box<dyn ProcessHandle>>>;
 
 struct RunningProcess {
     plugin_id: String,
     child: SharedChild,
-    stdin: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+    stdin: Option<ProgramInput>,
     encoding: ProgramEncoding,
     stopped: Arc<AtomicBool>,
 }
@@ -202,6 +248,7 @@ struct RunningProcess {
 struct StartedTable {
     processes: BTreeMap<String, RunningProcess>,
     runs_stopped: BTreeMap<String, Arc<AtomicBool>>,
+    output: BTreeMap<String, Arc<Backlog>>,
     reserved: BTreeMap<String, usize>,
 }
 
@@ -415,6 +462,14 @@ impl PluginPrograms {
     ) -> thread::JoinHandle<()> {
         let (plugin_id, process) = (plugin_id.to_owned(), process.to_owned());
         let (sink, log) = (Arc::clone(&self.event_sink), self.log.clone());
+        let backlog = Arc::clone(
+            self.started
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .output
+                .entry(plugin_id.clone())
+                .or_insert_with(|| Backlog::new(MAX_WAITING_OUTPUT_BYTES)),
+        );
         thread::spawn(move || {
             let mut characters = Utf8Pieces::default();
             let mut lines = LogLines::default();
@@ -431,6 +486,7 @@ impl PluginPrograms {
                         plugin_id: plugin_id.clone(),
                         process: process.clone(),
                         stream,
+                        waiting: backlog.add(data.len()),
                         data,
                         encoding,
                     });
@@ -605,7 +661,7 @@ impl PluginPrograms {
             stderr: stderr_pipe,
         } = self.start_process(plugin_id, req)?;
 
-        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let stdin = Some(ProgramInput::new(stdin));
         let proc_id = format!("proc-{}", PROCESS_SEQ.fetch_add(1, Ordering::Relaxed));
         let child_arc = Arc::new(Mutex::new(child));
         let stopped = Arc::new(AtomicBool::new(false));
@@ -655,7 +711,7 @@ impl PluginPrograms {
         Ok(proc_id)
     }
 
-    /// Writes `data` to a started process's stdin and optionally closes stdin.
+    /// Queues `data` for a started process's stdin and optionally closes stdin after it. Never waits for the program.
     pub fn send(
         &self,
         caller: &ProgramCaller,
@@ -664,37 +720,29 @@ impl PluginPrograms {
         close: bool,
     ) -> Result<(), ProgramError> {
         let plugin_id = self.authorize(caller)?;
-        let (stdin_arc, encoding) = {
-            let table = self.started.lock().unwrap();
-            let entry = table
-                .processes
-                .get(process)
-                .filter(|entry| entry.plugin_id == plugin_id)
-                .ok_or_else(|| ProgramError::NotFound(format!("unknown process {process}")))?;
-            (Arc::clone(&entry.stdin), entry.encoding)
-        };
-        let bytes = match (data, encoding) {
+        let mut table = self.started.lock().unwrap();
+        let entry = table
+            .processes
+            .get_mut(process)
+            .filter(|entry| entry.plugin_id == plugin_id)
+            .ok_or_else(|| ProgramError::NotFound(format!("unknown process {process}")))?;
+        let bytes = match (data, entry.encoding) {
             (None, _) => Vec::new(),
             (Some(text), ProgramEncoding::Utf8) => text.as_bytes().to_vec(),
             (Some(text), ProgramEncoding::Base64) => b64_decode(text.as_bytes())
                 .ok_or_else(|| ProgramError::InvalidParams("data isn't base64.".to_owned()))?,
         };
-        let mut stdin_guard = stdin_arc.lock().unwrap();
         if !bytes.is_empty() {
-            let Some(stdin) = stdin_guard.as_mut() else {
+            let Some(stdin) = &entry.stdin else {
                 return Err(ProgramError::Refused {
                     reason: "closed".to_owned(),
                     message: "process stdin is already closed".to_owned(),
                 });
             };
-            stdin.write_all(&bytes).map_err(|e| ProgramError::Refused {
-                reason: "write_failed".to_owned(),
-                message: format!("stdin write failed: {e}"),
-            })?;
-            let _ = stdin.flush();
+            stdin.send(bytes)?;
         }
         if close {
-            *stdin_guard = None;
+            entry.stdin = None;
         }
         Ok(())
     }
@@ -717,9 +765,6 @@ impl PluginPrograms {
             entry.stopped.store(true, Ordering::SeqCst);
             if let Ok(mut child) = entry.child.lock() {
                 child.kill_tree();
-            }
-            if let Ok(mut stdin) = entry.stdin.try_lock() {
-                *stdin = None;
             }
         }
         Ok(())
@@ -762,9 +807,6 @@ impl PluginPrograms {
             if let Ok(mut child) = p.child.lock() {
                 child.kill_tree();
             }
-            if let Ok(mut stdin) = p.stdin.try_lock() {
-                *stdin = None;
-            }
         }
     }
 
@@ -783,9 +825,6 @@ impl PluginPrograms {
             p.stopped.store(true, Ordering::SeqCst);
             if let Ok(mut child) = p.child.lock() {
                 child.kill_tree();
-            }
-            if let Ok(mut stdin) = p.stdin.try_lock() {
-                *stdin = None;
             }
         }
     }

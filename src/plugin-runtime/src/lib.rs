@@ -2,6 +2,7 @@
 
 pub mod api_hosts;
 pub mod archive;
+pub mod backlog;
 pub mod confinement;
 pub mod installer;
 pub mod marketplace;
