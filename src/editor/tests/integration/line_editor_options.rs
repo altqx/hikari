@@ -143,7 +143,7 @@ fn ime_composition_and_focus_jump_work_on_ass_text_input(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn draft_flush_hook_commits_pending_draft_before_undo(cx: &mut TestAppContext) {
+fn undo_commits_the_pending_draft_first(cx: &mut TestAppContext) {
     let (panel, vcx) = build_panel(cx);
     open_sample_line(vcx, 0);
 

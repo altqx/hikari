@@ -41,6 +41,7 @@ use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
     update_global_occlusion,
 };
+use crate::popup_kit::{NoticeSeverity, message_body};
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -534,6 +535,10 @@ pub struct DialogSpec {
     pub id: String,
     pub title_ftl: Cow<'static, str>,
     pub message: Option<SharedString>,
+    /// Smaller, muted text under the message.
+    pub detail: Option<SharedString>,
+    /// The icon beside the message, as qt-final's `MessageBox` severity.
+    pub severity: NoticeSeverity,
     pub body: Option<AnyView>,
     pub buttons: Vec<DialogButton>,
     pub button_state: Option<DialogButtonState>,
@@ -552,6 +557,8 @@ impl DialogSpec {
             id: id.into(),
             title_ftl: title_ftl.into(),
             message: None,
+            detail: None,
+            severity: NoticeSeverity::default(),
             body: None,
             buttons: Vec::new(),
             button_state: None,
@@ -575,6 +582,16 @@ impl DialogSpec {
 
     pub fn message(mut self, message: impl Into<SharedString>) -> Self {
         self.message = Some(message.into());
+        self
+    }
+
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn severity(mut self, severity: NoticeSeverity) -> Self {
+        self.severity = severity;
         self
     }
 
@@ -634,10 +651,27 @@ impl DialogSpec {
     fn default_slot(&self) -> Option<usize> {
         match &self.default_button {
             Some(id) => self.buttons.iter().position(|b| b.id == *id),
-            None => self
-                .buttons
-                .iter()
-                .position(|b| b.role == DialogButtonRole::Primary),
+            None => {
+                let first = |role| self.buttons.iter().position(|b| b.role == role);
+                first(DialogButtonRole::Primary)
+                    .or_else(|| first(DialogButtonRole::Cancel).filter(|_| self.is_message_box()))
+            }
+        }
+    }
+
+    fn is_message_box(&self) -> bool {
+        self.message.is_some() && self.body.is_none()
+    }
+
+    /// In qt-final's `MessageBox` the filled button is the default one, Cancel included.
+    fn button_kind(&self, index: usize) -> ButtonKind {
+        let role = self.buttons[index].role;
+        if !self.is_message_box() || role == DialogButtonRole::Danger {
+            role.button_kind()
+        } else if self.default_slot() == Some(index) {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Normal
         }
     }
 
@@ -846,20 +880,21 @@ pub(crate) fn dialog_host_of(window: WindowId, cx: &gpui::App) -> Option<Entity<
     })
 }
 
+pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
+    let hosts = &cx.try_global::<DialogHosts>()?.0;
+    hosts.values().find_map(WeakEntity::upgrade)
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
-/// `DialogWindow`. `window` must render a [`DialogHost`], which measures the dialog before
-/// its window opens; `None` when it doesn't.
+/// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
+/// measures the dialog before its window opens. `None` when there is no host.
 pub fn open_dialog_window<V: DialogContent>(
     window: &mut Window,
     cx: &mut gpui::App,
     view: Entity<V>,
     spec: DialogWindowSpec,
 ) -> Option<DialogWindowHandle> {
-    let host = cx
-        .try_global::<DialogHosts>()?
-        .0
-        .get(&window.window_handle().window_id())?
-        .upgrade()?;
+    let host = dialog_host_of(window.window_handle().window_id(), cx)?;
     let parts = view.clone();
     let footer: FooterParts = Rc::new(move |window, cx| {
         parts.update(cx, |view, cx| {
@@ -1189,6 +1224,7 @@ impl DialogHost {
         )
         .windowed(frame)
         .direction(self.i18n.read(cx).direction())
+        .grows(facts.resizable && facts.smallest_height.is_none())
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
@@ -1226,7 +1262,16 @@ impl DialogHost {
         match &dialog.body {
             DialogBody::Spec { spec, button_focus } => {
                 if let Some(msg) = &spec.message {
-                    card = card.body(div().max_w(px(420.0)).child(msg.clone()));
+                    let dir = self.i18n.read(cx).direction();
+                    card = card.body(message_body(
+                        spec.severity,
+                        msg.clone(),
+                        spec.detail.clone(),
+                        None,
+                        dir,
+                        window,
+                        cx,
+                    ));
                 }
                 if let Some(body) = &spec.body {
                     card = card.body(body.clone());
@@ -1248,11 +1293,11 @@ impl DialogHost {
                 let roles: Vec<FooterRole> =
                     buttons.iter().map(|(_, _, r, _)| r.footer_role()).collect();
                 for index in footer_order(&roles) {
-                    let (btn_id, label, role, enabled) = buttons[index].clone();
+                    let (btn_id, label, _, enabled) = buttons[index].clone();
                     let min_width = spec.button_min_widths.get(btn_id.as_str()).copied();
                     let chooser = entity.clone();
                     let mut button = Button::new(("hikari-dialog-btn", index), label)
-                        .kind(role.button_kind())
+                        .kind(spec.button_kind(index))
                         .disabled(!enabled)
                         .track_focus(&button_focus[index])
                         .on_click(move |_, _, cx| {
@@ -1396,7 +1441,7 @@ pub(crate) fn measure_then_open(
 ) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
-            let opener = crate::bounds_on_screen(window, cx);
+            let opener = window.bounds();
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
@@ -1573,9 +1618,8 @@ pub(crate) fn close_dialog_window(
     let dialog_id = dialog_id.to_owned();
     cx.defer(move |cx| {
         let shown = dialog
-            .update(cx, |_, window, cx| {
-                (!window.is_maximized() && !window.is_fullscreen())
-                    .then(|| crate::bounds_on_screen(window, cx))
+            .update(cx, |_, window, _| {
+                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.bounds())
             })
             .ok()
             .flatten();

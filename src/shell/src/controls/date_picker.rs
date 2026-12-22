@@ -40,6 +40,16 @@ const WEEKDAY_KEYS: [&str; 7] = [
     "main-window-weekday-sat",
 ];
 
+const LONG_WEEKDAY_KEYS: [&str; 7] = [
+    "main-window-sunday",
+    "main-window-monday",
+    "main-window-tuesday",
+    "main-window-wednesday",
+    "main-window-thursday",
+    "main-window-friday",
+    "main-window-saturday",
+];
+
 const CELL_SPACING: f32 = 6.0;
 const CELL_HEIGHT: f32 = 28.0;
 const GRID_WIDTH: f32 = 7.0 * 32.0;
@@ -294,6 +304,26 @@ impl DatePicker {
         &self.field
     }
 
+    fn long_date(&self, date: CalendarDate, cx: &App) -> SharedString {
+        let mut args = hikari_i18n::FluentArgs::new();
+        args.set(
+            "weekday",
+            self.text(LONG_WEEKDAY_KEYS[usize::from(date.weekday())], cx)
+                .to_string(),
+        );
+        args.set(
+            "month",
+            self.text(MONTH_KEYS[usize::from(date.month) - 1], cx)
+                .to_string(),
+        );
+        args.set("day", date.day.to_string());
+        args.set("year", date.year.to_string());
+        self.i18n
+            .read(cx)
+            .format("main-window-long-date", &args)
+            .into()
+    }
+
     fn pattern(&self, cx: &App) -> &'static str {
         short_date_pattern(self.i18n.read(cx).locale())
     }
@@ -462,10 +492,8 @@ impl DatePicker {
                     let mut cell = div()
                         .id(("date-picker-day", row * 7 + col))
                         .role(accesskit::Role::Cell)
-                        .aria_label(SharedString::from(format_date(
-                            day,
-                            short_date_pattern(&locale),
-                        )))
+                        .aria_label(self.long_date(day, cx))
+                        .aria_selected(chosen)
                         .relative()
                         .flex_1()
                         .flex_basis(px(0.0))

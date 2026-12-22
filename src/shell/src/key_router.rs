@@ -1,6 +1,6 @@
 use gpui::{
-    App, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent, Keystroke,
-    ModifiersChangedEvent, Subscription, Window, WindowId,
+    App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent,
+    Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
 use serde_json::Value;
 
@@ -181,4 +181,44 @@ pub fn route_shell_keys<E: InteractiveElement>(element: E) -> E {
             }
         })
         .on_modifiers_changed(show_mnemonics)
+}
+
+/// Gives `fallback` the focus while the window is active and no drawn element has it. Without a
+/// focused element GPUI sends keys to the window's root only, so [`route_shell_keys`] would get
+/// none. `fallback` must be tracked by an element inside the routed one.
+pub fn keep_shell_keys_reachable<T: 'static>(
+    fallback: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Subscription {
+    let after_loss = fallback.clone();
+    let focus_lost = cx.on_focus_lost(window, move |_, window, cx| {
+        if window.is_window_active() {
+            window.focus(&after_loss, cx);
+        } else {
+            window.blur(cx);
+        }
+        window.defer(cx, |window, _| window.refresh());
+    });
+    focus_if_none(fallback, window, cx);
+    let fallback = fallback.clone();
+    let activation = cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            if fallback.is_focused(window) {
+                window.blur(cx);
+            }
+            return;
+        }
+        focus_if_none(&fallback, window, cx);
+    });
+    Subscription::join(focus_lost, activation)
+}
+
+fn focus_if_none(fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let fallback = fallback.clone();
+    window.defer(cx, move |window, cx| {
+        if window.is_window_active() && window.focused(cx).is_none() {
+            window.focus(&fallback, cx);
+        }
+    });
 }

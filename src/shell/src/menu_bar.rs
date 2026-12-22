@@ -3,10 +3,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Bounds, Context, Entity, EventEmitter, FocusHandle, HighlightStyle, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size,
-    StyledText, Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*,
-    px,
+    AnyView, App, Bounds, Context, Entity, EventEmitter, HighlightStyle, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Size, StyledText,
+    Subscription, UnderlineStyle, Window, WindowId, accesskit, canvas, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
 use hikari_i18n::I18n;
@@ -499,7 +498,6 @@ pub struct MenuBarHost {
     cached_top_labels: Vec<SharedString>,
     cached_top_mnemonics: Vec<Option<std::ops::Range<usize>>>,
     title_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
-    focus: Option<FocusHandle>,
     window_id: Option<WindowId>,
     occlusion_id: Option<OcclusionId>,
     _i18n_sub: Option<Subscription>,
@@ -524,7 +522,6 @@ impl MenuBarHost {
             cached_top_labels: Vec::new(),
             cached_top_mnemonics: Vec::new(),
             title_bounds: Rc::default(),
-            focus: None,
             window_id: None,
             occlusion_id: None,
             _i18n_sub: None,
@@ -988,15 +985,6 @@ impl Render for MenuBarHost {
             self.window_id = Some(win_id);
         }
         register_menu_bar(win_id, cx.entity().downgrade(), cx);
-        let focus_handle = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        if window.focused(cx).is_none() {
-            let focus = focus_handle.clone();
-            window.defer(cx, move |window, cx| {
-                if window.focused(cx).is_none() {
-                    window.focus(&focus, cx);
-                }
-            });
-        }
         if self._i18n_sub.is_none() {
             self._i18n_sub = Some(cx.subscribe(&self.i18n, |_, _, _: &LocaleChanged, cx| {
                 cx.notify();
@@ -1018,7 +1006,6 @@ impl Render for MenuBarHost {
         );
         let mut bar = div()
             .id("hikari-menu-bar")
-            .track_focus(&focus_handle)
             .a11y_menu_bar(menu_bar_name)
             .flex()
             .flex_row_for(dir)

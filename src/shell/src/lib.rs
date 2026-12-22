@@ -61,6 +61,7 @@ pub mod video_overlay;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
+pub mod window_spelling;
 
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
@@ -99,11 +100,11 @@ pub use editbox_selection::{
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
-    OpenFolderRequest, SaveFileRequest, VIDEO_EXTENSIONS, all_files_filter, audio_filters,
-    ensure_default_extension, filter_matching_paths, is_video_extension, keyframes_filters,
-    lyrics_filters, path_to_file_url, picker_folder, session_load_filters, session_save_filters,
-    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
-    with_picker_folder,
+    OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
+    audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
+    is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
+    session_load_filters, session_save_filters, subtitles_filters, text_filters, timecodes_filters,
+    video_file_patterns, video_filters, with_picker_folder,
 };
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
@@ -143,8 +144,8 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context,
-    route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, keep_shell_keys_reachable,
+    key_dispatch_context, route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -221,8 +222,8 @@ pub use popup_kit::{
     ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu, is_leap_year,
 };
 pub use popup_window::{
-    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
-    resize_popup_window,
+    PopupHold, PopupSide, PopupWindowSpec, close_on_focus_loss, hold_popups_open,
+    open_popup_window, popup_needs_window, popup_window_bounds, resize_popup_window,
 };
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
 pub use projects::{
@@ -278,10 +279,13 @@ pub use widgets::{
     link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
-    TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
-    WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
-    granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
+    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
+    classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
+    system_title_bar_by_default, uses_system_title_bar,
+};
+pub use window_spelling::{
+    WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
 };
 
 use gpui::AppContext as _;
