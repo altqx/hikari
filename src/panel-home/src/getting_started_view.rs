@@ -25,7 +25,7 @@ use hikari_settings::{
 use hikari_shell::widgets::icon;
 use hikari_shell::window_frame::{Desktop, uses_system_title_bar};
 use hikari_shell::{
-    CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
+    CommandRegistry, DialogAction, DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle,
     LayoutDirection, LocaleDirectionExt as _, Modality, PopupDropdownOutcome, PopupDropdownSpec,
     PushButtonKind, SettingsHandle, active_theme, check_box, colour_to_rgba, icon_text_button,
     link_button, open_dialog_window, open_popup_dropdown, push_button, segmented_buttons,
@@ -231,7 +231,7 @@ pub fn open_getting_started(
     let next_focus = view.read(cx).next_focus.clone();
     let next = view.clone();
     let closed = view.clone();
-    let on_closed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+    let on_closed: DialogAction = Rc::new(move |window, cx| {
         let outcome = closed.update(cx, |this, cx| this.outcome(cx));
         on_outcome(outcome, window, cx);
     });
