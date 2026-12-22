@@ -374,6 +374,10 @@ impl<'a> Actions<'a> {
         clone_repository(self.source_control, window, cx);
     }
 
+    pub fn refresh(&self, cx: &App) {
+        self.source_control.read(cx).refresh(self.shell);
+    }
+
     pub fn show_in_folder(&self, cx: &App) {
         if let Some(repo) = self.current(cx) {
             cx.reveal_path(&repo.root);

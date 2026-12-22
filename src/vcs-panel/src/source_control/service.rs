@@ -49,6 +49,8 @@ pub struct Repository {
     pub snapshot: Option<RepoSnapshot>,
     pub groups: ChangeGroups,
     pub cannot_read: Option<VcsFailure>,
+    /// Changes made by other programs show only after a refresh.
+    pub is_unwatched: bool,
     /// The commit message being written.
     pub message: String,
     /// Something is under way that no other change may cross, such as a commit or a switch.
@@ -251,6 +253,12 @@ impl SourceControl {
             repo.session.set_engine(engine);
         }
         cx.notify();
+    }
+
+    pub fn refresh(&self, window: WindowId) {
+        if let Some(repo) = self.current(window) {
+            repo.session.refresh();
+        }
     }
 
     fn engine_for(&self, root: &Path, cx: &App) -> GitEngine {
@@ -487,6 +495,7 @@ impl SourceControl {
             snapshot: None,
             groups: ChangeGroups::default(),
             cannot_read: None,
+            is_unwatched: false,
             message,
             is_busy: false,
             jobs: Vec::new(),
@@ -506,7 +515,7 @@ impl SourceControl {
                 repo.cannot_read = None;
             }
             RepoEvent::CannotRead(failure) => repo.cannot_read = Some(failure),
-            RepoEvent::CannotWatch(_) => {}
+            RepoEvent::CannotWatch(_) => repo.is_unwatched = true,
             RepoEvent::JobStarted(id) => {
                 if let Some(job) = repo.jobs.iter_mut().find(|job| job.id == id) {
                     job.started = Some(Instant::now());

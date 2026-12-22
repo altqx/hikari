@@ -304,8 +304,9 @@ const POP_LATEST_STASH: &str = "source_control.pop_latest_stash";
 const DISCARD_ALL: &str = "source_control.discard_all";
 const NEW_BRANCH: &str = "source_control.new_branch";
 const SHOW_IN_FOLDER: &str = "source_control.show_in_folder";
+const REFRESH: &str = "source_control.refresh";
 
-const COMMANDS: [(&str, Run); 15] = [
+const COMMANDS: [(&str, Run); 16] = [
     (FETCH, |it, window, cx| it.fetch(window, cx)),
     (PULL, |it, window, cx| it.pull(false, window, cx)),
     (PULL_REBASE, |it, window, cx| it.pull(true, window, cx)),
@@ -329,6 +330,7 @@ const COMMANDS: [(&str, Run); 15] = [
     (DISCARD_ALL, |it, window, cx| it.discard_all(window, cx)),
     (NEW_BRANCH, |it, window, cx| it.new_branch(None, window, cx)),
     (SHOW_IN_FOLDER, |it, _, cx| it.show_in_folder(cx)),
+    (REFRESH, |it, _, cx| it.refresh(cx)),
 ];
 
 /// Registers the panel's commands and the rows of its ⋯ menu.
@@ -462,6 +464,7 @@ fn panel_rows(cx: &mut App) -> Vec<MenuItem> {
             can_change(repo) && !repo.groups.changes.is_empty(),
         ),
         MenuItem::Separator,
+        row(REFRESH, "source-control-refresh", "refresh", true),
         row(
             CLONE,
             "source-control-clone-repository",

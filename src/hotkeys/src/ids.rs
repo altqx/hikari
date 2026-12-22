@@ -212,7 +212,7 @@ pub fn is_plugin_command(name: &str) -> bool {
 
 /// Whether `name` is a source control command that isn't known to only show something.
 pub fn changes_repository(name: &str) -> bool {
-    const ONLY_SHOW: [&str; 1] = ["source_control.show_in_folder"];
+    const ONLY_SHOW: [&str; 2] = ["source_control.show_in_folder", "source_control.refresh"];
     name.starts_with("source_control.") && !ONLY_SHOW.contains(&name)
 }
 
