@@ -420,7 +420,7 @@ impl Timer {
 mod tests {
     use gpui::{Empty, TestAppContext};
     use hikari_ass::{SaveOptions, encode_ass};
-    use hikari_shell::{WorkspaceEntity, register_shell_window};
+    use hikari_shell::{WorkspaceEntity, commit_pending_edits, register_shell_window};
 
     use super::*;
 
@@ -434,7 +434,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_save_right_after_an_edit_includes_it_in_that_windows_document(cx: &mut TestAppContext) {
+    fn a_save_or_close_right_after_an_edit_includes_it_in_that_windows_document(
+        cx: &mut TestAppContext,
+    ) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
         let first = open_window(cx);
@@ -466,5 +468,17 @@ mod tests {
             let session = e.session(cx).expect("bound");
             assert_eq!(e.controller().template_count(session), 0);
         });
+
+        let edited = workspace
+            .read_with(cx, |w, _| w.session_entity(documents[1]))
+            .expect("open");
+        edited.update(cx, |s, cx| {
+            let content = s.session().content_id();
+            s.mark_saved(content, cx);
+        });
+        second.update(cx, |e, cx| e.edit(cx, |c, s| c.set_text("{\\blur3}", s)));
+        assert!(!edited.read_with(cx, |s, _| s.is_dirty()));
+        cx.update(commit_pending_edits);
+        assert!(edited.read_with(cx, |s, _| s.is_dirty()));
     }
 }

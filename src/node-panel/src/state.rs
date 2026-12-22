@@ -560,7 +560,7 @@ mod tests {
     use hikari_seams::{
         LuaNodeExecutor, NodeCall, NodeFailure, NodeRows, NodeValue, NoopTextMeasurePort,
     };
-    use hikari_shell::WorkspaceEntity;
+    use hikari_shell::{WorkspaceEntity, commit_pending_edits};
     use serde_json::json;
 
     use super::*;
@@ -679,7 +679,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_save_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
+    fn a_save_close_or_undo_right_after_a_graph_edit_includes_the_edit(cx: &mut TestAppContext) {
         let workspace = cx.new(|_| WorkspaceEntity::new());
         let effects = cx.update(|cx| {
             cx.set_global(WorkspaceHandle(workspace.clone()));
@@ -702,6 +702,17 @@ mod tests {
         assert!(String::from_utf8_lossy(&file).contains("\"seed\":4711"));
         assert!(!effects.read_with(cx, |e, _| e.controller().has_pending_edit()));
 
+        session.update(cx, |s, cx| {
+            let content = s.session().content_id();
+            s.mark_saved(content, cx);
+        });
+        effects.update(cx, |e, cx| {
+            e.with_document(cx, |c, doc| c.set_seed(42, doc))
+        });
+        assert!(!session.read_with(cx, |s, _| s.is_dirty()));
+        cx.update(commit_pending_edits);
+        assert!(session.read_with(cx, |s, _| s.is_dirty()));
+
         for seed in [815, 816] {
             effects.update(cx, |e, cx| {
                 e.with_document(cx, |c, doc| c.set_seed(seed, doc));
@@ -712,6 +723,6 @@ mod tests {
         }
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
-        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 4711);
+        assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
     }
 }
