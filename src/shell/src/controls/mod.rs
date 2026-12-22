@@ -45,8 +45,8 @@ pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};
 pub(crate) use range::window_drag_listeners;
 pub use range::{
-    ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider, ValueHandler, accessible_slider, scroll_thumb,
-    slider_value_at,
+    ProgressBar, ScrollBar, ScrollBarStyle, Scrolled, Slider, ValueHandler, accessible_slider,
+    scroll_thumb, slider_value_at,
 };
 pub use style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, ICON, INDICATOR, LABEL_SPACING, POPUP_RADIUS,

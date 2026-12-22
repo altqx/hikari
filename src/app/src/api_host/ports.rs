@@ -98,28 +98,31 @@ impl FileHost for FilesPort<'_, '_> {
     }
 
     fn app_places(&self) -> AppPlaces {
-        self.0.read(|cx| {
-            let projects = cx
-                .try_global::<ProjectsHandle>()
-                .into_iter()
-                .flat_map(|projects| projects.0.read(cx).roots())
-                .map(Path::to_path_buf)
-                .collect();
-            let app_api = cx.global::<AppApi>();
-            let mut own = program_places();
-            own.extend(git_settings(&app_api.folders));
-            own.push(UserFolder::locate(&app_api.folders).cache().to_path_buf());
-            let mut places = AppPlaces {
-                own,
-                projects,
-                ..AppPlaces::default()
-            };
-            if let Some(folder) = &app_api.user_folder {
-                add_user_places(folder, &mut places);
-            }
-            places
-        })
+        self.0.read(app_places)
     }
+}
+
+/// Where no plugin may write, whatever folders the user gave it.
+pub(crate) fn app_places(cx: &App) -> AppPlaces {
+    let projects = cx
+        .try_global::<ProjectsHandle>()
+        .into_iter()
+        .flat_map(|projects| projects.0.read(cx).roots())
+        .map(Path::to_path_buf)
+        .collect();
+    let app_api = cx.global::<AppApi>();
+    let mut own = program_places();
+    own.extend(git_settings(&app_api.folders));
+    own.push(UserFolder::locate(&app_api.folders).cache().to_path_buf());
+    let mut places = AppPlaces {
+        own,
+        projects,
+        ..AppPlaces::default()
+    };
+    if let Some(folder) = &app_api.user_folder {
+        add_user_places(folder, &mut places);
+    }
+    places
 }
 
 fn program_places() -> Vec<PathBuf> {

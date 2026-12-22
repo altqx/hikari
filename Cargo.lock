@@ -3739,6 +3739,7 @@ dependencies = [
  "hikari-line-measures",
  "hikari-net-sys",
  "hikari-perf",
+ "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
  "hikari-thread-store",
@@ -3859,6 +3860,7 @@ dependencies = [
  "hikari-pcre2",
  "hikari-perf",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "hikari-plugins-ui",
  "hikari-seams",
  "hikari-settings",
@@ -3896,6 +3898,7 @@ dependencies = [
  "sha1_smol",
  "smallvec",
  "sys-locale",
+ "toml 1.2.3+spec-1.1.0",
  "ureq",
  "url",
 ]
@@ -3983,7 +3986,6 @@ dependencies = [
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
- "hikari-tool-process",
  "hikari-tools",
  "serde_json",
  "sha2 0.11.3",
@@ -3996,6 +3998,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui",
+ "gpui-component",
  "gpui_platform",
  "hikari-a11y",
  "hikari-ass",
@@ -4003,6 +4006,7 @@ dependencies = [
  "hikari-dock",
  "hikari-document",
  "hikari-editor-core",
+ "hikari-helper-framing",
  "hikari-hotkeys",
  "hikari-i18n",
  "hikari-lua-protocol",
@@ -4013,7 +4017,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "serde_json",
- "sha2 0.11.3",
+ "sha1_smol",
 ]
 
 [[package]]
@@ -4559,6 +4563,8 @@ dependencies = [
  "hikari-helper-endpoint",
  "hikari-helper-framing",
  "hikari-helper-host",
+ "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "hikari-seams",
  "interprocess",
  "libc",
@@ -4613,6 +4619,7 @@ dependencies = [
  "hikari-ass",
  "hikari-dock",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-grid-core",
  "hikari-i18n",
  "hikari-perf",
@@ -4783,10 +4790,13 @@ dependencies = [
 name = "hikari-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
+ "hikari-os-hooks",
  "hikari-plugin-host-sys",
  "hikari-plugin-protocol",
+ "hikari-plugin-runtime",
  "serde",
  "serde_json",
  "wasmtime",
@@ -4817,13 +4827,13 @@ name = "hikari-plugin-runtime"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "hikari-api",
  "hikari-base64",
  "hikari-helper-framing",
  "hikari-minisign",
  "hikari-net-sys",
  "hikari-plugin-protocol",
  "hikari-seams",
- "hikari-tool-process",
  "regex",
  "ring",
  "serde",
@@ -4836,7 +4846,9 @@ dependencies = [
 name = "hikari-plugins-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
+ "gpui-component",
  "hikari-base64",
  "hikari-dock",
  "hikari-hotkeys",
