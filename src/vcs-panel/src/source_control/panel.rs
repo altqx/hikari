@@ -16,8 +16,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, TextareaState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_shell::controls::{
-    Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, TextArea, ToolButton,
-    icon_element, rgba, with_tooltip,
+    Button, ComboBox, ControlColours, ICON, JoinedEdges, LinkButton, ScrollBar, TextArea,
+    ToolButton, icon_element, rgba, with_tooltip,
 };
 use hikari_shell::{
     I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
@@ -684,6 +684,7 @@ impl SourceControlPanelView {
 
     fn list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let count = self.rows.len();
+        let scrolled = self.scroll.0.borrow().base_handle.clone();
         let list = uniform_list(
             "source-control-rows",
             count,
@@ -706,6 +707,14 @@ impl SourceControlPanelView {
             .on_key_down(cx.listener(Self::on_key_down))
             .child(measured(&self.list_bounds))
             .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .child(ScrollBar::vertical("source-control-scroll", &scrolled)),
+            )
     }
 
     fn row(&self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {

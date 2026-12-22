@@ -191,6 +191,7 @@ source-control-abort-failed = Couldn't abort
 source-control-stash-failed = Couldn't stash the changes
 source-control-apply-stash-failed = Couldn't apply the whole stash
 source-control-drop-stash-failed = Couldn't drop the stash
+source-control-save-failed = Couldn't save a document
 source-control-start-failed = Couldn't start the repository
 source-control-has-conflicts = Some files have conflicts. Resolve them under Merge conflicts.
 source-control-took-too-long = Git took too long and was stopped

@@ -288,14 +288,17 @@ pub(super) fn branch_name(
     let name = SharedString::from(name.to_owned());
     let body = cx.new(|cx| {
         let field = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        cx.subscribe(&field, |this: &mut BranchName, _, event, cx| match event {
-            InputEvent::Change => {
-                cx.notify();
-                cx.refresh_windows();
-            }
-            InputEvent::PressEnter { .. } if this.problem(cx).is_none() => cx.emit(Accepted),
-            _ => {}
-        })
+        cx.subscribe(
+            &field,
+            |this: &mut BranchName, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    cx.notify();
+                    cx.refresh_windows();
+                }
+                InputEvent::PressEnter { .. } if this.problem(cx).is_none() => cx.emit(Accepted),
+                _ => {}
+            },
+        )
         .detach();
         BranchName { field, branches }
     });

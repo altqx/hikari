@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
-use gpui::{App, AppContext as _, AsyncWindowContext, Entity, SharedString, Window};
+use gpui::{App, AsyncWindowContext, Entity, SharedString, Window};
 use hikari_shell::{DialogSpec, LogNoticeRequest, LogSeverity, post_notice, show_dialog};
 use hikari_vcs::{GitEngine, VcsFailure, VcsProblem};
 

@@ -9,8 +9,9 @@ use hikari_document::DocumentId;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService, I18nHandle,
-    OpenFileRequest, PanelRegistrationStore, ProjectsHandle, SettingsChanged, SettingsHandle,
-    WorkspaceHandle, apply_unapplied_work, commit_pending_edits, has_unapplied_work,
+    LogNoticeRequest, LogSeverity, OpenFileRequest, PanelRegistrationStore, ProjectsHandle,
+    SettingsChanged, SettingsHandle, WorkspaceHandle, apply_unapplied_work, commit_pending_edits,
+    has_unapplied_work, post_notice,
 };
 use hikari_vcs::GitEngine;
 use hikari_vcs_panel::source_control::Trash;
@@ -22,7 +23,7 @@ use hikari_workspace::explorer::{FileKind, classify};
 use hikari_workspace::folder_trusted;
 use serde_json::{Value, json};
 
-use crate::document_commands::save_document;
+use crate::document_commands::{SaveFailure, try_save_document};
 use crate::projects;
 
 const MAIN: WindowId = WindowId(0);
@@ -68,7 +69,20 @@ impl SourceControlApp for AppAround {
     }
 
     fn save_document(&self, id: DocumentId, cx: &mut App) -> bool {
-        apply_unapplied_work(id, cx) && save_document(id, None, cx).is_ok()
+        if !apply_unapplied_work(id, cx) {
+            return false;
+        }
+        match try_save_document(id, None, cx) {
+            Ok(_) => true,
+            Err(SaveFailure::NotWritten(_)) => false,
+            Err(SaveFailure::Refused(error)) => {
+                let i18n = cx.global::<I18nHandle>().0.read(cx);
+                let title = i18n.get("source-control-save-failed").into_owned();
+                let notice = LogNoticeRequest::new(LogSeverity::Error, title, error.to_string());
+                post_notice(cx, notice);
+                false
+            }
+        }
     }
 
     fn trash(&self) -> Trash {

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
+use gpui::{App, BorrowAppContext as _, Bounds, ClipboardItem, Entity, Pixels, Point, Window};
 use hikari_shell::{
     CommandDescriptor, CommandRegistry, ContextMenuSpec, HotkeyWindow, MenuItem,
     register_panel_menu, show_context_menu,
