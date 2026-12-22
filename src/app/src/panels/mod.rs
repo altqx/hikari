@@ -334,14 +334,16 @@ pub(crate) fn build_dock(
             entity.right_to_left(),
         )
     };
-    let mut sidebars = side_bars::read(default_side_bars(false, window_width, cx), cx);
-    sidebars.rtl = rtl;
-    let area = middle_area(window, &sidebars, 0.0);
     let LayoutRead {
         arrangement: saved,
         notices: panel_notices,
         locked: layout_locked,
     } = read_layout(folder.as_deref());
+    let by_qt_final = !matches!(saved, Some((Arrangement::Envelope(_), _)));
+    let default_side_bars = default_side_bars(false, window_width, cx);
+    let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
+    sidebars.rtl = rtl;
+    let area = middle_area(window, &sidebars, 0.0);
     let preset = saved
         .as_ref()
         .and_then(|(arrangement, _)| arrangement.preset())
