@@ -373,6 +373,9 @@ impl AiApiHost for AppAiApiHost {
     }
 
     fn holds_code_or_settings(&self, path: &str) -> bool {
+        if self.on_ui_thread() {
+            return true;
+        }
         let (reply, answer) = mpsc::sync_channel(1);
         let path = path.to_owned();
         self.sender
