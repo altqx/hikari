@@ -1,7 +1,7 @@
 use crate::check::{
-    APPLY_NO_SUMS, MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path,
-    is_release_version, is_sha256_hex, is_valid_asset_name, manual_install_command,
-    update_copy_key,
+    APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK, MAX_MANIFEST_BYTES,
+    MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path, is_release_version, is_sha256_hex,
+    is_valid_asset_name, manual_install_command, update_copy_key,
 };
 use hikari_package_info::{
     PackageInfo, PackageKind, is_newer_version, parse_package_kind, parse_semver,
@@ -68,6 +68,28 @@ impl std::fmt::Display for FetchError {
 /// Injectable HTTP/file fetch transport so tests never touch the network.
 pub trait UpdateTransport: Send + Sync {
     fn fetch(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError>;
+}
+
+/// How a program started through [`WindowsHost::run_and_wait`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellRun {
+    Declined,
+    NotStarted,
+    Exited(i32),
+}
+
+/// The Windows calls the NSIS hand-off needs; the installer itself stays free of platform code.
+pub trait WindowsHost: Send + Sync {
+    fn is_elevated(&self) -> bool;
+    fn is_protected_from_user(&self, install_dir: &Path) -> bool;
+    /// Starts `program` hidden, through UAC when `elevate`, calls `started`, and waits for it to end.
+    fn run_and_wait(
+        &self,
+        program: &str,
+        parameters: &str,
+        elevate: bool,
+        started: &mut dyn FnMut(),
+    ) -> ShellRun;
 }
 
 /// Local `file://` transport used in tests against fixture directories on disk.
@@ -152,6 +174,7 @@ pub struct UpdateEnvironment {
     pub windows: bool,
     pub reveal: Option<RevealCallback>,
     pub open_url: Option<OpenUrlCallback>,
+    pub windows_host: Option<Arc<dyn WindowsHost>>,
 }
 
 impl Default for UpdateEnvironment {
@@ -170,6 +193,7 @@ impl Default for UpdateEnvironment {
             windows: cfg!(windows),
             reveal: None,
             open_url: None,
+            windows_host: None,
         }
     }
 }
@@ -334,7 +358,12 @@ fn is_writable_path(path: &Path) -> bool {
             Err(_) => false,
         }
     } else {
-        (mode & 0o222) != 0 && fs::OpenOptions::new().append(true).open(path).is_ok()
+        (mode & 0o222) != 0
+            && match fs::OpenOptions::new().append(true).open(path) {
+                Ok(_) => true,
+                // A running AppImage refuses writes (ETXTBSY) but is still replaced by a rename.
+                Err(err) => err.kind() == std::io::ErrorKind::ExecutableFileBusy,
+            }
     }
 }
 
@@ -968,10 +997,88 @@ impl UpdateInstaller {
             return ExitAction::default();
         }
         match self.env.package.kind {
+            PackageKind::NsisUser | PackageKind::NsisMachine => self.install_nsis(busy),
             PackageKind::AppImage => self.install_appimage(),
             PackageKind::Deb | PackageKind::Rpm => self.install_native(busy),
             _ => ExitAction::default(),
         }
+    }
+
+    fn install_nsis(&mut self, busy: Option<&mut dyn FnMut()>) -> ExitAction {
+        let Some(host) = self.env.windows_host.clone() else {
+            return ExitAction::default();
+        };
+        let machine = self.env.package.kind == PackageKind::NsisMachine;
+        let version = self.pending.version.clone();
+        let file = self.pending.file.replace('/', "\\");
+        let parameters = crate::apply::command_line(&crate::check::ApplyRequest {
+            version: version.clone(),
+            file: file.clone(),
+            pid: std::process::id(),
+            relaunch: self.restart,
+        });
+        let again = if self.restart {
+            self.start_installed()
+        } else {
+            ExitAction::default()
+        };
+        let install_dir = Path::new(&self.env.executable)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        if machine && !host.is_elevated() && !host.is_protected_from_user(&install_dir) {
+            let _ = fs::remove_file(self.pending_path());
+            self.write_result(
+                &version,
+                APPLY_FAILED,
+                &format!(
+                    "HikariSub is installed for all users in a folder that can be changed without administrator rights, so HikariSub {version} was not installed automatically. Run {file} to install it."
+                ),
+            );
+            return again;
+        }
+        let mut show_busy = busy;
+        let mut started = || {
+            if let Some(show) = show_busy.as_mut() {
+                show();
+            }
+        };
+        let code = match host.run_and_wait(&self.env.executable, &parameters, machine, &mut started)
+        {
+            ShellRun::Declined => return again,
+            ShellRun::NotStarted => {
+                self.write_result(
+                    &version,
+                    APPLY_FAILED,
+                    &format!(
+                        "The installer of HikariSub {version} could not be started. Run {file} to install it."
+                    ),
+                );
+                return again;
+            }
+            ShellRun::Exited(code) => code,
+        };
+        if code == APPLY_OK {
+            let _ = write_atomic_bytes(&self.installing_path(), version.as_bytes());
+            return ExitAction::default();
+        }
+        let message = match code {
+            APPLY_MISMATCH | APPLY_BAD_ARGUMENTS => {
+                let _ = fs::remove_file(&self.pending.file);
+                let _ = fs::remove_file(self.pending_path());
+                format!(
+                    "The downloaded HikariSub {version} package did not pass its checks, so it was not installed."
+                )
+            }
+            APPLY_NO_SUMS => format!(
+                "HikariSub {version} could not be checked against its release on GitHub, so it was not installed. It will be tried again when you next quit."
+            ),
+            _ => format!(
+                "The installer of HikariSub {version} could not be started. Run {file} to install it."
+            ),
+        };
+        self.write_result(&version, code, &message);
+        again
     }
 
     fn start_installed(&self) -> ExitAction {
