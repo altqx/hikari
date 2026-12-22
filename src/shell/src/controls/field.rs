@@ -975,7 +975,11 @@ impl SpinBox {
         cx: &mut Context<Self>,
     ) -> Self {
         let value = value.clamp(min, max);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value_text(value, 0)));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(value_text(value, 0), window, cx);
+            input
+        });
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.commit_text(window, cx);

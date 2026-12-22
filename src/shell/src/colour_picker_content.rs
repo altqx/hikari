@@ -42,6 +42,12 @@ struct TextEntry {
     shown: String,
 }
 
+fn text_input(text: &str, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+    let mut input = InputState::new(window, cx);
+    input.set_value(text.to_owned(), window, cx);
+    input
+}
+
 /// Takes the number being typed into `spin`; whether that changed its value.
 fn commit_typed(spin: &Entity<SpinBox>, window: &mut Window, cx: &mut gpui::App) -> bool {
     spin.update(cx, |spin, cx| {
@@ -109,7 +115,6 @@ impl ColourPickerContent {
         let mut subscriptions = vec![
             cx.observe_in(&picker, window, |this, _, window, cx| {
                 this.show_model(window, cx);
-                cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
@@ -120,7 +125,7 @@ impl ColourPickerContent {
 
         let texts = ColourText::ALL.map(|text| {
             let shown = text.of(picker.read(cx)).to_owned();
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(shown.clone()));
+            let input = cx.new(|cx| text_input(&shown, window, cx));
             subscriptions.push(cx.subscribe_in(
                 &input,
                 window,
