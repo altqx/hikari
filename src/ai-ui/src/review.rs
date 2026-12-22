@@ -12,8 +12,8 @@ use hikari_ai::file_diff::{FILE_DIFF_DEFAULT_CONTEXT, FileDiff, FileDiffKind, fi
 use hikari_ai::review_controller::{ReviewController, ReviewSubscription};
 use hikari_document::{DocumentId, DocumentSession, Line, LineId, Selection, SubtitleDocument};
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, WorkspaceChanged, WorkspaceEntity,
-    WorkspaceHandle,
+    ActiveDocumentChanged, DocumentSessionEntity, LinesToReview, LinesToReviewHandle, WaitingLine,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
 };
 
 pub const PANEL_REVIEW: &str = "Review";
@@ -177,6 +177,19 @@ impl DocumentMarks {
 
     fn waiting(&self) -> usize {
         self.marks.len() + self.off_grid_changes.len()
+    }
+
+    fn into_waiting_lines(self) -> HashMap<LineId, WaitingLine> {
+        self.marks
+            .into_iter()
+            .map(|(line, mark)| {
+                let waiting = WaitingLine {
+                    before: mark.before,
+                    edited_since: mark.edited_since,
+                };
+                (line, waiting)
+            })
+            .collect()
     }
 
     fn lines_in_row_order(&self, current: &SubtitleDocument) -> Vec<LineId> {
@@ -612,6 +625,8 @@ impl AiReviewHub {
     ) -> Entity<AiReviewHub> {
         let hub = cx.new(|cx| Self::new(controller, features, cx));
         cx.set_global(AiReviewHandle(hub.clone()));
+        let lines = cx.new(|_| LinesToReview::default());
+        cx.set_global(LinesToReviewHandle(lines));
         crate::restore_dialog::RestoreCheckpointView::install(cx);
         hub
     }
@@ -710,8 +725,38 @@ impl AiReviewHub {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.publish_lines(cx);
         cx.emit(ReviewHubChanged);
         cx.notify();
+    }
+
+    fn publish_lines(&self, cx: &mut Context<Self>) {
+        let Some(shown) = cx.try_global::<LinesToReviewHandle>().map(|h| h.0.clone()) else {
+            return;
+        };
+        let documents = if self.on() {
+            self.controller.with_review(|r| r.documents())
+        } else {
+            Vec::new()
+        };
+        let lines = Self::workspace(cx).map_or_else(HashMap::new, |workspace| {
+            let workspace = workspace.read(cx);
+            documents
+                .into_iter()
+                .filter_map(|id| {
+                    let current = workspace.session(id, cx)?.document();
+                    let marks = self
+                        .controller
+                        .with_review(|review| DocumentMarks::of(review, id, current));
+                    Some((id, marks.into_waiting_lines()))
+                })
+                .collect()
+        });
+        shown.update(cx, |shown, cx| {
+            if shown.replace(lines) {
+                cx.notify();
+            }
+        });
     }
 
     fn watch_sessions(&mut self, workspace: &Entity<WorkspaceEntity>, cx: &mut Context<Self>) {

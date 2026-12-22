@@ -16,8 +16,8 @@ use hikari_panel_reference::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::{
-    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, I18nEntity, LocaleChanged, MenuItem,
-    SettingsHandle, set_status_text, show_context_menu,
+    CommandRegistry, ContextMenuSpec, DocumentSessionChanged, I18nEntity, LinesToReviewHandle,
+    LocaleChanged, MenuItem, SettingsHandle, set_status_text, show_context_menu,
 };
 use serde_json::{Value, json};
 
@@ -66,6 +66,7 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
                     g.set_draft(draft, cx);
                 }
             });
+            mark_lines_to_review(&grid, cx);
         })
     });
     if cx.has_global::<ReferenceState>() {
@@ -96,6 +97,12 @@ pub(super) fn bind_reference_grid(cx: &mut App) {
             grid.update(cx, |g, cx| g.clear_document(cx));
         }
     }
+    mark_lines_to_review(&grid, cx);
+}
+
+fn mark_lines_to_review(grid: &Entity<GridView>, cx: &mut App) {
+    let reference = workspace_entity(cx).and_then(|workspace| workspace.read(cx).reference());
+    grid.update(cx, |grid, cx| grid.mark_lines_to_review(reference, cx));
 }
 
 fn reference_marks(cx: &App) -> Option<Arc<[LineComparison]>> {
@@ -114,6 +121,7 @@ pub(super) fn refresh_reference_marks(cx: &mut App) {
         grid.update(cx, |g, cx| {
             g.set_document(document, comparison.as_deref(), cx);
         });
+        mark_lines_to_review(&grid, cx);
     }
 }
 
@@ -367,6 +375,16 @@ pub(super) fn build_reference_panel(
         sync_grid_selection_to_reference(&grid, cx);
     })
     .detach();
+
+    if let Some(lines) = cx.try_global::<LinesToReviewHandle>().map(|h| h.0.clone()) {
+        let marked = grid.downgrade();
+        cx.observe(&lines, move |_, cx| {
+            if let Some(grid) = marked.upgrade() {
+                mark_lines_to_review(&grid, cx);
+            }
+        })
+        .detach();
+    }
 
     let grid_for_locale = grid.downgrade();
     cx.subscribe(i18n, move |i18n, _: &LocaleChanged, cx| {
