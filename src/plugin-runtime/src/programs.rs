@@ -18,7 +18,7 @@ use crate::confinement::{
 use crate::package::this_platform;
 
 pub const MAX_STARTED_PER_PLUGIN: usize = 8;
-pub const MAX_RUN_OUTPUT_BYTES: usize = 1024 * 1024;
+pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_EVENT_CHUNK_BYTES: usize = 64 * 1024;
 pub const MAX_STDERR_LINES_PER_MINUTE: usize = 20;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -174,6 +174,7 @@ struct RunningProcess {
     plugin_id: String,
     child: SharedChild,
     stdin: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+    encoding: ProgramEncoding,
     stopped: Arc<AtomicBool>,
 }
 
@@ -377,7 +378,8 @@ impl PluginPrograms {
         })
     }
 
-    fn log_stderr_line(&self, plugin_id: &str, line: &str) {
+    /// Logs one line of a program or language server, at most `MAX_STDERR_LINES_PER_MINUTE` per plugin.
+    pub fn log_line(&self, plugin_id: &str, line: &str) {
         let allowed = self
             .limiter
             .lock()
@@ -479,7 +481,7 @@ impl PluginPrograms {
 
         let stderr_lossy = String::from_utf8_lossy(&stderr_bytes);
         for line in stderr_lossy.lines() {
-            self.log_stderr_line(plugin_id, line);
+            self.log_line(plugin_id, line);
         }
 
         let exit_code = status.unwrap_or(-1);
@@ -551,6 +553,7 @@ impl PluginPrograms {
                     plugin_id: plugin_id.to_owned(),
                     child: Arc::clone(&child_arc),
                     stdin,
+                    encoding: req.encoding,
                     stopped: Arc::clone(&stopped),
                 },
             );
@@ -625,9 +628,9 @@ impl PluginPrograms {
         let child_wait = Arc::clone(&child_arc);
         let stopped_wait = Arc::clone(&stopped);
         thread::spawn(move || {
+            let exit_code = wait_then_sweep(&child_wait);
             let _ = out_thread.join();
             let _ = err_thread.join();
-            let exit_code = wait_for_exit_polling(&child_wait);
             if let Some(table_arc) = weak_table.upgrade()
                 && let Ok(mut table) = table_arc.lock()
             {
@@ -650,27 +653,23 @@ impl PluginPrograms {
         caller: &ProgramCaller,
         process: &str,
         data: Option<&str>,
-        encoding: ProgramEncoding,
         close: bool,
     ) -> Result<(), ProgramError> {
         let plugin_id = self.authorize(caller)?;
-        let bytes = match data {
-            Some(text) => match encoding {
-                ProgramEncoding::Utf8 => text.as_bytes().to_vec(),
-                ProgramEncoding::Base64 => b64_decode(text.as_bytes())
-                    .ok_or_else(|| ProgramError::InvalidParams("invalid base64 data".to_owned()))?,
-            },
-            None => Vec::new(),
-        };
-        let stdin_arc = {
+        let (stdin_arc, encoding) = {
             let table = self.started.lock().unwrap();
-            let Some(entry) = table.processes.get(process) else {
-                return Err(ProgramError::NotFound(format!("unknown process {process}")));
-            };
-            if entry.plugin_id != plugin_id {
-                return Err(ProgramError::NotFound(format!("unknown process {process}")));
-            }
-            Arc::clone(&entry.stdin)
+            let entry = table
+                .processes
+                .get(process)
+                .filter(|entry| entry.plugin_id == plugin_id)
+                .ok_or_else(|| ProgramError::NotFound(format!("unknown process {process}")))?;
+            (Arc::clone(&entry.stdin), entry.encoding)
+        };
+        let bytes = match (data, encoding) {
+            (None, _) => Vec::new(),
+            (Some(text), ProgramEncoding::Utf8) => text.as_bytes().to_vec(),
+            (Some(text), ProgramEncoding::Base64) => b64_decode(text.as_bytes())
+                .ok_or_else(|| ProgramError::InvalidParams("data isn't base64.".to_owned()))?,
         };
         let mut stdin_guard = stdin_arc.lock().unwrap();
         if !bytes.is_empty() {
@@ -778,19 +777,21 @@ impl PluginPrograms {
     }
 }
 
-fn wait_for_exit_polling(child: &Mutex<Box<dyn ProcessHandle>>) -> i32 {
+fn wait_then_sweep(child: &Mutex<Box<dyn ProcessHandle>>) -> i32 {
     loop {
-        let step = {
-            let Ok(mut guard) = child.lock() else {
+        {
+            let Ok(mut child) = child.lock() else {
                 return -1;
             };
-            guard.wait_timeout(Duration::ZERO)
-        };
-        match step {
-            Ok(Some(code)) => return code,
-            Ok(None) => thread::sleep(EXIT_POLL),
-            Err(_) => return -1,
+            match child.wait_timeout(Duration::ZERO) {
+                Ok(None) => {}
+                ended => {
+                    child.kill_tree();
+                    return ended.ok().flatten().unwrap_or(-1);
+                }
+            }
         }
+        thread::sleep(EXIT_POLL);
     }
 }
 

@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::channel::mpsc::unbounded;
 use gpui::{App, AppContext as _, Global};
 use hikari_ai::sandbox::low_rights_helper_beside;
 use hikari_automation::{
@@ -27,7 +29,9 @@ use hikari_plugin_protocol::wire::ServiceCall;
 use hikari_plugin_runtime::confinement::ProgramConfinement;
 use hikari_plugin_runtime::net::UreqTransport;
 use hikari_plugin_runtime::program_downloads::PluginProgramDownloads;
-use hikari_plugin_runtime::programs::{PluginProgramContext, PluginPrograms, ProgramError};
+use hikari_plugin_runtime::programs::{
+    PluginProgramContext, PluginPrograms, ProgramError, ProgramEvent,
+};
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugin_runtime::supervisor::HostError;
 use hikari_plugins_ui::manager::PluginManagerController;
@@ -38,8 +42,8 @@ use hikari_plugins_ui::{
 use hikari_seams::{ProblemFix as MarkerFix, ProblemMarker, StartedProcess};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
-    window_project,
+    LogSeverity, ProblemsHandle, ProjectsHandle, SettingsHandle, ToastHandle, ToastLevel,
+    WorkspaceHandle, log_line, window_project,
 };
 use hikari_tools::problems::{Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity};
 use hikari_tools_ui::{ExternalProblems, ExternalProblemsHandle, ExternalSet, ExternalSetKey};
@@ -49,6 +53,11 @@ use super::project_plugin_settings::{ProjectPluginSettingsRevision, load_project
 
 const TICK: Duration = Duration::from_millis(250);
 const PLUGIN_API_VERSION: i64 = 1;
+
+enum ProgramNews {
+    Line(String, String),
+    Event(ProgramEvent),
+}
 
 #[derive(Clone)]
 struct PluginEntry {
@@ -159,6 +168,8 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
     let lookup_shared = shared.clone();
     let network_shared = shared.clone();
     let refused_shared = shared.clone();
+    let (news, mut heard) = unbounded::<ProgramNews>();
+    let program_lines = news.clone();
     let programs = Arc::new(PluginPrograms::new(
         move |id| {
             let plugins = lock(&lookup_shared.plugins);
@@ -184,12 +195,17 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
                 lock(&refused_shared.sandbox_refusals).push((plugin.to_owned(), why.to_owned()));
             }),
         },
-        |_, _| {},
-        |_| {},
+        move |plugin, line| {
+            let _ = program_lines.unbounded_send(ProgramNews::Line(plugin.into(), line.into()));
+        },
+        move |event| {
+            let _ = news.unbounded_send(ProgramNews::Event(event));
+        },
     ));
 
     let servers_shared = shared.clone();
     let start_programs = programs.clone();
+    let log_programs = programs.clone();
     let settings_shared = shared.clone();
     let open_shared = shared.clone();
     let editing_shared = shared.clone();
@@ -207,7 +223,9 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
                     .unwrap_or_else(|| Value::Object(Map::new()))
             }
         })),
-        log: None,
+        log: Some(Arc::new(move |plugin, line| {
+            log_programs.log_line(plugin, line)
+        })),
         open: Some(Arc::new(move || lock(&open_shared.open).clone())),
         editing: Some(Arc::new(move || *lock(&editing_shared.editing))),
         problems: Some(Arc::new(ProblemsSink(shared.clone()))),
@@ -220,6 +238,13 @@ pub fn install(user_folder: Option<PathBuf>, cx: &mut App) {
         downloads,
     };
     cx.set_global(global.clone());
+    let names = global.shared.clone();
+    cx.spawn(async move |cx| {
+        while let Some(news) = heard.next().await {
+            cx.update(|cx| tell_program_news(&names, news, cx));
+        }
+    })
+    .detach();
     let api_shared = global.shared.clone();
     let api_programs = global.programs.clone();
     cx.default_global::<PluginApiFallback>().set(Rc::new(
@@ -284,6 +309,45 @@ fn registered_servers(shared: &Shared) -> Vec<RegisteredLanguageServer> {
         }
     }
     out
+}
+
+fn tell_program_news(shared: &Shared, news: ProgramNews, cx: &mut App) {
+    match news {
+        ProgramNews::Line(plugin, line) => {
+            let name = lock(&shared.plugins)
+                .get(&plugin)
+                .map_or(plugin, |entry| entry.name.clone());
+            log_line(cx, LogSeverity::Info, name, line);
+        }
+        ProgramNews::Event(ProgramEvent::Output {
+            plugin_id,
+            process,
+            stream,
+            data,
+            encoding,
+        }) => emit_plugin_event(
+            "program.output",
+            &json!({
+                "process": process,
+                "stream": stream,
+                "data": data,
+                "encoding": encoding.as_str(),
+            }),
+            Some(&plugin_id),
+            cx,
+        ),
+        ProgramNews::Event(ProgramEvent::Exited {
+            plugin_id,
+            process,
+            exit_code,
+            stopped,
+        }) => emit_plugin_event(
+            "program.exited",
+            &json!({ "process": process, "exitCode": exit_code, "stopped": stopped }),
+            Some(&plugin_id),
+            cx,
+        ),
+    }
 }
 
 fn start_server(

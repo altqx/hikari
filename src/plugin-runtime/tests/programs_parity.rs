@@ -455,13 +455,7 @@ fn a_started_program_talks_through_events() {
         )
         .expect("starts lines");
     f.programs
-        .send(
-            &ProgramsFixture::caller(),
-            &proc_id,
-            Some("one\n"),
-            ProgramEncoding::Utf8,
-            false,
-        )
+        .send(&ProgramsFixture::caller(), &proc_id, Some("one\n"), false)
         .expect("send line");
     f.wait_for_events(|evs| {
         evs.iter().any(|e| {
@@ -477,13 +471,7 @@ fn a_started_program_talks_through_events() {
     });
 
     f.programs
-        .send(
-            &ProgramsFixture::caller(),
-            &proc_id,
-            None,
-            ProgramEncoding::Utf8,
-            true,
-        )
+        .send(&ProgramsFixture::caller(), &proc_id, None, true)
         .expect("close stdin");
     f.wait_for_events(|evs| {
         evs.iter().any(|e| {
@@ -500,13 +488,7 @@ fn a_started_program_talks_through_events() {
 
     let after = f
         .programs
-        .send(
-            &ProgramsFixture::caller(),
-            &proc_id,
-            Some("x"),
-            ProgramEncoding::Utf8,
-            false,
-        )
+        .send(&ProgramsFixture::caller(), &proc_id, Some("x"), false)
         .unwrap_err();
     assert_eq!(after.code(), "not_found");
 }

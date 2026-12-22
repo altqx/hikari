@@ -110,21 +110,15 @@ impl ProgramHost for Programs<'_> {
 
     fn send(&mut self, caller: &Caller, process: &str, data: &str, close: bool) -> ApiResult {
         let data = (!data.is_empty()).then_some(data);
-        match self.0.send(
-            &caller_of(caller),
-            process,
-            data,
-            ProgramEncoding::Utf8,
-            close,
-        ) {
-            Ok(()) => Ok(json!({})),
+        match self.0.send(&caller_of(caller), process, data, close) {
+            Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
     }
 
     fn stop(&mut self, caller: &Caller, process: &str) -> ApiResult {
         match self.0.stop(&caller_of(caller), process) {
-            Ok(()) => Ok(json!({})),
+            Ok(()) => Ok(json!({ "process": process })),
             Err(err) => program_failure(&err),
         }
     }
