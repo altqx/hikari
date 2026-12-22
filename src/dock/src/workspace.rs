@@ -2937,9 +2937,11 @@ mod tests {
         assert_eq!(focused_panel(vcx).as_deref(), Some("grid"));
     }
 
-    #[gpui::test]
-    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
-        let (ws, vcx) = cx.add_window_view(|window, cx| {
+    fn video_and_editor(
+        arrange: impl Fn(&mut DockArea, &PanelCatalog, &mut Window, &mut Context<DockArea>) + 'static,
+        cx: &mut TestAppContext,
+    ) -> (Entity<DockWorkspace>, &mut gpui::VisualTestContext) {
+        cx.add_window_view(|window, cx| {
             gpui_component::init(cx);
             let catalog = PanelCatalog::new();
             for name in ["video", "Editor"] {
@@ -2957,16 +2959,7 @@ mod tests {
                 catalog,
                 1,
                 move |area, window, cx| {
-                    area.update(cx, |a, cx| {
-                        let group = |name| {
-                            let view = panels.get(name).unwrap().panel_view();
-                            crate::DockLayout::tabs().panel_view(view, cx)
-                        };
-                        let split = crate::DockLayout::h_split()
-                            .child(group("video"), Some(px(560.0)))
-                            .child(group("Editor"), Some(px(400.0)));
-                        a.set_center(split, window, cx);
-                    });
+                    area.update(cx, |area, cx| arrange(area, &panels, window, cx));
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
                 WorkspaceEnvelope::new("Translation", DockAreaState::default()),
@@ -2975,7 +2968,51 @@ mod tests {
                 window,
                 cx,
             )
+        })
+    }
+
+    #[gpui::test]
+    fn a_side_column_goes_away_with_its_last_panel(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let mut add = |name, placement| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    area.add_panel_view(view, placement, None, window, cx);
+                };
+                add("Editor", DockPlacement::Center);
+                add("video", DockPlacement::Left);
+            },
+            cx,
+        );
+        let columns = |vcx: &gpui::VisualTestContext| {
+            ws.read_with(vcx, |ws, cx| {
+                let area = ws.dock_area.read(cx);
+                [DockPlacement::Center, DockPlacement::Left]
+                    .map(|at| area.layout(at).map(|tree| tree.panels().count()))
+            })
+        };
+        assert_eq!(columns(vcx), [Some(1), Some(1)]);
+        vcx.update(|window, cx| {
+            ws.update(cx, |ws, cx| ws.close_panel("video", window, cx).unwrap());
         });
+        assert_eq!(columns(vcx), [Some(1), None]);
+    }
+
+    #[gpui::test]
+    fn panels_keep_their_minimum_width_when_the_middle_gets_another_width(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let group = |name| {
+                    let view = panels.get(name).unwrap().panel_view();
+                    crate::DockLayout::tabs().panel_view(view, cx)
+                };
+                let split = crate::DockLayout::h_split()
+                    .child(group("video"), Some(px(560.0)))
+                    .child(group("Editor"), Some(px(400.0)));
+                area.set_center(split, window, cx);
+            },
+            cx,
+        );
         let widths = |width: f32, vcx: &mut gpui::VisualTestContext| {
             vcx.simulate_resize(gpui::size(px(width), px(800.0)));
             vcx.run_until_parked();

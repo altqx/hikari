@@ -246,6 +246,22 @@ impl DockPanelEntry {
         if let Some((split, sizes)) = left {
             area.set_split_sizes(split, sizes, window, cx);
         }
+        remove_empty_docks(area, window, cx);
+    }
+}
+
+fn remove_empty_docks(area: &mut DockArea, window: &mut Window, cx: &mut Context<DockArea>) {
+    for placement in [
+        DockPlacement::Left,
+        DockPlacement::Right,
+        DockPlacement::Bottom,
+    ] {
+        let empty = area
+            .layout(placement)
+            .is_some_and(|tree| tree.panels().next().is_none());
+        if empty {
+            area.remove_dock(placement, window, cx);
+        }
     }
 }
 
