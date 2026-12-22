@@ -1690,13 +1690,15 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
         ..CatalogueSearchResult::default()
     };
 
-    let mut record = |setting: Option<&str>, section: &str, page: &str| {
+    let mut record = |setting: Option<&str>, section: Option<&str>, page: &str| {
         if let Some(id) = setting
             && !id.is_empty()
         {
             result.settings.insert(id.to_owned());
         }
-        *result.sections.entry(section.to_owned()).or_insert(0) += 1;
+        if let Some(section) = section {
+            *result.sections.entry(section.to_owned()).or_insert(0) += 1;
+        }
         *result.pages.entry(page.to_owned()).or_insert(0) += 1;
         result.count += 1;
     };
@@ -1740,7 +1742,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                     page_name.as_ref(),
                 ],
             ) {
-                record(Some(row.setting), row.section, page.id);
+                record(Some(row.setting), Some(row.section), page.id);
             }
         }
 
@@ -1766,7 +1768,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 &query.words,
                 &[sec_title.as_ref(), sec_kw.as_ref(), page_name.as_ref()],
             ) {
-                record(None, section.id, page.id);
+                record(None, Some(section.id), page.id);
             }
         }
 
@@ -1779,8 +1781,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
                 && !project
                 && fields_match(&query.words, &[translate(page.name_ftl).as_ref()])
             {
-                *result.pages.entry(page.id.to_owned()).or_insert(0) += 1;
-                result.count += 1;
+                record(None, None, page.id);
             }
         }
     }
@@ -1812,7 +1813,7 @@ pub fn search_catalogue<'a, S: AsRef<str>>(
             ],
         ) {
             let section = format!("plugins.{}", entry.plugin);
-            record(Some(&entry.setting), &section, "plugins");
+            record(Some(&entry.setting), Some(&section), "plugins");
         }
     }
 
