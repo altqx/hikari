@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 
 /// Past this the diff is still right, but no longer the shortest.
-const TIME_FOR_SHORTEST: Duration = Duration::from_secs(2);
+pub(crate) const TIME_FOR_SHORTEST: Duration = Duration::from_secs(2);
 const UTF16_LE_BOM: [u8; 2] = [0xFF, 0xFE];
 const UTF16_BE_BOM: [u8; 2] = [0xFE, 0xFF];
 

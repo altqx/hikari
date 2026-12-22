@@ -430,12 +430,13 @@ fn report_renderer_missing(name: String, cx: &mut App) {
         return;
     }
     providers.missing_reported.clone_from(&name);
-    let title = tr(cx, "options-subtitle-display-filter");
+    let title = tr(cx, "options-subtitle-display-filter").to_string();
     let text = tr_args(
         cx,
         "video-subtitle-renderer-not-installed",
         &[("name", name)],
-    );
+    )
+    .to_string();
     log_line(cx, LogSeverity::Warning, title, text);
 }
 
@@ -443,8 +444,8 @@ fn report_renderer_missing(name: String, cx: &mut App) {
 fn report_renderer_not_loaded(reason: &str, cx: &mut App) {
     let wanted = requested_subtitle_provider(cx) == VSFILTERMOD_PROVIDER;
     let name = VSFILTERMOD_PROVIDER.to_owned();
-    let title = tr(cx, "options-subtitle-display-filter");
-    let text = tr_args(cx, "video-subtitle-renderer-not-loaded", &[("name", name)]);
+    let title = tr(cx, "options-subtitle-display-filter").to_string();
+    let text = tr_args(cx, "video-subtitle-renderer-not-loaded", &[("name", name)]).to_string();
     if !wanted {
         log_line(cx, LogSeverity::Warning, title, format!("{text} {reason}"));
         return;
@@ -454,8 +455,8 @@ fn report_renderer_not_loaded(reason: &str, cx: &mut App) {
         cx,
         LogNoticeRequest {
             severity: LogSeverity::Warning,
-            title: title.into(),
-            text: text.into(),
+            title,
+            text,
             details: reason.to_owned(),
             window: None,
         },
