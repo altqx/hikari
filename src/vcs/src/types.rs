@@ -168,12 +168,13 @@ pub struct RemoteInfo {
     pub push_url: String,
 }
 
-/// How [`crate::GitEngine::push`] treats the remote branch.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PushOptions<'a> {
-    pub set_upstream: bool,
-    /// Pushes `--force-with-lease`. It names the remote's default branch, which is never forced.
-    pub force_unless_default: Option<&'a str>,
+/// Where [`crate::GitEngine::push`] sends a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushTarget {
+    pub remote: String,
+    pub branch: String,
+    /// The push publishes the branch and follows it from then on.
+    pub sets_upstream: bool,
 }
 
 /// A merge or rebase that stopped on conflicts.

@@ -1,24 +1,27 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Prompt received by [`AskpassBridge`] from a `GIT_ASKPASS` / `SSH_ASKPASS` child process.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AskpassPrompt {
-    pub prompt: String,
-    pub secret: bool,
-}
+use crate::prompts::SignInPrompt;
+
+pub(crate) const ASKPASS_ADDRESS: &str = "HIKARI_ASKPASS_ADDR";
+const ASKPASS_TOKEN: &str = "HIKARI_ASKPASS_TOKEN";
+/// SSH sets it to `none` for a message that takes no answer.
+const SSH_PROMPT_KIND: &str = "SSH_ASKPASS_PROMPT";
+const LONGEST_MESSAGE: u64 = 8192;
+const HELPER_ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, Deserialize)]
 struct WireRequest {
     token: String,
     prompt: String,
-    secret: bool,
+    takes_answer: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -26,78 +29,42 @@ struct WireResponse {
     answer: Option<String>,
 }
 
-/// Local loopback bridge answering Git/SSH credential prompts over an authenticated socket.
+/// Passes the prompts of one job's Git and SSH from the askpass helper to a handler, over a
+/// loopback socket that takes only requests with its token. Dropping it ends the listening.
 pub struct AskpassBridge {
     addr: SocketAddr,
     token: String,
     stop: Arc<AtomicBool>,
     prompts_open: Arc<AtomicUsize>,
-    handle: Option<JoinHandle<()>>,
 }
 
 impl AskpassBridge {
+    /// `handler` runs on the bridge's thread, for one prompt at a time, and may wait for the user.
     pub fn start<F>(handler: F) -> std::io::Result<Self>
     where
-        F: Fn(AskpassPrompt) -> Option<String> + Send + Sync + 'static,
+        F: Fn(SignInPrompt) -> Option<String> + Send + 'static,
     {
         let listener = TcpListener::bind("127.0.0.1:0")?;
-        let addr = listener.local_addr()?;
-        listener.set_nonblocking(true)?;
-        let token = random_token()?;
-        let expected_token = token.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_flag = Arc::clone(&stop);
-        let prompts_open = Arc::new(AtomicUsize::new(0));
-        let open = Arc::clone(&prompts_open);
-
-        let handle = thread::spawn(move || {
-            while !stop_flag.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-                        let mut line = String::new();
-                        let read_ok = {
-                            let reader = BufReader::new(&stream);
-                            reader.take(8192).read_line(&mut line).is_ok()
-                        };
-                        if !read_ok {
-                            continue;
-                        }
-                        let response = match serde_json::from_str::<WireRequest>(&line) {
-                            Ok(req) if ct_eq(req.token.as_bytes(), expected_token.as_bytes()) => {
-                                open.fetch_add(1, Ordering::SeqCst);
-                                let answer = handler(AskpassPrompt {
-                                    prompt: req.prompt,
-                                    secret: req.secret,
-                                });
-                                open.fetch_sub(1, Ordering::SeqCst);
-                                WireResponse { answer }
-                            }
-                            _ => WireResponse { answer: None },
-                        };
-                        if let Ok(mut encoded) = serde_json::to_string(&response) {
-                            encoded.push('\n');
-                            let _ = stream.write_all(encoded.as_bytes());
-                            let _ = stream.flush();
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => break,
+        let bridge = Self {
+            addr: listener.local_addr()?,
+            token: random_token()?,
+            stop: Arc::new(AtomicBool::new(false)),
+            prompts_open: Arc::new(AtomicUsize::new(0)),
+        };
+        let token = bridge.token.clone();
+        let stop = Arc::clone(&bridge.stop);
+        let open = Arc::clone(&bridge.prompts_open);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok(stream) = stream {
+                    let _ = answer_helper(&stream, &token, &open, &handler);
                 }
             }
         });
-
-        Ok(Self {
-            addr,
-            token,
-            stop,
-            prompts_open,
-            handle: Some(handle),
-        })
+        Ok(bridge)
     }
 
     pub fn addr(&self) -> SocketAddr {
@@ -116,8 +83,8 @@ impl AskpassBridge {
     /// Environment pairs passed to the Git child process so the askpass helper reaches this bridge.
     pub fn env_vars(&self) -> Vec<(String, String)> {
         vec![
-            ("HIKARI_ASKPASS_ADDR".to_owned(), self.addr.to_string()),
-            ("HIKARI_ASKPASS_TOKEN".to_owned(), self.token.clone()),
+            (ASKPASS_ADDRESS.to_owned(), self.addr.to_string()),
+            (ASKPASS_TOKEN.to_owned(), self.token.clone()),
         ]
     }
 }
@@ -126,10 +93,36 @@ impl Drop for AskpassBridge {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(50));
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
     }
+}
+
+fn answer_helper(
+    stream: &TcpStream,
+    token: &str,
+    open: &AtomicUsize,
+    handler: &dyn Fn(SignInPrompt) -> Option<String>,
+) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(HELPER_ANSWERS_WITHIN))?;
+    stream.set_write_timeout(Some(HELPER_ANSWERS_WITHIN))?;
+    let mut line = String::new();
+    BufReader::new(stream.take(LONGEST_MESSAGE)).read_line(&mut line)?;
+    let request = serde_json::from_str::<WireRequest>(&line)
+        .ok()
+        .filter(|request| ct_eq(request.token.as_bytes(), token.as_bytes()));
+    let answer = request.and_then(|request| {
+        open.fetch_add(1, Ordering::SeqCst);
+        let answer = handler(SignInPrompt::read(&request.prompt, request.takes_answer));
+        open.fetch_sub(1, Ordering::SeqCst);
+        answer
+    });
+    send(stream, &WireResponse { answer })
+}
+
+fn send(mut stream: &TcpStream, message: &impl Serialize) -> std::io::Result<()> {
+    let mut encoded = serde_json::to_string(message).map_err(std::io::Error::other)?;
+    encoded.push('\n');
+    stream.write_all(encoded.as_bytes())?;
+    stream.flush()
 }
 
 /// Client side used by the `GIT_ASKPASS` / `SSH_ASKPASS` helper process to request an answer.
@@ -139,24 +132,41 @@ pub fn askpass_client_exchange(
     addr: &str,
     token: &str,
     prompt: &str,
-    secret: bool,
+    takes_answer: bool,
 ) -> std::io::Result<Option<String>> {
-    let mut stream = TcpStream::connect(addr)?;
-    let mut req = serde_json::to_string(&WireRequest {
-        token: token.to_owned(),
-        prompt: prompt.to_owned(),
-        secret,
-    })
-    .map_err(std::io::Error::other)?;
-    req.push('\n');
-    stream.write_all(req.as_bytes())?;
-    stream.flush()?;
-
+    let stream = TcpStream::connect(addr)?;
+    send(
+        &stream,
+        &WireRequest {
+            token: token.to_owned(),
+            prompt: prompt.to_owned(),
+            takes_answer,
+        },
+    )?;
     let mut line = String::new();
-    let reader = BufReader::new(&stream);
-    reader.take(8192).read_line(&mut line)?;
+    BufReader::new(stream.take(LONGEST_MESSAGE)).read_line(&mut line)?;
     let resp: WireResponse = serde_json::from_str(&line).map_err(std::io::Error::other)?;
     Ok(resp.answer)
+}
+
+/// Answers Git or SSH when one of them started this process as its askpass helper, which gets
+/// the prompt as its only argument. `None` in any other process.
+pub fn run_as_askpass_helper() -> Option<ExitCode> {
+    let addr = std::env::var(ASKPASS_ADDRESS).ok()?;
+    let mut args = std::env::args().skip(1);
+    let prompt = args.next().filter(|arg| !arg.starts_with("--"))?;
+    if args.next().is_some() {
+        return None;
+    }
+    let token = std::env::var(ASKPASS_TOKEN).unwrap_or_default();
+    let takes_answer = std::env::var(SSH_PROMPT_KIND).as_deref() != Ok("none");
+    let answer = askpass_client_exchange(&addr, &token, &prompt, takes_answer)
+        .ok()
+        .flatten();
+    Some(match answer {
+        Some(answer) if writeln!(std::io::stdout(), "{answer}").is_ok() => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    })
 }
 
 fn random_token() -> std::io::Result<String> {

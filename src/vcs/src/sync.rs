@@ -1,0 +1,193 @@
+use std::fs;
+use std::path::Path;
+
+use crate::address::without_credentials;
+use crate::engine::{GitEngine, TimeLimit, check_output, split_lines, svec, validate_ref_syntax};
+use crate::error::{VcsFailure, VcsProblem};
+use crate::progress::without_progress;
+use crate::runner::GitCommandOutput;
+use crate::types::PushTarget;
+
+const FIRST_REMOTE: &str = "origin";
+
+impl GitEngine {
+    /// Fetches from the current branch's remote, or the default one.
+    pub fn fetch(&self, repo: &Path) -> Result<(), VcsFailure> {
+        let args = svec(&["fetch", "--progress"]);
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Network)?;
+        check_output(&out, repo)
+    }
+
+    /// Fetches without asking the user anything: a remote that needs a sign-in fails.
+    pub fn fetch_in_background(&self, repo: &Path) -> Result<(), VcsFailure> {
+        self.without_prompts().fetch(repo)
+    }
+
+    /// Pulls the current branch's upstream. Without `rebase` it follows the user's Git settings,
+    /// and merges when they don't say how to join diverged branches.
+    pub fn pull(&self, repo: &Path, rebase: bool) -> Result<(), VcsFailure> {
+        let mut args = svec(&["pull", "--progress", "--no-edit"]);
+        if rebase {
+            args.push("--rebase".to_owned());
+        } else if !self.pull_strategy_is_set(repo)? {
+            args.push("--no-rebase".to_owned());
+        }
+        self.write_that_merges(repo, &args, TimeLimit::Network)
+    }
+
+    /// Where a push of `branch` goes, as the user's Git settings say. It never picks a remote
+    /// branch of another name on its own. `None` when the remote has to be chosen first.
+    pub fn push_target(&self, repo: &Path, branch: &str) -> Result<Option<PushTarget>, VcsFailure> {
+        validate_ref_syntax(branch)?;
+        let format = "--format=%(push:remotename)%00%(push)%00%(upstream:remotename)";
+        let args = svec(&["for-each-ref", format, &format!("refs/heads/{branch}")]);
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Read)?;
+        check_output(&out, repo)?;
+        let line = String::from_utf8_lossy(&out.stdout);
+        let mut fields = line.trim_end().split('\0');
+        let mut next = || fields.next().unwrap_or("").to_owned();
+        let (configured, tracking, upstream_remote) = (next(), next(), next());
+        let remote = if configured.is_empty() {
+            self.only_or_first_remote(repo)?
+        } else {
+            Some(configured)
+        };
+        Ok(remote.map(|remote| {
+            let set_in_git = tracking
+                .strip_prefix(&format!("refs/remotes/{remote}/"))
+                .filter(|_| !upstream_remote.is_empty());
+            PushTarget {
+                branch: set_in_git.unwrap_or(branch).to_owned(),
+                sets_upstream: upstream_remote.is_empty()
+                    || (upstream_remote == remote && set_in_git.is_none()),
+                remote,
+            }
+        }))
+    }
+
+    fn only_or_first_remote(&self, repo: &Path) -> Result<Option<String>, VcsFailure> {
+        let mut names = self.remotes(repo)?.into_iter().map(|remote| remote.name);
+        Ok(match (names.next(), names.next()) {
+            (Some(only), None) => Some(only),
+            (Some(first), Some(second)) => [first, second]
+                .into_iter()
+                .chain(names)
+                .find(|name| name == FIRST_REMOTE),
+            _ => None,
+        })
+    }
+
+    /// Pushes the local `branch`. [`VcsProblem::PushRejected`] says the remote has other commits.
+    pub fn push(&self, repo: &Path, branch: &str, to: &PushTarget) -> Result<(), VcsFailure> {
+        self.push_with(repo, branch, to, &[])
+    }
+
+    /// Replaces the remote branch, unless it has commits this branch never held. The remote's
+    /// default branch is never replaced, and neither is any branch when it names no default.
+    pub fn force_push(&self, repo: &Path, branch: &str, to: &PushTarget) -> Result<(), VcsFailure> {
+        if self
+            .default_branch(repo, &to.remote)?
+            .is_none_or(|default| default == to.branch)
+        {
+            return Err(VcsFailure::new(
+                VcsProblem::Failed,
+                format!(
+                    "Force pushing to \"{}\" on {} is refused.",
+                    to.branch, to.remote
+                ),
+            ));
+        }
+        self.push_with(
+            repo,
+            branch,
+            to,
+            &["--force-with-lease", "--force-if-includes"],
+        )
+    }
+
+    fn push_with(
+        &self,
+        repo: &Path,
+        branch: &str,
+        to: &PushTarget,
+        options: &[&str],
+    ) -> Result<(), VcsFailure> {
+        for name in [branch, &to.remote, &to.branch] {
+            validate_ref_syntax(name)?;
+        }
+        let mut args = svec(&["push", "--progress", "--porcelain"]);
+        args.extend(svec(options));
+        if to.sets_upstream {
+            args.push("--set-upstream".to_owned());
+        }
+        args.push(to.remote.clone());
+        args.push(format!("refs/heads/{branch}:refs/heads/{}", to.branch));
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Network)?;
+        refusal(&out).map_or_else(|| check_output(&out, repo), Err)
+    }
+
+    /// The branch `remote` itself calls its default, asked over the network.
+    pub fn default_branch(&self, repo: &Path, remote: &str) -> Result<Option<String>, VcsFailure> {
+        validate_ref_syntax(remote)?;
+        let args = svec(&["ls-remote", "--symref", remote, "HEAD"]);
+        let out = self.run_trusted(repo, &args, b"", TimeLimit::Network)?;
+        check_output(&out, repo)?;
+        Ok(split_lines(&out.stdout).into_iter().find_map(|line| {
+            let line = std::str::from_utf8(line).ok()?;
+            let (target, name) = line.strip_prefix("ref: ")?.split_once('\t')?;
+            let branch = target.strip_prefix("refs/heads/")?;
+            (name == "HEAD").then(|| branch.to_owned())
+        }))
+    }
+
+    /// Clones `address` into the new folder `dest`, which goes away again when that fails.
+    /// A user name or password in `address` is left out, so Git asks for them.
+    pub fn clone_repo(&self, address: &str, dest: &Path) -> Result<(), VcsFailure> {
+        fs::create_dir(dest).map_err(|e| {
+            VcsFailure::new(
+                VcsProblem::Failed,
+                format!("{} can't be created: {e}", dest.display()),
+            )
+        })?;
+        let address = without_credentials(address);
+        let args = svec(&["clone", "--progress", "--", &address, "."]);
+        let result = self
+            .outside_repositories_around(dest)
+            .run_trusted(dest, &args, b"", TimeLimit::Network)
+            .and_then(|out| check_output(&out, dest));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(dest);
+        }
+        result
+    }
+}
+
+/// What the remote answered to a push it didn't take.
+fn refusal(out: &GitCommandOutput) -> Option<VcsFailure> {
+    let answer = String::from_utf8_lossy(&out.stdout);
+    let reason = answer
+        .lines()
+        .find(|line| line.starts_with('!'))?
+        .rsplit('\t')
+        .next()?;
+    if reason.starts_with("[rejected]") {
+        return Some(VcsFailure::new(
+            VcsProblem::PushRejected,
+            format!("The remote branch has other commits: {reason}"),
+        ));
+    }
+    let from_remote: Vec<String> = without_progress(&String::from_utf8_lossy(&out.stderr))
+        .lines()
+        .filter_map(|line| Some(line.strip_prefix("remote:")?.trim().to_owned()))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let message = if from_remote.is_empty() {
+        reason.to_owned()
+    } else {
+        from_remote.join("\n")
+    };
+    Some(VcsFailure::new(
+        VcsProblem::Failed,
+        without_credentials(&message),
+    ))
+}

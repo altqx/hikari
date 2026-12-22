@@ -6,3 +6,4 @@ mod hosts_tests;
 mod line_ends_tests;
 mod session_tests;
 mod snapshot_tests;
+mod sync_tests;

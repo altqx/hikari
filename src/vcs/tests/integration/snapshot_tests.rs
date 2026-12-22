@@ -22,7 +22,7 @@ fn a_snapshot_shows_branches_stashes_and_an_open_merge_even_when_untrusted() {
 
     git.add_remote(&root, "origin", &origin.root.to_string_lossy())
         .unwrap();
-    git.fetch(&root, Some("origin")).unwrap();
+    git.fetch(&root).unwrap();
     git.create_branch(&root, "main2", Some(RefName::RemoteBranch("origin/main")))
         .unwrap();
     git.switch_branch(&root, "main2").unwrap();
@@ -108,7 +108,7 @@ fn switching_to_a_remote_branch_follows_it_and_keeps_a_local_one_with_its_name()
     let (git, root) = (&repo.engine, &repo.root);
     git.add_remote(root, "origin", &origin.root.to_string_lossy())
         .unwrap();
-    git.fetch(root, Some("origin")).unwrap();
+    git.fetch(root).unwrap();
     let signs = RefName::RemoteBranch("origin/signs/ep01");
     git.switch_to(root, signs).unwrap();
     let status = git.status(root).unwrap().branch;

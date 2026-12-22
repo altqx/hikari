@@ -17,6 +17,11 @@ pub enum VcsProblem {
     Conflict,
     /// The repository's index lock is taken, or was left behind.
     Locked,
+    /// The remote branch has commits the pushed one lacks.
+    PushRejected,
+    SignInNeeded,
+    /// The SSH server's key isn't known, or isn't the one it had before.
+    HostNotTrusted,
     Failed,
 }
 

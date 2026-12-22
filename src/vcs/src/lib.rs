@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod api;
 pub mod askpass;
 pub mod ass_diff;
@@ -14,19 +15,22 @@ pub mod history;
 pub mod hosts;
 pub mod porcelain;
 pub mod progress;
+pub mod prompts;
 pub mod runner;
 pub mod session;
 pub mod side_bar;
 pub mod snapshot;
 pub mod stash;
+pub mod sync;
 pub mod types;
 pub mod watch;
 
+pub use address::without_credentials;
 pub use api::{
     VcsApiCaller, VcsApiDocumentHost, VcsApiError, VcsApiHost, VcsApiProjectHost, VcsApiResult,
     handle_vcs_refs, handle_vcs_show, is_valid_api_ref,
 };
-pub use askpass::{AskpassBridge, AskpassPrompt, askpass_client_exchange};
+pub use askpass::{AskpassBridge, askpass_client_exchange, run_as_askpass_helper};
 pub use ass_diff::{
     AssDiff, AssLineSnapshot, ChangeKind, LineDiffKind, LineDiffRow, LineField, PropertyDiff,
     RemovedAnchor, StyleDiff, StyleFieldDiff, TextDiffKind, TextDiffSpan, VCS_ROW_MARKS_SOURCE,
@@ -55,6 +59,7 @@ pub use guards::{
 pub use history::{FileCommitRecord, LineHistory, LineHistoryEntry, trace_line_history};
 pub use porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 pub use progress::GitProgress;
+pub use prompts::SignInPrompt;
 pub use runner::{GitCommandOutput, RunOptions, run_git_command};
 pub use session::{JobId, RepoEvent, RepoSession};
 pub use side_bar::{
@@ -64,7 +69,7 @@ pub use side_bar::{
 pub use snapshot::{LocalBranch, OpenOperation, RepoSnapshot, Upstream, UpstreamDistance};
 pub use stash::StashedWork;
 pub use types::{
-    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushOptions,
+    BranchStatus, FileStatus, FileStatusKind, GitLimits, GitVersion, IndexStages, PushTarget,
     RefName, RemoteInfo, RepoLocation, RepoOperation, RepoStatus, StashEntry, TrustMode, VcsCommit,
     VcsFile, VcsPort, VcsRef, VcsRefs,
 };
