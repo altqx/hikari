@@ -50,7 +50,7 @@ fn answer(view: &gpui::Entity<MessageView>, yes: bool, cx: &mut App) {
         accept(id, cx);
     }
     if let Some(answered) = view.update(cx, |view, _| view.answered.take()) {
-        answered(yes, cx);
+        cx.defer(move |cx| answered(yes, cx));
     }
 }
 

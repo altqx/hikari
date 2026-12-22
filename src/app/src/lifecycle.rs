@@ -16,6 +16,7 @@ mod file_menu;
 mod help_dialogs;
 mod local_time;
 mod message_box;
+mod open_video_question;
 mod recent;
 mod release_notes;
 mod report_issue;
@@ -24,10 +25,17 @@ pub(crate) mod session;
 mod updates_ui;
 
 pub(crate) use ass_conversion::convert_for_save;
-pub(crate) use file_menu::admit_window_close;
+#[cfg(test)]
+pub(crate) use file_menu::answer_review;
+pub(crate) use file_menu::{
+    Wording, admit_window_close, after_review, is_quit_review_open, review_then,
+};
 use help_dialogs::{AboutDialog, CreditsDialog};
+pub(crate) use open_video_question::ask_open_both;
 pub(crate) use saving::save_active;
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
+
+use crate::launch_handover::StartAgain;
 
 const WATCHDOG_ENV: &str = "HIKARISUB_HANG_WATCHDOG_MS";
 
@@ -49,7 +57,12 @@ struct Lifecycle {
 
 impl Global for Lifecycle {}
 
-static EXIT_ACTION: Mutex<Option<ExitAction>> = Mutex::new(None);
+struct Exit {
+    action: ExitAction,
+    update_restarts: bool,
+}
+
+static EXIT: Mutex<Option<Exit>> = Mutex::new(None);
 
 fn style_catalog_folder(cx: &App) -> PathBuf {
     cx.try_global::<Lifecycle>()
@@ -226,8 +239,11 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
         UpdatesUi::install(config.version.clone(), cx);
         updates_ui::register_bar_commands(cx);
         cx.on_app_quit(|cx| {
-            let action = updates(cx).map(|u| u.read(cx).install_at_exit());
-            *EXIT_ACTION.lock().unwrap_or_else(|e| e.into_inner()) = action;
+            let exit = updates(cx).map(|u| Exit {
+                update_restarts: u.read(cx).installer.restart_requested,
+                action: u.read(cx).install_at_exit(),
+            });
+            *EXIT.lock().unwrap_or_else(|e| e.into_inner()) = exit;
             async {}
         })
         .detach();
@@ -290,27 +306,84 @@ pub(crate) fn first_frame(cx: &mut App) {
 }
 
 /// Runs the installer's hand-off after the event loop: deb/rpm relaunch or a restarted AppImage.
-pub(crate) fn exec_exit_action() {
-    let action = EXIT_ACTION
+/// Without one, `again` starts the app for launches that came while it closed.
+pub(crate) fn exec_exit_action(again: Option<StartAgain>) {
+    let Exit {
+        mut action,
+        update_restarts,
+    } = EXIT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take()
-        .unwrap_or_default();
+        .unwrap_or(Exit {
+            action: ExitAction::default(),
+            update_restarts: false,
+        });
+    let handed_on = again.is_some();
+    let StartAgain {
+        files,
+        activation_token,
+        program,
+    } = again.unwrap_or_default();
+    action.arguments.extend(files);
     if action.program.is_empty() {
+        if handed_on
+            && !restarts_by_itself(update_restarts, &action.arguments)
+            && let Some(program) = program
+        {
+            start_detached(&program, &action.arguments, &activation_token);
+        }
         return;
+    }
+    let mut command = std::process::Command::new(&action.program);
+    command.args(&action.arguments);
+    if !activation_token.is_empty() {
+        command.env("XDG_ACTIVATION_TOKEN", activation_token);
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
-        let err = std::process::Command::new(&action.program)
-            .args(&action.arguments)
-            .exec();
+        let err = command.exec();
         eprintln!("cannot start {}: {err}", action.program);
     }
     #[cfg(not(unix))]
     {
-        let _ = std::process::Command::new(&action.program)
-            .args(&action.arguments)
-            .spawn();
+        let _ = command.spawn();
+    }
+}
+
+#[cfg(windows)]
+fn restarts_by_itself(update_restarts: bool, _files: &[String]) -> bool {
+    use hikari_os_hooks::{ask_start_after_setup, setup_running};
+    if update_restarts || !setup_running() {
+        return update_restarts;
+    }
+    ask_start_after_setup();
+    true
+}
+
+#[cfg(not(windows))]
+fn restarts_by_itself(update_restarts: bool, files: &[String]) -> bool {
+    update_restarts && files.is_empty()
+}
+
+fn start_detached(program: &Path, files: &[String], activation_token: &str) {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(program);
+    command
+        .args(files)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if !activation_token.is_empty() {
+        command.env("XDG_ACTIVATION_TOKEN", activation_token);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    if let Err(err) = command.spawn() {
+        eprintln!("cannot start {}: {err}", program.display());
     }
 }
