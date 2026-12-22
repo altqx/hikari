@@ -9,9 +9,11 @@ use hikari_dock::DockWorkspace;
 use hikari_node_panel::{
     NodeEffects, NodeEffectsEvent, NodeGraphRegistration, NodeInspectorRegistration,
     NodeModeBarView, NodeSourcesRegistration, PANEL_NODE_GRAPH, PANEL_NODE_SOURCES,
-    open_library_dialog,
+    open_library_dialog, text::tr_args,
 };
-use hikari_shell::{I18nHandle, PanelRegistrationStore};
+use hikari_plugins_ui::PluginRuntimeGlobal;
+use hikari_seams::{BlockedNodePlugin, NodePluginBlock};
+use hikari_shell::{I18nHandle, LogSeverity, PanelRegistrationStore, log_notice};
 
 /// Registers the Node effects panels and points the controller at the user's graph library.
 pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
@@ -38,6 +40,36 @@ pub(crate) fn install_node_effects(cx: &mut App, user_folder: Option<&Path>) {
             send.unbounded_send(url.to_owned()).is_ok()
         }));
     });
+    follow_plugin_nodes(cx);
+}
+
+fn follow_plugin_nodes(cx: &mut App) {
+    let mut seen = None;
+    cx.observe_global::<PluginRuntimeGlobal>(move |cx| {
+        let provider = cx.global::<PluginRuntimeGlobal>().node_plugin_provider();
+        let generation = Some(provider.generation());
+        if std::mem::replace(&mut seen, generation) == generation {
+            return;
+        }
+        let blocked = NodeEffects::global(cx).update(cx, |effects, cx| {
+            effects.plugin_nodes_changed(provider.as_ref(), cx)
+        });
+        for plugin in blocked {
+            log_blocked_nodes(&plugin, cx);
+        }
+    })
+    .detach();
+}
+
+fn log_blocked_nodes(plugin: &BlockedNodePlugin, cx: &mut App) {
+    let (id, node, file) = match &plugin.block {
+        NodePluginBlock::Off => return,
+        NodePluginBlock::Unreadable { node, file } => ("plugins-node-code-unreadable", node, file),
+        NodePluginBlock::TooLarge { node, file } => ("plugins-node-code-too-large", node, file),
+    };
+    let why = tr_args(cx, id, &[node, file]);
+    let text = tr_args(cx, "plugins-its-nodes-can-t-run", &[&why]);
+    log_notice(cx, LogSeverity::Error, plugin.plugin_name.clone(), text);
 }
 
 /// The window's side of Node effects mode: the mode bar and the panels it asks for.

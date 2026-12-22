@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use hikari_seams::{NodePluginDescriptor, NodePluginPort, NodePluginProvider};
+use hikari_seams::{BlockedNodePlugin, NodePluginDescriptor, NodePluginPort, NodePluginProvider};
 use serde_json::{Map, Value, json};
 
 use crate::math_ops;
@@ -260,18 +260,24 @@ pub fn set_plugin_nodes(nodes: Vec<PluginNode>, unavailable: BTreeMap<String, St
     reg.unavailable = unavailable;
 }
 
-/// Makes `provider`'s nodes the active plugin node catalogue.
-pub fn sync_plugin_nodes_from_provider(provider: &dyn NodePluginProvider) {
+/// Makes `provider`'s nodes the active plugin node catalogue. Returns the plugins whose nodes
+/// can't run.
+pub fn sync_plugin_nodes_from_provider(
+    provider: &dyn NodePluginProvider,
+) -> Vec<BlockedNodePlugin> {
     let listing = provider.list_nodes();
-    let blocked = listing.blocked.into_iter();
+    let blocked = listing.blocked.iter();
     set_plugin_nodes(
         listing
             .nodes
             .into_iter()
             .map(plugin_node_from_descriptor)
             .collect(),
-        blocked.map(|p| (p.plugin, p.plugin_name)).collect(),
+        blocked
+            .map(|p| (p.plugin.clone(), p.plugin_name.clone()))
+            .collect(),
     );
+    listing.blocked
 }
 
 fn plugin_node_from_descriptor(node: NodePluginDescriptor) -> PluginNode {
