@@ -7,18 +7,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use flate2::read::ZlibDecoder;
 
 use crate::port::{
-    AttachmentBlob, AttachmentMeta, AttachmentReadLimits, AttachmentReader, AttachmentsCallback,
-    MatroskaAttachment, MatroskaError, MatroskaFailure, MatroskaPacket, MatroskaPort,
-    MatroskaSubtitles, MatroskaTrack, ProgressCallback, SubtitlesCallback, TracksCallback,
+    AttachmentReadLimits, AttachmentsCallback, MatroskaAttachment, MatroskaError, MatroskaFailure,
+    MatroskaPacket, MatroskaPort, MatroskaSubtitles, MatroskaTrack, ProgressCallback,
+    SubtitlesCallback, TracksCallback,
 };
 
-const ID_EBML: u32 = 0x1A45_DFA3;
-const ID_SEGMENT: u32 = 0x1853_8067;
+pub(crate) const ID_EBML: u32 = 0x1A45_DFA3;
+pub(crate) const ID_SEGMENT: u32 = 0x1853_8067;
 const ID_INFO: u32 = 0x1549_A966;
 const ID_TIMESTAMP_SCALE: u32 = 0x002A_D7B1;
 const ID_DURATION: u32 = 0x4489;
-const ID_TRACKS: u32 = 0x1654_AE6B;
-const ID_TRACK_ENTRY: u32 = 0xAE;
+pub(crate) const ID_TRACKS: u32 = 0x1654_AE6B;
+pub(crate) const ID_TRACK_ENTRY: u32 = 0xAE;
 const ID_TRACK_NUMBER: u32 = 0xD7;
 const ID_TRACK_TYPE: u32 = 0x83;
 const ID_TRACK_NAME: u32 = 0x536E;
@@ -32,14 +32,14 @@ const ID_CONTENT_ENCODING_TYPE: u32 = 0x5033;
 const ID_CONTENT_COMPRESSION: u32 = 0x5034;
 const ID_CONTENT_COMP_ALGO: u32 = 0x4254;
 const ID_CONTENT_COMP_SETTINGS: u32 = 0x4255;
-const ID_ATTACHMENTS: u32 = 0x1941_A469;
-const ID_ATTACHED_FILE: u32 = 0x61A7;
-const ID_FILE_DESCRIPTION: u32 = 0x467E;
-const ID_FILE_NAME: u32 = 0x466E;
-const ID_FILE_MIME_TYPE: u32 = 0x4660;
-const ID_FILE_DATA: u32 = 0x465C;
-const ID_FILE_UID: u32 = 0x46AE;
-const ID_CLUSTER: u32 = 0x1F43_B675;
+pub(crate) const ID_ATTACHMENTS: u32 = 0x1941_A469;
+pub(crate) const ID_ATTACHED_FILE: u32 = 0x61A7;
+pub(crate) const ID_FILE_DESCRIPTION: u32 = 0x467E;
+pub(crate) const ID_FILE_NAME: u32 = 0x466E;
+pub(crate) const ID_FILE_MIME_TYPE: u32 = 0x4660;
+pub(crate) const ID_FILE_DATA: u32 = 0x465C;
+pub(crate) const ID_FILE_UID: u32 = 0x46AE;
+pub(crate) const ID_CLUSTER: u32 = 0x1F43_B675;
 const ID_CLUSTER_TIMESTAMP: u32 = 0xE7;
 const ID_SIMPLE_BLOCK: u32 = 0xA3;
 const ID_BLOCK_GROUP: u32 = 0xA0;
@@ -48,14 +48,14 @@ const ID_BLOCK_DURATION: u32 = 0x9B;
 
 const MAX_PACKET_DECOMPRESSED_BYTES: usize = 16 << 20;
 
-fn cannot_open(path: &Path) -> MatroskaError {
+pub(crate) fn cannot_open(path: &Path) -> MatroskaError {
     MatroskaError::new(
         MatroskaFailure::CannotOpen,
         format!("Can't open '{}'", path.display()),
     )
 }
 
-fn read_vint_id(data: &[u8], pos: usize) -> Option<(u32, usize)> {
+pub(crate) fn read_vint_id(data: &[u8], pos: usize) -> Option<(u32, usize)> {
     let first = *data.get(pos)?;
     if first == 0 {
         return None;
@@ -71,7 +71,7 @@ fn read_vint_id(data: &[u8], pos: usize) -> Option<(u32, usize)> {
     Some((id, pos + len))
 }
 
-fn read_vint_size(data: &[u8], pos: usize) -> Option<(Option<usize>, usize)> {
+pub(crate) fn read_vint_size(data: &[u8], pos: usize) -> Option<(Option<usize>, usize)> {
     let first = *data.get(pos)?;
     if first == 0 {
         return None;
@@ -114,7 +114,7 @@ fn read_vint_uint(data: &[u8], pos: usize) -> Option<(u64, usize)> {
     Some((val, pos + len))
 }
 
-fn read_uint(bytes: &[u8]) -> u64 {
+pub(crate) fn read_uint(bytes: &[u8]) -> u64 {
     let mut v = 0u64;
     for &b in bytes.iter().take(8) {
         v = (v << 8) | u64::from(b);
@@ -641,65 +641,6 @@ pub fn parse_subtitles_bytes(bytes: &[u8], track: i32) -> Result<MatroskaSubtitl
         codec_private: target.codec_private.clone(),
         packets,
     })
-}
-
-/// Pure-Rust, bounded EBML attachment reader implementing [`AttachmentReader`].
-#[derive(Debug, Default, Clone, Copy)]
-pub struct EbmlAttachmentReader;
-
-impl AttachmentReader for EbmlAttachmentReader {
-    fn list(&self, path: &Path) -> Result<Vec<AttachmentMeta>, MatroskaError> {
-        let bytes = fs::read(path).map_err(|_| cannot_open(path))?;
-        let header = parse_header(&bytes, path)?;
-        Ok(header
-            .attachments
-            .into_iter()
-            .map(|a| AttachmentMeta {
-                track: a.stream_index,
-                uid: a.uid,
-                has_filename: a.has_filename,
-                filename: a.filename,
-                mimetype: a.mimetype,
-                size: a.data.len() as u64,
-                description: a.description,
-            })
-            .collect())
-    }
-
-    fn read_attachment(
-        &self,
-        path: &Path,
-        uid: u64,
-        limits: AttachmentReadLimits,
-    ) -> Result<AttachmentBlob, MatroskaError> {
-        let bytes = fs::read(path).map_err(|_| cannot_open(path))?;
-        let header = parse_header(&bytes, path)?;
-        let Some(att) = header.attachments.into_iter().find(|a| a.uid == Some(uid)) else {
-            return Err(MatroskaError::new(
-                MatroskaFailure::NotFound,
-                format!("attachment UID {uid} not found"),
-            ));
-        };
-        if att.data.len() > limits.max_attachment_bytes || att.data.len() > limits.max_total_bytes {
-            return Err(MatroskaError::new(
-                MatroskaFailure::LimitExceeded,
-                "attachment exceeds configured read limit",
-            ));
-        }
-        let meta = AttachmentMeta {
-            track: att.stream_index,
-            uid: att.uid,
-            has_filename: att.has_filename,
-            filename: att.filename,
-            mimetype: att.mimetype,
-            size: att.data.len() as u64,
-            description: att.description,
-        };
-        Ok(AttachmentBlob {
-            meta,
-            data: Arc::from(att.data),
-        })
-    }
 }
 
 /// Synchronous, pure-Rust EBML [`MatroskaPort`] for direct Matroska subtitle and attachment demuxing.
