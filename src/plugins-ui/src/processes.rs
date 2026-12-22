@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::events::PluginEvents;
 use crate::panels::announce_shown_panels;
+use crate::quick_input::forget_popups;
 use crate::runtime::PluginRuntimeGlobal;
 use crate::status_items::{hide_status_items, show_status_items};
 use crate::wiring::{PluginApiFallback, notice, report_sandbox_refusal, serve, tr};
@@ -190,6 +191,7 @@ fn forget_running(plugin: &str, cx: &mut App) {
     if let Some(api) = PluginApiFallback::of(cx) {
         api.stopped(plugin, cx);
     }
+    forget_popups(plugin, cx);
     hide_status_items(plugin, cx);
     if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
         rt.with_state_mut(|st, _| st.forget_running(plugin));
@@ -731,5 +733,85 @@ mod tests {
             assert_eq!((header.kind, header.request), (kind::TERMINAL, 99));
             assert_eq!(reply["ok"], false);
         });
+    }
+
+    fn answered(hosts: &FakeHosts, plugin: &str) -> Value {
+        let (_, reply) = hosts.last(plugin);
+        let payload = reply["payload_json"].as_str();
+        payload.map_or(reply["error"].clone(), |text| {
+            serde_json::from_str(text).unwrap()
+        })
+    }
+
+    fn ask(operation: &str, params: Value) -> ServiceCall {
+        ServiceCall::ApiCall {
+            operation: operation.to_owned(),
+            params_json: params.to_string(),
+        }
+    }
+
+    #[gpui::test]
+    fn a_plugins_questions_show_and_each_gets_the_users_answer(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            hikari_shell::install_shell_globals(cx);
+        });
+        let window = cx.add_window(|window, cx| {
+            let shell = hikari_shell::register_shell_window(window, cx);
+            crate::PluginQuickInput::new(shell, |_| 0.0, window, cx)
+        });
+        let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+        let items = json!([{"id": "ja", "label": "Japanese"}, {"id": "en", "label": "English"}]);
+        let pick = ask("quick_pick.ask", json!({ "items": items }));
+
+        let hosts = cx.update(|_, cx| {
+            let hosts = with_plugins(&["p", "other"], cx);
+            hosts.call("p", &pick, cx);
+            assert_eq!(
+                answered(&hosts, "p")["data"]["reason"],
+                "not_user_initiated"
+            );
+            run("p", &Ended::default(), cx);
+            run("other", &Ended::default(), cx);
+            hosts.call("p", &pick, cx);
+            hosts
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(
+            answered(&hosts, "p"),
+            json!({ "cancelled": false, "items": ["en"] })
+        );
+
+        let named = json!({
+            "value": "a\u{1F600}b", "selection": { "from": 3, "to": 4 },
+            "validation": { "pattern": ".*[xy]", "message": "End with x or y" },
+        });
+        let input = ServiceCall::InputBox {
+            spec_json: named.to_string(),
+        };
+        cx.update(|_, cx| hosts.call("p", &input, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("z enter backspace x enter");
+        cx.run_until_parked();
+        assert_eq!(
+            answered(&hosts, "p"),
+            json!({ "cancelled": false, "value": "a\u{1F600}x" })
+        );
+
+        cx.update(|_, cx| hosts.call("p", &pick, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| hosts.call("other", &pick, cx));
+        cx.run_until_parked();
+        assert_eq!(answered(&hosts, "p"), json!({ "cancelled": true }));
+
+        cx.update(|_, cx| force_stop_plugin("other", cx));
+        cx.run_until_parked();
+        let open = cx.update(|_, cx| {
+            let rt = cx.global::<PluginRuntimeGlobal>().clone();
+            rt.with_state(|st| st.popups.shown().is_some())
+        });
+        assert!(!open);
     }
 }

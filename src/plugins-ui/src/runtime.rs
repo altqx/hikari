@@ -383,7 +383,6 @@ impl PluginRuntimeState {
 
     /// Drops what a plugin showed while it ran.
     pub fn forget_running(&mut self, plugin_id: &str) {
-        self.popups.close_of(plugin_id);
         self.status_items.retain(|(pid, _), _| pid != plugin_id);
         self.jobs.retain(|j| j.plugin_id != plugin_id);
         for panel in self.widget_panels.values_mut() {

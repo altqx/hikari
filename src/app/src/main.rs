@@ -106,7 +106,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
-use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
+use hikari_plugins_ui::{PluginQuickInput, PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
 use hikari_shell::{
@@ -1127,6 +1127,7 @@ pub(crate) fn process_memory() -> MemorySample {
 struct ShellWindow {
     chrome: Entity<chrome::WindowChrome>,
     quick_input: Entity<QuickInputHost>,
+    plugin_input: Entity<PluginQuickInput>,
     dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
@@ -1257,9 +1258,12 @@ impl ShellWindow {
         });
         let quick_input =
             cx.new(|cx| QuickInputHost::new(shell_window, chrome::title_height, window, cx));
+        let plugin_input =
+            cx.new(|cx| PluginQuickInput::new(shell_window, chrome::title_height, window, cx));
         Self {
             chrome,
             quick_input,
+            plugin_input,
             dock,
             status_bar,
             inline_overlay,
@@ -1303,6 +1307,7 @@ impl Render for ShellWindow {
         .child(self.toasts.clone())
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
+        .child(self.plugin_input.clone())
         .child(self.context_menu.clone())
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))

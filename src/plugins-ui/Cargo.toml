@@ -23,8 +23,10 @@ hikari-minisign = { workspace = true }
 hikari-plugin-protocol = { workspace = true }
 hikari-plugin-runtime = { path = "../plugin-runtime" }
 hikari-seams = { workspace = true }
+hikari-settings = { workspace = true }
 hikari-shell = { workspace = true }
 hikari-theme = { workspace = true }
+hikari-workspace = { path = "../workspace" }
 serde_json = { workspace = true }
 svgtypes = { workspace = true }
 

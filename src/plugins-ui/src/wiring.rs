@@ -11,6 +11,7 @@ use hikari_plugin_protocol::registry::{Source, dev_key};
 use hikari_plugin_protocol::rpc::PluginRpcError;
 use hikari_plugin_protocol::wire::{ServiceCall, ServiceReply};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
+use hikari_plugin_runtime::popups::PopupKind;
 use hikari_plugin_runtime::process::{ConfinedHostLauncher, HostLaunchConfig};
 use hikari_seams::MarkColour;
 use hikari_shell::{
@@ -30,6 +31,7 @@ use crate::processes::{
     PluginCall, answer_plugin, install_plugin_processes, release_edit_turn, sync_processes,
     take_edit_turn, tell_panel_drawn, tell_plugins_changed,
 };
+use crate::quick_input::{PopupVerb, popup_operation, serve_popup};
 use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
 use crate::settings_page::set_plugin_setting;
 use crate::status_items::{self, StatusItemOutcome};
@@ -457,12 +459,28 @@ fn render_panel(plugin: &str, panel: &str, tree: &str, cx: &mut App) -> ServiceR
     }
 }
 
+fn popup_call(
+    call: &PluginCall,
+    kind: PopupKind,
+    verb: PopupVerb,
+    params_json: &str,
+    cx: &mut App,
+) -> Option<ServiceReply> {
+    match parsed(params_json) {
+        Ok(params) => serve_popup(call, kind, verb, &params, cx),
+        Err(error) => Some(ServiceReply::refused(error)),
+    }
+}
+
 fn api_call(
     call: &PluginCall,
     operation: String,
     params_json: String,
     cx: &mut App,
 ) -> Option<ServiceReply> {
+    if let Some((kind, verb)) = popup_operation(&operation) {
+        return popup_call(call, kind, verb, &params_json, cx);
+    }
     let plugin = call.plugin();
     let allowed = parsed(&params_json).and_then(|params| {
         if operation.starts_with("files.") {
@@ -564,6 +582,20 @@ pub(crate) fn serve(call: PluginCall, request: ServiceCall, cx: &mut App) {
             Some(reply) => reply,
             None => return,
         },
+        ServiceCall::QuickPick { spec_json } => {
+            let (kind, verb) = (PopupKind::QuickPick, PopupVerb::Ask);
+            match popup_call(&call, kind, verb, &spec_json, cx) {
+                Some(reply) => reply,
+                None => return,
+            }
+        }
+        ServiceCall::InputBox { spec_json } => {
+            let (kind, verb) = (PopupKind::InputBox, PopupVerb::Ask);
+            match popup_call(&call, kind, verb, &spec_json, cx) {
+                Some(reply) => reply,
+                None => return,
+            }
+        }
         ServiceCall::SettingSet { id, value_json } => {
             save_own_setting(&plugin, &id, &value_json, cx)
         }

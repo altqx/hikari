@@ -12,6 +12,7 @@ mod package_files;
 pub mod panel;
 pub mod panels;
 pub mod processes;
+pub mod quick_input;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
@@ -44,6 +45,7 @@ pub use processes::{
     end_all_processes, force_stop_plugin, on_plugins_changed, plugin_answers_user,
     plugin_process_state, queue_plugin_command, set_start_settings, start_plugin,
 };
+pub use quick_input::PluginQuickInput;
 pub use runtime::{
     CANCEL_GRACE, DeclarativePanelState, ManagedPluginSnapshot, PROGRESS_COALESCE_INTERVAL,
     PluginJobEntry, PluginRuntimeGlobal, PluginRuntimeState, ProjectPluginCues, RememberedFolder,
