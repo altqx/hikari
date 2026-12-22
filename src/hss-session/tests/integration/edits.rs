@@ -567,7 +567,7 @@ fn groups_are_edited_as_the_documents_group_lines() {
         (
             "rename",
             |d| change(d, "g4h2k7ma", |l| l.text = b"Opening".to_vec()),
-            &["+Opening", "-One", "-Two", "Three", "La", "Song"],
+            &["+Opening", "-One", "-Two", "Three", "{\\k100}La", "Song"],
         ),
         (
             "make",
@@ -581,7 +581,7 @@ fn groups_are_edited_as_the_documents_group_lines() {
                 "-Two",
                 "+Street",
                 "-Three",
-                "La",
+                "{\\k100}La",
                 "Song",
             ],
         ),
@@ -597,14 +597,14 @@ fn groups_are_edited_as_the_documents_group_lines() {
                 "-+Signs",
                 "--Two",
                 "Three",
-                "La",
+                "{\\k100}La",
                 "Song",
             ],
         ),
         (
             "move a line out",
             |d| regroup(d, "p7d4n2ce", 0, &[]),
-            &["+Cold open", "-One", "Two", "Three", "La", "Song"],
+            &["+Cold open", "-One", "Two", "Three", "{\\k100}La", "Song"],
         ),
         (
             "move lines and karaoke in",
@@ -613,7 +613,14 @@ fn groups_are_edited_as_the_documents_group_lines() {
                 regroup(d, "r6m2q4za", 0, &[OPENED]);
                 regroup(d, "r6m2q4za", 1, &[OPENED]);
             },
-            &["+Cold open", "-One", "-Two", "-Three", "-La", "-Song"],
+            &[
+                "+Cold open",
+                "-One",
+                "-Two",
+                "-Three",
+                "-{\\k100}La",
+                "-Song",
+            ],
         ),
         (
             "ungroup",
@@ -622,7 +629,7 @@ fn groups_are_edited_as_the_documents_group_lines() {
                 regroup(d, "k3m5x2qa", 0, &[]);
                 regroup(d, "p7d4n2ce", 0, &[]);
             },
-            &["One", "Two", "Three", "La", "Song"],
+            &["One", "Two", "Three", "{\\k100}La", "Song"],
         ),
         (
             "delete the group with its lines",
@@ -631,7 +638,7 @@ fn groups_are_edited_as_the_documents_group_lines() {
                     assert!(d.remove_line(line_of(d, id, 0).id));
                 }
             },
-            &["Three", "La", "Song"],
+            &["Three", "{\\k100}La", "Song"],
         ),
     ];
     let includes = MemoryIncludes(HashMap::from([("op.hss", OP)]));
@@ -705,7 +712,7 @@ srv3: bevel - - - -
 style: Default
 > One
 
-[note k8d3m2qa] 12:40.5123
+[note k6d3m2qa] 12:40.5123
 kind: qc
 section: Timing
 author: Mika
