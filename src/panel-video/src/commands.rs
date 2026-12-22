@@ -1,4 +1,4 @@
-use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, Global, WeakEntity, Window};
 use hikari_settings::WindowId;
 use hikari_shell::{CommandAvailability, CommandError, CommandRegistry, panel_in};
 use serde_json::{Value, json};
@@ -55,6 +55,11 @@ fn with_active_video(
         )));
     };
     f(&view, cx)
+}
+
+/// A command from no window came from a program, which reads the file or the clipboard next.
+fn waits_for_the_picture(window: Option<&Window>) -> bool {
+    window.is_none()
 }
 
 fn parse_aspect_arg(args: &Value) -> Option<AspectChoice> {
@@ -270,11 +275,14 @@ pub fn register_video_commands(cx: &mut App) {
                 VideoSnapshotMode::SubtitlesOnly,
             ),
         ] {
-            reg.register_handler(id, move |_args, _window, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
                 with_active_video(id, cx, |view, cx| {
-                    let dims = view
-                        .update(cx, |v, cx| v.copy_snapshot(mode, cx))
-                        .map_err(CommandError::Execution)?;
+                    let dims = if waits_for_the_picture(window.as_deref()) {
+                        view.read(cx).copy_snapshot(mode, cx)
+                    } else {
+                        view.update(cx, |v, cx| v.copy_snapshot_in_background(mode, cx))
+                    }
+                    .map_err(CommandError::Execution)?;
                     Ok(json!({ "width": dims.0, "height": dims.1 }))
                 })
             });
@@ -291,13 +299,24 @@ pub fn register_video_commands(cx: &mut App) {
                 VideoSnapshotMode::SubtitlesOnly,
             ),
         ] {
-            reg.register_handler(id, move |_args, _window, cx| {
+            reg.register_handler(id, move |_args, window, cx| {
                 with_active_video(id, cx, |view, cx| {
-                    let path = view
+                    let file = view
                         .read(cx)
-                        .save_snapshot(mode, cx)
+                        .new_snapshot_file(mode, cx)
                         .map_err(CommandError::Execution)?;
-                    Ok(json!({ "path": path.to_string_lossy() }))
+                    let path = json!({ "path": file.path().to_string_lossy() });
+                    if waits_for_the_picture(window.as_deref()) {
+                        file.save().map_err(CommandError::Execution)?;
+                    } else {
+                        cx.background_spawn(async move {
+                            if let Err(err) = file.save() {
+                                eprintln!("saving a snapshot failed: {err}");
+                            }
+                        })
+                        .detach();
+                    }
+                    Ok(path)
                 })
             });
         }

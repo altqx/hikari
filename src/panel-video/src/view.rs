@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -62,7 +62,7 @@ use crate::fit::{
     compute_wheel_panel_size,
 };
 use crate::hud::{TransportIconDescriptor, build_transport_icons, format_video_timecode};
-use crate::snapshot::{VideoSnapshot, VideoSnapshotMode};
+use crate::snapshot::{UnsavedSnapshot, VideoSnapshot, VideoSnapshotMode};
 use crate::source::{
     DummyVideoFrameSource, VideoFrameSource, VideoFrameSourceHandle, VideoMatrixChoice,
     VideoSourceMeta,
@@ -324,6 +324,7 @@ pub struct VideoPanelView {
     focus_handle: FocusHandle,
     seek_focus: FocusHandle,
     fullscreen_focus_handle: FocusHandle,
+    copying_snapshot: Option<Task<()>>,
     main_window: Option<AnyWindowHandle>,
     fullscreen_window: Option<AnyWindowHandle>,
     fullscreen_idle_task: Option<Task<()>>,
@@ -527,6 +528,7 @@ impl VideoPanelView {
             focus_handle: cx.focus_handle(),
             seek_focus: cx.focus_handle().tab_stop(true),
             fullscreen_focus_handle: cx.focus_handle(),
+            copying_snapshot: None,
             main_window: None,
             fullscreen_window: None,
             fullscreen_idle_task: None,
@@ -1053,20 +1055,40 @@ impl VideoPanelView {
     /// Copies a snapshot of the shown frame and returns its size.
     pub fn copy_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<(u32, u32), String> {
         let snapshot = self.take_snapshot(mode, cx)?;
-        let png = Image::from_bytes(ImageFormat::Png, snapshot.encode_png()?);
-        cx.write_to_clipboard(ClipboardItem::new_image(&png));
-        Ok((snapshot.width, snapshot.height))
+        let size = (snapshot.width, snapshot.height);
+        write_picture_to_clipboard(snapshot.encode_png()?, cx);
+        Ok(size)
     }
 
-    /// Saves a snapshot of the shown frame beside the video and returns its path.
-    pub fn save_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<PathBuf, String> {
+    /// Like [`Self::copy_snapshot`], but the picture reaches the clipboard a moment later unless
+    /// another one is copied first.
+    pub fn copy_snapshot_in_background(
+        &mut self,
+        mode: VideoSnapshotMode,
+        cx: &mut Context<Self>,
+    ) -> Result<(u32, u32), String> {
+        let snapshot = self.take_snapshot(mode, cx)?;
+        let size = (snapshot.width, snapshot.height);
+        let png = cx.background_spawn(async move { snapshot.encode_png() });
+        self.copying_snapshot = Some(cx.spawn(async move |_, cx| match png.await {
+            Ok(png) => cx.update(|cx| write_picture_to_clipboard(png, cx)),
+            Err(err) => eprintln!("copying a snapshot failed: {err}"),
+        }));
+        Ok(size)
+    }
+
+    /// Takes a snapshot of the shown frame and creates its file beside the video.
+    pub fn new_snapshot_file(
+        &self,
+        mode: VideoSnapshotMode,
+        cx: &App,
+    ) -> Result<UnsavedSnapshot, String> {
         let snapshot = self.take_snapshot(mode, cx)?;
         let path = self
             .active_source(cx)
             .and_then(|source| source.next_snapshot_path())
             .ok_or("the video has no folder to save to")?;
-        snapshot.save_new_png(&path)?;
-        Ok(path)
+        UnsavedSnapshot::create(snapshot, path)
     }
 
     fn take_snapshot(&self, mode: VideoSnapshotMode, cx: &App) -> Result<VideoSnapshot, String> {
@@ -3284,6 +3306,11 @@ impl VideoPanelView {
         .absolute()
         .size_0()
     }
+}
+
+fn write_picture_to_clipboard(png: Vec<u8>, cx: &App) {
+    let picture = Image::from_bytes(ImageFormat::Png, png);
+    cx.write_to_clipboard(ClipboardItem::new_image(&picture));
 }
 
 fn active_line_span_ms(cx: &App) -> Option<(i64, i64)> {

@@ -1,6 +1,6 @@
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use image::{ColorType, ImageEncoder as _, codecs::png::PngEncoder};
 
@@ -19,35 +19,90 @@ pub enum SnapshotPixels {
     Rgba(Vec<u8>),
 }
 
-/// A picture of the shown frame, at the video's own size.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The shown frame, at the video's own size. Its picture is drawn by whoever takes the pixels, so
+/// that a large one doesn't hold up the window.
 pub struct VideoSnapshot {
     pub width: u32,
     pub height: u32,
-    pub pixels: SnapshotPixels,
+    draw: Box<dyn FnOnce() -> SnapshotPixels + Send>,
 }
 
 impl VideoSnapshot {
-    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
-        let (pixels, colour) = match &self.pixels {
+    pub fn new(
+        width: u32,
+        height: u32,
+        draw: impl FnOnce() -> SnapshotPixels + Send + 'static,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            draw: Box::new(draw),
+        }
+    }
+
+    pub fn into_pixels(self) -> SnapshotPixels {
+        (self.draw)()
+    }
+
+    pub fn encode_png(self) -> Result<Vec<u8>, String> {
+        let (width, height) = (self.width, self.height);
+        let pixels = self.into_pixels();
+        let (pixels, colour) = match &pixels {
             SnapshotPixels::Rgb(pixels) => (pixels, ColorType::Rgb8),
             SnapshotPixels::Rgba(pixels) => (pixels, ColorType::Rgba8),
         };
         let mut png = Vec::new();
         PngEncoder::new(&mut png)
-            .write_image(pixels, self.width, self.height, colour.into())
+            .write_image(pixels, width, height, colour.into())
             .map_err(|e| format!("PNG encode failed: {e}"))?;
         Ok(png)
     }
+}
 
-    /// Writes the picture to `path`, which must not exist yet.
-    pub fn save_new_png(&self, path: &Path) -> Result<(), String> {
-        let png = self.encode_png()?;
-        OpenOptions::new()
+/// A snapshot and its new, still empty file, which keeps the name until the picture is in it.
+pub struct UnsavedSnapshot {
+    snapshot: VideoSnapshot,
+    path: PathBuf,
+    file: File,
+}
+
+impl UnsavedSnapshot {
+    /// Creates the file at `path`, which must not exist yet.
+    pub(crate) fn create(snapshot: VideoSnapshot, path: PathBuf) -> Result<Self, String> {
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(&png))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))
+            .open(&path)
+            .map_err(|e| cannot_write(&path, &e))?;
+        Ok(Self {
+            snapshot,
+            path,
+            file,
+        })
     }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Fills the file, or removes it if that fails.
+    pub fn save(self) -> Result<(), String> {
+        let Self {
+            snapshot,
+            path,
+            mut file,
+        } = self;
+        let saved = snapshot
+            .encode_png()
+            .and_then(|png| file.write_all(&png).map_err(|e| cannot_write(&path, &e)));
+        if saved.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+        }
+        saved
+    }
+}
+
+fn cannot_write(path: &Path, error: &std::io::Error) -> String {
+    format!("cannot write {}: {error}", path.display())
 }

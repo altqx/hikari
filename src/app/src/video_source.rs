@@ -1440,18 +1440,15 @@ impl VideoFrameSource for LiveVideoFrameSource {
                 .ok()?
         };
         let (width, height) = (frame.width, frame.height);
-        let overlay = overlay.filter(|overlay| !overlay.empty).map(bgra_overlay);
-        let pixels = if mode == VideoSnapshotMode::SubtitlesOnly {
-            let blank = || vec![0; width as usize * height as usize * 4];
-            SnapshotPixels::Rgba(overlay.map_or_else(blank, |o| subtitles_image(&o).rgba))
-        } else {
-            SnapshotPixels::Rgb(snapshot_image(&frame, overlay.as_ref()).rgb)
-        };
-        Some(VideoSnapshot {
-            width,
-            height,
-            pixels,
-        })
+        Some(VideoSnapshot::new(width, height, move || {
+            let overlay = overlay.filter(|overlay| !overlay.empty).map(bgra_overlay);
+            if mode == VideoSnapshotMode::SubtitlesOnly {
+                let blank = || vec![0; width as usize * height as usize * 4];
+                SnapshotPixels::Rgba(overlay.map_or_else(blank, |o| subtitles_image(&o).rgba))
+            } else {
+                SnapshotPixels::Rgb(snapshot_image(&frame, overlay.as_ref()).rgb)
+            }
+        }))
     }
 
     fn next_snapshot_path(&self) -> Option<PathBuf> {
@@ -2080,7 +2077,7 @@ mod tests {
             .open_decoder(Box::new(video), "?dummy", Instant::now())
             .expect("open");
         source.set_subtitles(b"[Events]\n".to_vec()).expect("subs");
-        let pixels = |mode| match source.snapshot(mode).expect("snapshot").pixels {
+        let pixels = |mode| match source.snapshot(mode).expect("snapshot").into_pixels() {
             SnapshotPixels::Rgb(pixels) | SnapshotPixels::Rgba(pixels) => pixels,
         };
 
@@ -2094,7 +2091,7 @@ mod tests {
         assert_eq!(alone.len(), 320 * 240 * 4);
 
         source.on_play_pause_requested();
-        assert_eq!(source.snapshot(VideoSnapshotMode::RawVideo), None);
+        assert!(source.snapshot(VideoSnapshotMode::RawVideo).is_none());
     }
 
     #[test]
