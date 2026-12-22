@@ -127,7 +127,7 @@ fn from_qt(
             .or(panels.first())
             .cloned();
         SideBarSlot {
-            open: !bar.hidden && !panels.is_empty(),
+            open: !bar.hidden && (bar.panels.is_empty() || !panels.is_empty()),
             panels,
             active,
             width: bar.width as f32,

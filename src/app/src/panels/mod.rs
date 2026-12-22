@@ -638,6 +638,19 @@ impl Panels {
     }
 }
 
+fn move_out_of_side_bar(
+    dock: &Entity<DockWorkspace>,
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    dock.update(cx, |dock, cx| {
+        dock.sidebars_mut().remove_panel(name);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
+    });
+    show_panel(dock, name, window, cx);
+}
+
 fn subscribe(
     shell: WindowId,
     dock: &Entity<DockWorkspace>,
@@ -670,6 +683,12 @@ fn subscribe(
         ),
         DockWorkspaceEvent::SideBarsChanged => schedule_save(shell, cx),
         DockWorkspaceEvent::LayoutChangeRefused { .. } => notices::say_layout_is_locked(shell, cx),
+        DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } => {
+            let name = panel_name.clone();
+            in_shell_window(shell, cx, move |dock, window, cx| {
+                move_out_of_side_bar(dock, &name, window, cx);
+            });
+        }
         DockWorkspaceEvent::PanelHovered { .. } | DockWorkspaceEvent::ClickMovedFocus { .. } => {}
     })
     .detach();

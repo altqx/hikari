@@ -4,10 +4,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, Entity, EventEmitter,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, Task,
-    WeakFocusHandle, Window, WindowId, canvas, div, px,
+    AnyView, AnyWindowHandle, App, AppContext as _, Axis, Bounds, Context, DragMoveEvent, Entity,
+    EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _,
+    Task, WeakFocusHandle, Window, WindowId, canvas, div, px,
 };
 use gpui_component::dock::{DockEvent, NodeId, PaneNode, PaneRef, PanelId};
 use gpui_component::{Placement, h_flex};
@@ -39,8 +39,8 @@ use crate::panel::{
 use crate::place::{PanelPlace, docked_rect};
 use crate::pointer::report_moved_focus;
 use crate::sidebars::{
-    SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarStripLayout, both_side_bars_fit,
-    compute_sidebar_strip_layout,
+    IconDrag, SideBarCallbacks, SideBarEdge, SideBarFrameState, SideBarIcon, SideBarStripLayout,
+    both_side_bars_fit, compute_sidebar_strip_layout,
 };
 
 /// Lets the window system move its windows first when a screen changes.
@@ -68,6 +68,10 @@ pub enum DockWorkspaceEvent {
         panel_name: String,
         /// A mouse button is held.
         pressed: bool,
+    },
+    /// The icon of `panel_name` was dragged off its side bar into the area between the side bars.
+    DraggedOutOfSideBar {
+        panel_name: String,
     },
     /// A click moved the focus.
     ClickMovedFocus {
@@ -109,6 +113,7 @@ pub struct DockWorkspace {
     panel_builder: Option<PanelBuilder>,
     panel_metas: HashMap<String, DockPanelMeta>,
     sidebar_resize: Option<(SideBarEdge, f32)>,
+    icon_drag: Option<IconDrag>,
     painted_size: Rc<Cell<Size<Pixels>>>,
     middle_size: Rc<Cell<Size<Pixels>>>,
     window_least: Option<Size<Pixels>>,
@@ -277,6 +282,7 @@ impl DockWorkspace {
             panel_builder: None,
             panel_metas: HashMap::new(),
             sidebar_resize: None,
+            icon_drag: None,
             painted_size: Rc::new(Cell::new(Size::default())),
             middle_size: Rc::new(Cell::new(Size::default())),
             window_least: None,
@@ -899,6 +905,31 @@ impl DockWorkspace {
             cx.notify();
         }
         result
+    }
+
+    fn drop_icon(&mut self, panel_name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let at = window.mouse_position();
+        let area = self.dock_area.read(cx);
+        if area.is_locked() {
+            return;
+        }
+        let over_area = area.bounds().contains(&at);
+        let Some((edge, index)) = self.sidebars.drop_target(at, &self.a11y.header) else {
+            if over_area {
+                cx.emit(DockWorkspaceEvent::DraggedOutOfSideBar {
+                    panel_name: panel_name.to_owned(),
+                });
+            }
+            return;
+        };
+        let panels = &self.sidebars.slot(edge).panels;
+        let passed = panels.iter().take(index).any(|p| p == panel_name);
+        self.sidebars
+            .insert_panel(panel_name, edge, index - usize::from(passed));
+        let _ = self.ensure_entry(panel_name, window, cx);
+        self.focus_panel(panel_name, window, cx);
+        cx.emit(DockWorkspaceEvent::SideBarsChanged);
     }
 
     pub fn move_panel_to_dock(
@@ -2212,6 +2243,7 @@ impl Render for DockWorkspace {
         let meta_of = |name: &str| self.panel_meta(name);
         let resizing = self.sidebar_resize.map(|(edge, _)| edge);
         let open_menu = self.open_menu_panel();
+        let locked = self.dock_area.read(cx).is_locked();
         let left_sb = self.sidebars.render_edge_with_options(
             left_edge,
             true,
@@ -2222,6 +2254,8 @@ impl Render for DockWorkspace {
             &self.a11y.header,
             callbacks.clone(),
             resizing == Some(left_edge),
+            self.icon_drag.as_ref(),
+            locked,
             open_menu.as_deref(),
             window,
             cx,
@@ -2236,6 +2270,8 @@ impl Render for DockWorkspace {
             &self.a11y.header,
             callbacks,
             resizing == Some(right_edge),
+            self.icon_drag.as_ref(),
+            locked,
             open_menu.as_deref(),
             window,
             cx,
@@ -2290,6 +2326,32 @@ impl Render for DockWorkspace {
                 cx.listener(|this, _, _, cx| {
                     if this.sidebar_resize.take().is_some() {
                         cx.emit(DockWorkspaceEvent::SideBarsChanged);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, moved: &DragMoveEvent<SideBarIcon>, _, cx| {
+                    let drag = Some(IconDrag {
+                        panel: moved.drag(cx).0.clone(),
+                        over: this
+                            .sidebars
+                            .drop_target(moved.event.position, &this.a11y.header),
+                    });
+                    if this.icon_drag != drag {
+                        this.icon_drag = drag;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, icon: &SideBarIcon, window, cx| {
+                this.icon_drag = None;
+                this.drop_icon(&icon.0, window, cx);
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.icon_drag.take().is_some() {
                         cx.notify();
                     }
                 }),
@@ -2481,7 +2543,9 @@ fn whole_on(frame: Bounds<Pixels>, target: Bounds<Pixels>) -> Bounds<Pixels> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext};
+    use std::cell::RefCell;
+
+    use gpui::{EventEmitter, FocusHandle, Focusable, TestAppContext, point};
     use gpui_component::dock::{BasePanel, Panel, PanelEvent};
 
     use super::*;
@@ -2988,6 +3052,88 @@ mod tests {
                 cx,
             )
         })
+    }
+
+    #[gpui::test]
+    fn side_bar_icons_are_dragged_to_a_new_place(cx: &mut TestAppContext) {
+        let (ws, vcx) = video_and_editor(
+            |area, panels, window, cx| {
+                let view = panels.get("Editor").unwrap().panel_view();
+                area.add_panel_view(view, DockPlacement::Center, None, window, cx);
+            },
+            cx,
+        );
+        vcx.simulate_resize(gpui::size(px(1600.0), px(800.0)));
+        let dragged_out = Rc::new(RefCell::new(Vec::new()));
+        vcx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                for name in ["Agent", "Search", "Styles", "Log"] {
+                    let panel = cx.new(|cx| StubPanel {
+                        name,
+                        focus: cx.focus_handle(),
+                    });
+                    let meta = DockPanelMeta::new(name, name);
+                    ws.catalog.insert(DockPanelEntry::new(meta, panel));
+                }
+                let bars = ["Search", "Styles", "Log"];
+                let bars = SideBarFrameState::with_defaults(&["Agent"], &bars, 2400.0);
+                ws.set_sidebars(bars, cx);
+            });
+            let out = Rc::clone(&dragged_out);
+            cx.subscribe(&ws, move |_, event: &DockWorkspaceEvent, _| {
+                if let DockWorkspaceEvent::DraggedOutOfSideBar { panel_name } = event {
+                    out.borrow_mut().push(panel_name.clone());
+                }
+            })
+            .detach();
+        });
+        vcx.run_until_parked();
+        let strips = ws.read_with(vcx, |ws, _| ws.a11y.header.side_bar_strips.borrow().clone());
+        let icon = |edge: u64, ix: usize| {
+            strips[&edge].origin + point(px(16.0 + ix as f32 * 28.0), px(15.0))
+        };
+        let drag = |from, to, vcx: &mut gpui::VisualTestContext| {
+            let none = gpui::Modifiers::default();
+            vcx.simulate_mouse_down(from, MouseButton::Left, none);
+            vcx.simulate_mouse_move(from + point(px(6.0), px(0.0)), MouseButton::Left, none);
+            vcx.simulate_mouse_move(to, MouseButton::Left, none);
+            vcx.simulate_mouse_up(to, MouseButton::Left, none);
+            vcx.run_until_parked();
+            ws.read_with(vcx, |ws, _| {
+                let bars = ws.sidebars();
+                [&bars.left, &bars.right].map(|bar| (bar.panels.join(" "), bar.active.clone()))
+            })
+        };
+        let bar = |panels: &str, shown: &str| (panels.to_owned(), Some(shown.to_owned()));
+        let (left, right) = (0, 1);
+        let past_end = icon(right, 5);
+
+        assert_eq!(
+            drag(icon(right, 0), past_end, vcx),
+            [bar("Agent", "Agent"), bar("Styles Log Search", "Search")]
+        );
+        assert_eq!(
+            drag(
+                icon(right, 2),
+                icon(left, 0) - point(px(10.0), px(0.0)),
+                vcx
+            ),
+            [bar("Search Agent", "Search"), bar("Styles Log", "Log")]
+        );
+        let below_the_strip = icon(left, 0) + point(px(0.0), px(300.0));
+        let unchanged = [bar("Search Agent", "Search"), bar("Styles Log", "Log")];
+        assert_eq!(drag(icon(right, 0), below_the_strip, vcx), unchanged);
+        assert!(dragged_out.borrow().is_empty());
+
+        drag(icon(right, 0), point(px(800.0), px(400.0)), vcx);
+        assert_eq!(*dragged_out.borrow(), ["Styles"]);
+
+        vcx.update(|window, cx| {
+            let area = ws.read(cx).dock_area.clone();
+            area.update(cx, |area, cx| area.set_locked(true, window, cx));
+        });
+        vcx.run_until_parked();
+        assert_eq!(drag(icon(left, 0), past_end, vcx), unchanged, "locked");
     }
 
     #[gpui::test]

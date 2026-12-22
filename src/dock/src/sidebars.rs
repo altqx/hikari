@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, KeyboardButton, MouseButton, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, canvas, div, point,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Empty, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, MouseButton,
+    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::dock::PanelHandle;
 use gpui_component::{h_flex, v_flex};
@@ -30,8 +30,11 @@ pub const SIDEBAR_STRIP_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_ICON_SIZE: f32 = 24.0;
 pub const SIDEBAR_ICON_GAP: f32 = 4.0;
 pub const SIDEBAR_STRIP_MARGIN: f32 = 4.0;
+const ICON_PITCH: f32 = SIDEBAR_ICON_SIZE + SIDEBAR_ICON_GAP;
 pub const SIDEBAR_TOOLBAR_GAP: f32 = 8.0;
 pub const SIDEBAR_COMPACT_TOOLBAR_MAX: f32 = 32.0;
+const DRAGGED_ICON_OPACITY: f32 = 0.35;
+const DROP_LINE_HEIGHT: f32 = 22.0;
 
 /// Whether both side bars may show at their minimum beside a middle layout that needs
 /// `middle_least` on a screen `screen_width` wide; an unknown screen (`0`) always fits.
@@ -147,6 +150,13 @@ impl SideBarEdge {
             Self::Right => Self::Left,
         }
     }
+
+    const fn owner(self) -> u64 {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
 }
 
 /// Per-edge side bar state stored outside `DockAreaState` (ADR 0032).
@@ -180,6 +190,18 @@ impl SideBarSlot {
         } else {
             self.active = Some(panel_name.to_string());
             self.open = true;
+        }
+    }
+
+    /// Takes `panel_name` off the strip and shows its neighbour if it was the shown one.
+    fn take(&mut self, panel_name: &str) {
+        let Some(index) = self.panels.iter().position(|p| p == panel_name) else {
+            return;
+        };
+        self.panels.remove(index);
+        if self.active.as_deref() == Some(panel_name) {
+            let neighbour = index.min(self.panels.len().saturating_sub(1));
+            self.active = self.panels.get(neighbour).cloned();
         }
     }
 
@@ -258,9 +280,6 @@ impl SideBarFrameState {
 
     pub fn toggle(&mut self, edge: SideBarEdge, both_fit: bool) {
         let opening = !self.slot(edge).open;
-        if opening && self.slot(edge).panels.is_empty() {
-            return;
-        }
         if opening {
             let slot = self.slot_mut(edge);
             if slot.active.is_none() {
@@ -376,9 +395,6 @@ impl SideBarFrameState {
             {
                 slot.active = slot.panels.first().cloned();
             }
-            if slot.panels.is_empty() {
-                slot.open = false;
-            }
         }
         Ok(parsed)
     }
@@ -419,14 +435,7 @@ impl SideBarFrameState {
     /// Removes `panel_name` from whichever side bar owns it, taking its icon off the strip.
     pub fn remove_panel(&mut self, panel_name: &str) -> Option<SideBarEdge> {
         let edge = self.contains_panel(panel_name)?;
-        let slot = self.slot_mut(edge);
-        slot.panels.retain(|p| p != panel_name);
-        if slot.active.as_deref() == Some(panel_name) {
-            slot.active = slot.panels.first().cloned();
-        }
-        if slot.panels.is_empty() {
-            slot.open = false;
-        }
+        self.slot_mut(edge).take(panel_name);
         Some(edge)
     }
 
@@ -438,6 +447,32 @@ impl SideBarFrameState {
             .insert(index.min(slot.panels.len()), panel_name.to_owned());
         slot.active = Some(panel_name.to_owned());
         slot.open = true;
+    }
+
+    /// Where a panel dropped at `at` goes: the side bar whose icon strip is there, and its place
+    /// among the icons.
+    pub(crate) fn drop_target(
+        &self,
+        at: Point<Pixels>,
+        header: &HeaderState,
+    ) -> Option<(SideBarEdge, usize)> {
+        let strips = header.side_bar_strips.borrow();
+        [SideBarEdge::Left, SideBarEdge::Right]
+            .into_iter()
+            .filter(|edge| self.slot(*edge).open)
+            .find_map(|edge| {
+                let strip = strips.get(&edge.owner())?;
+                let from_start = if self.rtl {
+                    strip.right() - at.x
+                } else {
+                    at.x - strip.left()
+                };
+                let place = (f32::from(from_start) - SIDEBAR_STRIP_MARGIN) / ICON_PITCH;
+                let last = self.slot(edge).panels.len();
+                strip
+                    .contains(&at)
+                    .then(|| (edge, (place.round().max(0.0) as usize).min(last)))
+            })
     }
 
     /// Moves `panel_name` left (`-1`) or right (`+1`) in its side bar strip.
@@ -498,16 +533,7 @@ impl SideBarFrameState {
         dock_area.update(cx, |area, cx| {
             entry.remove_from_dock(area, window, cx);
         });
-        for slot in [&mut self.left, &mut self.right] {
-            slot.panels.retain(|p| p != panel_name);
-            if slot.active.as_deref() == Some(panel_name) {
-                slot.active = slot.panels.first().cloned();
-            }
-        }
-        let target = self.slot_mut(edge);
-        target.panels.push(panel_name.to_string());
-        target.active = Some(panel_name.to_string());
-        target.open = true;
+        self.insert_panel(panel_name, edge, usize::MAX);
         Ok(())
     }
 
@@ -527,21 +553,7 @@ impl SideBarFrameState {
         let entry = catalog
             .get(panel_name)
             .ok_or_else(|| DockError::PanelNotFound(panel_name.to_string()))?;
-        let mut removed = false;
-        for slot in [&mut self.left, &mut self.right] {
-            let before = slot.panels.len();
-            slot.panels.retain(|p| p != panel_name);
-            if slot.panels.len() != before {
-                removed = true;
-                if slot.active.as_deref() == Some(panel_name) {
-                    slot.active = slot.panels.first().cloned();
-                }
-                if slot.panels.is_empty() {
-                    slot.open = false;
-                }
-            }
-        }
-        if !removed {
+        if self.remove_panel(panel_name).is_none() {
             return Err(DockError::PanelNotFound(panel_name.to_string()));
         }
         dock_area.update(cx, |area, cx| {
@@ -562,6 +574,8 @@ impl SideBarFrameState {
         header: &Rc<HeaderState>,
         callbacks: SideBarCallbacks,
         resizing: bool,
+        drag: Option<&IconDrag>,
+        locked: bool,
         open_menu: Option<&str>,
         window: &mut Window,
         cx: &mut App,
@@ -594,17 +608,14 @@ impl SideBarFrameState {
             SideBarEdge::Left => labels.left_sidebar.clone(),
             SideBarEdge::Right => labels.right_sidebar.clone(),
         };
-        let edge_ix: usize = match edge {
-            SideBarEdge::Left => 0,
-            SideBarEdge::Right => 1,
-        };
+        let owner = edge.owner();
+        let edge_ix = owner as usize;
         let SideBarCallbacks {
             on_click_icon,
             on_menu,
             on_grip_down,
         } = callbacks;
 
-        let owner = edge_ix as u64;
         let strip_bounds = header
             .side_bar_strips
             .borrow()
@@ -683,12 +694,14 @@ impl SideBarFrameState {
             let name_for_key = name.clone();
             let icon_bounds = bounds_in_strip(
                 true,
-                SIDEBAR_STRIP_MARGIN + ix as f32 * (SIDEBAR_ICON_SIZE + SIDEBAR_ICON_GAP),
+                SIDEBAR_STRIP_MARGIN + ix as f32 * ICON_PITCH,
                 SIDEBAR_ICON_SIZE,
             );
             let click = on_click_icon.clone();
             let menu = on_menu.clone();
             let menu_key = on_menu.clone();
+            let dragged = drag.is_some_and(|drag| drag.panel == *name);
+            let drag_icon = SideBarIcon(name.clone());
             icons = icons.child(
                 div()
                     .id(("hikari-sb-tab", edge_ix * 256 + ix))
@@ -707,6 +720,10 @@ impl SideBarFrameState {
                     .when(!is_active, |d| d.hover(|s| s.bg(palette.hover)))
                     .map(|icon| with_dock_tooltip(icon, title, cx))
                     .children(icon_el)
+                    .when(dragged, |icon| icon.opacity(DRAGGED_ICON_OPACITY))
+                    .when(!locked, |icon| {
+                        icon.on_drag(drag_icon, |_, _, _, cx| cx.new(|_| Empty))
+                    })
                     .when(by_keyboard && icon_focus[ix].is_focused(window), |icon| {
                         icon.child(
                             div()
@@ -758,6 +775,9 @@ impl SideBarFrameState {
                 window,
             )
         });
+        let drop_index = drag
+            .and_then(|drag| drag.over)
+            .and_then(|(over, index)| (over == edge).then_some(index));
         let mut strip = div()
             .id(("hikari-sb-strip", edge_ix))
             .relative()
@@ -765,6 +785,12 @@ impl SideBarFrameState {
             .w_full()
             .h(px(SIDEBAR_STRIP_HEIGHT))
             .bg(palette.panel)
+            .when(drop_index.is_some(), |strip| {
+                strip
+                    .bg(palette.drop_fill)
+                    .border_1()
+                    .border_color(palette.accent)
+            })
             .child(
                 canvas(
                     {
@@ -782,6 +808,22 @@ impl SideBarFrameState {
                 .size_full(),
             )
             .child(icons)
+            .children(drop_index.map(|index| {
+                let start = px(SIDEBAR_STRIP_MARGIN + index as f32 * ICON_PITCH - 3.0);
+                div()
+                    .absolute()
+                    .top(px((SIDEBAR_STRIP_HEIGHT - DROP_LINE_HEIGHT) / 2.0))
+                    .map(|line| {
+                        if rtl {
+                            line.right(start)
+                        } else {
+                            line.left(start)
+                        }
+                    })
+                    .w(px(2.0))
+                    .h(px(DROP_LINE_HEIGHT))
+                    .bg(palette.accent)
+            }))
             .on_key_down({
                 let icon_focus = icon_focus.clone();
                 let menu_focus = menu_focus.clone();
@@ -979,6 +1021,16 @@ impl SideBarFrameState {
             .child(grip)
             .into_any_element()
     }
+}
+
+/// Dragged from a side bar strip.
+pub(crate) struct SideBarIcon(pub(crate) String);
+
+/// The icon being dragged, and the side bar and place among its icons that it is over.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct IconDrag {
+    pub(crate) panel: String,
+    pub(crate) over: Option<(SideBarEdge, usize)>,
 }
 
 type IconClick = Rc<dyn Fn(SideBarEdge, String, &mut Window, &mut App)>;

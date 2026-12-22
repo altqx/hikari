@@ -567,13 +567,7 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
 
     ensure(reg, PANEL_MENU_OUT_OF_SIDE_BAR);
     reg.register_handler(PANEL_MENU_OUT_OF_SIDE_BAR, |_, window, cx| {
-        on_menu_target(window.as_deref(), cx, |dock, name, window, cx| {
-            dock.update(cx, |dock, cx| {
-                dock.sidebars_mut().remove_panel(name);
-                cx.emit(hikari_dock::DockWorkspaceEvent::SideBarsChanged);
-            });
-            super::show_panel(dock, name, window, cx);
-        })
+        on_menu_target(window.as_deref(), cx, super::move_out_of_side_bar)
     });
     reg.set_availability(PANEL_MENU_OUT_OF_SIDE_BAR, locked_reason);
 
