@@ -810,7 +810,7 @@ struct ActiveLoad {
     receiver: mpsc::Receiver<LoadCompletion>,
 }
 
-/// Callback registered by the edit box to flush buffered edits before history moves or saves.
+/// Writes the edits an editor still holds, before history moves, saves, script runs and exports with steps.
 pub type DraftFlushHook = Arc<dyn Fn(&mut DocumentSession, &mut App) + Send + Sync>;
 
 /// Thin GPUI [`gpui::Entity`] adapter over [`DocumentSession`] with lock-free background load bridging.
@@ -1050,7 +1050,6 @@ impl DocumentSessionEntity {
         F: FnOnce(&mut SubtitleDocument) -> bool,
     {
         let before = self.session.generations();
-        self.flush_before_history_move(cx);
         let res = self.session.run(command);
         self.finish_mutation(before, cx);
         res
