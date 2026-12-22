@@ -1,0 +1,504 @@
+mod commands;
+mod grid;
+mod panels;
+mod ports;
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, mpsc};
+use std::thread::{self, ThreadId};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc as async_mpsc;
+use gpui::{App, AsyncApp, Entity, Global, Subscription};
+use hikari_ai::{AiApiHost, ApiCaller, ApiError, ApiReply, api_errors};
+use hikari_api::folder_skills::{SkillHost, SkillTiers};
+use hikari_api::{
+    Api, ApiError as HikariApiError, ApiHost, Caller, CommandHost, DocumentHost, EventBus,
+    FROZEN_REFERENCE_JSON, PanelHost, Registry, RowMarks, SettingsHost, WorkspaceDocument,
+};
+use hikari_document::{DocumentId, SessionGenerations};
+use hikari_i18n::I18n;
+use hikari_settings::UserFolderEnv;
+use hikari_shell::{
+    DocumentSessionChanged, DocumentSessionEntity, I18nHandle, ProjectChanged, ProjectsHandle,
+    ServiceRegistryGlobal, SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+};
+use hikari_tools_ui::{SharedProblemsChanged, shared_problems};
+use hikari_vcs::GitEngine;
+use serde_json::Value;
+
+use commands::{CommandsPort, RanCommands, watch_commands};
+use grid::ShownInGrid;
+use panels::{PanelsPort, watch_panels};
+use ports::{AppCell, DocumentsPort, FilesPort, ProjectPort, SettingsPort, TranslationPort};
+
+fn with_i18n<R>(cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
+    match cx.try_global::<I18nHandle>() {
+        Some(handle) => f(handle.0.read(cx).runtime()),
+        None => f(&I18n::bundled()),
+    }
+}
+
+type AfterCallAction = Box<dyn FnOnce(&mut App)>;
+type AfterCallQueue = Rc<RefCell<Vec<AfterCallAction>>>;
+
+/// What an API call works on; held by the call while it runs.
+struct ApiState {
+    api: Api,
+    skills: Option<SkillTiers>,
+    marks: RowMarks,
+}
+
+pub(crate) struct AppApi {
+    user_folder: Option<PathBuf>,
+    folders: UserFolderEnv,
+    state: Option<ApiState>,
+    events: EventBus,
+    ran: RanCommands,
+    in_grid: ShownInGrid,
+    subscriptions: Vec<Subscription>,
+    panels_sub: Option<Subscription>,
+    session_subs: HashMap<DocumentId, Subscription>,
+}
+
+impl Global for AppApi {}
+
+impl AppApi {
+    fn new(user_folder: Option<&Path>) -> Self {
+        let skills = user_folder
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .map(|folder| SkillTiers::new(folder.join("ai").join("skills")));
+        let api = Api::new();
+        Self {
+            events: api.event_bus(),
+            state: Some(ApiState {
+                api,
+                skills,
+                marks: RowMarks::new(),
+            }),
+            user_folder: user_folder.map(Path::to_path_buf),
+            folders: UserFolderEnv::current(),
+            ran: RanCommands::default(),
+            in_grid: ShownInGrid::default(),
+            subscriptions: Vec::new(),
+            panels_sub: None,
+            session_subs: HashMap::new(),
+        }
+    }
+}
+
+fn is_api_busy(cx: &App) -> bool {
+    cx.try_global::<AppApi>()
+        .is_none_or(|app_api| app_api.state.is_none())
+}
+
+struct TakenSession {
+    id: DocumentId,
+    entity: Entity<DocumentSessionEntity>,
+    before: SessionGenerations,
+}
+
+struct OpenDocuments {
+    port: DocumentsPort,
+    taken: Vec<TakenSession>,
+    paths: HashMap<DocumentId, PathBuf>,
+}
+
+fn take_documents(cx: &mut App) -> Option<OpenDocuments> {
+    let workspace = cx.try_global::<WorkspaceHandle>()?.0.clone();
+    let untitled = with_i18n(cx, |i18n| i18n.get("documents-untitled").into_owned());
+    let ws = workspace.read(cx);
+    let editing_target = ws.active_document();
+    let reference = ws.reference();
+    let open: Vec<_> = ws
+        .documents()
+        .into_iter()
+        .filter_map(|id| {
+            let path = ws.destination(id).map(Path::to_path_buf);
+            Some((id, ws.session_entity(id)?, path))
+        })
+        .collect();
+
+    let mut documents = Vec::with_capacity(open.len());
+    let mut sessions = HashMap::with_capacity(open.len());
+    let mut taken = Vec::with_capacity(open.len());
+    let mut paths = HashMap::new();
+    for (id, entity, path) in open {
+        let title = path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| untitled.clone(), |name| name.to_string_lossy().into());
+        documents.push(WorkspaceDocument {
+            id,
+            title,
+            path: path.as_ref().map(|path| path.to_string_lossy().into()),
+            plugin_format: None,
+        });
+        if let Some(path) = path {
+            paths.insert(id, path);
+        }
+        let (session, before) = entity.update(cx, |doc, _| doc.take_session());
+        sessions.insert(id, session);
+        taken.push(TakenSession { id, entity, before });
+    }
+    Some(OpenDocuments {
+        port: DocumentsPort {
+            documents,
+            editing_target,
+            reference,
+            sessions,
+        },
+        taken,
+        paths,
+    })
+}
+
+fn return_documents(open: OpenDocuments, cx: &mut App) {
+    let mut sessions = open.port.sessions;
+    for TakenSession { id, entity, before } in open.taken {
+        if let Some(session) = sessions.remove(&id) {
+            entity.update(cx, |doc, cx| doc.return_session(session, before, cx));
+        }
+    }
+}
+
+pub(crate) fn with_api_host<R>(cx: &mut App, f: impl FnOnce(&mut Api, &mut ApiHost<'_>) -> R) -> R {
+    let ApiState {
+        mut api,
+        skills,
+        mut marks,
+    } = cx
+        .global_mut::<AppApi>()
+        .state
+        .take()
+        .expect("AppApi cannot be entered recursively");
+    let after = AfterCallQueue::default();
+    let store = shared_problems(cx);
+    let mut problems = store.update(cx, |store, _| store.take());
+    let mut open = take_documents(cx);
+    let open_ids: Option<Vec<DocumentId>> = open
+        .as_ref()
+        .map(|open| open.port.documents.iter().map(|doc| doc.id).collect());
+    let paths = open
+        .as_mut()
+        .map(|open| std::mem::take(&mut open.paths))
+        .unwrap_or_default();
+    let regex = cx
+        .try_global::<ServiceRegistryGlobal>()
+        .map(|services| Arc::clone(services.regex_engine()));
+    let has_settings = cx.has_global::<SettingsHandle>();
+    let git = GitEngine::new();
+
+    let out = {
+        let cx_cell = RefCell::new(&mut *cx);
+        let app = AppCell::new(&cx_cell);
+        let mut files_port = FilesPort(app);
+        let project_port = ProjectPort(app);
+        let translation_port = TranslationPort { cx: app, paths };
+        let mut commands_port = CommandsPort {
+            cx: app,
+            after: Rc::clone(&after),
+            events: api.event_bus(),
+        };
+        let mut panels_port = PanelsPort::new(app, Rc::clone(&after));
+        let mut settings_port = has_settings.then(|| SettingsPort {
+            cx: app,
+            after: Rc::clone(&after),
+        });
+        let mut host = ApiHost {
+            documents: open
+                .as_mut()
+                .map(|open| &mut open.port as &mut dyn DocumentHost),
+            commands: Some(&mut commands_port as &mut dyn CommandHost),
+            panels: Some(&mut panels_port as &mut dyn PanelHost),
+            settings: settings_port
+                .as_mut()
+                .map(|port| port as &mut dyn SettingsHost),
+            files: Some(&mut files_port),
+            skills: skills.as_ref().map(|skills| skills as &dyn SkillHost),
+            project: Some(&project_port),
+            translation: Some(&translation_port),
+            problems: Some(&mut problems),
+            marks: Some(&mut marks),
+            regex: regex.as_deref(),
+            vcs: Some(&git),
+            ..ApiHost::default()
+        };
+        let out = f(&mut api, &mut host);
+        api.observe(&mut host);
+        out
+    };
+
+    if let Some(open_ids) = open_ids {
+        marks.keep_only(&open_ids);
+        let open_ids: Vec<u64> = open_ids.into_iter().map(|id| id.0).collect();
+        problems.keep_only(&open_ids);
+    }
+    if let Some(open) = open {
+        return_documents(open, cx);
+    }
+    let marked = marks.take_changed();
+    cx.global_mut::<AppApi>().state = Some(ApiState { api, skills, marks });
+    store.update(cx, |store, cx| store.give_back(problems, cx));
+    grid::follow(&marked, cx);
+
+    for action in after.take() {
+        action(cx);
+    }
+    out
+}
+
+/// Announces what changed since the last API call, unless a call is running and will do so.
+fn observe_changes(cx: &mut App) {
+    if !is_api_busy(cx) {
+        with_api_host(cx, |_, _| ());
+    }
+}
+
+enum Job {
+    Call {
+        caller: Caller,
+        operation: String,
+        params: Value,
+        reply: ApiReply,
+    },
+    WriteTarget {
+        caller: Caller,
+        params: Value,
+        reply: mpsc::SyncSender<Option<String>>,
+    },
+}
+
+fn to_api_caller(caller: &ApiCaller) -> Caller {
+    Caller {
+        id: caller.id.clone(),
+        label: caller.label.clone(),
+        all_documents: caller.all_documents,
+        attached: caller.attached.iter().copied().map(DocumentId).collect(),
+        reviewed: caller.reviewed,
+        skills: caller.skills,
+        project: caller.project.clone().unwrap_or_default(),
+        script_approved: caller.script_approved,
+        approved_package: caller.approved_package.clone().unwrap_or_default(),
+        ..Caller::default()
+    }
+}
+
+fn map_error(err: HikariApiError) -> ApiError {
+    let data = match err.data {
+        Value::Null => None,
+        other => Some(other),
+    };
+    ApiError {
+        code: err.code,
+        message: err.message,
+        data,
+    }
+}
+
+fn unavailable_error() -> ApiError {
+    ApiError::new(api_errors::UNAVAILABLE, "Hikari's API isn't available")
+}
+
+struct AppAiApiHost {
+    sender: async_mpsc::UnboundedSender<Job>,
+    ui_thread: ThreadId,
+}
+
+impl AppAiApiHost {
+    fn on_ui_thread(&self) -> bool {
+        thread::current().id() == self.ui_thread
+    }
+
+    fn queue_call(&self, caller: &ApiCaller, method: &str, params: Value, reply: ApiReply) {
+        let job = Job::Call {
+            caller: to_api_caller(caller),
+            operation: method.to_owned(),
+            params,
+            reply,
+        };
+        if let Err(unsent) = self.sender.unbounded_send(job)
+            && let Job::Call { reply, .. } = unsent.into_inner()
+        {
+            reply(Err(unavailable_error()));
+        }
+    }
+}
+
+impl AiApiHost for AppAiApiHost {
+    fn call(&self, caller: &ApiCaller, method: &str, params: Value) -> Result<Value, ApiError> {
+        if self.on_ui_thread() {
+            return Err(unavailable_error());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let reply = Box::new(move |result| {
+            let _ = tx.send(result);
+        });
+        self.queue_call(caller, method, params, reply);
+        rx.recv().unwrap_or_else(|_| Err(unavailable_error()))
+    }
+
+    fn submit(&self, caller: &ApiCaller, method: &str, params: Value, done: ApiReply) {
+        if self.on_ui_thread() {
+            self.queue_call(caller, method, params, done);
+        } else {
+            done(self.call(caller, method, params));
+        }
+    }
+
+    fn write_target(&self, caller: &ApiCaller, params: &Value) -> Option<String> {
+        if self.on_ui_thread() {
+            return None;
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let job = Job::WriteTarget {
+            caller: to_api_caller(caller),
+            params: params.clone(),
+            reply: tx,
+        };
+        if self.sender.unbounded_send(job).is_err() {
+            return None;
+        }
+        rx.recv().ok().flatten()
+    }
+
+    fn operation_summary(&self, method: &str) -> Option<String> {
+        Registry::global().find(method).map(|op| op.summary.clone())
+    }
+
+    fn api_reference(&self) -> Value {
+        serde_json::from_str(FROZEN_REFERENCE_JSON)
+            .expect("embedded reference-v1.json must be valid JSON")
+    }
+}
+
+fn watch_sessions(workspace: &Entity<WorkspaceEntity>, cx: &mut App) {
+    let ws = workspace.read(cx);
+    let open: Vec<_> = ws
+        .open_documents()
+        .iter()
+        .filter_map(|&id| ws.session_entity(id).map(|entity| (id, entity)))
+        .collect();
+    let mut subs = std::mem::take(&mut cx.global_mut::<AppApi>().session_subs);
+    subs.retain(|id, _| open.iter().any(|(open, _)| open == id));
+    for (id, entity) in open {
+        subs.entry(id).or_insert_with(|| {
+            cx.subscribe(&entity, |_, event: &DocumentSessionChanged, cx| {
+                if event.diff.document || event.diff.selection {
+                    observe_changes(cx);
+                }
+            })
+        });
+    }
+    cx.global_mut::<AppApi>().session_subs = subs;
+}
+
+fn announce_saved(workspace: &Entity<WorkspaceEntity>, document: DocumentId, cx: &mut App) {
+    let ws = workspace.read(cx);
+    let target = ws.active_document();
+    let Some(path) = ws.destination(document) else {
+        return;
+    };
+    let Some(session) = ws.session_entity(document) else {
+        return;
+    };
+    let path = path.to_string_lossy().into_owned();
+    let revision = session.read(cx).session().revision();
+    if let Some(state) = &mut cx.global_mut::<AppApi>().state {
+        state.api.document_saved(target, document, &path, revision);
+    }
+}
+
+fn watch_app(cx: &mut App) {
+    let mut subs = Vec::new();
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
+        subs.push(
+            cx.subscribe(&workspace, |ws, change: &WorkspaceChanged, cx| {
+                watch_sessions(&ws, cx);
+                observe_changes(cx);
+                if let WorkspaceChanged::Saved(document) = change {
+                    announce_saved(&ws, *document, cx);
+                }
+            }),
+        );
+        watch_sessions(&workspace, cx);
+    }
+    if let Some(projects) = cx.try_global::<ProjectsHandle>().map(|h| h.0.clone()) {
+        subs.push(cx.subscribe(&projects, |_, _: &ProjectChanged, cx| observe_changes(cx)));
+    }
+    let store = shared_problems(cx);
+    subs.push(
+        cx.subscribe(&store, |_, change: &SharedProblemsChanged, cx| {
+            let target = active_document(cx);
+            if let Some(state) = &mut cx.global_mut::<AppApi>().state {
+                state
+                    .api
+                    .problems_changed(target, change.document, &change.sources);
+            }
+            grid::follow(&[change.document], cx);
+        }),
+    );
+    cx.global_mut::<AppApi>().subscriptions = subs;
+    watch_commands(cx);
+    watch_panels(cx);
+}
+
+fn active_document(cx: &App) -> Option<DocumentId> {
+    cx.try_global::<WorkspaceHandle>()?
+        .0
+        .read(cx)
+        .active_document()
+}
+
+pub(crate) fn install_api_host(user_folder: Option<&Path>, cx: &mut App) -> Arc<dyn AiApiHost> {
+    if !cx.has_global::<AppApi>() {
+        cx.set_global(AppApi::new(user_folder));
+        watch_app(cx);
+        observe_changes(cx);
+    }
+
+    let (sender, mut receiver) = async_mpsc::unbounded::<Job>();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(job) = receiver.next().await {
+            match job {
+                Job::Call {
+                    caller,
+                    operation,
+                    params,
+                    reply,
+                } => {
+                    let result = cx.update(|cx| {
+                        with_api_host(cx, |api, host| {
+                            api.call(host, &caller, &operation, &params)
+                                .map_err(|err| map_error(*err))
+                        })
+                    });
+                    reply(result);
+                }
+                Job::WriteTarget {
+                    caller,
+                    params,
+                    reply,
+                } => {
+                    let result = cx.update(|cx| {
+                        cx.try_global::<AppApi>()
+                            .and_then(|app_api| app_api.state.as_ref())
+                            .and_then(|state| state.api.write_target(&caller, &params))
+                    });
+                    let _ = reply.send(result);
+                }
+            }
+        }
+    })
+    .detach();
+
+    Arc::new(AppAiApiHost {
+        sender,
+        ui_thread: thread::current().id(),
+    })
+}

@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use gpui::{
     Along as _, AnyWindowHandle, App, AppContext as _, Axis, BorrowAppContext as _, Bounds,
-    Context, Entity, Global, Pixels, Point, SharedString, Size, Task, WeakEntity, Window, px, size,
+    Context, Entity, Global, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
+    Size, Styled as _, Task, WeakEntity, Window, div, px, size,
 };
 use gpui_component::dock::{PaneNode, PaneRef};
 use hikari_dock::{
@@ -36,6 +37,7 @@ use hikari_settings::Tier;
 use hikari_shell::{
     ContextMenuEvent, ContextMenuHost, I18nEntity, Keymap, KeymapHandle, LocaleChanged,
     PanelAction, PanelHost, PanelRegistrationStore, SettingsHandle, dispatch_floating_shortcut,
+    resize_edges,
 };
 use hikari_theme::ThemeMetrics;
 
@@ -141,7 +143,22 @@ fn build_entry(
     Some(entry)
 }
 
-fn floating_menu_host(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
+/// What each floating window draws over its panels: the edges that resize it, and its menus.
+struct FloatOverlay {
+    menu: Entity<ContextMenuHost>,
+}
+
+impl Render for FloatOverlay {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset_0()
+            .children(resize_edges(window, cx))
+            .child(self.menu.clone())
+    }
+}
+
+fn float_overlay(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
     let i18n = i18n.clone();
     FloatingOverlay(Rc::new(move |window, cx| {
         let keymap = cx
@@ -150,12 +167,12 @@ fn floating_menu_host(i18n: &Entity<I18nEntity>) -> FloatingOverlay {
             .unwrap_or_else(Keymap::with_defaults);
         let win_id = window.window_handle().window_id();
         let i18n = i18n.clone();
-        cx.new(|_| {
+        let menu = cx.new(|_| {
             let mut host = ContextMenuHost::new(i18n, keymap);
             host.bind_window(win_id);
             host
-        })
-        .into()
+        });
+        cx.new(|_| FloatOverlay { menu }).into()
     }))
 }
 
@@ -317,14 +334,16 @@ pub(crate) fn build_dock(
             entity.right_to_left(),
         )
     };
-    let mut sidebars = side_bars::read(default_side_bars(false, window_width, cx), cx);
-    sidebars.rtl = rtl;
-    let area = middle_area(window, &sidebars, 0.0);
     let LayoutRead {
         arrangement: saved,
         notices: panel_notices,
         locked: layout_locked,
     } = read_layout(folder.as_deref());
+    let by_qt_final = !matches!(saved, Some((Arrangement::Envelope(_), _)));
+    let default_side_bars = default_side_bars(false, window_width, cx);
+    let mut sidebars = side_bars::read(default_side_bars, by_qt_final, cx);
+    sidebars.rtl = rtl;
+    let area = middle_area(window, &sidebars, 0.0);
     let preset = saved
         .as_ref()
         .and_then(|(arrangement, _)| arrangement.preset())
@@ -351,9 +370,8 @@ pub(crate) fn build_dock(
             sidebars,
             FloatingWindowConfig {
                 labels,
-                decorations: None,
                 rtl,
-                overlay: Some(floating_menu_host(i18n)),
+                overlay: Some(float_overlay(i18n)),
             },
             window,
             cx,
@@ -369,6 +387,7 @@ pub(crate) fn build_dock(
             }),
             metas,
         );
+        dock.set_dock_at_first_place(open_at_first_place);
         dock.set_floating_key_handler(
             Some(Arc::new(|_, event, main_window, window, cx| {
                 dispatch_floating_shortcut(event, main_window, window, cx)
@@ -587,11 +606,18 @@ pub(crate) fn show_panel(
     let placed = find_panel_placement(area.read(cx), entry.panel_id(cx)).is_some()
         || dock.read(cx).floating_host().read(cx).is_floating(name);
     if !in_side_bar && !placed {
-        open_at_first_place(dock, &entry, window, cx);
+        if DockWorkspace::reopen_floating(dock, name, window, cx) {
+            schedule_save(cx);
+            return;
+        }
+        DockWorkspace::dock_in_place(dock, &entry, window, cx);
     }
     dock.update(cx, |dock, cx| {
         let _ = dock.show_panel(name, window, cx);
         cx.emit(DockWorkspaceEvent::SideBarsChanged);
+        dock.floating_host()
+            .clone()
+            .update(cx, |host, cx| host.keep_on_screen(cx));
     });
 }
 
@@ -753,9 +779,10 @@ fn split_after(
 ) -> Option<(NodeId, Vec<Pixels>)> {
     let Slot { node, axis, wanted } = slot;
     let container = placement_container_size(area, DockPlacement::Center);
-    let before = area
-        .layout(DockPlacement::Center)
-        .and_then(|tree| joined_slots(tree, node, axis, container));
+    let (joined, room) = area.layout(DockPlacement::Center).map(|tree| {
+        let room = node_size_in_tree(tree.root(), node, container);
+        (joined_slots(tree, node, axis, container), room)
+    })?;
     area.move_panel(
         panel,
         InsertTarget::Split {
@@ -769,8 +796,10 @@ fn split_after(
         window,
         cx,
     );
-    let (joined, ix, mut slots) = before?;
-    let old_sizes = slots.iter().copied().map(px).collect();
+    let (ix, mut slots) = match &joined {
+        Some((_, ix, slots)) => (*ix, slots.clone()),
+        None => (0, vec![f32::from(room?.along(axis))]),
+    };
     let at = ix + 1;
     slots[ix] = (slots[ix] - SPLIT_HANDLE_WIDTH).max(0.0);
     slots.insert(at, 0.0);
@@ -794,7 +823,7 @@ fn split_after(
     if let Some((split, sizes)) = edit {
         area.set_split_sizes(split, sizes.into_iter().map(px).collect(), window, cx);
     }
-    Some((joined, old_sizes))
+    joined.map(|(split, _, sizes)| (split, sizes.into_iter().map(px).collect()))
 }
 
 fn tab_when_too_tight(
@@ -922,7 +951,10 @@ fn install_tree(dock: &Entity<DockWorkspace>, tree_for: &str, window: &mut Windo
 }
 
 fn set_center(dock: &Entity<DockWorkspace>, tree: DockLayout, window: &mut Window, cx: &mut App) {
-    let area = dock.read(cx).dock_area().clone();
+    let area = dock.update(cx, |dock, cx| {
+        dock.clear_floats_and_places(cx);
+        dock.dock_area().clone()
+    });
     area.update(cx, |area, cx| {
         area.set_locked(false, window, cx);
         clear_edge_docks(area, window, cx);
@@ -1445,13 +1477,6 @@ pub(crate) fn move_panel_to_placement(
             }
             if dock.read(cx).floating_host().read(cx).is_floating(name) {
                 return true;
-            }
-            if dock.read(cx).sidebars().contains_panel(name).is_some() {
-                dock.update(cx, |d, cx| {
-                    d.sidebars_mut().remove_panel(name);
-                    cx.emit(DockWorkspaceEvent::SideBarsChanged);
-                    cx.notify();
-                });
             }
             DockWorkspace::tear_out_panel(dock, name, window, cx).detach();
             schedule_save(cx);

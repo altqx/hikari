@@ -17,3 +17,6 @@ src/tools-ui/src/style_manager_window.rs	assRow{i}	element id of a style row, ne
 src/tools-ui/src/style_manager_window.rs	storeRow{i}	element id of a catalogue row, never shown
 src/tools-ui/src/style_manager_window.rs	styleAlpha{}	element id of a transparency field, never shown
 src/tools-ui/src/styles_panel.rs	stylesRow{vis_index}	element id of a style row, never shown
+src/app/src/api_host/tests.rs	AI	test data: API caller label in a unit test, never shown
+src/app/src/api_host/tests.rs	Plugin	test data: API caller label in a unit test, never shown
+src/app/src/api_host/tests.rs	Chains	test data: plugin name in a unit test, never shown

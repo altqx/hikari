@@ -166,6 +166,18 @@ impl AudioPanelView {
         });
     }
 
+    pub(super) fn step_speed(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let current = self.audio_settings.speed_percent;
+        let mut nearest = 0;
+        for (index, speed) in SPEEDS.iter().enumerate() {
+            if (speed - current).abs() < (SPEEDS[nearest] - current).abs() {
+                nearest = index;
+            }
+        }
+        let next = nearest.saturating_add_signed(delta).min(SPEEDS.len() - 1);
+        self.set_speed_percent(i64::from(SPEEDS[next]), cx);
+    }
+
     pub(super) fn set_speed_percent(&mut self, percent: i64, cx: &mut Context<Self>) {
         let percent = percent.clamp(25, 100);
         if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {

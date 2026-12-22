@@ -39,7 +39,7 @@ use hikari_shell::{
     ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, ShellPreferences,
     ShowFocusedContextMenu, StatusBarHandle, WindowSpelling, WorkspaceHandle, active_theme,
     controls::{BODY_TEXT, TextField},
-    note_command_use, show_context_menu, window_spell_checker,
+    note_command_use, show_context_menu, shown_lines_changed, window_spell_checker,
 };
 use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
@@ -922,6 +922,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -1187,6 +1188,7 @@ impl GridView {
         self.ensure_active_row_fallback(cx);
         self.recompute_layout();
         self.refresh_hover_after_model_change();
+        shown_lines_changed(cx);
         cx.notify();
     }
 
@@ -3577,14 +3579,17 @@ impl GridPanelView {
                         ext.problems.insert(id, level);
                     }
                 }
-                if let Some(first) = p.marks_for_line(id).first() {
-                    let sc = match &first.kind {
+                let source_control = p.marks_for_line(id).iter().find_map(|mark| {
+                    Some(match &mark.kind {
                         RowMarkKind::Added => SourceControlMark::Added,
                         RowMarkKind::Changed => SourceControlMark::Changed,
                         RowMarkKind::Removed => SourceControlMark::Removed,
                         RowMarkKind::ReviewThread { .. } => SourceControlMark::ReviewThread,
-                    };
-                    ext.source_control.insert(id, sc);
+                        RowMarkKind::Noted { .. } => return None,
+                    })
+                });
+                if let Some(mark) = source_control {
+                    ext.source_control.insert(id, mark);
                 }
             }
             (marks, ext)

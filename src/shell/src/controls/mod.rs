@@ -40,6 +40,7 @@ pub(crate) use focus::{
 };
 pub use gallery::{CONTROL_GALLERY_ENV, ControlGallery, open_control_gallery};
 pub use input_box::{InputBox, InputBoxEvent, InputBoxOptions};
+pub(crate) use popover::popover_is_open;
 pub use popover::{Popover, PopoverHandler};
 pub use quick_frame::QuickPlace;
 pub use quick_pick::{QuickPick, QuickPickEvent, QuickPickOptions};

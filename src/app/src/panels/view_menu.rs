@@ -38,6 +38,11 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
     ("view-panels-source-lines", ids::NODE_SOURCES),
 ];
 
+pub(super) fn panels() -> impl Iterator<Item = &'static str> {
+    let listed = PANEL_SUBMENUS.into_iter().map(|(_, panel)| panel);
+    listed.chain([ids::REVIEW])
+}
+
 pub(super) fn register(cx: &mut App) {
     for (submenu, panel) in PANEL_SUBMENUS {
         register_submenu_provider(cx, submenu, move |cx| panel_rows(panel, cx));
@@ -53,7 +58,8 @@ fn panel_rows(panel: &'static str, cx: &mut App) -> Vec<MenuItem> {
         return Vec::new();
     };
     let i18n = panels.i18n.read(cx);
-    let floating = dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).is_floating(panel));
+    let floating =
+        dock(cx).is_some_and(|d| d.read(cx).floating_host().read(cx).floats_alone(panel));
     let (float_label, float_icon) = if floating {
         ("main-window-dock", "panel-dock")
     } else {

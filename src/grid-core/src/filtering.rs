@@ -53,7 +53,7 @@ fn apply_visibility(
     }
     let touches: BTreeSet<LineId> = changes.iter().map(|&(id, _)| id).collect();
     let version = mark_changed.then(|| session.next_change_version());
-    session.run(Command::new(
+    session.run_keeping_marks(Command::new(
         name,
         session.revision(),
         touches,

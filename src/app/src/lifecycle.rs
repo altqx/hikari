@@ -20,6 +20,7 @@ mod open_video_question;
 mod recent;
 mod release_notes;
 mod report_issue;
+mod resolution_question;
 mod saving;
 pub(crate) mod session;
 mod star_prompt;
@@ -35,6 +36,7 @@ pub(crate) use file_menu::{
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
+pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
 pub(crate) use saving::save_active;
 pub(crate) use updates_ui::quit;
 #[cfg(windows)]
@@ -77,6 +79,11 @@ fn style_catalog_folder(cx: &App) -> PathBuf {
             || std::env::temp_dir().join("hikarisub-catalogs"),
             |folder| folder.join("catalogs"),
         )
+}
+
+/// Whether What's new has release notes to show.
+pub(crate) fn has_release_notes(cx: &App) -> bool {
+    updates(cx).is_some_and(|updates| !updates.read(cx).whats_new.releases.is_empty())
 }
 
 pub(crate) fn crash_folder(user_folder: &Path) -> PathBuf {
