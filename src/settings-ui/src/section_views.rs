@@ -39,7 +39,7 @@ impl SettingsPanelView {
             "conversion.timing" => self.conversion_timing_section(rows, window, cx),
             "conversion.ass" => self.conversion_ass_section(rows, window, cx),
             "subtitleProperties.credits" => self.credits_section(rows, window, cx),
-            "automation.keptAnswersAndPresets" => self.kept_answers_section(cx),
+            "automation.keptAnswersAndPresets" => self.kept_answers_section(window, cx),
             "updates.checking" => self.update_checks_section(rows, window, cx),
             "updates.installing" => self.update_installs_section(rows, window, cx),
             "updates.privacy" => self.privacy_section(rows, window, cx),

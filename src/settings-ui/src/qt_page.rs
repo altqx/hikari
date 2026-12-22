@@ -14,8 +14,8 @@ use hikari_settings::{
     find_options_binding, find_setting, ids,
 };
 use hikari_shell::controls::{
-    Button, CheckBox, ComboBox, ControlColours, FieldLook, ToolButton, field_frame, icon_element,
-    label_height, paint_chevron, rgba, spin_box_height, tab_focused,
+    Button, CheckBox, ComboBox, ControlColours, FieldLook, field_frame, icon_element, label_height,
+    paint_chevron, rgba, spin_box_height, tab_focused,
 };
 use hikari_shell::{SettingsTab, active_theme};
 

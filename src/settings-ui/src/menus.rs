@@ -3,9 +3,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, SharedString, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, IntoElement, ParentElement as _, Pixels,
+    Point, SharedString, Styled as _, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;

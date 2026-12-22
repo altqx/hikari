@@ -322,7 +322,11 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    pub(crate) fn kept_answers_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn kept_answers_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let kept = !self
             .list_setting(ids::AUTOMATION_DIALOG_ANSWERS, cx)
             .is_empty();
