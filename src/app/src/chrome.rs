@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
-use crate::panels::{current_preset, current_saved_layout, layout_rows};
+use crate::panels::{current_preset, current_saved_layout, edge_slot, is_locked, layout_rows};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -534,8 +534,6 @@ impl WindowChrome {
     }
 
     fn layout_label(shell: WindowId, cx: &App) -> (SharedString, bool) {
-        let reg = cx.global::<CommandRegistry>();
-        let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
         let label = current_saved_layout(shell, cx).unwrap_or_else(|| {
             let preset = current_preset(shell, cx).unwrap_or_default();
             let ftl = LAYOUT_PRESETS
@@ -544,7 +542,7 @@ impl WindowChrome {
                 .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
             cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
         });
-        (label.into(), locked)
+        (label.into(), is_locked(shell, cx))
     }
 
     fn render_switcher(
@@ -974,9 +972,7 @@ impl Render for WindowChrome {
         let has_document = cx
             .try_global::<WorkspaceHandle>()
             .is_some_and(|ws| ws.0.read(cx).active_document().is_some());
-        let layout_locked = cx
-            .global::<CommandRegistry>()
-            .is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
+        let layout_locked = self.dock.read(cx).is_locked(cx);
         let node_enabled = node_checked || (has_document && !layout_locked);
         self.title_stops = [TitleStop::Switcher]
             .into_iter()
@@ -1023,9 +1019,9 @@ impl Render for WindowChrome {
                 cx,
             ))
             .child(record_bounds(&self.lead_bounds));
-        let reg = cx.global::<CommandRegistry>();
-        let left_open = reg.is_checked(LEFT_SIDE_BAR, cx);
-        let right_open = reg.is_checked(RIGHT_SIDE_BAR, cx);
+        let side_bars = self.dock.read(cx).sidebars();
+        let left_open = edge_slot(side_bars, true).open;
+        let right_open = edge_slot(side_bars, false).open;
         let trail = div()
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .flex()
