@@ -124,7 +124,6 @@ options-load-audio-into-ram = 램에 소리 불러오기
 
 options-device = 장치
 
-options-api = API
 
 options-lead-in = 도입부
 
@@ -522,7 +521,6 @@ options-warn-when-the-video-has-9c878c26 = 영상이 HDR 또는 광색역 색상
 
 options-output = 출력
 
-options-applies-when-the-output-opens = 출력을 다시 열 때 적용됩니다.
 
 options-audio-delay = 소리 지연
 

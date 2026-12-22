@@ -289,7 +289,6 @@ struct PlayerState {
     stretch: Option<WsolaStretcher>,
     clipping: bool,
     quit: bool,
-    reopen: bool,
     pumping: Pumping,
 }
 
@@ -326,24 +325,6 @@ impl PlayerState {
         }
     }
 
-    fn release_output(&mut self) {
-        self.reopen = false;
-        if self.src_format.sample_rate > 0
-            && let Some(out) = self.output.as_deref_mut()
-        {
-            out.close();
-        }
-        self.output = None;
-        self.src_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
-        self.out_format = OutputFormat {
-            sample_rate: 0,
-            channels: 0,
-        };
-    }
-
     fn halt(&mut self, playing_flag: &AtomicBool) {
         playing_flag.store(false, Ordering::Release);
         self.started = false;
@@ -351,9 +332,6 @@ impl PlayerState {
         self.retry_at = None;
         self.pending.clear();
         self.playing_audio = None;
-        if self.reopen {
-            self.release_output();
-        }
     }
 
     fn stop_locked(&mut self, playing_flag: &AtomicBool) {
@@ -498,9 +476,6 @@ impl PlayerState {
         let want = self.src_format;
         if let Some(out) = self.output.as_deref_mut() {
             out.stop();
-        }
-        if self.reopen {
-            self.release_output();
         }
         self.rescan = true;
         self.base = frame;
@@ -780,7 +755,6 @@ impl AudioBoxPlayer {
             stretch: None,
             clipping: false,
             quit: false,
-            reopen: false,
             pumping: Pumping::Thread,
         };
         Self {
@@ -837,15 +811,6 @@ impl AudioBoxPlayer {
         let mut s = self.inner.lock.lock().unwrap();
         s.max_attempts = attempts;
         s.retry_ms = interval_ms;
-    }
-
-    pub fn reopen_output(&self) {
-        let mut s = self.inner.lock.lock().unwrap();
-        if self.inner.playing.load(Ordering::Acquire) {
-            s.reopen = true;
-        } else {
-            s.release_output();
-        }
     }
 
     pub fn close(&self) {
