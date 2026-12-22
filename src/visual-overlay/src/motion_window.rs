@@ -3,7 +3,6 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,7 +12,6 @@ use gpui::{
     Pixels, Point, Render, RenderImage, Rgba, SharedString, Stateful, Subscription, Task, Window,
     div, prelude::*, px,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::DocumentSession;
 use hikari_i18n::FluentArgs;
 use hikari_motion_data::{
@@ -22,15 +20,14 @@ use hikari_motion_data::{
     check_extend, check_motion, derive_motion, extend_track, extend_tracked_lines, revert_motion,
     worst_confidence,
 };
-use hikari_seams::VideoPreviewOverride;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandRegistry, DialogContent, DialogWindowHandle, DialogWindowSpec, FileDialogOutcome,
     FileDialogRole, FileDialogService, I18nHandle, MediaSessionHandle, Modality, OpenFileRequest,
-    SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter, colour_to_rgba,
-    open_dialog_window,
+    PreviewSource, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
+    colour_to_rgba, hide_from_video, open_dialog_window, show_on_video,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::LineId;
 use hikari_video::analysis::{
     AegisubFrameTimes, ColourTrackOptions, FramePoint, KeyColour, LineFrames, PointPath,
     colour_track_tags, line_frames, replace_texts, with_colour_track,
@@ -41,7 +38,7 @@ use serde_json::json;
 use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, line_texts};
 use crate::views::translate;
 use crate::widgets::{
     BoundsCell, MenuEntry, Palette, below, bounds_probe, fit, fitted_picture, icon, popup_menu,
@@ -1796,19 +1793,9 @@ fn key_rgba(c: KeyColour) -> Rgba {
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
-static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
-
 struct OpenTrackColour(DialogWindowHandle);
 
 impl Global for OpenTrackColour {}
-
-fn clear_track_colour_preview(cx: &mut App) {
-    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-        media.update(cx, |m, mcx| {
-            m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-        });
-    }
-}
 
 /// qt-final `TrackColourDialog`: reads a picked point on every frame of the selected lines
 /// and writes the colours as `\t` steps.
@@ -2077,44 +2064,18 @@ impl TrackColourWindow {
     }
 
     fn show_preview(&mut self, cx: &mut App) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
-            return;
-        };
         if self.preview.is_empty() {
-            if self.preview_shown {
-                self.preview_shown = false;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
+            if std::mem::take(&mut self.preview_shown) {
+                hide_from_video(PreviewSource::VideoAnalysis, cx);
             }
             return;
         }
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(session) = editable_session_entity(cx) else {
             return;
         };
-        let mut doc = entity.read(cx).document().clone();
-        for (id, text) in &self.preview {
-            if let Some(existing) = doc.line(*id) {
-                let mut updated: Line = (**existing).clone();
-                updated.text = text.clone();
-                let _ = doc.replace_line(Arc::new(updated).into());
-            }
-        }
-        let bytes = encode_ass(
-            doc.parts(),
-            SaveOptions {
-                renderer: true,
-                hide_original_on_video: false,
-            },
-        );
-        let revision = PREVIEW_REVISION.fetch_add(1, Ordering::Relaxed);
         self.preview_shown = true;
-        media.update(cx, |m, mcx| {
-            m.set_preview_override(
-                VideoPreviewOverride::active(Arc::from(bytes), revision),
-                mcx,
-            );
-        });
+        let change = line_texts(self.preview.clone());
+        show_on_video(PreviewSource::VideoAnalysis, &session, change, cx);
     }
 
     fn stop(&mut self, problem: Problem, cx: &mut Context<Self>) {
@@ -2825,7 +2786,7 @@ pub fn open_track_colour(window: &mut Window, cx: &mut App) -> Result<(), String
         }
     }));
     spec.on_reject = Some(Rc::new(|_, cx| {
-        clear_track_colour_preview(cx);
+        hide_from_video(PreviewSource::VideoAnalysis, cx);
     }));
     let Some(opened) = open_dialog_window(window, cx, view, spec) else {
         return Err(String::new());

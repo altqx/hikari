@@ -58,6 +58,7 @@ pub mod theme_bridge;
 pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
+mod video_preview;
 pub mod wheel_scroll;
 pub mod widgets;
 pub mod window_frame;
@@ -269,6 +270,9 @@ pub use video_overlay::{
     VideoFullscreenRequest, VideoFullscreenState, VideoOverlay, VideoOverlayOutcome,
     VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, VideoToolChrome,
     VideoToolChromeFactory, VisualTool,
+};
+pub use video_preview::{
+    PreviewSource, VideoChange, document_on_video, hide_from_video, show_on_video,
 };
 pub use wheel_scroll::{
     ScrollAxis, ScrollRoom, ScrollTarget, WHEEL_DELTAS_PER_STEP, WheelInput, WheelScrollRouter,

@@ -1481,6 +1481,13 @@ impl WorkspaceEntity {
         self.sessions.get(&id).cloned()
     }
 
+    pub fn document_of(&self, session: &Entity<DocumentSessionEntity>) -> Option<DocumentId> {
+        self.sessions
+            .iter()
+            .find(|(_, entity)| *entity == session)
+            .map(|(id, _)| *id)
+    }
+
     pub fn active_session<'a>(&self, cx: &'a App) -> Option<&'a DocumentSession> {
         self.active
             .and_then(|id| self.sessions.get(&id))
