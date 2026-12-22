@@ -285,8 +285,11 @@ impl ShiftPresetBar {
         let spec = ContextMenuSpec::new(bounds.bottom_left(), self.menu_items(cx))
             .below(bounds)
             .on_activate(move |id, _, window, cx| {
-                weak.update(cx, |bar, cx| bar.run_menu(id, window, cx))
-                    .is_ok()
+                let (bar, id) = (weak.clone(), id.to_owned());
+                window.defer(cx, move |window, cx| {
+                    let _ = bar.update(cx, |bar, cx| bar.run_menu(&id, window, cx));
+                });
+                true
             });
         show_context_menu(window, cx, spec);
     }
