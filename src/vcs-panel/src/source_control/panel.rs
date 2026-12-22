@@ -143,7 +143,7 @@ impl SourceControlPanelView {
         );
         self.message_of = root;
         self.message.update(cx, |message, cx| {
-            if message.value() != text {
+            if *message.value() != *text {
                 message.set_value(text, window, cx);
             }
             message.set_placeholder(placeholder, window, cx);
