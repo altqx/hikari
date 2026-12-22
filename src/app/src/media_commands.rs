@@ -28,6 +28,7 @@ use hikari_video::timing::{
 };
 use serde_json::{Value, json};
 
+mod audio_video;
 mod recent;
 mod timecodes;
 
@@ -164,6 +165,7 @@ pub fn register_media_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_SAVE_KEYFRAMES", |_, _, cx| {
             save_keyframes_command(cx)
         });
+        audio_video::register(reg);
         reg.register_handler("GLOBAL_SAVE_SELECTED_AUDIO", |_, _, cx| {
             save_selected_audio_command(cx)
         });

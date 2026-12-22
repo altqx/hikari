@@ -754,6 +754,22 @@ impl AudioPanelView {
         true
     }
 
+    /// Scrolls `ms` to the middle of the waveform, and puts the mark there when `mark` is set.
+    pub fn show_time(&mut self, ms: i32, mark: bool, cx: &mut Context<Self>) {
+        let samples = i64::from(self.view.samples());
+        if !self.view.has_source() || samples <= 0 {
+            return;
+        }
+        if mark {
+            self.timing.set_mark(ms);
+        }
+        let column =
+            self.view.sample_at_ms(i64::from(ms)) / samples - i64::from(self.view.width() / 2);
+        self.view
+            .update_position(column, false, SCROLLBAR_THICKNESS);
+        cx.notify();
+    }
+
     pub fn set_selection_ms(&mut self, start_ms: i32, end_ms: i32, cx: &mut Context<Self>) {
         self.selection_start_ms = start_ms.max(0);
         self.selection_end_ms = end_ms.max(self.selection_start_ms);
