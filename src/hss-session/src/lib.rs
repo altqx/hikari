@@ -3,10 +3,13 @@
 mod binding;
 mod convert;
 mod fs_includes;
+mod info;
+mod media;
 mod project;
 mod reconcile;
 mod rows;
 mod save_as;
+mod styles;
 
 pub use binding::{
     BindingSlot, HssBinding, HssOpened, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource,
@@ -17,6 +20,7 @@ pub use convert::{
     plan_convert_document,
 };
 pub use fs_includes::FsIncludeResolver;
+pub use media::LocalPath;
 pub use project::KaraokePart;
 pub use rows::{
     GeneratedLines, GeneratedRun, Generator, GridRowKind, HssRowKind, LockReason, RowFacts, RowRef,
