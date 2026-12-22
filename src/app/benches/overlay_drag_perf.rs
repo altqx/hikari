@@ -13,7 +13,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
     Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
 };
-use hikari_ass::load_ass;
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_document::{Selection, SubtitleDocument};
 use hikari_panel_video::{CHROME_HEIGHT, VideoPanelView};
 use hikari_perf::bench::{
@@ -27,9 +27,9 @@ use hikari_seams::{
 };
 use hikari_settings::WindowId;
 use hikari_shell::{
-    I18nEntity, I18nHandle, MediaSessionEntity, MediaSessionHandle, ServiceRegistryGlobal,
-    SharedSessionEntity, SharedSessionHandle, VideoPointerEvent, VideoPointerKind, WorkspaceEntity,
-    WorkspaceHandle, install_shell_globals,
+    I18nEntity, I18nHandle, MediaSessionChanged, MediaSessionEntity, MediaSessionHandle,
+    ServiceRegistryGlobal, SharedSessionEntity, SharedSessionHandle, VideoPointerEvent,
+    VideoPointerKind, WorkspaceEntity, WorkspaceHandle, document_on_video, install_shell_globals,
 };
 use hikari_visual_overlay::{
     VisualToolsChanged, VisualToolsHandle, activate_family, register as register_visual,
@@ -501,6 +501,17 @@ fn clamp_to_image(pos: Point2D, vp: &VideoViewport) -> Point2D {
     Point2D::new(pos.x.clamp(min_x, max_x), pos.y.clamp(min_y, max_y))
 }
 
+fn script_on_video(cx: &App) -> Option<Vec<u8>> {
+    let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+    let document = workspace.active_session(cx)?.document().clone();
+    let shown = document_on_video(workspace.active_document()?, document, cx);
+    let options = SaveOptions {
+        renderer: true,
+        hide_original_on_video: false,
+    };
+    Some(encode_ass(shown.parts(), options))
+}
+
 fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) -> BenchmarkResult {
     let name = format!("app.overlay_drag.{tool}.{hz}hz");
     let mut cx = TestAppContext::single();
@@ -508,12 +519,20 @@ fn bench_handle_drag(family: Family, tool: &str, hz: usize, duration_ms: u64) ->
 
     let overlay_updates = Arc::new(AtomicUsize::new(0));
     let updates_sub = Arc::clone(&overlay_updates);
-    let _subscription = vcx.update(|_, cx| {
+    let _subscriptions = vcx.update(|_, cx| {
         activate_family(family, cx);
         let handle = cx.global::<VisualToolsHandle>().0.clone();
-        cx.subscribe(&handle, move |_, _: &VisualToolsChanged, _| {
-            updates_sub.fetch_add(1, Ordering::Relaxed);
-        })
+        let media = cx.global::<MediaSessionHandle>().0.clone();
+        [
+            cx.subscribe(&handle, move |_, _: &VisualToolsChanged, _| {
+                updates_sub.fetch_add(1, Ordering::Relaxed);
+            }),
+            cx.subscribe(&media, |_, event: &MediaSessionChanged, cx| {
+                if event.preview_changed {
+                    black_box(script_on_video(cx));
+                }
+            }),
+        ]
     });
     let _ = vcx.refresh();
     vcx.run_until_parked();

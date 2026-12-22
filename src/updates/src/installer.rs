@@ -189,7 +189,7 @@ impl Default for UpdateEnvironment {
             helper: "/opt/hikarisub/libexec/hikarisub-update-helper".to_owned(),
             relaunch: "/usr/bin/hikarisub".to_owned(),
             aur_helper: String::new(),
-            health_timeout_ms: 15_000,
+            health_timeout_ms: 60_000,
             windows: cfg!(windows),
             reveal: None,
             open_url: None,
@@ -246,7 +246,66 @@ fn cache_dir_from(
 pub enum DownloadOutcome {
     Ignored,
     Ready,
-    Failed { message: String, report: bool },
+    Failed {
+        problem: UpdateProblem,
+        report: bool,
+    },
+}
+
+/// Why an update was not downloaded or installed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateProblem {
+    DownloadFailed {
+        error: String,
+    },
+    WrongChecksum,
+    CannotWrite {
+        folder: String,
+    },
+    DownloadGone {
+        version: String,
+    },
+    OpenInstallFolder {
+        version: String,
+        file: String,
+    },
+    InstallerNotStarted {
+        version: String,
+        file: String,
+    },
+    InstallerNotFinished {
+        version: String,
+    },
+    PackageRejected {
+        version: String,
+    },
+    ReleaseNotChecked {
+        version: String,
+    },
+    CannotKeepCopy {
+        image: String,
+    },
+    CannotReplace {
+        image: String,
+    },
+    PutBack {
+        version: String,
+    },
+    PackageManagerBusy {
+        version: String,
+    },
+    PackageManagerFailed {
+        version: String,
+        code: i32,
+        file: String,
+    },
+    NotInstalled {
+        version: String,
+        code: i32,
+    },
+    /// The text an older HikariSub saved, in its own language.
+    Saved(String),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -272,7 +331,32 @@ struct ResultRecord {
     version: String,
     ok: bool,
     code: i32,
+    #[serde(default)]
     message: String,
+    #[serde(default)]
+    problem: Option<UpdateProblem>,
+}
+
+impl ResultRecord {
+    fn into_problem(self) -> UpdateProblem {
+        match self.problem {
+            Some(problem) => problem,
+            None if self.message.is_empty() => UpdateProblem::NotInstalled {
+                version: self.version,
+                code: self.code,
+            },
+            None => UpdateProblem::Saved(self.message),
+        }
+    }
+}
+
+fn cannot_write(file: &Path) -> UpdateProblem {
+    UpdateProblem::CannotWrite {
+        folder: file
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    }
 }
 
 fn is_native(kind: PackageKind) -> bool {
@@ -435,6 +519,23 @@ fn group_alive(group: u32) -> bool {
         }
     }
     !listed
+}
+
+#[cfg(unix)]
+fn start_image(image: &Path, arguments: &[String]) -> std::io::Result<Child> {
+    let mut command = Command::new("setsid");
+    command.arg(image).args(arguments);
+    for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        command.env_remove(var);
+    }
+    if let Some(home) = std::env::home_dir() {
+        command.current_dir(home);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 #[cfg(unix)]
@@ -662,12 +763,13 @@ impl UpdateInstaller {
         self.state = InstallerState::Idle;
     }
 
-    fn write_result(&self, version: &str, code: i32, message: &str) {
+    fn write_result(&self, version: &str, code: i32, problem: UpdateProblem) {
         let record = ResultRecord {
             version: version.to_owned(),
             ok: false,
             code,
-            message: message.to_owned(),
+            message: String::new(),
+            problem: Some(problem),
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {
             let _ = write_atomic_bytes(&self.result_path(), &bytes);
@@ -710,12 +812,12 @@ impl UpdateInstaller {
         }
     }
 
-    /// Reconciles leftover files, adopts a verified pending update, and returns any last failure message once.
-    pub fn start(&mut self) -> String {
+    /// Reconciles leftover files, adopts a verified pending update, and returns the last failure once.
+    pub fn start(&mut self) -> Option<UpdateProblem> {
         if self.env.cache_dir.is_empty() {
-            return String::new();
+            return None;
         }
-        let mut message = String::new();
+        let mut problem = None;
         let mut installing = String::new();
         let installing_path = self.installing_path();
         if let Ok(file) = File::open(&installing_path) {
@@ -733,20 +835,13 @@ impl UpdateInstaller {
             if let Ok(r) = serde_json::from_slice::<ResultRecord>(&buf)
                 && !r.ok
             {
-                message = if r.message.is_empty() {
-                    format!(
-                        "The update to HikariSub {} could not be installed (error {}).",
-                        r.version, r.code
-                    )
-                } else {
-                    r.message
-                };
+                problem = Some(r.into_problem());
             }
         }
         if is_release_version(&installing) && is_newer_version(&installing, &self.running) {
-            message = format!(
-                "HikariSub {installing} was not installed: its installer did not finish. If another administrator account approved it, that account was told why."
-            );
+            problem = Some(UpdateProblem::InstallerNotFinished {
+                version: installing,
+            });
         }
 
         let token = self.kind_token();
@@ -804,7 +899,7 @@ impl UpdateInstaller {
                 }
             }
         }
-        message
+        problem
     }
 
     /// Downloads `package` from `url`, verifies exact size and SHA-256, and records the pending update.
@@ -860,23 +955,11 @@ impl UpdateInstaller {
         if let Some(parent) = target_path.parent()
             && fs::create_dir_all(parent).is_err()
         {
-            return self.fail_download(
-                format!("Cannot write the update to {}", parent.display()),
-                interactive,
-            );
+            return self.fail_download(cannot_write(target_path), interactive);
         }
         let part_path = PathBuf::from(format!("{target}.part"));
         let Ok(mut part) = File::create(&part_path) else {
-            return self.fail_download(
-                format!(
-                    "Cannot write the update to {}",
-                    target_path
-                        .parent()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default()
-                ),
-                interactive,
-            );
+            return self.fail_download(cannot_write(target_path), interactive);
         };
         self.progress = 0.0;
         self.state = InstallerState::Downloading;
@@ -887,18 +970,19 @@ impl UpdateInstaller {
             Err(err) => {
                 drop(part);
                 let _ = fs::remove_file(&part_path);
-                return self
-                    .fail_download(format!("Cannot download the update: {err}"), interactive);
+                return self.fail_download(
+                    UpdateProblem::DownloadFailed {
+                        error: err.to_string(),
+                    },
+                    interactive,
+                );
             }
         };
 
         if bytes.len() as i64 != package.size {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(
-                "The downloaded update does not match its checksum, so it was deleted.".to_owned(),
-                interactive,
-            );
+            return self.fail_download(UpdateProblem::WrongChecksum, interactive);
         }
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
@@ -911,25 +995,13 @@ impl UpdateInstaller {
         if !hex.eq_ignore_ascii_case(&package.sha256) {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(
-                "The downloaded update does not match its checksum, so it was deleted.".to_owned(),
-                interactive,
-            );
+            return self.fail_download(UpdateProblem::WrongChecksum, interactive);
         }
 
         if part.write_all(&bytes).is_err() || part.sync_all().is_err() {
             drop(part);
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(
-                format!(
-                    "Cannot write the update to {}",
-                    target_path
-                        .parent()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default()
-                ),
-                interactive,
-            );
+            return self.fail_download(cannot_write(target_path), interactive);
         }
         drop(part);
         if self.env.package.kind == PackageKind::AppImage {
@@ -938,22 +1010,13 @@ impl UpdateInstaller {
         let _ = fs::remove_file(target_path);
         if fs::rename(&part_path, target_path).is_err() {
             let _ = fs::remove_file(&part_path);
-            return self.fail_download(
-                format!(
-                    "Cannot write the update to {}",
-                    target_path
-                        .parent()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default()
-                ),
-                interactive,
-            );
+            return self.fail_download(cannot_write(target_path), interactive);
         }
         self.make_ready(candidate);
         DownloadOutcome::Ready
     }
 
-    fn fail_download(&mut self, message: String, interactive: bool) -> DownloadOutcome {
+    fn fail_download(&mut self, problem: UpdateProblem, interactive: bool) -> DownloadOutcome {
         self.state = if self.pending.version.is_empty() {
             InstallerState::Idle
         } else if self.pending.manual {
@@ -962,7 +1025,7 @@ impl UpdateInstaller {
             InstallerState::Ready
         };
         DownloadOutcome::Failed {
-            message,
+            problem,
             report: interactive,
         }
     }
@@ -987,9 +1050,9 @@ impl UpdateInstaller {
             self.write_result(
                 &version,
                 2,
-                &format!(
-                    "The download of HikariSub {version} changed or went missing, so it was not installed. It is downloaded again at the next check."
-                ),
+                UpdateProblem::DownloadGone {
+                    version: version.clone(),
+                },
             );
             if restart {
                 return self.start_installed();
@@ -1031,9 +1094,10 @@ impl UpdateInstaller {
             self.write_result(
                 &version,
                 APPLY_FAILED,
-                &format!(
-                    "HikariSub is installed for all users in a folder that can be changed without administrator rights, so HikariSub {version} was not installed automatically. Run {file} to install it."
-                ),
+                UpdateProblem::OpenInstallFolder {
+                    version: version.clone(),
+                    file,
+                },
             );
             return again;
         }
@@ -1050,9 +1114,10 @@ impl UpdateInstaller {
                 self.write_result(
                     &version,
                     APPLY_FAILED,
-                    &format!(
-                        "The installer of HikariSub {version} could not be started. Run {file} to install it."
-                    ),
+                    UpdateProblem::InstallerNotStarted {
+                        version: version.clone(),
+                        file,
+                    },
                 );
                 return again;
             }
@@ -1062,22 +1127,20 @@ impl UpdateInstaller {
             let _ = write_atomic_bytes(&self.installing_path(), version.as_bytes());
             return ExitAction::default();
         }
-        let message = match code {
+        let owned = version.clone();
+        let problem = match code {
             APPLY_MISMATCH | APPLY_BAD_ARGUMENTS => {
                 let _ = fs::remove_file(&self.pending.file);
                 let _ = fs::remove_file(self.pending_path());
-                format!(
-                    "The downloaded HikariSub {version} package did not pass its checks, so it was not installed."
-                )
+                UpdateProblem::PackageRejected { version: owned }
             }
-            APPLY_NO_SUMS => format!(
-                "HikariSub {version} could not be checked against its release on GitHub, so it was not installed. It will be tried again when you next quit."
-            ),
-            _ => format!(
-                "The installer of HikariSub {version} could not be started. Run {file} to install it."
-            ),
+            APPLY_NO_SUMS => UpdateProblem::ReleaseNotChecked { version: owned },
+            _ => UpdateProblem::InstallerNotStarted {
+                version: owned,
+                file,
+            },
         };
-        self.write_result(&version, code, &message);
+        self.write_result(&version, code, problem);
         again
     }
 
@@ -1169,7 +1232,7 @@ impl UpdateInstaller {
             self.write_result(
                 &version,
                 2,
-                &format!("Cannot keep a copy of {image_str}, so the update was not installed."),
+                UpdateProblem::CannotKeepCopy { image: image_str },
             );
             return false;
         }
@@ -1180,7 +1243,7 @@ impl UpdateInstaller {
             self.write_result(
                 &version,
                 2,
-                &format!("Cannot replace {image_str}, so the update was not installed."),
+                UpdateProblem::CannotReplace { image: image_str },
             );
             return false;
         }
@@ -1197,16 +1260,7 @@ impl UpdateInstaller {
         ];
         child_args.extend(arguments.iter().cloned());
 
-        let mut cmd = Command::new("setsid");
-        cmd.arg(image).args(&child_args);
-        for var in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
-            cmd.env_remove(var);
-        }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-
-        if let Ok(mut child) = cmd.spawn() {
+        if let Ok(mut child) = start_image(image, &child_args) {
             let pid = child.id();
             let deadline = Instant::now() + Duration::from_millis(self.env.health_timeout_ms);
             while Instant::now() < deadline {
@@ -1228,14 +1282,11 @@ impl UpdateInstaller {
         self.write_result(
             &version,
             1,
-            &format!("HikariSub {version} did not start, so the version you had was put back."),
+            UpdateProblem::PutBack {
+                version: version.clone(),
+            },
         );
-        let _ = Command::new(image)
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let _ = start_image(image, arguments);
         true
     }
 
@@ -1276,26 +1327,22 @@ impl UpdateInstaller {
             }
             return again;
         }
-        let message = match code {
+        let owned = version.clone();
+        let problem = match code {
             2 | 3 => {
                 let _ = fs::remove_file(&self.pending.file);
                 let _ = fs::remove_file(self.pending_path());
-                format!(
-                    "The downloaded HikariSub {version} package did not pass its checks, so it was not installed."
-                )
+                UpdateProblem::PackageRejected { version: owned }
             }
-            APPLY_NO_SUMS => format!(
-                "HikariSub {version} could not be checked against its release on GitHub, so it was not installed. It will be tried again when you next quit."
-            ),
-            5 => format!(
-                "HikariSub {version} was not installed because the package manager is busy. It will be installed when you next quit."
-            ),
-            _ => format!(
-                "The package manager could not install HikariSub {version} (error {code}). The file is {}.",
-                self.pending.file
-            ),
+            APPLY_NO_SUMS => UpdateProblem::ReleaseNotChecked { version: owned },
+            5 => UpdateProblem::PackageManagerBusy { version: owned },
+            _ => UpdateProblem::PackageManagerFailed {
+                version: owned,
+                code,
+                file: self.pending.file.clone(),
+            },
         };
-        self.write_result(&version, code, &message);
+        self.write_result(&version, code, problem);
         again
     }
 
@@ -1417,6 +1464,28 @@ mod tests {
             DownloadOutcome::Ignored
         );
         assert_eq!(installer.state(), InstallerState::Idle);
+    }
+
+    #[test]
+    fn the_next_start_tells_once_why_an_update_failed() {
+        let dir = TestDir::new("last-result");
+        let env = UpdateEnvironment {
+            cache_dir: dir.0.to_string_lossy().into_owned(),
+            ..UpdateEnvironment::default()
+        };
+        let start = || UpdateInstaller::new(env.clone(), "0.1.0").start();
+        let failed = UpdateInstaller::new(env.clone(), "0.1.0");
+        let busy = UpdateProblem::PackageManagerBusy {
+            version: "0.2.0".to_owned(),
+        };
+
+        failed.write_result("0.2.0", 5, busy.clone());
+        assert_eq!(start(), Some(busy));
+        assert_eq!(start(), None);
+
+        let older = r#"{"version":"0.2.0","ok":false,"code":5,"message":"Zajęty"}"#;
+        fs::write(failed.result_path(), older).unwrap();
+        assert_eq!(start(), Some(UpdateProblem::Saved("Zajęty".to_owned())));
     }
 
     #[test]

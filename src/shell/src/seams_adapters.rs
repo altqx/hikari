@@ -11,7 +11,7 @@ use hikari_seams::{
     EditorFocusRequest, FontEnvironment, MediaTimeline, PlaybackClock, PlaybackRangeUs,
     ProblemCounts, ProblemMarker, ProblemMarkersSnapshot, ProblemMarkersStore, ProblemSeverity,
     RowMark, RowMarksSnapshot, RowMarksStore, ServiceRegistry, TextOffsetSpace, Timecodes,
-    VideoMetadata, VideoPreviewOverride,
+    VideoMetadata,
 };
 use hikari_task_pool::TaskPool;
 
@@ -39,7 +39,6 @@ pub struct MediaSessionChanged {
 pub struct MediaSessionEntity {
     clock: PlaybackClock,
     timeline: MediaTimeline,
-    preview_override: VideoPreviewOverride,
     font_environment: FontEnvironment,
 }
 
@@ -61,7 +60,6 @@ impl MediaSessionEntity {
         Self {
             clock: PlaybackClock::default(),
             timeline: MediaTimeline::new(),
-            preview_override: VideoPreviewOverride::default(),
             font_environment: FontEnvironment::default(),
         }
     }
@@ -72,10 +70,6 @@ impl MediaSessionEntity {
 
     pub fn timeline(&self) -> &MediaTimeline {
         &self.timeline
-    }
-
-    pub fn preview_override(&self) -> &VideoPreviewOverride {
-        &self.preview_override
     }
 
     pub fn font_environment(&self) -> &FontEnvironment {
@@ -292,15 +286,7 @@ impl MediaSessionEntity {
         self.update_timeline(|timeline| timeline.set_keyframes(keyframes), cx)
     }
 
-    pub fn set_preview_override(
-        &mut self,
-        preview: VideoPreviewOverride,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.preview_override == preview {
-            return false;
-        }
-        self.preview_override = preview;
+    pub(crate) fn note_changed_preview(&self, cx: &mut Context<Self>) {
         cx.emit(MediaSessionChanged {
             clock_changed: false,
             timeline_changed: false,
@@ -311,7 +297,6 @@ impl MediaSessionEntity {
             timeline_generation: self.timeline.generation(),
         });
         cx.notify();
-        true
     }
 
     pub fn set_font_environment(&mut self, env: FontEnvironment, cx: &mut Context<Self>) -> bool {

@@ -320,7 +320,7 @@ const MENU_ROW_IDS: [(&str, &str); 17] = [
     ("videoMenuOpenSubtitles", "GLOBAL_OPEN_SUBS"),
     ("videoMenuProgressBar", "VIDEO_HIDE_PROGRESS_BAR"),
     ("videoMenuRenderCost", "GLOBAL_VIDEO_RENDER_COST"),
-    ("videoMenuAspectRatio", "VIDEO_ASPECT_RATIO"),
+    ("videoMenuAspectRatio", "video.aspect_ratio_popover"),
     ("videoMenuResetZoom", "GLOBAL_RESET_VIDEO_ZOOM"),
     ("videoMenuSaveFrame", "VIDEO_SAVE_FRAME_TO_PNG"),
     ("videoMenuCopyFrame", "VIDEO_COPY_FRAME_TO_CLIPBOARD"),
@@ -487,6 +487,9 @@ fn model_row(model: &VideoContextMenuModel, id: &str) -> Option<hikari_shell::Me
         .enabled(item.enabled);
     if id == "videoMenuFullScreen" {
         row = row.checked(item.checked).closes_menu();
+    }
+    if id == "videoMenuAspectRatio" {
+        row = row.icon("aspect-ratio");
     }
     if id == "videoMenuPlayPause" {
         row = row.icon(if model.playing {

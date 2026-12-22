@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use gpui::{
-    App, BorrowAppContext, Context, Entity, Global, WeakEntity, Window, WindowId as GpuiWindowId,
+    App, BorrowAppContext, Context, Entity, Global, KeyDownEvent, WeakEntity, Window,
+    WindowId as GpuiWindowId,
 };
 use hikari_audio_core::{AudioBox, DisplayAudio, PlayMode, SharedAudioPeaks, ram_audio_store};
 use hikari_audio_panel::{
@@ -21,12 +22,13 @@ use hikari_seams::{AudioMetadata, AudioPeaksPort, MediaTimeline};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandError, CommandRegistry, I18nHandle, MediaSessionChanged, MediaSessionEntity,
-    PanelRegistrationStore, active_shell_window, media_session_in, panel_window, shell_window_of,
-    window_value, windows_with_value,
+    PanelRegistrationStore, TimingKeys, active_shell_window, media_session_in, panel_window,
+    shell_window_of, window_value, windows_with_value,
 };
 use serde_json::{Value, json};
 
 use crate::media_tabs::{audio_of_video, audio_settled};
+use crate::panels::{PRESET_TIMING, current_preset};
 use crate::window_media::{
     for_window, main_window, media_window, set_window_state, video_panel_of, window_audio_panel,
     window_session, window_state, window_state_mut, window_video_panel,
@@ -91,6 +93,7 @@ pub fn install_audio_wiring(
         });
     }
     cx.set_global(AudioServices { peaks, index_file });
+    cx.set_global(TimingKeys(Rc::new(run_in_audio_panel)));
     add_window_audio(shared, cx);
 }
 
@@ -125,6 +128,35 @@ fn publish_peaks(audio: Option<Arc<DisplayAudio>>, cx: &App) {
     {
         services.peaks.set_audio(audio);
     }
+}
+
+fn run_in_audio_panel(
+    event: &KeyDownEvent,
+    typing: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let panel = shell_window_of(window.window_handle().window_id(), cx)
+        .and_then(|shell| for_window(shell, cx, |cx| window_audio_panel(cx)))
+        .flatten();
+    let Some(panel) = panel else {
+        return false;
+    };
+    let timing_layout = current_preset(cx).as_deref() == Some(PRESET_TIMING);
+    let action = panel
+        .read(cx)
+        .timing_key_action(&event.keystroke, typing, timing_layout, cx);
+    let Some(action) = action else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        panel.update(cx, |panel, cx| {
+            if !panel.repeats_too_soon(&action) {
+                panel.run_key_action(&action, window, cx);
+            }
+        });
+    });
+    true
 }
 
 /// The Video panel of a shell window, as that window's Audio panel moves and pauses it.

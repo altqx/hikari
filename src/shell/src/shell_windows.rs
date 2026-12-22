@@ -135,7 +135,7 @@ pub fn shared_session(window: WindowId, cx: &mut App) -> Option<Entity<SharedSes
     Some(shared)
 }
 
-/// The frame, times, timecodes, keyframes, clock and preview of `window`'s video. `None` once the
+/// The frame, times, timecodes, keyframes and clock of `window`'s video. `None` once the
 /// window has closed. [`MediaSessionHandle`] is the active window's.
 pub fn media_session_in(window: WindowId, cx: &App) -> Option<Entity<MediaSessionEntity>> {
     let windows = cx.try_global::<ShellWindows>();
@@ -226,6 +226,8 @@ mod tests {
 
     use super::*;
     use crate::WorkspaceEntity;
+    use crate::seams_adapters::MediaSessionChanged;
+    use crate::video_preview::{PreviewSource, VideoChange, hide_from_video, show_on_video};
 
     #[gpui::test]
     fn panels_hear_of_an_edit_and_of_another_tab_with_the_same_selection(cx: &mut TestAppContext) {
@@ -329,6 +331,45 @@ mod tests {
             assert!(!is_shell_window_open(WindowId(1), cx));
             assert_eq!(command_window(None, cx), Some(WindowId(0)));
         });
+    }
+
+    #[gpui::test]
+    fn a_preview_redraws_the_video_of_its_own_window_whichever_is_active(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let media = cx.new(|_| MediaSessionEntity::new());
+            cx.set_global(MediaSessionHandle(media));
+        });
+        let redrawn: Rc<RefCell<Vec<u32>>> = Rc::default();
+        for number in [0, 1] {
+            let window = cx.add_window(|_, _| Empty);
+            let shell = window.update(cx, |_, window, cx| register_shell_window(window, cx));
+            assert_eq!(shell.expect("open"), WindowId(number));
+            let record = Rc::clone(&redrawn);
+            cx.update(|cx| {
+                let media = media_session_in(WindowId(number), cx).expect("media");
+                cx.subscribe(&media, move |_, event: &MediaSessionChanged, _| {
+                    if event.preview_changed {
+                        record.borrow_mut().push(number);
+                    }
+                })
+                .detach();
+            });
+        }
+        let session = workspace.update(cx, |workspace, cx| {
+            let document = workspace.create_new_in(WindowId(0), cx);
+            workspace.create_new_in(WindowId(1), cx);
+            workspace.activate_window(WindowId(0), cx);
+            workspace.session_entity(document).expect("session")
+        });
+
+        let unchanged: VideoChange = Rc::new(|document, _| document.clone());
+        cx.update(|cx| show_on_video(PreviewSource::Layers, &session, unchanged, cx));
+        workspace.update(cx, |w, cx| w.activate_window(WindowId(1), cx));
+        cx.update(|cx| hide_from_video(PreviewSource::Layers, cx));
+        cx.run_until_parked();
+        assert_eq!(*redrawn.borrow(), [0, 0]);
     }
 
     #[gpui::test]

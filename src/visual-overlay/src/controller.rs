@@ -8,9 +8,8 @@ use gpui::{
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, SettingsChanged, SettingsEntity,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
-    text_field_owns_key,
+    CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
@@ -149,17 +148,12 @@ impl VisualToolsController {
         self.host.handle_scale
     }
 
-    pub fn hide_original_on_video(&self) -> bool {
-        self.host.hide_original_on_video
-    }
-
     pub fn warnings_off(&self) -> bool {
         self.host.warnings_off
     }
 
     /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
-    /// `video.drawingSmoothing`, `video.visualWarningsOff`, and `translation.hideOriginalOnVideo`
-    /// apply live.
+    /// `video.drawingSmoothing` and `video.visualWarningsOff` apply live.
     pub fn attach_settings(&mut self, settings: Entity<SettingsEntity>, cx: &mut Context<Self>) {
         self.sync_from_settings(&settings, cx);
         self.settings_subscription = Some(cx.subscribe(
@@ -175,7 +169,7 @@ impl VisualToolsController {
         settings: &Entity<SettingsEntity>,
         cx: &mut Context<Self>,
     ) {
-        let (next_scale, next_vc, next_dr, next_hide_original, next_warnings_off) = {
+        let (next_scale, next_vc, next_dr, next_warnings_off) = {
             let settings = settings.read(cx);
             let win = WindowId(0);
             (
@@ -186,7 +180,6 @@ impl VisualToolsController {
                 settings
                     .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
                     .clamp(0, 100) as i32,
-                settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win),
                 settings.boolean(ids::VIDEO_VISUAL_WARNINGS_OFF, win),
             )
         };
@@ -200,7 +193,6 @@ impl VisualToolsController {
             != Some(next_vc);
         let dr_changed =
             self.host.freehand_smoothing.get(&Family::Drawing).copied() != Some(next_dr);
-        let hide_original_changed = self.host.hide_original_on_video != next_hide_original;
         let warnings_off_changed = self.host.warnings_off != next_warnings_off;
 
         self.host.handle_scale = next_scale;
@@ -210,14 +202,9 @@ impl VisualToolsController {
         self.host
             .freehand_smoothing
             .insert(Family::Drawing, next_dr);
-        self.host.hide_original_on_video = next_hide_original;
         self.host.warnings_off = next_warnings_off;
 
-        let mut changed = scale_changed
-            || vc_changed
-            || dr_changed
-            || hide_original_changed
-            || warnings_off_changed;
+        let mut changed = scale_changed || vc_changed || dr_changed || warnings_off_changed;
         if scale_changed || warnings_off_changed {
             self.host.dirty_overlay = true;
         }
@@ -241,11 +228,6 @@ impl VisualToolsController {
                 self.host.dirty_overlay = true;
                 changed = true;
             }
-        }
-        if hide_original_changed && self.host.preview_active {
-            self.host.dirty_preview = true;
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            bridge.flush_preview(Some(self.tool.as_ref()));
         }
         if changed {
             cx.emit(VisualToolsChanged {
@@ -625,12 +607,6 @@ impl VisualToolsController {
     pub fn preview_lines(&mut self, cx: &mut Context<Self>) -> Vec<Line> {
         let bridge = VisualHostBridge::new(&mut self.host, cx);
         self.tool.preview_lines(&bridge)
-    }
-
-    pub fn preview_ass_bytes(&self, cx: &App) -> Option<Arc<[u8]>> {
-        let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-        let ov = media.preview_override();
-        ov.active.then(|| ov.ass_bytes.clone())
     }
 
     pub fn warning(&mut self, cx: &mut Context<Self>) -> LineWarning {
@@ -1619,7 +1595,8 @@ mod tests {
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
-        VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+        VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, document_on_video,
+        install_shell_globals,
     };
     use hikari_visual_tools::{
         AllTagsSetting, Family, Renamed, ShapePreset, Tier, TierMark, ValueEdit,
@@ -1650,7 +1627,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 ";
 
     #[test]
-    fn settings_live_apply_handle_size_smoothing_and_hide_original_on_video() {
+    fn settings_live_apply_handle_size_and_smoothing() {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 install_shell_globals(cx);
@@ -1700,7 +1677,6 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     Some(45)
                 );
                 assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(45));
-                assert!(!ctrl.read(cx).hide_original_on_video());
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(250), cx)
@@ -1769,18 +1745,11 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     64
                 );
 
-                let first_id = cx
-                    .global::<WorkspaceHandle>()
-                    .0
-                    .read(cx)
-                    .active_session_entity()
-                    .expect("session")
-                    .read(cx)
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("first line")
-                    .id;
+                let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+                let doc_id = workspace.active_document().expect("open document");
+                let session = workspace.active_session_entity().expect("session");
+                let document = session.read(cx).document().clone();
+                let first_id = document.lines().next().expect("first line").id;
                 ctrl.update(cx, |c, cx| {
                     use hikari_visual_tools::VisualHost as _;
                     let mut bridge = crate::host::VisualHostBridge::new(&mut c.host, cx);
@@ -1794,28 +1763,13 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     );
                     bridge.flush_preview(Some(c.tool.as_ref()));
                 });
-                let preview_before = cx
-                    .global::<MediaSessionHandle>()
-                    .0
-                    .read(cx)
-                    .preview_override()
-                    .clone();
-                assert!(preview_before.active);
-                let rendered_before = String::from_utf8_lossy(&preview_before.ass_bytes);
-                assert!(
-                    rendered_before.contains("Dialogue: 0,0:00:00.00,0:00:02.00,O,,0,0,0,,Gate"),
-                    "expected TLMode original as Dialogue when off, got:\n{rendered_before}"
-                );
+                let shown = document_on_video(doc_id, document, cx);
+                let line = shown.lines().next().expect("line on the video");
+                assert_eq!(line.translation, b"{\\pos(100,200)}Brama");
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(10), cx)
                         .expect("set low handle size");
-                    s.set(
-                        ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
-                        SettingValue::Bool(true),
-                        cx,
-                    )
-                    .expect("set hideOriginalOnVideo");
                 });
             });
 
@@ -1823,20 +1777,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 let ctrl = cx.global::<VisualToolsHandle>().0.clone();
                 assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
-                assert!(ctrl.read(cx).hide_original_on_video());
                 assert!(!ctrl.read(cx).warnings_off());
-                let media = cx.global::<MediaSessionHandle>().0.read(cx);
-                let preview = media.preview_override();
-                assert!(preview.active);
-                let rendered = String::from_utf8_lossy(&preview.ass_bytes);
-                assert!(
-                    !rendered.contains("Gate")
-                        && rendered.contains(
-                            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}Brama"
-                        ),
-                    "expected TLMode original omitted from renderer script, got:\n{rendered}"
-                );
-
                 let media_handle = cx.global::<MediaSessionHandle>().0.clone();
                 media_handle.update(cx, |m, cx| {
                     m.set_video(

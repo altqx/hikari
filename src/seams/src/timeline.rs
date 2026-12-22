@@ -79,28 +79,6 @@ pub struct ChapterMarker {
     pub title: String,
 }
 
-/// Live ASS script override published by Template Editor (B10) for Video (B3) without mutating `Document`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VideoPreviewOverride {
-    pub ass_bytes: Arc<[u8]>,
-    pub revision: u64,
-    pub active: bool,
-}
-
-impl VideoPreviewOverride {
-    pub fn active(ass_bytes: Arc<[u8]>, revision: u64) -> Self {
-        Self {
-            ass_bytes,
-            revision,
-            active: true,
-        }
-    }
-
-    pub fn inactive() -> Self {
-        Self::default()
-    }
-}
-
 /// Frame-to-millisecond mapping for CFR and VFR video streams.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Timecodes {
