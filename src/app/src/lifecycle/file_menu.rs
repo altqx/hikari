@@ -229,11 +229,6 @@ fn shown_document(window: Option<&Window>, cx: &mut App) -> Result<DocumentId, C
         .ok_or_else(|| CommandError::Execution("no active document to close".into()))
 }
 
-pub(super) fn is_untitled(id: DocumentId, cx: &App) -> bool {
-    cx.try_global::<WorkspaceHandle>()
-        .is_some_and(|ws| ws.0.read(cx).destination(id).is_none())
-}
-
 pub(super) fn save_failed(err: &CommandError, cx: &mut App) {
     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
         let message = err.to_string();
