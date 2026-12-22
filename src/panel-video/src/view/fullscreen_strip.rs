@@ -1,5 +1,6 @@
 use gpui::{Hsla, Rgba, canvas, fill, linear_color_stop, linear_gradient, point, rgba, size};
 use hikari_i18n::FluentArgs;
+use hikari_shell::controls::HkTooltip as _;
 use hikari_theme::Colour;
 use hikari_video::fullscreen::{
     fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text, fullscreen_timecode,
@@ -316,7 +317,7 @@ impl VideoPanelView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tip = self.strip_tip(&text, action, cx);
-        let button = with_tip(strip_button(id, role, text, None, enabled, window, cx), tip);
+        let button = strip_button(id, role, text, None, enabled, window, cx).hk_tooltip(tip);
         if !enabled {
             return button;
         }
@@ -336,18 +337,16 @@ impl VideoPanelView {
         let tip = self
             .t("video-typeset-switch-to-full-screen", cx)
             .to_string();
-        with_tip(
-            strip_button(
-                "video-fullscreen-typeset",
-                "tool-position",
-                label.clone(),
-                Some(label),
-                true,
-                window,
-                cx,
-            ),
-            tip,
+        strip_button(
+            "video-fullscreen-typeset",
+            "tool-position",
+            label.clone(),
+            Some(label),
+            true,
+            window,
+            cx,
         )
+        .hk_tooltip(tip)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _: &MouseDownEvent, _window, cx| {
@@ -376,18 +375,16 @@ impl VideoPanelView {
             .read(cx)
             .runtime()
             .format("video-wheel-volume-right-click-output", &args);
-        let button = with_tip(
-            strip_button(
-                "video-fullscreen-speaker",
-                role,
-                text,
-                None,
-                has_video,
-                window,
-                cx,
-            ),
-            tip,
-        );
+        let button = strip_button(
+            "video-fullscreen-speaker",
+            role,
+            text,
+            None,
+            has_video,
+            window,
+            cx,
+        )
+        .hk_tooltip(tip);
         if !has_video {
             return button;
         }
@@ -479,11 +476,6 @@ fn strip_button(
             .active(move |s| s.bg(hover));
     }
     hikari_a11y::ControlA11yExt::a11y_button(button, text)
-}
-
-// MUST KILL: tip dropped until W16's controls::with_tooltip lands; swap this body for it.
-fn with_tip(element: Stateful<Div>, _tip: String) -> Stateful<Div> {
-    element
 }
 
 fn strip_line(cx: &App) -> Option<(usize, String)> {

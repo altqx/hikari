@@ -1488,11 +1488,14 @@ impl AudioPanelView {
             end_ms: self.selection_end_ms,
             modified: self.modified,
         };
-        let keyframes: Vec<i32> = self
+        let (keyframes, keyframe_snap) = self
             .shared
             .timeline
             .lock()
-            .map(|tl| tl.keyframes_ms().iter().map(|&ms| ms as i32).collect())
+            .map(|tl| {
+                let whole = |times: &[i64]| times.iter().map(|&ms| ms as i32).collect::<Vec<_>>();
+                (whole(tl.keyframes_ms()), whole(tl.keyframe_snap_ms()))
+            })
             .unwrap_or_default();
         let (spans, active_idx) = self.session_line_spans();
         let video_frame = self.current_video_frame();
@@ -1503,7 +1506,7 @@ impl AudioPanelView {
             draw_keyframes: self.display_options.draw_keyframes,
             inactive_lines: self.display_options.inactive_lines,
             keyframes_ms: &keyframes,
-            keyframe_snap_ms: &keyframes,
+            keyframe_snap_ms: &keyframe_snap,
             lines: &spans,
             active: active_idx,
             video_frame,

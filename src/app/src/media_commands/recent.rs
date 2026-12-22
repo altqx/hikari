@@ -2,6 +2,7 @@ use std::path::Path;
 
 use gpui::App;
 use hikari_i18n::FluentArgs;
+use hikari_os_hooks::is_remote_drive;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{LiteralMenuItem, MenuItem, SettingsHandle, register_submenu_provider};
 use hikari_workspace::{RecentFiles, is_missing_local_file};
@@ -49,7 +50,7 @@ fn present_files(setting: &str, cx: &mut App) -> Vec<String> {
         let mut recent = RecentFiles::new();
         recent.set(settings.list(setting, WindowId(0)));
         let missing =
-            |path: &str| is_missing_local_file(path, |p| Path::new(p).is_file(), |_| false);
+            |path: &str| is_missing_local_file(path, |p| Path::new(p).is_file(), is_remote_drive);
         if recent.prune(missing) {
             let _ = settings.set(setting, recent.entries().to_vec(), cx);
         }
