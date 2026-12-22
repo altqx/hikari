@@ -15,9 +15,10 @@ use hikari_settings::{
 };
 use hikari_shell::{
     CommandError, CommandRegistry, FileDialogOutcome, FileDialogRole, FileDialogService,
-    LastDirMemory, OpenFileRequest, SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel,
-    WorkspaceHandle, audio_filters, keyframes_filters, session_load_filters, session_save_filters,
-    subtitles_filters, timecodes_filters, video_filters,
+    LastDirMemory, OpenFileRequest, SaveFileRequest, SaveTargetCallback, SettingsHandle,
+    ToastHandle, ToastLevel, WorkspaceHandle, audio_filters, confirm_completed_name,
+    keyframes_filters, session_load_filters, session_save_filters, subtitles_filters,
+    timecodes_filters, video_filters,
 };
 use hikari_workspace::{decode_session_bytes, parse_session};
 use serde::{Deserialize, Serialize};
@@ -1037,8 +1038,14 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
                 return;
             };
             remember_folder(&path, cx);
-            let session = current_session(cx);
-            write_session(&path.with_extension("hksession"), &session);
+            let target = path.with_extension("hksession");
+            let write: SaveTargetCallback = Box::new(|target, cx| {
+                if let Some(target) = target {
+                    let session = current_session(cx);
+                    write_session(&target, &session);
+                }
+            });
+            confirm_completed_name(&path, target, write, cx);
         }),
     );
     Ok(json!({ "picker": true }))
