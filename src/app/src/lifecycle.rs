@@ -26,6 +26,7 @@ pub(crate) mod session;
 mod updates_ui;
 
 pub(crate) use ass_conversion::convert_for_save;
+pub(crate) use dialog_window::{tr, tr_args};
 #[cfg(test)]
 pub(crate) use file_menu::answer_review;
 pub(crate) use file_menu::{
@@ -34,7 +35,7 @@ pub(crate) use file_menu::{
 use help_dialogs::{AboutDialog, CreditsDialog};
 pub(crate) use open_video_question::ask_open_both;
 pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
-pub(crate) use saving::save_active;
+pub(crate) use saving::{save_active, tab_title};
 use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
 
 use crate::launch_handover::StartAgain;

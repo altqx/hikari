@@ -27,9 +27,9 @@ use super::dialog_window::{
     accept, body_text, check_box, close, default_button, footer, open_hosted, palette,
     plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, edited_documents, save_failed};
+use super::file_menu::{Unsaved, edited_documents};
 use super::message_box::{DefaultButton, Message, Severity, ask};
-use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
+use crate::document_commands::{document_to_save, save_document};
 
 const DISK_QUESTION: &str = "diskSaveQuestion";
 const READ_ONLY_QUESTION: &str = "readOnlyQuestion";
@@ -138,7 +138,7 @@ fn accept_files_on_disk(ids: Vec<DocumentId>, cx: &mut App) -> bool {
     false
 }
 
-pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
+pub(crate) fn tab_title(id: DocumentId, cx: &App) -> String {
     cx.try_global::<WorkspaceHandle>()
         .and_then(|h| h.0.read(cx).name(id))
         .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
@@ -412,8 +412,8 @@ fn save_now(id: DocumentId) -> Then {
 }
 
 fn save_to(id: DocumentId, path: Option<PathBuf>, cx: &mut App) {
-    if let Err(SaveFailure::Refused(err)) = try_save_document(id, path, cx) {
-        save_failed(&err, cx);
+    if let Err(err) = save_document(id, path, cx) {
+        eprintln!("saving {id:?}: {err}");
     }
 }
 

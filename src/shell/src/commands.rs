@@ -477,6 +477,9 @@ impl CommandRegistry {
         };
 
         let result = handler(args, window, cx);
+        if let Err(err @ (CommandError::Execution(_) | CommandError::InvalidArgs(_))) = &result {
+            eprintln!("{id}: {err}");
+        }
         if result.is_ok()
             && let Some(reg) = cx.try_global::<Self>()
         {
