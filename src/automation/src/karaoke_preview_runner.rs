@@ -391,6 +391,15 @@ impl KaraokePreviewRunner {
         self.start(macro_index, snapshot, done);
     }
 
+    /// The name the built-in templater gives the macro that [`Self::apply`] runs.
+    pub fn applied_macro(selected_only: bool) -> &'static str {
+        if selected_only {
+            "Apply karaoke template to selected lines"
+        } else {
+            "Apply karaoke template"
+        }
+    }
+
     pub fn stop(&self) {
         let (pending, host) = {
             let mut st = self.shared.lock();

@@ -211,6 +211,27 @@ struct ActiveRun {
     declined: bool,
 }
 
+/// How a run that [`AutomationRuntime::begin_templater_run`] put in the log ended.
+pub(crate) enum TemplaterRunEnd {
+    Applied {
+        problems: bool,
+        summary: String,
+        details: String,
+    },
+    Cancelled(String),
+    Failed(String),
+}
+
+impl TemplaterRunEnd {
+    pub(crate) fn applied() -> Self {
+        Self::Applied {
+            problems: false,
+            summary: String::new(),
+            details: String::new(),
+        }
+    }
+}
+
 enum Wake {
     Events,
     Dialog(DialogRequest, DialogReply),
@@ -626,6 +647,42 @@ impl AutomationRuntime {
 
     pub fn dismiss_card(&mut self, cx: &mut Context<Self>) {
         self.progress.dismiss_card();
+        cx.notify();
+    }
+
+    /// Puts a run of the karaoke templater, which the template editor does itself, in the run log.
+    pub(crate) fn begin_templater_run(&mut self, macro_name: &str, cx: &mut Context<Self>) -> i32 {
+        let document = self.document_title(cx);
+        let script = script_file_name(BUILTIN_KARAOKE_TEMPLATER);
+        cx.notify();
+        self.progress
+            .runs_mut()
+            .begin(macro_name, script, &document)
+    }
+
+    pub(crate) fn finish_templater_run(
+        &mut self,
+        run_id: i32,
+        end: &TemplaterRunEnd,
+        cx: &mut Context<Self>,
+    ) {
+        let runs = self.progress.runs_mut();
+        let (state, message, lines, level) = match end {
+            TemplaterRunEnd::Applied {
+                problems,
+                summary,
+                details,
+            } => (
+                if *problems { "problems" } else { "applied" },
+                summary,
+                details,
+                RunLineLevel::HostInfo,
+            ),
+            TemplaterRunEnd::Cancelled(said) => ("cancelled", said, said, RunLineLevel::HostInfo),
+            TemplaterRunEnd::Failed(said) => ("failed", said, said, RunLineLevel::HostError),
+        };
+        runs.note(run_id, lines, level);
+        runs.finish(run_id, state, message);
         cx.notify();
     }
 
