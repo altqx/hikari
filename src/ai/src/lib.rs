@@ -125,6 +125,11 @@ pub trait AiApiHost: Send + Sync {
         None
     }
 
+    /// Whether the app runs code or reads settings from `path`.
+    fn holds_code_or_settings(&self, _path: &str) -> bool {
+        true
+    }
+
     fn operation_summary(&self, _method: &str) -> Option<String> {
         None
     }

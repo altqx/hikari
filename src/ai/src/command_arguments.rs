@@ -58,7 +58,11 @@ fn asks(reason: impl Into<String>) -> RiskCheck {
 }
 
 /// Asks before `commands.run` hands a command a file it may write, or text the app can't judge.
-pub(crate) fn command_arguments_risk(params: &Value, safe_folders: &[&str]) -> RiskCheck {
+pub(crate) fn command_arguments_risk(
+    params: &Value,
+    safe_folders: &[&str],
+    holds_code_or_settings: &dyn Fn(&str) -> bool,
+) -> RiskCheck {
     let command = params["command"].as_str().unwrap_or_default();
     let known = KNOWN_ARGUMENTS
         .iter()
@@ -69,7 +73,9 @@ pub(crate) fn command_arguments_risk(params: &Value, safe_folders: &[&str]) -> R
         }
         let written = known.and_then(|known| known.writes).filter(|w| *w == name);
         let risk = match (written, value.as_str()) {
-            (Some(_), Some(path)) => written_file_risk(Path::new(path), safe_folders),
+            (Some(_), Some(path)) => {
+                written_file_risk(Path::new(path), safe_folders, holds_code_or_settings)
+            }
             _ => asks("It gives the command a file, an address or other text of its own."),
         };
         if risk.risk != Risk::None {
@@ -103,7 +109,11 @@ fn holds_text(value: &Value) -> bool {
     }
 }
 
-fn written_file_risk(path: &Path, safe_folders: &[&str]) -> RiskCheck {
+fn written_file_risk(
+    path: &Path,
+    safe_folders: &[&str],
+    holds_code_or_settings: &dyn Fn(&str) -> bool,
+) -> RiskCheck {
     let Some(real) = real_path(path) else {
         return asks("It writes a file whose place HikariSub can't tell.");
     };
@@ -124,6 +134,9 @@ fn written_file_risk(path: &Path, safe_folders: &[&str]) -> RiskCheck {
     }
     if fs::symlink_metadata(path).is_ok() {
         return asks("It replaces a file that is already there.");
+    }
+    if holds_code_or_settings(&real) {
+        return asks("It writes a file where HikariSub keeps its settings or code.");
     }
     RiskCheck::default()
 }
@@ -158,7 +171,8 @@ mod tests {
         let safe = subs.to_string_lossy().into_owned();
         let risk = |command: &str, arguments: Value| {
             let params = json!({ "command": command, "arguments": arguments });
-            command_arguments_risk(&params, &[&safe]).risk
+            let automation = |path: &str| path.contains("autoload");
+            command_arguments_risk(&params, &[&safe], &automation).risk
         };
         let export = |path: PathBuf| {
             risk(
@@ -173,6 +187,7 @@ mod tests {
             subs.join(".hikari/project.toml"),
             subs.join(".HIKARI/new.toml"),
             subs.join("missing/../../elsewhere.srt"),
+            subs.join("autoload/new.srt"),
             dir.join("elsewhere.srt"),
             PathBuf::from("relative.srt"),
         ] {
@@ -221,11 +236,12 @@ mod tests {
                 json!({ "command": command, "arguments": { "run": { "program": "sh" } } }),
                 json!({ "command": command, "arguments": ["sh"] }),
             ] {
-                let risk = command_arguments_risk(&params, &[&safe]);
+                let risk = command_arguments_risk(&params, &[&safe], &|_| false);
                 assert_eq!(risk.risk, Risk::Files, "{params}");
             }
             let bare = json!({ "command": command, "count": 2 });
-            assert_eq!(command_arguments_risk(&bare, &[&safe]).risk, Risk::None);
+            let risk = command_arguments_risk(&bare, &[&safe], &|_| false);
+            assert_eq!(risk.risk, Risk::None);
         }
     }
 }

@@ -317,6 +317,7 @@ pub fn always_ask<F>(
     operation: &str,
     params: &Value,
     write_target: F,
+    holds_code_or_settings: &dyn Fn(&str) -> bool,
     safe_folders: &[&str],
     project: &str,
 ) -> RiskCheck
@@ -386,7 +387,7 @@ where
         }
         let named = named(RISKY_COMMANDS, command);
         return if named.risk == Risk::None {
-            command_arguments_risk(params, safe_folders)
+            command_arguments_risk(params, safe_folders, holds_code_or_settings)
         } else {
             named
         };
@@ -603,7 +604,7 @@ mod tests {
     }
 
     fn risk_of(operation: &str, params: Value) -> Risk {
-        always_ask(operation, &params, write_target, SAFE, "").risk
+        always_ask(operation, &params, write_target, &|_| false, SAFE, "").risk
     }
 
     fn command_risk(command: &str) -> Risk {
