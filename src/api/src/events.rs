@@ -222,6 +222,14 @@ impl EventBus {
             .is_some_and(|list| !list.is_empty())
     }
 
+    pub fn command_ran(&mut self, command: &str, ok: bool) {
+        if !self.has_listener("command.ran") {
+            return;
+        }
+        let event = ApiEvent::new("command.ran", None, json!({ "command": command, "ok": ok }));
+        self.emit(&event, None);
+    }
+
     pub fn emit(&mut self, event: &ApiEvent, editing_target: Option<u64>) {
         let targets: Vec<(u64, SharedCallback)> = {
             let inner = self.inner.lock().unwrap();
