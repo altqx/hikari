@@ -619,24 +619,21 @@ pub struct AiFeatures {
 }
 
 impl AiFeatures {
-    /// Settles `ai.off` on first startup for profiles that never explicitly configured it:
-    /// stays on only if a sidecar component or enabled provider already exists; otherwise off.
-    pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) {
+    /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
+    #[must_use]
+    pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {
         if settings.is_set(setting_ids::AI_OFF) {
-            return;
+            return false;
         }
-        let has_component = ports.local_sidecar.is_some()
-            || ports
-                .sidecar_updater
-                .as_ref()
-                .is_some_and(|f| f().current().is_some());
-        let has_provider = ports
-            .config_store
-            .as_ref()
-            .is_some_and(|f| f().load().enabled());
-        if has_component || has_provider {
-            let _ = settings.set(setting_ids::AI_OFF, false);
-        }
+        let has_component = || {
+            let updater = ports.sidecar_updater.as_ref();
+            ports.local_sidecar.is_some() || updater.is_some_and(|f| f().current().is_some())
+        };
+        let has_provider = || {
+            let configs = ports.config_store.as_ref();
+            configs.is_some_and(|f| f().load().enabled())
+        };
+        (has_provider() || has_component()) && settings.set(setting_ids::AI_OFF, false).is_ok()
     }
 
     pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ports: AiFeaturePorts) -> Self {
