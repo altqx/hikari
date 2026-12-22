@@ -120,7 +120,7 @@ fn open_video_window(cx: &mut TestAppContext) -> (Entity<VideoPanelView>, Visual
         panel
     });
     let panel = window.root(cx).expect("open window");
-    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.simulate_resize(size(px(1000.0), px(700.0)));
     (panel, vcx)
 }
