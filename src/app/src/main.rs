@@ -37,6 +37,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod shell_messages;
 #[cfg(windows)]
 mod system_appearance;
 mod tab_media;
@@ -46,6 +47,7 @@ mod update_transport;
 mod video_dialogs;
 mod video_follow;
 mod video_open;
+mod video_questions;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -815,21 +817,13 @@ fn install_standard_globals(
         existing.0.clone()
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
-        let problems = cx.global::<ProblemsHandle>().0.clone();
         let grammar_dir = grammar_working_dir(user_folder);
         let backend = Arc::new(HarperGrammarBackend::new(
             harper_program_path(),
             grammar_dir.clone(),
         ));
         let entity = cx.new(|cx| {
-            GrammarServiceEntity::new(
-                settings,
-                Some(spelling.clone()),
-                Some(problems),
-                grammar_dir,
-                backend,
-                cx,
-            )
+            GrammarServiceEntity::new(settings, Some(spelling.clone()), grammar_dir, backend, cx)
         });
         cx.set_global(GrammarServiceHandle(entity.clone()));
         entity
@@ -1246,9 +1240,8 @@ impl ShellWindow {
                 cx,
             )
         });
-        let title = chrome.downgrade();
-        let top = move |cx: &App| title.upgrade().map_or(0.0, |c| c.read(cx).title_height());
-        let quick_input = cx.new(|cx| QuickInputHost::new(shell_window, top, window, cx));
+        let quick_input =
+            cx.new(|cx| QuickInputHost::new(shell_window, chrome::title_height, window, cx));
         Self {
             chrome,
             quick_input,
@@ -1295,6 +1288,7 @@ impl Render for ShellWindow {
         .child(self.chrome.read(cx).quick_open())
         .child(self.quick_input.clone())
         .child(self.context_menu.clone())
+        .children(shell_messages::message_layer(window, cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }
