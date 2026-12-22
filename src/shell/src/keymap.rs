@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, Global, Keystroke, Modifiers, Pixels, Point,
-    Subscription, Window,
+    App, Bounds, Context, Entity, EventEmitter, Global, Keystroke, KeystrokeEvent, Modifiers,
+    Pixels, Point, Subscription, Window,
 };
 use hikari_hotkeys::{
     AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
@@ -331,10 +331,32 @@ fn with_held_shift(ks: &Keystroke, shift_held: bool) -> Cow<'_, Keystroke> {
     Cow::Owned(ks)
 }
 
-/// The key press now being handled, as stored shortcuts name it. Use it before [`capture_hotkey`]
-/// and [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
-pub fn pressed_keystroke<'a>(ks: &'a Keystroke, window: &Window) -> Cow<'a, Keystroke> {
-    with_held_shift(ks, window.modifiers().shift)
+/// What a [`Keystroke`] leaves out about the key press it came from.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PressDetails {
+    pub shift_held: bool,
+    pub on_numpad: bool,
+}
+
+impl PressDetails {
+    pub fn of(event: &KeystrokeEvent, window: &Window) -> Self {
+        Self {
+            shift_held: window.modifiers().shift,
+            on_numpad: event.numpad,
+        }
+    }
+}
+
+/// The key press as stored shortcuts name it. Use it before [`capture_hotkey`] and
+/// [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
+pub(crate) fn pressed_keystroke(ks: &Keystroke, details: PressDetails) -> Cow<'_, Keystroke> {
+    if details.on_numpad && ks.key == "enter" {
+        return Cow::Owned(Keystroke {
+            key: "numpadenter".to_owned(),
+            ..ks.clone()
+        });
+    }
+    with_held_shift(ks, details.shift_held)
 }
 
 /// The character a number pad key types, from its GPUI name (`"numpad5"`, `"numpad+"`).
@@ -452,7 +474,7 @@ pub struct Keymap {
     bindings: HashMap<String, [Option<String>; HOTKEY_WINDOWS]>,
     dispatch: HashMap<(HotkeyWindow, NormalizedKey), String>,
     generation: u64,
-    shift_held: bool,
+    last_press: PressDetails,
 }
 
 impl Keymap {
@@ -590,7 +612,7 @@ impl Keymap {
         if typed_into_field && scope != HotkeyWindow::Editor {
             return None;
         }
-        let key = NormalizedKey::from_keystroke(&with_held_shift(ks, self.shift_held))?;
+        let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
         if let Some(action) = self.dispatch.get(&(scope, key)) {
             return Some(action.as_str());
         }
@@ -764,8 +786,8 @@ impl KeymapEntity {
         &self.keymap
     }
 
-    pub(crate) fn set_shift_held(&mut self, held: bool) {
-        self.keymap.shift_held = held;
+    pub(crate) fn set_last_press(&mut self, details: PressDetails) {
+        self.keymap.last_press = details;
     }
 
     pub fn hotkey_map(&self) -> &HotkeyMap {
@@ -1248,7 +1270,7 @@ impl KeymapEntity {
         if window == HotkeyWindow::Editor && text_field_owns_key(ks, allow_numpad_hotkeys) {
             return None;
         }
-        let pressed = format_accel(&with_held_shift(ks, self.keymap.shift_held))?;
+        let pressed = format_accel(&pressed_keystroke(ks, self.keymap.last_press))?;
         let routed = |k: HotkeyKey| -> Option<HotkeyWindow> {
             let id = k.id;
             if k.window != HotkeyWindow::Audio {

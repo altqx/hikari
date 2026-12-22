@@ -5,7 +5,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::commands::{CommandRegistry, KeyDispatchContext};
-use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle};
+use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, PressDetails};
 use crate::menu_hosts::{ShowFocusedContextMenu, context_menu_for, dialog_host_for, menu_bar_for};
 
 pub const GRID_KEY_CONTEXT: &str = "SubtitleGrid";
@@ -62,8 +62,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     }
     let subscription = cx.intercept_keystrokes(|event, window, cx| {
         if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
-            let shift = window.modifiers().shift;
-            keymap.update(cx, |keymap, _| keymap.set_shift_held(shift));
+            let details = PressDetails::of(event, window);
+            keymap.update(cx, |keymap, _| keymap.set_last_press(details));
         }
         if menu_intercept(&event.keystroke, window, cx) {
             cx.stop_propagation();
