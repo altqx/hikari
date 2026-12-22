@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
+use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -32,7 +33,7 @@ use hikari_shell::{
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, ToastHandle, ToastLevel, ToolButtonState, WorkspaceChanged,
     WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button, keep_shell_keys_reachable,
-    layout_menu_items, text_tooltip, type_role_size,
+    text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -481,19 +482,22 @@ impl WindowChrome {
         } else {
             Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
         };
-        let spec = ContextMenuSpec::new(anchor, layout_menu_items());
+        let spec = ContextMenuSpec::new(anchor, layout_rows(cx));
         self.context_menu
             .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
     }
 
     fn layout_label(cx: &App) -> (SharedString, bool) {
         let reg = cx.global::<CommandRegistry>();
-        let ftl = LAYOUT_PRESETS
-            .iter()
-            .find(|(_, command, _)| reg.is_checked(command, cx))
-            .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
         let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned();
+        let label = current_saved_layout(cx).unwrap_or_else(|| {
+            let preset = current_preset(cx).unwrap_or_default();
+            let ftl = LAYOUT_PRESETS
+                .iter()
+                .find(|(name, _, _)| *name == preset)
+                .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
+            cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
+        });
         (label.into(), locked)
     }
 
@@ -1036,6 +1040,7 @@ mod tests {
         point, size,
     };
     use hikari_plugins_ui::PluginRuntimeGlobal;
+    use hikari_settings::Defaults;
     use hikari_test_support::{run_headless_no_gpu, viewport};
 
     struct FramedWindow {
@@ -1067,7 +1072,7 @@ mod tests {
         std::fs::write(existing.join("settings.toml"), "version = 1\n").expect("settings file");
         let due_after_opening = |folder: &std::path::Path| {
             cx.update(|cx| {
-                let settings = cx.new(|_| crate::settings_start::open(folder));
+                let settings = cx.new(|_| crate::settings_start::open(folder, Defaults::default()));
                 cx.set_global(SettingsHandle(settings));
                 mark_getting_started_on_first_start(cx);
                 getting_started_due(cx)
@@ -1106,7 +1111,7 @@ mod tests {
             session.update(|cx| {
                 let plugins = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugins, None);
-                install_standard_globals(cx, None, None, services, plugins);
+                install_standard_globals(cx, None, services, plugins);
             });
             let window = session
                 .open_window(viewport(1280, 800), |window, cx| {

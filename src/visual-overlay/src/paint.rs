@@ -4,7 +4,7 @@ use gpui::{
 };
 use hikari_seams::VideoViewport;
 use hikari_visual_tools::{
-    Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText, PointF, PointerShape,
+    Overlay, OverlayCircle, OverlayLine, OverlayPolygon, OverlayText, PointD, PointF, PointerShape,
     SourceGeometry, VideoView,
 };
 
@@ -49,6 +49,13 @@ pub fn sync_video_view(view: &mut VideoView, viewport: &VideoViewport) {
             sar_num: viewport.sar_num.max(1),
             sar_den: viewport.sar_den.max(1),
         });
+        let picture = viewport.image_rect;
+        let shown = (picture.height / picture.width) as f32;
+        if picture.is_valid() && (shown / view.own_aspect_ratio() - 1.0).abs() > 1e-4 {
+            view.set_aspect_ratio(shown);
+        }
+        let pan = PointD::new(viewport.pan.x * dpr, viewport.pan.y * dpr);
+        view.show_at(viewport.zoom, pan);
     } else {
         view.close();
     }

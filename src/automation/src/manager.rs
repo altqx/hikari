@@ -309,6 +309,14 @@ impl AutomationManager {
         }
     }
 
+    /// Whether `path` is loaded and its file still has the content that was loaded.
+    pub fn unchanged_since_load(&self, path: &str) -> bool {
+        self.entries.get(path).is_some_and(|entry| {
+            is_builtin_script(path)
+                || (!entry.sha256.is_empty() && entry.sha256 == read_sha256(path))
+        })
+    }
+
     pub fn busy(&self) -> bool {
         self.entries
             .values()

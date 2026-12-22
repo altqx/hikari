@@ -1,12 +1,10 @@
 use gpui::App;
 use hikari_settings::Tier;
 use hikari_shell::menu_ids::{
-    LAYOUT_PRESET_COMMANDS, VIEW_LAYOUT_EDITING, VIEW_LAYOUT_KARAOKE, VIEW_LAYOUT_MANAGE,
-    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_LAYOUT_TIMING,
-    VIEW_LAYOUT_TRANSLATION, VIEW_LAYOUT_TYPESETTING, panel_close_command, panel_float_command,
-    panel_show_command,
+    VIEW_LAYOUT_MANAGE, VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS,
+    panel_close_command, panel_float_command, panel_show_command,
 };
-use hikari_shell::{MenuItem, register_submenu_provider};
+use hikari_shell::{LAYOUT_PRESETS, MenuItem, register_submenu_provider};
 
 use super::commands::VIEW_LAYOUT_APPLY_SAVED;
 use super::{
@@ -37,6 +35,11 @@ const PANEL_SUBMENUS: [(&str, &str); 21] = [
     ("view-panels-node", ids::NODE_INSPECTOR),
     ("view-panels-source-lines", ids::NODE_SOURCES),
 ];
+
+pub(super) fn panels() -> impl Iterator<Item = &'static str> {
+    let listed = PANEL_SUBMENUS.into_iter().map(|(_, panel)| panel);
+    listed.chain([ids::REVIEW])
+}
 
 pub(super) fn register(cx: &mut App) {
     for (submenu, panel) in PANEL_SUBMENUS {
@@ -83,7 +86,7 @@ fn panel_rows(panel: &'static str, cx: &mut App) -> Vec<MenuItem> {
     ]
 }
 
-fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
+pub(crate) fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
     let current = current_saved_layout(cx);
     let locked = is_locked(cx);
     let (rows, has_project) = saved_layout_rows(cx);
@@ -112,47 +115,38 @@ fn layout_rows(cx: &mut App) -> Vec<MenuItem> {
         })
         .collect();
     let preset = current.is_none().then(|| current_preset(cx)).flatten();
-    [
-        (VIEW_LAYOUT_EDITING, "automation-editing"),
-        (VIEW_LAYOUT_TIMING, "options-timing"),
-        (VIEW_LAYOUT_TRANSLATION, "main-window-translation"),
-        (VIEW_LAYOUT_TYPESETTING, "automation-typesetting"),
-        (VIEW_LAYOUT_KARAOKE, "audio-karaoke"),
-    ]
-    .into_iter()
-    .map(|(id, label_ftl)| {
-        let shown = LAYOUT_PRESET_COMMANDS
-            .iter()
-            .any(|(command, name)| *command == id && preset.as_deref() == Some(*name));
-        MenuItem::literal(id, text(label_ftl, cx))
-            .radio(shown)
-            .into()
-    })
-    .chain(saved)
-    .chain([
-        MenuItem::Separator,
-        MenuItem::literal(
-            VIEW_LAYOUT_SAVE_AS,
-            text("workspace-save-layout-as-6ca35613", cx),
-        )
-        .icon("layout-save")
-        .into(),
-        MenuItem::literal(VIEW_LAYOUT_RESET, text("workspace-reset-this-layout", cx))
-            .icon("layout-reset")
+    LAYOUT_PRESETS
+        .iter()
+        .map(|(name, id, label_ftl)| {
+            MenuItem::literal(*id, text(label_ftl, cx))
+                .radio(preset.as_deref() == Some(*name))
+                .into()
+        })
+        .chain(saved)
+        .chain([
+            MenuItem::Separator,
+            MenuItem::literal(
+                VIEW_LAYOUT_SAVE_AS,
+                text("workspace-save-layout-as-6ca35613", cx),
+            )
+            .icon("layout-save")
             .into(),
-        MenuItem::literal(
-            VIEW_LAYOUT_RESTORE_PREVIOUS,
-            text("workspace-restore-the-previous-layout", cx),
-        )
-        .icon("layout-restore")
-        .into(),
-        MenuItem::literal(VIEW_LAYOUT_MANAGE, text("workspace-manage-layouts", cx))
-            .icon("layout-manage")
+            MenuItem::literal(VIEW_LAYOUT_RESET, text("workspace-reset-this-layout", cx))
+                .icon("layout-reset")
+                .into(),
+            MenuItem::literal(
+                VIEW_LAYOUT_RESTORE_PREVIOUS,
+                text("workspace-restore-the-previous-layout", cx),
+            )
+            .icon("layout-restore")
             .into(),
-        MenuItem::Separator,
-        lock_layout_row("hotkeys-lock-layout", cx),
-    ])
-    .collect()
+            MenuItem::literal(VIEW_LAYOUT_MANAGE, text("workspace-manage-layouts", cx))
+                .icon("layout-manage")
+                .into(),
+            MenuItem::Separator,
+            lock_layout_row("hotkeys-lock-layout", cx),
+        ])
+        .collect()
 }
 
 pub(super) fn text(ftl: &str, cx: &App) -> String {
