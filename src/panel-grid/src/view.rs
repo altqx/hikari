@@ -40,7 +40,7 @@ use hikari_shell::{
     controls::{BODY_TEXT, TextField},
     show_context_menu,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::{Line, LineId, LineVisibility};
 use hikari_theme::{Colour, UiFont};
 use hikari_tools::subtitle_comparison::{LEGACY_TEXT_UNITS, marked_run};
 use serde_json::{Value, json};
@@ -198,6 +198,11 @@ impl GridView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let a11y_state = cx.new(|_| VirtualTableA11yState::new());
         let model = LineTableModel::new();
+        let mut filter = LineFilterModel::new();
+        filter.set_predicate(
+            &model,
+            Some(Box::new(|line| line.visibility != LineVisibility::Hidden)),
+        );
         let header_texts =
             std::array::from_fn(|idx| SharedString::from(model.header_text(GridColumn::ALL[idx])));
         let header_tooltips = std::array::from_fn(|idx| {
@@ -207,7 +212,7 @@ impl GridView {
         });
         Self {
             model,
-            filter: LineFilterModel::new(),
+            filter,
             layout: ColumnLayout::new(),
             minimap: MinimapState::new(),
             cache: ShapeCache::new(DEFAULT_SHAPE_CACHE_CAPACITY),
