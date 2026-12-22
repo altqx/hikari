@@ -3094,7 +3094,6 @@ mod tests {
             DockWorkspace::new(
                 "test-dock",
                 catalog,
-                1,
                 move |area, window, cx| {
                     area.update(cx, |area, cx| {
                         let mut split = crate::DockLayout::v_split();
@@ -3107,7 +3106,6 @@ mod tests {
                     });
                     WorkspaceEnvelope::new("Editing", area.read(cx).dump(cx))
                 },
-                WorkspaceEnvelope::new("Translation", DockAreaState::default()),
                 SideBarFrameState::with_defaults(&["Styles", "Search"], &[], 2400.0),
                 FloatingWindowConfig::default(),
                 window,
