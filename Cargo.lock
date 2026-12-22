@@ -2924,7 +2924,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.6#dea849fe1e42994e68ecfacc44ede77c0819bc15"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3240,7 +3240,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.6#dea849fe1e42994e68ecfacc44ede77c0819bc15"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3354,7 +3354,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.6#dea849fe1e42994e68ecfacc44ede77c0819bc15"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3391,7 +3391,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.6#dea849fe1e42994e68ecfacc44ede77c0819bc15"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3408,7 +3408,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.6#dea849fe1e42994e68ecfacc44ede77c0819bc15"
+source = "git+https://github.com/altqx/gpui?tag=v0.3.0-hikari.7#75cc6527b8b90710fb6d4f55507d0884739d37a7"
 dependencies = [
  "anyhow",
  "bytemuck",
