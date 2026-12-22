@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, Global, Pixels, SharedString, WindowBounds, point, px, size,
+    App, BorrowAppContext as _, Bounds, Context, Global, Pixels, SharedString, Subscription,
+    WindowBounds, point, px, size,
 };
 use hikari_ass::load_subtitle;
 use hikari_dock::ScreenRect;
@@ -1042,6 +1043,13 @@ fn save_session_to_file(cx: &mut App) -> Result<Value, CommandError> {
         }),
     );
     Ok(json!({ "picker": true }))
+}
+
+pub(super) fn observe_startup_offer<V: 'static>(
+    cx: &mut Context<V>,
+    on_change: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<SessionState>(on_change)
 }
 
 /// Qt's `StartupOffer` text as JSON for the inline bar strip and Home card, or `null`.
