@@ -203,14 +203,14 @@ fn extract_fonts(
 }
 
 fn unreadable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    |e| MuxError::Unreadable {
+    move |e| MuxError::Unreadable {
         file: file.to_path_buf(),
         reason: e.to_string(),
     }
 }
 
 fn not_writable(file: &Path) -> impl Fn(std::io::Error) -> MuxError + '_ {
-    |e| MuxError::NotWritable {
+    move |e| MuxError::NotWritable {
         file: file.to_path_buf(),
         reason: e.to_string(),
     }
