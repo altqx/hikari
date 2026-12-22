@@ -6,14 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use gpui::{App, BorrowAppContext as _};
+use gpui::{App, BorrowAppContext as _, Window};
 use hikari_ass::{encode_ass, encode_subtitle, with_generator_comment};
 use hikari_document::{
     ACTIVE_LINE_KEY, Command, Document, LAYOUT_KEY, LineId, PermitId, SaveCompletion, SaveOptions,
     SavePlan, SharedLine, SubtitleFormat, atomic_write,
 };
 use hikari_panel_video::VideoFrameSource as _;
-use hikari_shell::{CommandError, CommandRegistry, WorkspaceHandle};
+use hikari_shell::{
+    CommandError, CommandRegistry, I18nHandle, LogSeverity, WorkspaceHandle, command_window,
+    log_notice,
+};
 use serde_json::{Value, json};
 
 use crate::video_wiring::{LiveVideoHandle, open_subtitle_file};
@@ -112,11 +115,20 @@ fn workspace_entity(cx: &App) -> Result<gpui::Entity<hikari_shell::WorkspaceEnti
         .ok_or_else(|| CommandError::Execution("WorkspaceHandle is not installed".into()))
 }
 
-fn save_active_document(cx: &mut App) -> Result<Value, CommandError> {
+fn save_active_document(window: Option<&Window>, cx: &mut App) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
+    let Some(window) = command_window(window, cx) else {
+        let id = "editor-save-failed-the-file-on";
+        let i18n = cx.try_global::<I18nHandle>();
+        let text = i18n.map_or(id.to_owned(), |h| h.0.read(cx).get(id).into_owned());
+        log_notice(cx, LogSeverity::Error, "", text);
+        return Err(CommandError::Execution(
+            "the save came from no shell window".into(),
+        ));
+    };
     let active_id = ws
         .read(cx)
-        .active_document()
+        .active_in(window)
         .ok_or_else(|| CommandError::Execution("no active document to save".into()))?;
     let plan = ws
         .update(cx, |w, cx| w.prepare_save(active_id, None, None, cx))
@@ -398,8 +410,8 @@ pub fn register_document_commands(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler("GLOBAL_SAVE_SUBS", |_args, _window, cx| {
-            save_active_document(cx)
+        reg.register_handler("GLOBAL_SAVE_SUBS", |_args, window, cx| {
+            save_active_document(window.as_deref(), cx)
         });
         reg.register_handler("GLOBAL_NEXT_TAB", |_args, _window, cx| switch_tab(1, cx));
         reg.register_handler("GLOBAL_PREVIOUS_TAB", |_args, _window, cx| {
@@ -435,7 +447,11 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nEntity, WorkspaceEntity, install_shell_globals, register_shell_window, set_app_log_sink,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     fn sample_doc(text: &str) -> SubtitleDocument {
         let ass = format!(
@@ -553,6 +569,63 @@ mod tests {
             );
         }
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[gpui::test]
+    fn save_writes_the_document_of_the_window_it_came_from(cx: &mut TestAppContext) {
+        let tmp = std::env::temp_dir().join(format!("hikari-save-window-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        let paths = ["alpha", "beta"].map(|name| tmp.join(format!("{name}.ass")));
+
+        let windows = [0, 1].map(|_| cx.add_window(|_, _| gpui::Empty));
+        let ws = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            register_document_commands(cx);
+        });
+        let documents = [0, 1].map(|n| {
+            let shell = windows[n]
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("window");
+            ws.update(cx, |w, cx| {
+                let id = w.create_unsaved_in(shell, sample_doc(["alpha", "beta"][n]), cx);
+                w.set_destination(id, Some(paths[n].clone()), cx);
+                w.activate_window(shell, cx);
+                id
+            })
+        });
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.active_document()),
+            Some(documents[1])
+        );
+
+        windows[0]
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+            })
+            .expect("window")
+            .expect("save");
+
+        let alpha = fs::read_to_string(&paths[0]).expect("alpha is saved");
+        assert!(alpha.contains("alpha") && !alpha.contains("beta"));
+        assert!(!paths[1].exists(), "beta belongs to the other window");
+
+        let notices = Rc::new(Cell::new(0));
+        let posted = notices.clone();
+        cx.update(|cx| set_app_log_sink(cx, move |_, _| posted.set(posted.get() + 1)));
+        let refused = cx
+            .add_window(|_, _| gpui::Empty)
+            .update(cx, |_, window, cx| {
+                CommandRegistry::dispatch_global("GLOBAL_SAVE_SUBS", &Value::Null, Some(window), cx)
+            })
+            .expect("window");
+        assert!(refused.is_err() && !paths[1].exists());
+        assert_eq!(notices.get(), 1, "the user is told nothing was saved");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

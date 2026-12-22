@@ -37,6 +37,7 @@ pub mod preferences;
 pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
+pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -47,7 +48,7 @@ pub mod window_frame;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
 pub use app_log::{
     LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
@@ -190,6 +191,10 @@ pub use seams_adapters::{
 pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,
+};
+pub use shell_windows::{
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
