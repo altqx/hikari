@@ -67,7 +67,7 @@ use crate::settings::{
     GridFilterChanged, GridPreferences, SplitEveryPreference, format_column_widths,
     format_split_every, touches_filter_setting,
 };
-use crate::tab_scroll::{grid_scroll_position, record_grid_scroll_position};
+use crate::tab_scroll::{GridTopRow, grid_scroll_position, record_grid_scroll_position};
 
 pub const PANEL_GRID: &str = "grid";
 
@@ -3226,7 +3226,11 @@ impl GridPanelView {
                 && !this.scroll_restore_pending
             {
                 let row = grid.read(cx).top_visible_row();
+                let moved = grid_scroll_position(doc, cx) != Some(row);
                 record_grid_scroll_position(doc, row, cx);
+                if moved && let Some(row) = grid.read(cx).filter.source_row(row) {
+                    cx.set_global(GridTopRow { document: doc, row });
+                }
             }
         }));
 
