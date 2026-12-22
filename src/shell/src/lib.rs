@@ -62,7 +62,6 @@ pub mod shell_windows;
 pub mod status_bar;
 pub mod text_menu;
 pub mod theme_bridge;
-pub mod title_bar;
 pub mod unapplied_work;
 pub mod video_overlay;
 pub mod wheel_scroll;
@@ -274,10 +273,8 @@ pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
     build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items, text_menu_spec,
 };
-pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
-pub use title_bar::{
-    SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
+pub use theme_bridge::{
+    active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme, theme_pair_setting,
 };
 pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,

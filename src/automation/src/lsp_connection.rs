@@ -346,7 +346,8 @@ impl LspConnection {
         callbacks: LspCallbacks,
     ) -> Result<Self, String> {
         let mut cmd = Command::new(&spec.program);
-        cmd.args(&spec.args)
+        hikari_tool_process::without_console(&mut cmd)
+            .args(&spec.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
