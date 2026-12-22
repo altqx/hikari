@@ -36,6 +36,7 @@ use serde_json::Value;
 use commands::{CommandsPort, RanCommands, watch_commands};
 use grid::ShownInGrid;
 use panels::{PanelsPort, watch_panels};
+pub(crate) use ports::app_places;
 use ports::{
     AppCell, DocumentsPort, FilesPort, PresencePort, ProjectPort, SettingsPort, TranslationPort,
 };

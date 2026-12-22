@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, TextRun,
-    Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
+    TextRun, Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
@@ -48,6 +48,7 @@ enum Shape {
 pub struct CheckBox {
     id: ElementId,
     label: SharedString,
+    content: Option<AnyElement>,
     state: CheckState,
     shape: Shape,
     left_padding: f32,
@@ -69,6 +70,7 @@ impl CheckBox {
         Self {
             id: id.into(),
             label: label.into(),
+            content: None,
             state: CheckState::Unchecked,
             shape: Shape::Check,
             left_padding: LEFT_PADDING,
@@ -93,6 +95,12 @@ impl CheckBox {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.state = checked.into();
+        self
+    }
+
+    /// Drawn in place of the label, which stays the control's name.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -261,14 +269,17 @@ impl RenderOnce for CheckBox {
             .child(indicator);
         if !self.label.is_empty() {
             let label = div().min_w_0();
+            let content = self
+                .content
+                .unwrap_or_else(|| self.label.into_any_element());
             row = row.child(if self.wrap {
-                label.child(self.label)
+                label.child(content)
             } else {
                 label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label)
+                    .child(content)
             });
         }
         if let Some(focus) = &focus {

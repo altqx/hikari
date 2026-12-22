@@ -52,6 +52,7 @@ pub struct JoinedEdges {
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    content: Option<AnyElement>,
     icon: Option<SharedString>,
     kind: ButtonKind,
     disabled: bool,
@@ -74,6 +75,7 @@ impl Button {
         Self {
             id: id.into(),
             label: label.into(),
+            content: None,
             icon: None,
             kind: ButtonKind::Normal,
             disabled: false,
@@ -122,6 +124,12 @@ impl Button {
 
     pub fn icon(mut self, role: impl Into<SharedString>) -> Self {
         self.icon = Some(role.into());
+        self
+    }
+
+    /// Qt's `contentItem`: drawn in place of the label, which stays the button's name.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -389,7 +397,9 @@ impl RenderOnce for Button {
         {
             face = face.child(icon);
         }
-        face = if icon_only {
+        face = if let Some(content) = self.content {
+            face.child(content)
+        } else if icon_only {
             face
         } else if self.elide {
             face.child(

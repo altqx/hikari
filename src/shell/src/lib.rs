@@ -91,9 +91,9 @@ pub use colour_picker_content::ColourPickerContent;
 pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use command_needs::{Need, needs_met};
 pub use commands::{
-    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
-    CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia, KeyDispatchContext,
-    note_command_use, on_command_use,
+    AvailabilityProbe, CheckedProbe, CommandAvailability, CommandCaller, CommandDescriptor,
+    CommandError, CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia,
+    KeyDispatchContext, MenuRowExtras, note_command_use, on_command_use,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -185,8 +185,9 @@ pub use launch::{
 };
 pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
-    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
-    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
+    MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,
+    menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
 pub use menu_help::menu_help_text;

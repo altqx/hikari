@@ -8,6 +8,7 @@ pub mod freed_memory;
 pub mod hang_watchdog;
 pub mod high_contrast;
 pub mod locale_formats;
+pub mod os_sandbox;
 #[cfg(target_os = "linux")]
 pub mod portal_look;
 pub mod private_pipe;
@@ -36,6 +37,7 @@ pub use hang_watchdog::{
     install_crash_signal_handler, trigger_crash_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
+pub use os_sandbox::OsSandbox;
 pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 #[cfg(windows)]
