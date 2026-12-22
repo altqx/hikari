@@ -2,8 +2,8 @@ use crate::binding::UnsupportedEdit;
 use crate::reconcile::text;
 use hikari_document::SubtitleDocument;
 use hikari_hss::{
-    HssHeader, format_hss_number, is_view_state_key, parse_hss_number, script_paths_of,
-    script_paths_value,
+    HssHeader, format_hss_number, is_view_state_key, parse_hss_number, script_path_fits_ass,
+    script_paths_of, script_paths_value,
 };
 use hikari_subtitle::{Record, SectionKind, SharedLine};
 
@@ -156,7 +156,8 @@ impl Media {
             header.video_aspect = self.aspect;
         }
         if self.automation != shown.automation {
-            header.automation.clone_from(&self.automation);
+            header.automation.retain(|path| !script_path_fits_ass(path));
+            header.automation.extend(self.automation.iter().cloned());
         }
         if self.export_steps != shown.export_steps {
             header.export_steps.clone_from(&self.export_steps);
@@ -231,9 +232,7 @@ pub(crate) fn unheld_sections(document: &SubtitleDocument) -> Vec<UnsupportedEdi
                 );
             }
             SectionKind::Hikari if keys().all(|key| key.eq_ignore_ascii_case("layout")) => {}
-            SectionKind::Fonts | SectionKind::Graphics if filled => {
-                out.push(UnsupportedEdit::AttachmentsNotKept);
-            }
+            SectionKind::Fonts | SectionKind::Graphics => {}
             _ if filled => out.push(UnsupportedEdit::SectionNotKept {
                 header: text(&section.header),
             }),

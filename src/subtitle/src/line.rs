@@ -81,6 +81,16 @@ impl Line {
             self.visibility = LineVisibility::Visible;
         }
     }
+
+    /// How many groups the Line is inside. A description isn't inside its own.
+    pub fn group_depth(&self) -> usize {
+        let member = matches!(self.group, GroupMarker::Opened | GroupMarker::Closed);
+        self.outer_groups.len() + usize::from(member)
+    }
+
+    pub fn is_in_closed_group(&self) -> bool {
+        self.group == GroupMarker::Closed || self.outer_groups.contains(&GroupMarker::Closed)
+    }
 }
 
 /// The fields a writer reads, borrowed. A writer may swap fields, as when it writes a TLMode original.

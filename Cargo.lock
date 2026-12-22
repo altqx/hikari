@@ -3789,13 +3789,18 @@ dependencies = [
  "hikari-automation",
  "hikari-base64",
  "hikari-document",
+ "hikari-hotkeys",
  "hikari-lua-protocol",
+ "hikari-media-helper",
  "hikari-node-effects",
  "hikari-plugin-protocol",
  "hikari-seams",
  "hikari-settings",
  "hikari-subtitle",
+ "hikari-tools",
+ "hikari-vcs",
  "hikari-visual-tools",
+ "hikari-workspace",
  "regex",
  "serde",
  "serde_json",
@@ -3870,6 +3875,7 @@ dependencies = [
  "hikari-tools",
  "hikari-tools-ui",
  "hikari-updates",
+ "hikari-vcs",
  "hikari-vcs-panel",
  "hikari-video",
  "hikari-visual-overlay",
@@ -3920,6 +3926,7 @@ dependencies = [
  "realfft",
  "rustfft",
  "serde_json",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 
@@ -4258,6 +4265,16 @@ dependencies = [
  "hikari-export",
  "hikari-hss",
  "hikari-hss-session",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "hikari-hss-mux"
+version = "0.1.0"
+dependencies = [
+ "hikari-hss",
+ "hikari-matroska",
+ "hikari-subtitle",
  "sha2 0.11.3",
 ]
 
@@ -4616,6 +4633,7 @@ name = "hikari-panel-home"
 version = "0.1.0"
 dependencies = [
  "gpui",
+ "gpui-component",
  "hikari-crash-report",
  "hikari-document",
  "hikari-i18n",
@@ -5116,6 +5134,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hikari-ass",
  "hikari-file-port",
+ "hikari-hss",
  "hikari-net-sys",
  "hikari-seams",
  "hikari-subtitle",

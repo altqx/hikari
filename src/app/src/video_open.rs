@@ -16,6 +16,7 @@ use hikari_video::sources::{DummyVideoDecoder, is_dummy_video};
 use serde_json::json;
 
 use crate::audio_wiring::main_dock;
+use crate::media_association::withdraw_offer;
 use crate::media_commands::{close_timecodes, post_notice, translate, translate_args};
 use crate::media_tabs::{asked_video_not_shown, media_path, video_asked};
 use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, show_opened_video};
@@ -75,6 +76,7 @@ pub fn open_video_then(
     let path = media_path(path);
     cancel_video_open(cx);
     video_asked(&path, cx);
+    withdraw_offer(cx);
     close_timecodes(cx);
     close_shown_video(cx);
     show_video_panel(cx);

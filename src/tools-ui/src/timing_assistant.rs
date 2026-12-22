@@ -1,9 +1,10 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyboardButton, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, div, px,
 };
+use gpui_component::input::InputState;
 use hikari_document::{DocumentSession, Selection};
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::WindowId;
@@ -11,10 +12,10 @@ use hikari_shell::{
     CommandAvailability, CommandRegistry, DocumentSessionEntity, I18nEntity, LocaleChanged,
     MediaSessionChanged, MediaSessionHandle, SettingsChanged, SettingsHandle, ToastHandle,
     ToastLevel, WorkspaceHandle, active_theme, colour_to_rgba,
-    controls::{Button, ButtonKind},
+    controls::{BODY_TEXT, Button, ButtonKind, TextField},
 };
 use hikari_subtitle::SharedLine;
-use hikari_theme::{ThemeMetrics, TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
 use hikari_tools::shift_times::ShiftTimesSettings;
 use hikari_tools::timebase::LegacyTimebase;
 use hikari_tools::{
@@ -36,7 +37,7 @@ const NUDGE_STEP_MS: i32 = 10;
 const NARROW_WIDTH_PX: f32 = 560.0;
 const CHANGE_FIELD_WIDTH_PX: f32 = 110.0;
 
-fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
+pub(crate) fn text_width(window: &Window, text: &str, mono: bool, cx: &App) -> gpui::Pixels {
     let style = window.text_style();
     let mut run = style.to_run(text.len());
     if mono {
@@ -505,10 +506,9 @@ fn reason_text(i18n: &I18n, reason: TimingReason, frames: i32, lead: i32) -> Str
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditField {
-    Start,
-    End,
+struct TimeFields {
+    start: Entity<InputState>,
+    end: Entity<InputState>,
 }
 
 /// The Timing assistant page: steps through lines with a suggested start and end.
@@ -517,11 +517,7 @@ pub struct TimingAssistantView {
     i18n: Entity<I18nEntity>,
     timing: Option<VideoTiming>,
     snapshot: AssistantSnapshot,
-    changing: bool,
-    editing: EditField,
-    replace_on_type: bool,
-    start_text: String,
-    end_text: String,
+    changing: Option<TimeFields>,
     accepted: usize,
     skipped: usize,
     finished: bool,
@@ -574,11 +570,7 @@ impl TimingAssistantView {
             i18n,
             timing: None,
             snapshot: AssistantSnapshot::NoLine,
-            changing: false,
-            editing: EditField::Start,
-            replace_on_type: false,
-            start_text: String::new(),
-            end_text: String::new(),
+            changing: None,
             accepted: 0,
             skipped: 0,
             finished: false,
@@ -636,7 +628,7 @@ impl TimingAssistantView {
         self.accepted = 0;
         self.skipped = 0;
         self.finished = false;
-        self.changing = false;
+        self.changing = None;
         self.set_active(true, cx);
         if let Some(window) = window {
             window.focus(&self.focus_handle, cx);
@@ -649,8 +641,9 @@ impl TimingAssistantView {
         };
         let last = line.index >= line.count;
         if accept {
-            let (start, end) = if self.changing {
-                match (parse_time(&self.start_text), parse_time(&self.end_text)) {
+            let (start, end) = if let Some(fields) = &self.changing {
+                let typed = |field: &Entity<InputState>| parse_time(&field.read(cx).value());
+                match (typed(&fields.start), typed(&fields.end)) {
                     (Some(s), Some(e)) => (Some(s), Some(e)),
                     _ => return,
                 }
@@ -664,93 +657,63 @@ impl TimingAssistantView {
             skip_timing_suggestion(cx);
             self.skipped += 1;
         }
-        self.changing = false;
+        self.changing = None;
         self.finished = last;
         self.snapshot = current_snapshot(self.timing.as_ref(), cx);
         cx.notify();
     }
 
-    pub fn toggle_change(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(line) = self.ready() else {
             return;
         };
-        let (start, end) = (line.suggestion.start_ms, line.suggestion.end_ms);
-        self.changing = !self.changing;
-        if self.changing {
-            self.start_text = time_text(start);
-            self.end_text = time_text(end);
-            self.editing = EditField::Start;
-            self.replace_on_type = true;
-        }
+        let times = [line.suggestion.start_ms, line.suggestion.end_ms].map(time_text);
+        self.changing = if self.changing.is_some() {
+            None
+        } else {
+            let [start, end] =
+                times.map(|text| cx.new(|cx| InputState::new(window, cx).default_value(text)));
+            start.update(cx, |start, cx| {
+                start.focus(window, cx);
+                start.select_all(window, cx);
+            });
+            Some(TimeFields { start, end })
+        };
         cx.notify();
     }
 
-    fn edited_text(&mut self) -> &mut String {
-        match self.editing {
-            EditField::Start => &mut self.start_text,
-            EditField::End => &mut self.end_text,
-        }
+    fn typing_a_time(&self, window: &Window, cx: &App) -> bool {
+        self.changing.as_ref().is_some_and(|fields| {
+            [&fields.start, &fields.end]
+                .iter()
+                .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+        })
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
         let plain = !m.alt && !m.control && !m.shift && !m.platform;
         let alt_only = m.alt && !m.control && !m.shift && !m.platform;
-        match ks.key.as_str() {
-            "enter" if plain => self.step(true, cx),
-            "c" if alt_only => self.toggle_change(cx),
-            "s" if alt_only => self.step(false, cx),
-            "escape" if plain && self.changing => {
-                self.changing = false;
-                cx.notify();
-            }
-            "escape" if plain => cx.emit(TimingAssistantEvent::Back),
-            "tab" if self.changing && !m.alt && !m.control => {
-                self.editing = if self.editing == EditField::Start {
-                    EditField::End
-                } else {
-                    EditField::Start
-                };
-                self.replace_on_type = true;
-                cx.notify();
-            }
-            "backspace" if self.changing => {
-                if self.replace_on_type {
-                    self.edited_text().clear();
-                } else {
-                    self.edited_text().pop();
-                }
-                self.replace_on_type = false;
-                cx.notify();
-            }
-            _ if self.changing && !m.control && !m.alt && !m.platform => {
-                let Some(ch) = ks.key_char.as_deref() else {
-                    return;
-                };
-                if !ch
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c == ':' || c == '.' || c == ',')
-                {
-                    return;
-                }
-                if self.replace_on_type {
-                    self.edited_text().clear();
-                    self.replace_on_type = false;
-                }
-                self.edited_text().push_str(ch);
-                cx.notify();
-            }
+        let action: Action = match ks.key.as_str() {
+            "enter" if plain => |this, _, cx| this.step(true, cx),
+            "c" if alt_only => Self::toggle_change,
+            "s" if alt_only => |this, _, cx| this.step(false, cx),
+            "escape" if plain => |_, _, cx| cx.emit(TimingAssistantEvent::Back),
             _ => return,
-        }
+        };
+        window.focus(&self.focus_handle, cx);
+        action(self, window, cx);
         cx.stop_propagation();
     }
 }
 
 /// A button's action, except on Enter: the panel's own Enter already accepts the line.
+type Action = fn(&mut TimingAssistantView, &mut Window, &mut Context<TimingAssistantView>);
+
 fn on_press(
     cx: &Context<TimingAssistantView>,
-    action: fn(&mut TimingAssistantView, &mut Context<TimingAssistantView>),
+    action: Action,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this, event: &ClickEvent, window, cx| {
         if matches!(event, ClickEvent::Keyboard(key) if matches!(key.button, KeyboardButton::Enter))
@@ -758,25 +721,8 @@ fn on_press(
             return;
         }
         window.focus(&this.focus_handle, cx);
-        action(this, cx);
+        action(this, window, cx);
     })
-}
-
-pub(crate) struct TooltipText(pub(crate) SharedString);
-
-impl Render for TooltipText {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        div()
-            .px(px(6.0))
-            .py(px(3.0))
-            .rounded(px(ThemeMetrics::RADIUS))
-            .bg(colour_to_rgba(roles.raised()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .text_color(colour_to_rgba(roles.text()))
-            .child(self.0.clone())
-    }
 }
 
 impl Render for TimingAssistantView {
@@ -792,6 +738,11 @@ impl Render for TimingAssistantView {
             .id("timing-assistant")
             .key_context("TimingAssistant")
             .track_focus(&self.focus_handle)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.typing_a_time(window, cx) {
+                    this.on_key(event, window, cx);
+                }
+            }))
             .on_key_down(cx.listener(Self::on_key))
             .flex()
             .flex_col()
@@ -877,38 +828,12 @@ impl Render for TimingAssistantView {
                 .whitespace_nowrap()
                 .child(s)
         };
-        let edit_box = |this: &Self, field: EditField, value: &str| {
-            let active = this.editing == field;
-            let border = if active { roles.focus() } else { roles.line() };
-            let mut cell = div()
-                .id(match field {
-                    EditField::Start => "assistant-start-edit",
-                    EditField::End => "assistant-end-edit",
-                })
-                .w(px(CHANGE_FIELD_WIDTH_PX))
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .px(px(4.0))
-                .flex()
-                .items_center()
-                .bg(colour_to_rgba(roles.field()))
-                .border_1()
-                .border_color(colour_to_rgba(border))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .font_family(mono_family.clone());
-            if active && this.replace_on_type {
-                cell = cell.child(
-                    div()
-                        .bg(colour_to_rgba(roles.select()))
-                        .text_color(colour_to_rgba(roles.on_accent()))
-                        .child(value.to_owned()),
-                );
-            } else {
-                cell = cell.child(value.to_owned());
-                if active {
-                    cell = cell.child(div().w(px(1.0)).h(px(14.0)).bg(text));
-                }
-            }
-            cell
+        let time_field = |id: &'static str, state: &Entity<InputState>, name: &str| {
+            div().w(px(CHANGE_FIELD_WIDTH_PX)).child(
+                TextField::new(id, state)
+                    .font(mono_family.clone(), BODY_TEXT)
+                    .aria_label(i18n.get(name).into_owned()),
+            )
         };
         let why = |id: &'static str, s: String| {
             div()
@@ -941,7 +866,7 @@ impl Render for TimingAssistantView {
             .fold(px(0.0), gpui::Pixels::max);
         let now_w = times_w.max(text_width(window, &now_head, false, cx));
         let mut sug_w = times_w.max(text_width(window, &suggested_head, false, cx));
-        if self.changing {
+        if self.changing.is_some() {
             sug_w = sug_w.max(px(CHANGE_FIELD_WIDTH_PX));
         }
         let arrow_w = text_width(window, "→", false, cx);
@@ -1001,15 +926,25 @@ impl Render for TimingAssistantView {
                         )
                     }),
             );
-        let start_after = if self.changing {
-            edit_box(self, EditField::Start, &self.start_text).into_any_element()
+        let start_after = if let Some(fields) = &self.changing {
+            time_field(
+                "assistant-start-edit",
+                &fields.start,
+                "time-shift-suggested-start",
+            )
+            .into_any_element()
         } else {
             mono(time_text(s.start_ms))
                 .id("assistant-start")
                 .into_any_element()
         };
-        let end_after = if self.changing {
-            edit_box(self, EditField::End, &self.end_text).into_any_element()
+        let end_after = if let Some(fields) = &self.changing {
+            time_field(
+                "assistant-end-edit",
+                &fields.end,
+                "time-shift-suggested-end",
+            )
+            .into_any_element()
         } else {
             mono(time_text(s.end_ms))
                 .id("assistant-end")
@@ -1046,7 +981,7 @@ impl Render for TimingAssistantView {
         }
         root = root.child(grid);
 
-        let change_label = if self.changing {
+        let change_label = if self.changing.is_some() {
             i18n.get("time-shift-done").into_owned()
         } else {
             i18n.get("time-shift-change").into_owned()
@@ -1065,7 +1000,7 @@ impl Render for TimingAssistantView {
                     .kind(ButtonKind::Highlighted)
                     .icon("commit")
                     .tooltip(i18n.get("time-shift-accept-enter").into_owned())
-                    .on_click(on_press(cx, |this, cx| this.step(true, cx))),
+                    .on_click(on_press(cx, |this, _, cx| this.step(true, cx))),
                 )
                 .child(
                     Button::new("assistant-change", change_label)
@@ -1074,13 +1009,13 @@ impl Render for TimingAssistantView {
                             i18n.get("time-shift-change-the-suggested-times-alt")
                                 .into_owned(),
                         )
-                        .on_click(on_press(cx, |this, cx| this.toggle_change(cx))),
+                        .on_click(on_press(cx, TimingAssistantView::toggle_change)),
                 )
                 .child(
                     Button::new("assistant-skip", i18n.get("time-shift-skip").into_owned())
                         .icon("chevron-right")
                         .tooltip(i18n.get("time-shift-skip-this-line-alt-s").into_owned())
-                        .on_click(on_press(cx, |this, cx| this.step(false, cx))),
+                        .on_click(on_press(cx, |this, _, cx| this.step(false, cx))),
                 ),
         );
         let mut tally = FluentArgs::new();
