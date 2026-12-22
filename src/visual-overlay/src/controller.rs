@@ -2086,7 +2086,8 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     ignored_in_actions: |_| false,
                 });
                 crate::register(cx);
-                let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
+                let script = TL_SCRIPT.replace("TLMode: Yes\nTLMode Style: O\n", "");
+                let document = SubtitleDocument::new(load_ass(script.as_bytes()).document);
                 let lines: Vec<LineId> = document.lines().map(|l| l.id).collect();
                 let id = workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
                 let entity = workspace.read(cx).session_entity(id).expect("session");
