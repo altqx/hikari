@@ -101,6 +101,7 @@ pub fn register_commands(cx: &mut App) {
         crate::all_tags_window::register(reg);
         crate::blur_glow_window::register(reg);
         crate::motion_window::register(reg);
+        crate::video_analysis::register(reg);
         crate::fullscreen_typesetting::register(reg);
         crate::typeset_commands::register(reg);
         crate::interpolate_window::register(reg);
