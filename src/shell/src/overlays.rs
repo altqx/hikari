@@ -27,6 +27,7 @@ use crate::dialog_frame::{
     replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
+use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
 use crate::hotkey_capture::HotkeyCaptureMode;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
@@ -44,7 +45,7 @@ use crate::occlusion::{
 use crate::preferences::ShellPreferences;
 use crate::seams_adapters::SettingsHandle;
 use crate::theme_bridge::{active_theme, colour_to_rgba};
-use crate::window_frame::{FrameMode, frame_mode, is_wayland};
+use crate::window_frame::{FrameMode, frame_mode, granted_frame, is_wayland, resize_edges};
 
 pub const MAX_TOASTS: usize = 3;
 /// How long an info toast stays before it fades, as in qt-final's `ToastStack`.
@@ -663,6 +664,8 @@ pub type DialogAction = Rc<dyn Fn(&mut Window, &mut gpui::App)>;
 pub struct DialogWindowSpec {
     /// Key of the remembered geometry in `workspace.dialogGeometry`; empty remembers nothing.
     pub dialog_id: String,
+    /// The guide page the title bar's Help button opens, when there is one; `dialog_id` if unset.
+    pub guide_id: Option<String>,
     pub title: SharedString,
     pub modality: Modality,
     pub resizable: bool,
@@ -691,6 +694,7 @@ impl DialogWindowSpec {
     pub fn new(dialog_id: impl Into<String>, title: impl Into<SharedString>) -> Self {
         Self {
             dialog_id: dialog_id.into(),
+            guide_id: None,
             title: title.into(),
             modality: Modality::None,
             resizable: false,
@@ -776,6 +780,13 @@ impl OpenDialog {
         match &self.body {
             DialogBody::Spec { spec, .. } => &spec.id,
             DialogBody::View { spec, .. } => &spec.dialog_id,
+        }
+    }
+
+    fn guide_id(&self) -> &str {
+        match &self.body {
+            DialogBody::Spec { spec, .. } => &spec.id,
+            DialogBody::View { spec, .. } => spec.guide_id.as_ref().unwrap_or(&spec.dialog_id),
         }
     }
 
@@ -888,6 +899,22 @@ impl DialogWindowHandle {
                 .update(cx, |_, window, _| window.activate_window())
                 .ok();
         }
+    }
+
+    /// Renames the dialog and its window, as qt-final's titles follow a language switch.
+    pub fn set_title(&self, title: impl Into<SharedString>, cx: &mut gpui::App) {
+        let Some(host) = self.host.upgrade() else {
+            return;
+        };
+        host.update(cx, |host, cx| {
+            let Some(index) = host.position(self.serial) else {
+                return;
+            };
+            if let DialogBody::View { spec, .. } = &mut host.stack[index].body {
+                spec.title = title.into();
+                cx.notify();
+            }
+        });
     }
 
     pub fn is_open(&self, cx: &gpui::App) -> bool {
@@ -1153,13 +1180,35 @@ impl DialogHost {
             self.title(index, cx),
         )
         .windowed(frame)
+        .direction(self.i18n.read(cx).direction())
         .flush(facts.flush)
         .footer_rule(facts.footer_rule)
         .footer_margin(facts.footer_margin);
+        let word = |key: &str| SharedString::from(self.i18n.read(cx).get(key).into_owned());
+        if has_guide_page(GuideSurface::Window, dialog.guide_id()) {
+            let guide_id = dialog.guide_id().to_owned();
+            card = card.title_button(
+                "help",
+                word("main-window-help-6d7d018d"),
+                move |_, _, cx| {
+                    if let Some(guide) = cx.try_global::<UserGuideRouter>() {
+                        guide.open_surface(GuideSurface::Window, &guide_id);
+                    }
+                },
+            );
+        }
+        if facts.resizable {
+            let maximized = window.is_maximized();
+            let label = word(if maximized {
+                "main-window-restore"
+            } else {
+                "main-window-maximise"
+            });
+            card = card.zoom_button(maximized, label);
+        }
         if facts.closable {
             let closer = entity.clone();
-            let close_label: SharedString =
-                SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
+            let close_label = word("main-window-close");
             card = card.on_close(close_label, move |_, _, cx| {
                 closer.update(cx, |this, cx| {
                     this.finish(serial, Outcome::Reject, cx);
@@ -1262,7 +1311,7 @@ impl DialogHost {
         let facts = dialog.facts();
         let id = dialog.id().to_owned();
         let title = self.title(index, cx);
-        let card = self.card(index, frame_mode(cx), window, cx);
+        let card = self.card(index, granted_frame(window, cx), window, cx);
         let keys = cx.entity();
         let root = control_scope(
             div()
@@ -1310,9 +1359,10 @@ impl DialogHost {
         let facts = dialog.facts();
         let frame = frame_mode(cx);
         let title = self.title(index, cx);
+        let drawn = granted_frame(window, cx);
         let cards = [
-            self.card(index, frame, window, cx),
-            self.card(index, frame, window, cx),
+            self.card(index, drawn, window, cx),
+            self.card(index, drawn, window, cx),
         ];
         let natural_cell = Rc::clone(&self.last_card_bounds);
         let host = cx.entity();
@@ -1589,7 +1639,6 @@ fn dialog_window_options(
             // MUST KILL: gpui has no application modality, so this blocks only the opener
             Modality::Window | Modality::Application => WindowKind::Dialog,
         },
-        // MUST KILL: gpui on Linux ignores is_resizable, so users can resize these fixed dialogs
         is_resizable: facts.resizable,
         is_minimizable: false,
         window_min_size: facts.resizable.then_some(placed.minimum),
@@ -1687,7 +1736,9 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, cx)
+        dialog_window_root(content, follow_height, cx).when(!follow_height, |root| {
+            root.relative().children(resize_edges(window, cx))
+        })
     }
 }
 
@@ -1833,7 +1884,7 @@ impl Render for SheetHost {
                 .get(sheet.title_ftl.as_ref())
                 .into_owned(),
         );
-        let close_label: SharedString =
+        let close_label =
             SharedString::from(self.i18n.read(cx).get("main-window-close").into_owned());
 
         let header = div()

@@ -3396,6 +3396,10 @@ impl EditorPanel {
         let _ = self.settings.update(cx, |s, cx| s.set(id, value, cx));
     }
 
+    pub fn active_role(&self) -> EditorTextRole {
+        self.active_role
+    }
+
     pub(crate) fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,

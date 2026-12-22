@@ -123,6 +123,9 @@ fn hikari_app_startup(cx: &mut TestAppContext) {
         );
         let shell = root.read(cx);
         assert!(!shell.menu_bar.read(cx).model().menus.is_empty());
-        assert!(shell.status_bar.read(cx).segments().is_empty());
+        assert_eq!(
+            shell.status_bar.read(cx).selection_status_text(),
+            "1 line selected"
+        );
     });
 }
