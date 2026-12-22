@@ -1,22 +1,19 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, Context, Entity, EntityId, Global, RenderImage, Rgba, SharedString, Task,
 };
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::SubtitleDocument;
 use hikari_motion_data::Track as MotionTrack;
-use hikari_seams::VideoPreviewOverride;
 use hikari_shell::{
     CommandRegistry, DialogAction, DialogWindowSpec, LogSeverity, MediaSessionHandle, Modality,
-    dialog_window_handle, log_notice,
+    PreviewSource, dialog_window_handle, hide_from_video, log_notice, show_on_video,
 };
-use hikari_subtitle::{Line, LineId};
+use hikari_subtitle::LineId;
 use hikari_video::analysis::{
     AegisubFrameTimes, ColourTrackOptions, FadeOptions, FadeProblem, FadeTimes, FramePoint,
     KeyColour, LineFrames, PointPath, colour_distance, colour_track_tags, find_fade, line_frames,
@@ -25,7 +22,7 @@ use hikari_video::analysis::{
 use hikari_video::frame::{VideoDecoder, VideoDecoderFactory};
 use serde_json::json;
 
-use crate::host::editable_session_entity;
+use crate::host::{editable_session_entity, line_texts};
 use crate::motion_window::{clipboard_text, when_video_and_editing};
 use crate::views::translate;
 
@@ -167,8 +164,6 @@ fn key_rgba(c: KeyColour) -> Rgba {
 }
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
-
-static PREVIEW_REVISION: AtomicU64 = AtomicU64::new(1 << 48);
 
 /// qt-final `VideoAnalysisController`: reads a picked point on every frame of the lines and turns
 /// its colours into the lines' new texts.
@@ -495,44 +490,18 @@ impl VideoAnalysis {
     }
 
     fn show_preview(&mut self, cx: &mut App) {
-        let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) else {
-            return;
-        };
         if self.preview.is_empty() {
-            if self.preview_shown {
-                self.preview_shown = false;
-                media.update(cx, |m, mcx| {
-                    m.set_preview_override(VideoPreviewOverride::inactive(), mcx);
-                });
+            if std::mem::take(&mut self.preview_shown) {
+                hide_from_video(PreviewSource::VideoAnalysis, cx);
             }
             return;
         }
-        let Some(entity) = editable_session_entity(cx) else {
+        let Some(session) = editable_session_entity(cx) else {
             return;
         };
-        let mut doc = entity.read(cx).document().clone();
-        for (id, text) in &self.preview {
-            if let Some(existing) = doc.line(*id) {
-                let mut updated: Line = (**existing).clone();
-                updated.text = text.clone();
-                let _ = doc.replace_line(Arc::new(updated).into());
-            }
-        }
-        let bytes = encode_ass(
-            doc.parts(),
-            SaveOptions {
-                renderer: true,
-                hide_original_on_video: false,
-            },
-        );
-        let revision = PREVIEW_REVISION.fetch_add(1, Ordering::Relaxed);
         self.preview_shown = true;
-        media.update(cx, |m, mcx| {
-            m.set_preview_override(
-                VideoPreviewOverride::active(Arc::from(bytes), revision),
-                mcx,
-            );
-        });
+        let change = line_texts(self.preview.clone());
+        show_on_video(PreviewSource::VideoAnalysis, &session, change, cx);
     }
 
     fn stop(&mut self, problem: Problem, cx: &mut Context<Self>) {
