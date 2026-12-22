@@ -13,7 +13,7 @@ use gpui::{
 };
 use hikari_a11y::{ControlA11yExt, LiveRegion};
 use hikari_settings::{SettingValue, WindowId as SettingsWindowId, ids};
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 use serde_json::Value as JsonValue;
 
 use crate::adapters::{I18nEntity, LocaleChanged, SettingsEntity};
@@ -567,9 +567,16 @@ pub struct DialogWindowSpec {
     pub closable: bool,
     pub flush: bool,
     pub footer_rule: bool,
+    pub footer_margin: Option<f32>,
     pub smallest_width: Option<Pixels>,
     pub smallest_height: Option<Pixels>,
+    /// How far below its natural size a resizable dialog without `smallest_*` may shrink, as Qt's
+    /// `Layout.minimumHeight` below `Layout.preferredHeight`.
+    pub shrink: Size<Pixels>,
     pub initial_focus: Option<FocusHandle>,
+    /// Focuses `initial_focus` without Tab's reason, as qt-final dialogs that call a bare
+    /// `forceActiveFocus()` after `open()` do, so it draws no focus ring.
+    pub plain_initial_focus: bool,
     pub default_button: Option<FocusHandle>,
     /// Enter when no push button has focus, as qt-final's `enter()` clicking `defaultButton`.
     pub on_enter: Option<DialogAction>,
@@ -588,9 +595,12 @@ impl DialogWindowSpec {
             closable: true,
             flush: false,
             footer_rule: false,
+            footer_margin: None,
             smallest_width: None,
             smallest_height: None,
+            shrink: Size::default(),
             initial_focus: None,
+            plain_initial_focus: false,
             default_button: None,
             on_enter: None,
             on_accept: None,
@@ -638,8 +648,10 @@ struct DialogFacts {
     closable: bool,
     flush: bool,
     footer_rule: bool,
+    footer_margin: Option<f32>,
     smallest_width: Option<Pixels>,
     smallest_height: Option<Pixels>,
+    shrink: Size<Pixels>,
 }
 
 enum Outcome {
@@ -674,8 +686,10 @@ impl OpenDialog {
                 closable: spec.dismissible_with_escape,
                 flush: false,
                 footer_rule: false,
+                footer_margin: None,
                 smallest_width: None,
                 smallest_height: None,
+                shrink: Size::default(),
             },
             DialogBody::View { spec, .. } => DialogFacts {
                 dialog_id: spec.dialog_id.clone(),
@@ -684,8 +698,10 @@ impl OpenDialog {
                 closable: spec.closable,
                 flush: spec.flush,
                 footer_rule: spec.footer_rule,
+                footer_margin: spec.footer_margin,
                 smallest_width: spec.smallest_width,
                 smallest_height: spec.smallest_height,
+                shrink: spec.shrink,
             },
         }
     }
@@ -1020,7 +1036,8 @@ impl DialogHost {
         )
         .windowed(frame)
         .flush(facts.flush)
-        .footer_rule(facts.footer_rule);
+        .footer_rule(facts.footer_rule)
+        .footer_margin(facts.footer_margin);
         if facts.closable {
             let closer = entity.clone();
             let close_label: SharedString =
@@ -1092,18 +1109,25 @@ impl DialogHost {
         let dialog = &mut self.stack[index];
         let focus = dialog.focus.clone();
         if std::mem::take(&mut dialog.focus_pending) {
-            let first = match &dialog.body {
-                DialogBody::Spec { spec, button_focus } => spec
-                    .buttons
-                    .iter()
-                    .position(|b| b.role == DialogButtonRole::Primary)
-                    .map(|i| button_focus[i].clone()),
-                DialogBody::View { spec, .. } => spec
-                    .initial_focus
-                    .clone()
-                    .or_else(|| spec.default_button.clone()),
+            let (first, plain) = match &dialog.body {
+                DialogBody::Spec { spec, button_focus } => (
+                    spec.buttons
+                        .iter()
+                        .position(|b| b.role == DialogButtonRole::Primary)
+                        .map(|i| button_focus[i].clone()),
+                    false,
+                ),
+                DialogBody::View { spec, .. } => (
+                    spec.initial_focus
+                        .clone()
+                        .or_else(|| spec.default_button.clone()),
+                    spec.plain_initial_focus && spec.initial_focus.is_some(),
+                ),
             };
             match first {
+                Some(first) if plain => {
+                    window.defer(cx, move |window, cx| window.focus(&first, cx))
+                }
                 Some(first) => window.defer(cx, move |window, cx| focus_as_tab(&first, window, cx)),
                 None => window.focus(&focus, cx),
             }
@@ -1125,6 +1149,7 @@ impl DialogHost {
                 .id(SharedString::from(format!("hikari-dialog-frame-{id}")))
                 .track_focus(&focus)
                 .w_full()
+                .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.modifiers.modified() {
@@ -1175,7 +1200,7 @@ impl DialogHost {
             natural_cell.set(Some(Bounds::new(Point::default(), measured.natural)));
             let placed = place_dialog(&facts, &measured, cx);
             let options = dialog_window_options(&placed, &facts, frame, title.clone());
-            open_dialog_window_for(host, serial, options, title, measured.text, cx);
+            open_dialog_window_for(host, serial, options, title, cx);
         })
     }
 }
@@ -1189,18 +1214,13 @@ pub(crate) fn measure_then_open(
 ) -> impl IntoElement {
     canvas(
         move |_, window, cx| {
-            let style = window.text_style();
-            let text = OpenerText {
-                family: style.font_family,
-                size: style.font_size,
-                line_height: style.line_height,
-            };
-            let opener = window.bounds();
+            let opener = crate::bounds_on_screen(window, cx);
             let area = window
                 .display(cx)
                 .map_or(opener, |display| display.visible_bounds());
             let room = area.size.width - px(2.0 * DIALOG_MARGIN_PX as f32);
-            let [mut wide, fitted] = cards;
+            let [wide, fitted] = cards;
+            let mut wide = div().ui_font(cx).child(wide).into_any_element();
             let unwrapped = wide.layout_as_root(
                 size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
                 window,
@@ -1211,7 +1231,7 @@ pub(crate) fn measure_then_open(
             } else {
                 room.floor()
             };
-            let mut fitted = div().w(width).child(fitted).into_any_element();
+            let mut fitted = div().w(width).ui_font(cx).child(fitted).into_any_element();
             let natural = fitted.layout_as_root(
                 size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
                 window,
@@ -1221,7 +1241,6 @@ pub(crate) fn measure_then_open(
                 natural,
                 opener,
                 area,
-                text,
             };
             cx.defer(move |cx| open(measured, cx));
         },
@@ -1235,15 +1254,6 @@ pub(crate) struct Measured {
     pub natural: Size<Pixels>,
     pub opener: Bounds<Pixels>,
     pub area: Bounds<Pixels>,
-    pub text: OpenerText,
-}
-
-/// The text style a dialog inherits from where its opener rendered it.
-#[derive(Clone)]
-pub(crate) struct OpenerText {
-    family: SharedString,
-    size: gpui::AbsoluteLength,
-    line_height: gpui::DefiniteLength,
 }
 
 struct Placed {
@@ -1277,13 +1287,16 @@ fn saved_dialog_rows(cx: &gpui::App) -> Option<(Entity<SettingsEntity>, Vec<Stri
 /// below the opener's centre; on Wayland the compositor places it and only the size is ours.
 fn place_dialog(facts: &DialogFacts, measured: &Measured, cx: &gpui::App) -> Placed {
     let natural = int_size(measured.natural);
+    let below = |natural: i32, shrink: Pixels| (natural - f32::from(shrink).floor() as i32).max(0);
     let smallest = IntSize::new(
-        facts
-            .smallest_width
-            .map_or(natural.width, |w| f32::from(w).ceil() as i32),
-        facts
-            .smallest_height
-            .map_or(natural.height, |h| f32::from(h).ceil() as i32),
+        facts.smallest_width.map_or_else(
+            || below(natural.width, facts.shrink.width),
+            |w| f32::from(w).ceil() as i32,
+        ),
+        facts.smallest_height.map_or_else(
+            || below(natural.height, facts.shrink.height),
+            |h| f32::from(h).ceil() as i32,
+        ),
     );
     let area = int_rect(measured.area);
     let room = area
@@ -1378,8 +1391,9 @@ pub(crate) fn close_dialog_window(
     let dialog_id = dialog_id.to_owned();
     cx.defer(move |cx| {
         let shown = dialog
-            .update(cx, |_, window, _| {
-                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.bounds())
+            .update(cx, |_, window, cx| {
+                (!window.is_maximized() && !window.is_fullscreen())
+                    .then(|| crate::bounds_on_screen(window, cx))
             })
             .ok()
             .flatten();
@@ -1408,7 +1422,6 @@ pub(crate) fn close_dialog_window(
 pub(crate) fn dialog_window_root(
     content: Option<AnyElement>,
     follow_height: bool,
-    text: &OpenerText,
     cx: &gpui::App,
 ) -> gpui::Div {
     let c = ControlColours::active(cx);
@@ -1426,9 +1439,7 @@ pub(crate) fn dialog_window_root(
     div()
         .size_full()
         .bg(rgba(c.panel))
-        .font_family(text.family.clone())
-        .text_size(text.size)
-        .line_height(text.line_height)
+        .ui_font(cx)
         .text_color(rgba(c.text))
         .children(content.map(|content| {
             div()
@@ -1481,8 +1492,10 @@ pub(crate) fn message_window_options(
         closable: true,
         flush: false,
         footer_rule: false,
+        footer_margin: None,
         smallest_width: None,
         smallest_height: None,
+        shrink: Size::default(),
     };
     dialog_window_options(&place_dialog(&facts, measured, cx), &facts, frame, title)
 }
@@ -1492,7 +1505,6 @@ fn open_dialog_window_for(
     serial: u64,
     options: WindowOptions,
     title: SharedString,
-    text: OpenerText,
     cx: &mut gpui::App,
 ) {
     if host.read(cx).position(serial).is_none() {
@@ -1516,7 +1528,6 @@ fn open_dialog_window_for(
             host: view_host,
             serial,
             title,
-            text,
         })
     });
     when_open(opened, cx, move |opened, cx| match opened {
@@ -1539,7 +1550,6 @@ struct DialogWindow {
     host: Entity<DialogHost>,
     serial: u64,
     title: SharedString,
-    text: OpenerText,
 }
 
 impl Render for DialogWindow {
@@ -1557,7 +1567,7 @@ impl Render for DialogWindow {
             follow_height = fixed;
             content
         });
-        dialog_window_root(content, follow_height, &self.text, cx)
+        dialog_window_root(content, follow_height, cx)
     }
 }
 

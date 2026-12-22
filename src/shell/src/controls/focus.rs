@@ -57,6 +57,7 @@ pub fn control_focus(
 #[derive(Default)]
 struct TabFocus {
     handle: Option<FocusHandle>,
+    by_key: bool,
     _leave: Option<Subscription>,
 }
 
@@ -66,20 +67,21 @@ impl Global for TabFocus {}
 /// focus leaves it, as a dialog does for its initial control or default button.
 pub fn focus_as_tab(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
     window.focus(focus, cx);
-    mark_tab_focus(focus, window, cx);
+    mark_tab_focus(focus, false, window, cx);
 }
 
 /// Gives whatever Tab just focused Qt's Tab focus reason, so its ring shows; call after moving focus by Tab.
 pub fn mark_focused_as_tab(window: &mut Window, cx: &mut App) {
     if let Some(focus) = window.focused(cx) {
-        mark_tab_focus(&focus, window, cx);
+        mark_tab_focus(&focus, true, window, cx);
     }
 }
 
-fn mark_tab_focus(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+fn mark_tab_focus(focus: &FocusHandle, by_key: bool, window: &mut Window, cx: &mut App) {
     let leave = window.on_focus_out(focus, cx, |_, _, cx| cx.set_global(TabFocus::default()));
     cx.set_global(TabFocus {
         handle: Some(focus.clone()),
+        by_key,
         _leave: Some(leave),
     });
 }
@@ -91,11 +93,18 @@ pub fn visual_focus(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 
 /// Focused by Tab, Shift+Tab or [`focus_as_tab`]: the reasons qt-final's `TextField` rings.
 pub fn tab_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    focus.is_focused(window)
-        && cx
-            .try_global::<TabFocus>()
-            .and_then(|tab| tab.handle.as_ref())
-            .is_some_and(|marked| marked == focus)
+    tab_mark(focus, window, cx).is_some()
+}
+
+/// Focused by the Tab or Shift+Tab key itself, not by [`focus_as_tab`]: when qt-final's
+/// `SpinBox` rings, since a dialog's initial focus lands on its inner `TextInput`.
+pub fn tab_key_focused(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    tab_mark(focus, window, cx) == Some(true)
+}
+
+fn tab_mark(focus: &FocusHandle, window: &Window, cx: &App) -> Option<bool> {
+    let tab = cx.try_global::<TabFocus>()?;
+    (focus.is_focused(window) && tab.handle.as_ref() == Some(focus)).then_some(tab.by_key)
 }
 
 pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;

@@ -3,6 +3,7 @@
 pub use hikari_seams;
 
 pub mod adapters;
+pub mod app_log;
 pub mod commands;
 pub mod controls;
 pub mod crash_scrub;
@@ -40,6 +41,9 @@ pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
     WorkspaceChanged, WorkspaceEntity,
+};
+pub use app_log::{
+    LogNoticeRequest, LogSeverity, notice as log_notice, post_notice, set_app_log_sink,
 };
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
@@ -181,10 +185,10 @@ pub use wheel_scroll::{
     WheelSource, wheel_scroll_pixels,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
-    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
-    classify_desktop, current_desktop, frame_mode, system_title_bar_by_default,
-    uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
+    TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
+    WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
+    system_title_bar_by_default, uses_system_title_bar,
 };
 
 use gpui::AppContext as _;

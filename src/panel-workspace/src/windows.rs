@@ -24,7 +24,7 @@ use hikari_subtitle::{LineId, Record, SubtitleFormat};
 use hikari_theme::{BuiltinTheme, ThemeMetrics, ThemePicks, builtin_resolved};
 use serde::{Deserialize, Serialize};
 
-use crate::log::{LogController, LogNotice, LogSeverity};
+use crate::log::{AppLog, LogController, LogNotice, LogSeverity};
 
 pub const SHELL_PANEL_NAMES: [&str; 13] = [
     "Grid",
@@ -441,7 +441,7 @@ pub struct ProjectWindowHost {
     keymap_instance_id: u64,
     theme: BuiltinTheme,
     theme_bg: [u8; 4],
-    log: LogController,
+    log: AppLog,
     known_words: HashSet<String>,
     layouts_dir: PathBuf,
     saved_layouts_file: PathBuf,
@@ -493,7 +493,7 @@ impl ProjectWindowHost {
             keymap_instance_id: 1,
             theme,
             theme_bg,
-            log: LogController::new(),
+            log: AppLog::new(),
             known_words,
             saved_layouts_file: layouts_dir.join("layouts.json"),
             layouts_dir,
@@ -598,8 +598,13 @@ impl ProjectWindowHost {
         self.keymap_instance_id
     }
 
-    pub fn log(&self) -> &LogController {
-        &self.log
+    pub fn log(&self) -> std::sync::MutexGuard<'_, LogController> {
+        self.log.lock()
+    }
+
+    /// Makes this model post to and read the application's one Log.
+    pub fn set_app_log(&mut self, log: AppLog) {
+        self.log = log;
     }
 
     pub fn active_video(&self) -> Option<&WindowVideoState> {
@@ -954,9 +959,10 @@ impl ProjectWindowHost {
         title: String,
         text: String,
     ) {
-        self.log.set_notice_listener_connected(true);
-        self.log
-            .notice(severity, title.clone(), text.clone(), "", window.0 as i32);
+        let mut log = self.log.lock();
+        log.set_notice_listener_connected(true);
+        log.notice(severity, title.clone(), text.clone(), "", window.0 as i32);
+        drop(log);
         if let Some(win) = self.windows.get_mut(&window) {
             win.toasts.push(WindowToast {
                 severity,
@@ -967,7 +973,7 @@ impl ProjectWindowHost {
     }
 
     pub fn log_notices(&self) -> Vec<LogNotice> {
-        self.log.notices().iter().cloned().collect()
+        self.log.lock().notices().iter().cloned().collect()
     }
 
     pub fn emit_find_question(

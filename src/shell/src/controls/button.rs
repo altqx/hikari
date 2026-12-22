@@ -290,6 +290,7 @@ impl RenderOnce for Button {
         let id_for_focus = self.id.clone();
         let space = space_held(&self.id, window, cx);
         let base = if *space.read(cx) { down.or(base) } else { base };
+        let icon_only = self.label.is_empty() && self.icon.is_some();
 
         let mut face = div()
             .id("face")
@@ -299,7 +300,7 @@ impl RenderOnce for Button {
             .justify_center()
             .gap(px(LABEL_SPACING))
             .size_full()
-            .px(px(12.0))
+            .px(px(if border.is_some() { 11.0 } else { 12.0 }))
             .py(px(3.0))
             .rounded_tl(left_radius)
             .rounded_bl(left_radius)
@@ -342,7 +343,9 @@ impl RenderOnce for Button {
         {
             face = face.child(icon);
         }
-        face = if self.elide {
+        face = if icon_only {
+            face
+        } else if self.elide {
             face.child(
                 div()
                     .min_w_0()
@@ -358,9 +361,21 @@ impl RenderOnce for Button {
         let mut button = div()
             .id(self.id)
             .group(group)
-            .a11y_button(self.label.clone())
-            .h(px(button_height(window, cx)))
-            .min_w(px(if self.elide { 0.0 } else { self.min_width }))
+            .a11y_button(if icon_only {
+                self.tooltip.clone().unwrap_or_default()
+            } else {
+                self.label.clone()
+            })
+            .h(px(if icon_only {
+                ICON + 6.0
+            } else {
+                button_height(window, cx)
+            }))
+            .min_w(px(if self.elide || icon_only {
+                0.0
+            } else {
+                self.min_width
+            }))
             .when(!self.elide, |button| button.flex_shrink_0())
             .child(face);
         if !square_focus {

@@ -489,7 +489,10 @@ impl Render for ControlGallery {
                             let text = g.text("main-window-a-star-on-github-helps", cx);
                             let actions = vec![
                                 ToastButton::new("main-window-star-on-github", None),
-                                ToastButton::new("main-window-not-now", None),
+                                ToastButton::new(
+                                    "getting-started-help-getting-started-opens-the",
+                                    None,
+                                ),
                             ];
                             g.toasts.update(cx, |toasts, cx| {
                                 toasts.push_notice_with_actions(
@@ -735,6 +738,7 @@ fn open_sample_window(
     let mut spec = DialogWindowSpec::new("control-gallery-window", title);
     spec.modality = Modality::Window;
     spec.resizable = true;
+    spec.shrink = size(px(0.0), px(40.0));
     spec.on_enter = Some(Rc::new(move |_, cx| {
         if let Some(handle) = enter.borrow().clone() {
             handle.accept(cx);
