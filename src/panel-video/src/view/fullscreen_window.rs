@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{
     Global, WindowBounds, WindowDecorations, WindowId, WindowKind, WindowOptions, point, rgba,
 };
-use hikari_shell::{ContextMenuEvent, ContextMenuHost};
+use hikari_shell::{ContextMenuEvent, ContextMenuHost, adopt_window};
 use hikari_theme::UiFontStyled as _;
 
 use super::*;
@@ -75,6 +75,8 @@ pub fn video_fullscreen_root(
 ) -> Entity<VideoFullscreenRoot> {
     let win_handle = window.window_handle();
     let win_id = win_handle.window_id();
+    let main_window = panel.read(cx).main_window.map(|main| main.window_id());
+    adopt_window(window, main_window, cx);
     let (focus_handle, i18n, still_fullscreen, prior_window) = panel.update(cx, |p, _| {
         let active = p.is_fullscreen();
         let prior = if active {
@@ -528,7 +530,9 @@ mod tests {
 
     use gpui::{Keystroke, TestAppContext};
     use hikari_settings::Defaults;
-    use hikari_shell::{I18nHandle, SettingsEntity, install_shell_globals};
+    use hikari_shell::{
+        I18nHandle, SettingsEntity, command_window, install_shell_globals, register_shell_window,
+    };
 
     use super::*;
 
@@ -577,6 +581,7 @@ mod tests {
                 }),
                 cx,
             );
+            register_shell_window(win, cx);
             win.window_handle().window_id()
         });
 
@@ -610,6 +615,10 @@ mod tests {
             v.fullscreen_window().expect("fullscreen window handle")
         });
         assert_ne!(fs_handle.window_id(), main_id);
+        let commands_act_on = fs_handle
+            .update(vcx, |_, win, cx| command_window(Some(win), cx))
+            .expect("full-screen window");
+        assert_eq!(commands_act_on, Some(hikari_settings::WindowId(0)));
 
         vcx.executor()
             .advance_clock(Duration::from_millis(FULLSCREEN_BAR_IDLE_MS));
