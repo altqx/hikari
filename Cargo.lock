@@ -4601,6 +4601,7 @@ version = "0.1.0"
 name = "hikari-panel-explorer"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-ass",
@@ -4613,6 +4614,7 @@ dependencies = [
  "hikari-test-support",
  "hikari-theme",
  "hikari-workspace",
+ "notify",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
 ]
