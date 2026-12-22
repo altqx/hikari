@@ -4,7 +4,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, size,
 };
 use gpui_component::input::InputState;
-use hikari_settings::Tier;
+use hikari_settings::{Defaults, Tier};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use super::surface::{FieldError, GroupBox, popover_surface};
 use super::tier_chip::TierChip;
 use super::tier_save::TierSaveButton;
 use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar};
-use crate::adapters::I18nEntity;
+use crate::adapters::{I18nEntity, SettingsEntity};
 use crate::choose_styles::ChooseStylesPopover;
 use crate::overlays::{
     DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec, Modality,
@@ -30,6 +30,7 @@ use crate::popup_kit::{
     MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
 };
 use crate::seams_adapters::I18nHandle;
+use crate::{ColourPickerOptions, ColourPopover, TagColour};
 
 /// Set to open the control gallery next to the main window.
 pub const CONTROL_GALLERY_ENV: &str = "HIKARI_CONTROL_GALLERY";
@@ -37,6 +38,7 @@ pub const CONTROL_GALLERY_ENV: &str = "HIKARI_CONTROL_GALLERY";
 /// Every shared control in every state it can be put in without a pointer, for side-by-side
 /// comparison with the Qt app.
 pub struct ControlGallery {
+    colour: Entity<ColourPopover>,
     i18n: Entity<I18nEntity>,
     checks: [bool; 2],
     radio: usize,
@@ -104,8 +106,14 @@ impl ControlGallery {
             ]);
             picker
         });
+        let colour = {
+            let i18n = i18n.clone();
+            let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+            cx.new(|cx| ColourPopover::installed(i18n, settings, hikari_settings::WindowId(0), cx))
+        };
         let popover_date = cx.new(|cx| DatePicker::new(i18n.clone(), local_today(), window, cx));
         Self {
+            colour,
             i18n,
             checks: [true, false],
             radio: 0,
@@ -162,6 +170,7 @@ impl ControlGallery {
                     true,
                 ),
             ],
+            ..Default::default()
         };
         self.messages
             .update(cx, |host, cx| host.ask(spec, None, cx));
@@ -236,6 +245,11 @@ impl Render for ControlGallery {
                                 right: false,
                             }),
                     ),
+            )
+            .child(
+                Button::new("g-menu-button", ok.clone())
+                    .primary()
+                    .menu(t("main-window-details"), |_, _, _| {}),
             )
             .child(Button::new("g-danger", t("main-window-dismiss")).danger())
             .child(
@@ -614,7 +628,9 @@ impl Render for ControlGallery {
                                 "control-gallery",
                                 "select-lines-select-lines",
                                 g.text("select-lines-search-text", cx),
-                            );
+                            )
+                            .severity(NoticeSeverity::Warning)
+                            .detail(g.text("getting-started-help-getting-started-opens-the", cx));
                             g.dialogs.update(cx, |d, cx| d.open(spec, cx));
                         })
                     }
@@ -708,7 +724,22 @@ impl Render for ControlGallery {
                         )
                     }
                 }),
-            );
+            )
+            .child(
+                Button::new("g-colour", t("colours-more-colour-options")).on_click({
+                    let picker = self.colour.clone();
+                    move |_, _, cx| {
+                        picker.update(cx, |picker, cx| {
+                            picker.open_with(
+                                TagColour::rgb(0x9c, 0xdb, 0xc9),
+                                ColourPickerOptions::default(),
+                                cx,
+                            );
+                        });
+                    }
+                }),
+            )
+            .child(self.colour.clone());
 
         let body = div()
             .flex()

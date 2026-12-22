@@ -242,6 +242,7 @@ impl ChooseStylesPopover {
                 let count = self.counts.get(name).map(|count| {
                     div()
                         .flex_shrink_0()
+                        .mt(px(2.0))
                         .text_size(px(COUNT_TEXT))
                         .text_color(rgba(count_ink))
                         .child(count.to_string())
@@ -253,6 +254,7 @@ impl ChooseStylesPopover {
                     .aria_toggled(checked.into())
                     .w_full()
                     .h(px(ROW_HEIGHT))
+                    .pt(px(2.0))
                     .pl(px(3.0))
                     .pr(px(12.0))
                     .flex()
@@ -400,7 +402,7 @@ impl Render for ChooseStylesPopover {
         let mut search = TextField::new("choose-styles-search", &self.search)
             .aria_label(self.text("main-window-search-styles", cx));
         if let Some(icon) = icon_element("search", 16.0, c.muted, false, window, cx) {
-            search = search.leading(icon, 7.0, 28.0);
+            search = search.leading(icon, 7.0, 27.0);
         }
         let act = self.action_text.clone().map(|text| {
             div().flex().justify_end().child(
