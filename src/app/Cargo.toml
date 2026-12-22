@@ -48,6 +48,7 @@ hikari-export = { path = "../export" }
 hikari-ffms2 = { path = "../ffms2" }
 hikari-font-sys = { path = "../font-sys" }
 hikari-fonts-ui = { path = "../fonts-ui" }
+hikari-grid-core.workspace = true
 hikari-hotkeys.workspace = true
 hikari-hunspell = { path = "../hunspell" }
 hikari-keyframes.workspace = true
@@ -61,7 +62,6 @@ hikari-mkv-panel = { path = "../mkv-panel" }
 hikari-node-panel = { path = "../node-panel" }
 hikari-os-hooks.workspace = true
 hikari-package-info.workspace = true
-hikari-grid-core.workspace = true
 hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
 hikari-onboarding = { path = "../onboarding" }
