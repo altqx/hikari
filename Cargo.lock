@@ -3736,6 +3736,7 @@ dependencies = [
  "hikari-ass",
  "hikari-base64",
  "hikari-document",
+ "hikari-hotkeys",
  "hikari-line-measures",
  "hikari-net-sys",
  "hikari-perf",

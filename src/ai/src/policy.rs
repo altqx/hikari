@@ -1,3 +1,4 @@
+use crate::command_arguments::command_arguments_risk;
 use hikari_settings::find_setting;
 use hikari_settings::migrations::RENAMED_SETTINGS;
 use serde_json::{Value, json};
@@ -383,7 +384,12 @@ where
                 reason: "It runs a plugin's command.".to_owned(),
             };
         }
-        return named(RISKY_COMMANDS, command);
+        let named = named(RISKY_COMMANDS, command);
+        return if named.risk == Risk::None {
+            command_arguments_risk(params, safe_folders)
+        } else {
+            named
+        };
     }
     if operation == "plugins.run" {
         return RiskCheck {
