@@ -300,12 +300,16 @@ impl AudioPanelView {
     pub(super) fn on_canvas_hover(
         &mut self,
         hovered: &bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if *hovered {
-            return;
+        // gpui reports the pointer as gone on every key press
+        if !*hovered && !window.last_input_was_keyboard() {
+            self.pointer_left(cx);
         }
+    }
+
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
         self.pointer_over = false;
         self.hover_x = None;
         if std::mem::take(&mut self.split_hover) {
@@ -404,8 +408,13 @@ impl AudioPanelView {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = on_move.update(cx, |panel, cx| {
+                            let inside = panel
+                                .canvas_bounds
+                                .is_some_and(|bounds| bounds.contains(&event.position));
                             if panel.held.any() {
                                 panel.on_drag_move(event, cx);
+                            } else if panel.pointer_over && !inside {
+                                panel.pointer_left(cx);
                             }
                         });
                     }

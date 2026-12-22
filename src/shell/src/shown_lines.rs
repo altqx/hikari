@@ -12,3 +12,10 @@ impl Global for ShownLines {}
 pub fn shown_lines(cx: &App) -> Option<HashSet<LineId>> {
     cx.try_global::<ShownLines>().and_then(|s| (s.0)(cx))
 }
+
+/// Tells everyone observing [`ShownLines`] that the grid shows other lines now.
+pub fn shown_lines_changed(cx: &mut App) {
+    if cx.has_global::<ShownLines>() {
+        let _ = cx.global_mut::<ShownLines>();
+    }
+}

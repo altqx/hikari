@@ -28,8 +28,8 @@ use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
     CommandError, CommandRegistry, ContextMenuEvent, ContextMenuSpec, EmptyStateView, HotkeyWindow,
     I18nEntity, I18nHandle, KeymapChanged, KeymapEntity, KeymapHandle, LocaleChanged, MenuItem,
-    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, WorkspaceHandle,
-    active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
+    SettingsChanged, SettingsEntity, SettingsHandle, SharedSessionHandle, ShownLines,
+    WorkspaceHandle, active_theme, colour_to_rgba, context_menu_for, open_button_shortcut_gesture,
     show_context_menu, shown_keys, shown_lines,
 };
 use hikari_theme::ThemeRole;
@@ -348,6 +348,7 @@ pub struct AudioPanelView {
     _settings_sub: Option<Subscription>,
     _session_sub: Option<Subscription>,
     _keymap_sub: Option<Subscription>,
+    _shown_lines_sub: Option<Subscription>,
     _context_menu_sub: Option<Subscription>,
     live: LiveSession,
     hidden_lines: HashSet<LineId>,
@@ -479,6 +480,7 @@ impl AudioPanelView {
             _settings_sub: None,
             _session_sub: None,
             _keymap_sub: None,
+            _shown_lines_sub: None,
             _context_menu_sub: None,
             live: LiveSession {
                 active_idx: -1,
@@ -512,6 +514,10 @@ impl AudioPanelView {
                     cx.notify();
                 })
             });
+        panel._shown_lines_sub = Some(cx.observe_global::<ShownLines>(|this, cx| {
+            this.hidden_lines_stale = true;
+            cx.notify();
+        }));
         panel.register_commit_option_commands(cx);
         panel.sync_audio_from_shared();
         panel
