@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use std::time::Instant;
 
+use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId,
@@ -2546,6 +2547,38 @@ impl ProblemsPanelView {
         row
     }
 
+    fn spoken_entry(&self, entry: &ProblemListEntry, cx: &App) -> String {
+        let word = |id: &str| self.tr(id, cx).to_string();
+        let line = if entry.row > 0 {
+            self.tr_with("qc-notes-line-4b03238c", cx, |a| {
+                a.set("arg1", FluentValue::from(entry.row.to_string()));
+            })
+        } else {
+            word("qc-notes-no-line-3334412b")
+        };
+        match entry.kind {
+            ProblemEntryKind::Note => {
+                let done = word(if entry.done {
+                    "qc-notes-done-e7ee4e3d"
+                } else {
+                    "qc-notes-not-done"
+                });
+                let (time, section) = (entry.time_text.clone(), entry.section.clone());
+                [time, section, line, entry.text.clone(), done].join(", ")
+            }
+            ProblemEntryKind::Problem => {
+                let severity = word(match entry.severity {
+                    ProblemSeverity::Error => "qc-notes-error",
+                    ProblemSeverity::Warning => "qc-notes-warning",
+                    ProblemSeverity::Info => "qc-notes-info-7e9ae60d",
+                    ProblemSeverity::Hint => "qc-notes-hint",
+                });
+                let (message, source) = (entry.message.clone(), entry.source_name.clone());
+                [line, severity, message, source].join(", ")
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn entry_row(
         &mut self,
@@ -2571,6 +2604,8 @@ impl ProblemsPanelView {
         let menu_key = entry.key.clone();
         let mut row = div()
             .id(("qcNotesRow", at))
+            .role(Role::ListItem)
+            .aria_label(self.spoken_entry(entry, cx))
             .flex_none()
             .flex()
             .flex_row_for(dir)
@@ -2935,6 +2970,8 @@ impl Render for ProblemsPanelView {
         if listed {
             let mut list = div()
                 .id("qcNotesList")
+                .role(Role::List)
+                .aria_label(self.tr("qc-notes-problems", cx))
                 .track_focus(&self.focus_handle)
                 .size_full()
                 .flex()
@@ -2950,6 +2987,9 @@ impl Render for ProblemsPanelView {
                     group = Some(entry.group.as_str());
                     list = list.child(
                         div()
+                            .id(("qcNotesGroup", at))
+                            .role(Role::Heading)
+                            .aria_label(entry.group.clone())
                             .flex_none()
                             .pt(px(8.0))
                             .pb(px(4.0))
