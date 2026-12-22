@@ -132,6 +132,7 @@ pub(crate) fn open_video_in_new_tab(video: PathBuf, cx: &mut App) {
 fn give_tab_video(document: DocumentId, video: PathBuf, cx: &mut App) {
     let video = media_path(video).to_string_lossy().into_owned();
     update_tab_media(document, cx, |media| media.set_video(video));
+    reopen_tab_media(document, MediaFile::Video, cx);
 }
 
 /// Swaps the loaded media when another document has become the current one.

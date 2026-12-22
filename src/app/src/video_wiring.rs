@@ -1021,6 +1021,25 @@ mod tests {
             shown(),
             Some((media_path(PathBuf::from("/v/first.mkv")), 10))
         );
+
+        let [third, fourth] = cx.update(|cx| {
+            [("/v/3.ass", "/v/3.mkv"), ("/v/4.ass", "/v/4.mkv")].map(|(subtitles, video)| {
+                pair_launch_video(PathBuf::from(subtitles), PathBuf::from(video), cx);
+                let loaded = load_subtitle(b"[Events]\n", "ass").expect("script");
+                workspace.update(cx, |workspace, cx| {
+                    let document = SubtitleDocument::new(loaded.document);
+                    let tab = workspace.create_unsaved(document, cx);
+                    workspace.set_destination(tab, Some(PathBuf::from(subtitles)), cx);
+                    tab
+                })
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
+        show(third, cx);
+        assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/3.mkv"))));
+        show(fourth, cx);
+        assert_eq!(live.path(), Some(media_path(PathBuf::from("/v/4.mkv"))));
     }
 
     #[gpui::test]
