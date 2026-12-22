@@ -21,7 +21,9 @@ pub use bridge::{
     ThemeTokens, build_init_script, locale_push_script, open_page_script,
     panel_message_push_script, parse_ipc_envelope, reply_script, theme_push_script,
 };
-pub use controller::{PanelLifecycleState, SessionEvent, SharedApiBridge, WebViewPanelSession};
+pub use controller::{
+    PanelLifecycleState, SessionEvent, SharedApiBridge, ViewRequest, WebViewPanelSession,
+};
 pub use ledger::{LoadedPanelsLedger, MAX_LEDGER_BYTES};
 pub use limits::{LIMITS_MISSING_ERROR, LimitsProof, LimitsToken};
 pub use platform::{

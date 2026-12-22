@@ -68,32 +68,28 @@ impl<'a> Panel<'a> {
     }
 
     fn show(&mut self) {
+        let mut start = self.backend.begin_start();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while let Some(false) = start.as_mut().map(|start| start.poll().unwrap()) {
+            assert!(Instant::now() < deadline, "the engine never started");
+            window::pump();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
+        let request = self
+            .session
+            .request_view(bounds, self.backend, &LineCount)
+            .unwrap();
         let sender = self.sender.clone();
         let callbacks = WebViewCallbacks {
             on_ipc: Arc::new(move |raw| drop(sender.send(raw))),
             ..WebViewCallbacks::default()
         };
-        let bounds = LogicalRect::new(0.0, 0.0, 400.0, 300.0);
-        self.session.show(
-            self.parent,
-            bounds,
-            self.backend,
-            callbacks,
-            &LineCount,
-            None,
-        );
+        let created = self
+            .backend
+            .create_child(self.parent, request.config.clone(), callbacks);
+        self.session.take_view(request, created, &LineCount, None);
         assert_eq!(self.session.load_error(), None);
-    }
-
-    fn show_when_the_engine_runs(&mut self) {
-        self.show();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while self.session.engine_starting() {
-            assert!(Instant::now() < deadline, "the engine never started");
-            window::pump();
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        self.show();
     }
 
     fn next_event(&mut self) -> SessionEvent {
@@ -164,7 +160,7 @@ fn a_panel_page_opens_but_reaches_no_network_downloads_or_devices(parent: RawWin
 
     let mut panel = Panel::new(parent, &WryWebViewBackend, root.clone());
     let started = Instant::now();
-    panel.show_when_the_engine_runs();
+    panel.show();
     assert_eq!(panel.next_event(), SessionEvent::LimitsChecked(true));
     eprintln!("the limits check took {:?}", started.elapsed());
     panel.session.open_checked_page(&LineCount, None);

@@ -7,10 +7,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
-    Render, RenderImage, SharedString, Styled as _, Subscription, Window, WindowId, canvas, div,
-    img, px, size,
+    App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Render, RenderImage, SharedString, Styled as _, Subscription, Task, Window, WindowId,
+    canvas, div, img, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPanelMeta, Panel, PanelEvent, PanelInfo, PanelState,
@@ -24,7 +24,8 @@ use hikari_shell::{
 };
 use hikari_webview_core::{
     DisplaySupport, ForwardedShortcut, LoadedPanelsLedger, LogicalRect, PanelLifecycleState,
-    SessionEvent, WebViewCallbacks, WebViewPanelSession, current_os_release, detect_support,
+    SessionEvent, ViewRequest, WebViewBackend, WebViewCallbacks, WebViewHandle,
+    WebViewPanelSession, WebViewStart, current_os_release, detect_support,
     xwayland_relaunch_command,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -36,6 +37,21 @@ use crate::{
 };
 
 const LOADING_TEXT_DELAY: Duration = Duration::from_millis(300);
+
+async fn engine_started(
+    backend: &dyn WebViewBackend,
+    cx: &mut AsyncApp,
+) -> Result<Option<Box<dyn WebViewStart>>, String> {
+    let Some(mut start) = backend.begin_start() else {
+        return Ok(None);
+    };
+    while !start.poll()? {
+        cx.background_executor()
+            .timer(Duration::from_millis(8))
+            .await;
+    }
+    Ok(Some(start))
+}
 
 struct SnapshotReady {
     image: Option<Arc<RenderImage>>,
@@ -49,8 +65,9 @@ pub struct WebViewPanelView {
     window_id: WindowId,
     hook_key: String,
     session: WebViewPanelSession,
-    ipc_tx: Arc<dyn Fn(String) + Send + Sync>,
-    ipc_rx: Receiver<String>,
+    ipc_tx: Sender<(u64, String)>,
+    ipc_rx: Receiver<(u64, String)>,
+    creating: Option<Task<()>>,
     snap_tx: Sender<SnapshotReady>,
     snap_rx: Receiver<SnapshotReady>,
     last_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -62,7 +79,6 @@ pub struct WebViewPanelView {
     clear_snapshot_after_frames: u32,
     scale_factor: f32,
     closed: bool,
-    engine_answered: bool,
     opening_since: Option<Instant>,
     loading_shown: bool,
     last_capture_us: u64,
@@ -118,10 +134,7 @@ impl WebViewPanelView {
             WebViewPanelSession::new(spec, support, None, theme, locale)
         };
 
-        let (raw_ipc_tx, ipc_rx) = mpsc::channel::<String>();
-        let ipc_tx: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |msg| {
-            let _ = raw_ipc_tx.send(msg);
-        });
+        let (ipc_tx, ipc_rx) = mpsc::channel();
         let (snap_tx, snap_rx) = mpsc::channel::<SnapshotReady>();
 
         let mut subscriptions = Vec::new();
@@ -201,6 +214,7 @@ impl WebViewPanelView {
             session,
             ipc_tx,
             ipc_rx,
+            creating: None,
             snap_tx,
             snap_rx,
             last_bounds: Rc::new(RefCell::new(None)),
@@ -212,7 +226,6 @@ impl WebViewPanelView {
             clear_snapshot_after_frames: 0,
             scale_factor,
             closed: false,
-            engine_answered: false,
             opening_since: None,
             loading_shown: false,
             last_capture_us: 0,
@@ -288,11 +301,12 @@ impl WebViewPanelView {
         .is_some()
     }
 
-    fn make_callbacks(&self) -> WebViewCallbacks {
+    fn make_callbacks(&self, view_number: u64) -> WebViewCallbacks {
+        let ipc = self.ipc_tx.clone();
         let nav = Arc::clone(&self.blocked_navigations);
         let popups = Arc::clone(&self.blocked_popups);
         WebViewCallbacks {
-            on_ipc: Arc::clone(&self.ipc_tx),
+            on_ipc: Arc::new(move |raw| drop(ipc.send((view_number, raw)))),
             on_blocked_navigation: Arc::new(move |_| {
                 nav.fetch_add(1, Ordering::Relaxed);
             }),
@@ -328,36 +342,44 @@ impl WebViewPanelView {
         let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
             return;
         };
-        let Some((backend, bridge, ledger)) = cx.try_global::<WebViewRuntime>().map(|rt| {
-            (
-                Arc::clone(&rt.backend),
-                Arc::clone(&rt.bridge),
-                Arc::clone(&rt.ledger),
-            )
-        }) else {
+        let Some((backend, bridge)) = cx
+            .try_global::<WebViewRuntime>()
+            .map(|rt| (Arc::clone(&rt.backend), Arc::clone(&rt.bridge)))
+        else {
             return;
         };
-        let callbacks = self.make_callbacks();
-        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
-        let warning = self.session.show(
-            parent,
-            to_logical_rect(bounds),
-            backend.as_ref(),
-            callbacks,
-            bridge.as_ref(),
-            Some(&mut ledger_guard),
-        );
-        drop(ledger_guard);
-        if let Some(msg) = warning {
-            bridge.log_panel_warning(
-                &self.session.spec().plugin_id,
-                &self.session.spec().title,
-                &msg,
-            );
-        }
-        if !self.session.is_opening() {
-            cx.notify();
-        }
+        let bounds = to_logical_rect(bounds);
+        let Some(request) = self
+            .session
+            .request_view(bounds, backend.as_ref(), bridge.as_ref())
+        else {
+            if !self.session.is_opening() {
+                cx.notify();
+            }
+            return;
+        };
+        let callbacks = self.make_callbacks(request.number());
+        self.creating = Some(cx.spawn(async move |this, cx| {
+            let started = engine_started(backend.as_ref(), cx).await;
+            let wanted = this.read_with(cx, |view, _| view.session.wants(&request));
+            if !matches!(wanted, Ok(true)) {
+                return;
+            }
+            let created = started
+                .and_then(|_start| backend.create_child(parent, request.config.clone(), callbacks));
+            let _ = this.update(cx, |view, cx| view.take_view(request, created, cx));
+        }));
+    }
+
+    fn take_view(
+        &mut self,
+        request: ViewRequest,
+        created: Result<Box<dyn WebViewHandle>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_ledger(cx, |session, bridge, ledger| {
+            session.take_view(request, created, bridge, ledger)
+        });
     }
 
     /// Triggers an explicit reload (from `"Load again"` on a held or errored panel).
@@ -366,36 +388,14 @@ impl WebViewPanelView {
         let bounds = self.last_bounds.borrow().unwrap_or_else(|| {
             Bounds::new(gpui::point(px(0.0), px(0.0)), size(px(400.0), px(300.0)))
         });
-        let Some(parent) = Self::raw_parent_or_synthetic(window, self.session.support()) else {
+        let Some(bridge) = cx
+            .try_global::<WebViewRuntime>()
+            .map(|rt| Arc::clone(&rt.bridge))
+        else {
             return;
         };
-        let Some((backend, bridge, ledger)) = cx.try_global::<WebViewRuntime>().map(|rt| {
-            (
-                Arc::clone(&rt.backend),
-                Arc::clone(&rt.bridge),
-                Arc::clone(&rt.ledger),
-            )
-        }) else {
-            return;
-        };
-        let callbacks = self.make_callbacks();
-        let mut ledger_guard = ledger.lock().unwrap_or_else(|e| e.into_inner());
-        let warning = self.session.load_again(
-            parent,
-            to_logical_rect(bounds),
-            backend.as_ref(),
-            callbacks,
-            bridge.as_ref(),
-            Some(&mut ledger_guard),
-        );
-        drop(ledger_guard);
-        if let Some(msg) = warning {
-            bridge.log_panel_warning(
-                &self.session.spec().plugin_id,
-                &self.session.spec().title,
-                &msg,
-            );
-        }
+        self.session.load_again(bridge.as_ref());
+        self.ensure_shown(bounds, window, cx);
         cx.notify();
     }
 
@@ -457,6 +457,7 @@ impl WebViewPanelView {
 
     fn teardown(&mut self, cx: &mut App) {
         self.closed = true;
+        self.creating = None;
         *self.pending_show_bounds.borrow_mut() = None;
         let tokens = std::mem::take(&mut self.pending_prepare_tokens);
         if let Some(occ) = self.occlusion_entity.take() {
@@ -555,6 +556,9 @@ impl WebViewPanelView {
             self.refuse_without_limits(cx);
         }
         self.follow_opening(Instant::now(), cx);
+        if self.pending_show_bounds.borrow().is_some() && !self.session.is_opening() {
+            cx.notify();
+        }
 
         if self.waiting_park_after_paint {
             if self.snapshot_painted_frames >= 2 {
@@ -575,10 +579,6 @@ impl WebViewPanelView {
     }
 
     fn follow_opening(&mut self, now: Instant, cx: &mut Context<Self>) {
-        let engine_answered = self.session.engine_answered();
-        let show_again = engine_answered && !self.engine_answered;
-        self.engine_answered = engine_answered;
-
         self.opening_since = self
             .session
             .is_opening()
@@ -586,7 +586,7 @@ impl WebViewPanelView {
         let loading = self
             .opening_since
             .is_some_and(|since| now.duration_since(since) >= LOADING_TEXT_DELAY);
-        if show_again || loading != self.loading_shown {
+        if loading != self.loading_shown {
             self.loading_shown = loading;
             cx.notify();
         }
@@ -610,7 +610,13 @@ impl WebViewPanelView {
             return;
         };
         let now = Instant::now();
-        while let Ok(raw) = self.ipc_rx.try_recv() {
+        if self.session.is_requesting() {
+            return;
+        }
+        while let Ok((view_number, raw)) = self.ipc_rx.try_recv() {
+            if !self.session.is_current_view(view_number) {
+                continue;
+            }
             if let Some(event) = self.session.handle_ipc_raw(&raw, now, bridge.as_ref()) {
                 match event {
                     SessionEvent::Shortcut(sc) => {
@@ -1048,4 +1054,107 @@ fn to_logical_rect(bounds: Bounds<Pixels>) -> LogicalRect {
         f32::from(bounds.size.width),
         f32::from(bounds.size.height),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+    use hikari_plugin_protocol::{PanelArea, PluginRpcError, TrustTier};
+    use hikari_webview_core::{FakeWebViewBackend, LimitsProof, WebViewCreateConfig};
+
+    thread_local! {
+        static APP: RefCell<Option<AsyncApp>> = const { RefCell::new(None) };
+    }
+
+    /// Runs an app task inside `create_child`, like WebView2 while it waits.
+    struct BackendThatRunsTasks(FakeWebViewBackend);
+
+    impl WebViewBackend for BackendThatRunsTasks {
+        fn name(&self) -> &'static str {
+            self.0.name()
+        }
+
+        fn uses_https_scheme(&self) -> bool {
+            self.0.uses_https_scheme()
+        }
+
+        fn create_child(
+            &self,
+            parent: RawWindowHandle,
+            config: WebViewCreateConfig,
+            callbacks: WebViewCallbacks,
+        ) -> Result<Box<dyn WebViewHandle>, String> {
+            let app = APP.with_borrow(|app| app.clone().unwrap());
+            app.update(|cx| cx.refresh_windows());
+            self.0.create_child(parent, config, callbacks)
+        }
+
+        fn limits_proof(&self) -> &LimitsProof {
+            self.0.limits_proof()
+        }
+    }
+
+    struct NoApi;
+
+    impl PluginApiBridge for NoApi {
+        fn dispatch_rpc(&self, _: &str, method: &str, _: Value) -> Result<Value, PluginRpcError> {
+            Err(PluginRpcError::unknown_operation(method))
+        }
+    }
+
+    fn next_tick(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(9));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_panel_opens_while_other_tasks_use_the_app(cx: &mut TestAppContext) {
+        APP.set(Some(cx.to_async()));
+        let root = std::env::temp_dir().join(format!("hikari-panel-view-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("panel.html"), "<p>panel</p>").unwrap();
+        let backend = Arc::new(BackendThatRunsTasks(
+            FakeWebViewBackend::with_unchecked_limits(false),
+        ));
+        let (runtime, _) = WebViewRuntime::new(
+            backend.clone(),
+            Arc::new(NoApi),
+            root.join("plugin-panels.json"),
+        );
+        cx.update(|cx| cx.set_global(runtime.with_support_override(DisplaySupport::ReadyX11)));
+        let spec = WebViewPanelSpec {
+            plugin_id: "com.example.board".into(),
+            panel_id: "board".into(),
+            dock_id: "plugin:com.example.board/board".into(),
+            title: "Board".into(),
+            icon: None,
+            area: PanelArea::Right,
+            minimum_size: (220, 100),
+            entry: "panel.html".into(),
+            plugin_root: root.clone(),
+            version: "1.0.0".into(),
+            trust: TrustTier::Unrestricted,
+        };
+        let i18n = cx.new(|_| I18nEntity::bundled());
+        let (panel, cx) =
+            cx.add_window_view(|window, cx| WebViewPanelView::new(spec, i18n, window, cx));
+        let tell = |cx: &mut VisualTestContext, message: &str| {
+            backend.0.emit_ipc(0, message);
+            next_tick(cx);
+        };
+
+        next_tick(cx);
+        assert_eq!(backend.0.records().len(), 1);
+        tell(cx, r#"{"kind":"limits_checked","contained":true}"#);
+        assert!(panel.read_with(cx, |panel, _| panel.has_live_webview()));
+        assert!(!panel.read_with(cx, |panel, _| panel.session.is_open()));
+        tell(cx, r#"{"kind":"page_opened"}"#);
+        assert!(panel.read_with(cx, |panel, _| panel.session.is_open()));
+        assert_eq!(backend.0.records().len(), 1);
+
+        panel.update(cx, |panel, cx| panel.close_panel(cx));
+        APP.set(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
