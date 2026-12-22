@@ -15,7 +15,7 @@ use hikari_document::{
     LoadEvent, LoadHandle, LoadProgress, Loaded, PlaybackCursor, ReloadTarget, SaveCompletion,
     SaveOptions, SavePlan, SaveRefusal, SaveSnapshot, SaveStatus, Selection, SessionDiff,
     SessionEvent, SessionGenerations, SharedLine, SharedSessionState, StagedOpen, SubtitleDocument,
-    SubtitleFormat, WakeFn, start_background_load_with_options,
+    SubtitleFormat, WakeFn, WriteOutcome, start_background_load_with_options,
 };
 use hikari_i18n::{FluentArgs, I18n, Pseudo, first_start_language, resolve};
 use hikari_settings::{
@@ -1001,7 +1001,8 @@ impl DocumentSessionEntity {
         self.active_load.as_ref().map(|l| l.handle.clone())
     }
 
-    pub fn replace_session(&mut self, session: DocumentSession, cx: &mut Context<Self>) {
+    pub fn replace_session(&mut self, mut session: DocumentSession, cx: &mut Context<Self>) {
+        session.set_protected(self.session.is_protected());
         self.session = session;
         let events = self.session.drain_events();
         cx.emit(DocumentSessionChanged {
@@ -1638,6 +1639,18 @@ impl WorkspaceEntity {
 
     pub fn last_save(&self, id: DocumentId) -> Option<SaveStatus> {
         self.meta.get(&id).and_then(|entry| entry.last_save)
+    }
+
+    /// The status bar text for a document's last save, or `None` when there is nothing to say.
+    pub fn save_status_ftl(&self, id: DocumentId, cx: &App) -> Option<&'static str> {
+        Some(match self.last_save(id)?.outcome {
+            None => "editor-saving",
+            Some(WriteOutcome::Written) if self.session(id, cx)?.is_dirty() => return None,
+            Some(WriteOutcome::Written) => "editor-saved",
+            Some(WriteOutcome::DurabilityUncertain) => "editor-saved-the-disk-could-not",
+            Some(WriteOutcome::Cancelled) => "editor-save-cancelled-nothing-was-written",
+            Some(WriteOutcome::Failed) => "editor-save-failed-the-file-on",
+        })
     }
 
     pub fn create_new(&mut self, cx: &mut Context<Self>) -> DocumentId {

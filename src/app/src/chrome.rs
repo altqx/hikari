@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::banners::{self, BannerStrip};
 use crate::lifecycle::Wording;
+use crate::panels::{current_preset, current_saved_layout, layout_rows};
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle,
     Focusable as _, Global, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -33,7 +34,7 @@ use hikari_shell::{
     KeymapHandle, LAYOUT_PRESETS, LayoutDirection, LocaleDirectionExt as _, MenuBarEvent,
     MenuBarHost, SettingsHandle, TabId, ToastHandle, ToastLevel, ToolButtonState, ViewTabId,
     WorkspaceChanged, WorkspaceHandle, active_theme, colour_to_rgba, icon_tool_button,
-    keep_shell_keys_reachable, layout_menu_items, text_tooltip, type_role_size,
+    keep_shell_keys_reachable, text_tooltip, type_role_size,
 };
 use hikari_spelling_ui::SpellingServiceHandle;
 use hikari_theme::ThemeMetrics;
@@ -516,19 +517,22 @@ impl WindowChrome {
         } else {
             Point::new(bounds.right() - px(LAYOUT_MENU_WIDTH), bounds.bottom())
         };
-        let spec = ContextMenuSpec::new(anchor, layout_menu_items());
+        let spec = ContextMenuSpec::new(anchor, layout_rows(cx));
         self.context_menu
             .update(cx, |menu, cx| menu.open_anchored(spec, bounds, cx));
     }
 
     fn layout_label(cx: &App) -> (SharedString, bool) {
         let reg = cx.global::<CommandRegistry>();
-        let ftl = LAYOUT_PRESETS
-            .iter()
-            .find(|(_, command, _)| reg.is_checked(command, cx))
-            .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
         let locked = reg.is_checked("GLOBAL_TOGGLE_LOCK_LAYOUT", cx);
-        let label = cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned();
+        let label = current_saved_layout(cx).unwrap_or_else(|| {
+            let preset = current_preset(cx).unwrap_or_default();
+            let ftl = LAYOUT_PRESETS
+                .iter()
+                .find(|(name, _, _)| *name == preset)
+                .map_or(LAYOUT_PRESETS[0].2, |(_, _, ftl)| ftl);
+            cx.global::<I18nHandle>().0.read(cx).get(ftl).into_owned()
+        });
         (label.into(), locked)
     }
 

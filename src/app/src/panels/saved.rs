@@ -291,6 +291,37 @@ pub(crate) enum LayoutNotice {
     SavedTooLarge,
 }
 
+impl LayoutNotice {
+    pub(crate) fn text(&self, i18n: &I18n) -> String {
+        let shown = |path: &Path| path.display().to_string();
+        let about = |id, path: &Path| with_arg(i18n, id, shown(path));
+        match self {
+            Self::PanelLayoutKept { problem, kept } => with_args(
+                i18n,
+                "workspace-the-saved-panel-layout-was",
+                &[i18n.get(problem).into_owned(), shown(kept)],
+            ),
+            Self::PanelLayoutLocked { path } => about("workspace-the-saved-panel-layout-at", path),
+            Self::PanelLayoutNotWritten { path } => {
+                about("workspace-the-panel-layout-could-not", path)
+            }
+            Self::SavedKept { problem, kept } => with_args(
+                i18n,
+                "workspace-the-saved-layouts-were-not-2d9ef722",
+                &[problem.clone(), shown(kept)],
+            ),
+            Self::SavedSkipped { kept } => about("workspace-some-saved-layouts-were-not", kept),
+            Self::SavedLocked { path } => about("workspace-the-saved-layouts-at-could", path),
+            Self::SavedNotWritten { path } => about("workspace-the-saved-layouts-could-not", path),
+            Self::SavedTooLarge => with_arg(
+                i18n,
+                "workspace-the-saved-layouts-were-not-7b0a3cf2",
+                MAX_LAYOUT_BYTES.to_string(),
+            ),
+        }
+    }
+}
+
 pub(crate) fn keep_aside(path: &Path) -> Option<PathBuf> {
     let kept = with_suffix(path, UNREADABLE_SUFFIX);
     fs::copy(path, &kept).ok().map(|_| kept)
@@ -538,6 +569,10 @@ impl SavedLayouts {
         if !self.notices.contains(&notice) {
             self.notices.push(notice);
         }
+    }
+
+    pub(crate) fn notices(&self) -> &[LayoutNotice] {
+        &self.notices
     }
 
     pub(crate) fn dismiss_notices(&mut self) {

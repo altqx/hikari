@@ -137,6 +137,7 @@ pub fn plan_convert(
         &ImportOptions {
             source_filename: Some(&file_name),
             seed: None,
+            generators_as_lines: true,
         },
     )
     .map_err(ConvertError::Import)?;

@@ -14,7 +14,7 @@ use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, Modality,
     Need, SettingsHandle, TabId, ToastHandle, ToastLevel, ViewTabId, WorkspaceHandle,
     apply_unapplied_work, command_window, commit_pending_edits, discard_unapplied_work,
-    has_unapplied_work, next_shell_window, shell_window_of,
+    has_unapplied_work, next_shell_window, set_save_document, shell_window_of,
 };
 use hikari_tools_ui::{translation_mode_on, turn_off_translation_mode_of};
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use super::dialog_window::{
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
 use super::saving::{
-    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, tab_title,
+    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, save_then, tab_title,
 };
 use super::view_close;
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
@@ -1066,11 +1066,12 @@ pub(crate) fn admit_window_close(closing: gpui::WindowId, cx: &mut App) -> bool 
 }
 
 pub(crate) fn register(cx: &mut App) {
+    set_save_document(save_then, cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_SAVE_SUBS_AS", |_, window, cx| {
             save_as(
                 document_to_save(window.as_deref(), cx)?,
-                Box::new(|_| {}),
+                Box::new(|_, _| {}),
                 cx,
             );
             Ok(json!({ "picker": true }))
@@ -1079,7 +1080,7 @@ pub(crate) fn register(cx: &mut App) {
             let id = document_to_save(window.as_deref(), cx)?;
             let picker = turn_off_translation_mode_of(id, cx);
             if picker {
-                save_as(id, Box::new(|_| {}), cx);
+                save_as(id, Box::new(|_, _| {}), cx);
             }
             Ok(json!({ "picker": picker }))
         });
@@ -1158,7 +1159,7 @@ mod tests {
         DocumentSessionEntity, FileDialogBackend, FileDialogCallback, FileDialogOutcome,
         FileDialogService, I18nEntity, I18nHandle, OpenFileRequest, OpenFolderRequest,
         SaveFileRequest, TabView, UnappliedWork, ViewTabState, WorkspaceEntity,
-        install_shell_globals, open_view_tab, register_unapplied_work,
+        install_shell_globals, open_view_tab, register_unapplied_work, save_document_then,
     };
 
     use super::*;
@@ -1341,6 +1342,58 @@ mod tests {
                 "the line stays unfinished until the answer"
             );
         });
+        std::fs::remove_dir_all(&folder).expect("clean up");
+    }
+
+    #[gpui::test]
+    fn a_save_for_another_command_answers_once(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hikari-save-then-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("saved.ass");
+        let ws = cx.update(|cx| {
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let ws = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(ws.clone()));
+            crate::document_commands::register_document_commands(cx);
+            register(cx);
+            ws
+        });
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let save = |cx: &mut TestAppContext| {
+            let answers = Rc::clone(&answers);
+            cx.update(|cx| {
+                let id = ws.update(cx, |ws, cx| ws.create_new(cx));
+                save_document_then(id, move |saved, _| answers.borrow_mut().push(saved), cx);
+                id
+            })
+        };
+
+        save(cx);
+        cx.run_until_parked();
+        assert!(answers.borrow().is_empty(), "still choosing a file");
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "cancelled");
+
+        let closed = save(cx);
+        cx.update(|cx| ws.update(cx, |ws, cx| ws.close(closed, cx)));
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "closed in the meantime");
+        assert!(!path.exists());
+
+        save(cx);
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [true]);
+        assert!(path.exists());
+
+        cx.update(|cx| set_save_document(|_, answer, _| drop(answer), cx));
+        save(cx);
+        cx.run_until_parked();
+        assert_eq!(answers.take(), [false], "the question went away unanswered");
         std::fs::remove_dir_all(&folder).expect("clean up");
     }
 

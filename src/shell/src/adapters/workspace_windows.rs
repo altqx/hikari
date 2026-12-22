@@ -221,7 +221,7 @@ impl WorkspaceEntity {
             });
         });
         if self.reference.is_some_and(|id| removed.contains(&id)) {
-            self.reference = None;
+            self.assign_reference(None, cx);
             cx.emit(WorkspaceChanged::Reference(None));
         }
         if window == self.active_window {
@@ -295,7 +295,7 @@ impl WorkspaceEntity {
 
     fn end_active_reference(&mut self, cx: &mut Context<Self>) {
         if self.reference.is_some() && self.reference == self.active {
-            self.end_reference();
+            self.end_reference(cx);
             cx.emit(WorkspaceChanged::Reference(None));
         }
     }

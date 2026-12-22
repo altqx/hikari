@@ -33,6 +33,7 @@ impl<'a, 'b> PanelsPort<'a, 'b> {
             RefCell::new(
                 statuses
                     .into_iter()
+                    .filter(|status| status.in_api)
                     .map(|status| PanelState {
                         id: status.panel,
                         title: status.title.to_string(),
