@@ -1,10 +1,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, EntityId,
-    IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, Rgba, SharedString, Stateful,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px,
+    ImageSource, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage,
+    Rgba, SharedString, Stateful, Window, anchored, canvas, deferred, div, img, point, prelude::*,
+    px,
 };
 use hikari_shell::{active_theme, colour_to_rgba};
 use hikari_theme::{Colour, IconBridge, Roles, ThemeMetrics};
@@ -180,6 +182,32 @@ pub(crate) fn bounds_probe(cell: BoundsCell, notify: Option<EntityId>) -> impl I
     .top_0()
     .left_0()
     .size_full()
+}
+
+pub(crate) fn fit(b: Bounds<Pixels>, width: i32, height: i32) -> (f32, f32, f32) {
+    let ix = f32::from(b.origin.x) + 1.0;
+    let iy = f32::from(b.origin.y) + 1.0;
+    let iw = (f32::from(b.size.width) - 2.0).max(1.0);
+    let ih = (f32::from(b.size.height) - 2.0).max(1.0);
+    let zoom = (iw / width.max(1) as f32).min(ih / height.max(1) as f32);
+    let left = ix + (iw - width as f32 * zoom) / 2.0;
+    let top = iy + (ih - height as f32 * zoom) / 2.0;
+    (zoom, left, top)
+}
+
+pub(crate) fn fitted_picture(
+    image: &Arc<RenderImage>,
+    b: Bounds<Pixels>,
+    width: i32,
+    height: i32,
+) -> impl IntoElement + use<> {
+    let (zoom, left, top) = fit(b, width, height);
+    img(ImageSource::Render(image.clone()))
+        .absolute()
+        .left(px(left) - b.origin.x)
+        .top(px(top) - b.origin.y)
+        .w(px(width as f32 * zoom))
+        .h(px(height as f32 * zoom))
 }
 
 #[derive(Clone)]

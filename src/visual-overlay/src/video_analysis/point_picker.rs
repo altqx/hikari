@@ -3,9 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, Focusable,
-    ImageSource, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    Pixels, Point, Render, SharedString, StyledImage as _, Subscription, Window, div, img,
-    prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
 use hikari_shell::controls::{Button, CheckBox, FieldError, SpinBox, SpinBoxEvent, TextField};
@@ -15,7 +14,7 @@ use hikari_video::analysis::{FramePoint, KeyColour};
 use super::{Mode, Problem, VideoAnalysis, key_rgba, problem_text};
 use crate::motion_window::tr;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture};
 
 pub(super) const NATURAL_WIDTH: f32 = 584.0;
 pub(super) const SPIN_WIDTH: f32 = 96.0;
@@ -86,16 +85,6 @@ impl PointPicker {
     }
 }
 
-fn fit(bounds: Bounds<Pixels>, width: i32, height: i32) -> (f32, f32, f32) {
-    let (room_x, room_y) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let zoom = (room_x / width.max(1) as f32)
-        .min(room_y / height.max(1) as f32)
-        .max(f32::EPSILON);
-    let left = f32::from(bounds.origin.x) + (room_x - width as f32 * zoom) / 2.0;
-    let top = f32::from(bounds.origin.y) + (room_y - height as f32 * zoom) / 2.0;
-    (zoom, left, top)
-}
-
 impl Render for PointPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
@@ -145,13 +134,12 @@ impl Render for PointPicker {
                 .border(px(width))
         };
         frame = frame
-            .child(
-                div().absolute().inset_0().child(
-                    img(ImageSource::Render(still.image.clone()))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
-            )
+            .child(fitted_picture(
+                &still.image,
+                bounds,
+                still.width,
+                still.height,
+            ))
             .child(ring(13.0, 2.0).border_color(gpui::black()))
             .child(ring(11.0, 1.0).border_color(gpui::white()));
         frame

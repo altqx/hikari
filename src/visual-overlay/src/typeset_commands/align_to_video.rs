@@ -5,10 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, Global, ImageSource,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
-    Point, Render, RenderImage, Rgba, SharedString, StyledImage as _, Task, Window, div, img,
-    prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, FocusHandle, Focusable, Global, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
+    Rgba, SharedString, Task, Window, div, prelude::*, px,
 };
 use hikari_document::CommandRefusal;
 use hikari_i18n::FluentArgs;
@@ -28,7 +27,7 @@ use crate::dialog_kit::{DialogHandle, push_button, spin_box};
 use crate::host::editable_session_entity;
 use crate::video_analysis::AnalysisDecoders;
 use crate::views::translate;
-use crate::widgets::{BoundsCell, Palette, bounds_probe, tip_builder};
+use crate::widgets::{BoundsCell, Palette, bounds_probe, fit, fitted_picture, tip_builder};
 
 type SharedDecoder = Arc<Mutex<Box<dyn VideoDecoder>>>;
 
@@ -83,17 +82,6 @@ fn packed(bgra: Vec<u8>, width: u32, height: u32, stride: usize) -> Vec<u8> {
         }
     }
     out
-}
-
-fn fit(b: Bounds<Pixels>, width: i32, height: i32) -> (f32, f32, f32) {
-    let ix = f32::from(b.origin.x) + 1.0;
-    let iy = f32::from(b.origin.y) + 1.0;
-    let iw = (f32::from(b.size.width) - 2.0).max(1.0);
-    let ih = (f32::from(b.size.height) - 2.0).max(1.0);
-    let zoom = (iw / width.max(1) as f32).min(ih / height.max(1) as f32);
-    let left = ix + (iw - width as f32 * zoom) / 2.0;
-    let top = iy + (ih - height as f32 * zoom) / 2.0;
-    (zoom, left, top)
 }
 
 fn has_video(cx: &App) -> bool {
@@ -488,19 +476,7 @@ impl Render for AlignToVideoWindow {
                 .border_color(colour)
             };
             still_box = still_box
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(1.0))
-                        .left(px(1.0))
-                        .right(px(1.0))
-                        .bottom(px(1.0))
-                        .child(
-                            img(ImageSource::Render(still.image.clone()))
-                                .size_full()
-                                .object_fit(ObjectFit::Contain),
-                        ),
-                )
+                .child(fitted_picture(&still.image, b, still.width, still.height))
                 .child(ring(13.0, true, gpui::black().into()))
                 .child(ring(11.0, false, gpui::white().into()));
             if picking {
