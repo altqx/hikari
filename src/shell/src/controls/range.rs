@@ -371,6 +371,7 @@ impl RenderOnce for Slider {
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
+    aria_label: Option<SharedString>,
     fraction: Option<f32>,
     height: f32,
 }
@@ -379,9 +380,15 @@ impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
         Self {
             id: id.into(),
+            aria_label: None,
             fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
             height: 6.0,
         }
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
     }
 
     pub fn height(mut self, height: f32) -> Self {
@@ -406,6 +413,9 @@ impl RenderOnce for ProgressBar {
             .border_1()
             .border_color(rgba(c.line))
             .overflow_hidden();
+        if let Some(label) = self.aria_label {
+            track = track.aria_label(label);
+        }
         match self.fraction {
             Some(fraction) => {
                 track = track.aria_numeric_value(f64::from(fraction)).child(

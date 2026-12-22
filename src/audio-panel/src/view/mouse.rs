@@ -50,7 +50,10 @@ impl AudioPanelView {
         event: AudioMouse,
         cx: &mut Context<Self>,
     ) -> AudioMouseResult {
-        if !self.view.has_source() {
+        if !self.has_audio() {
+            if self.timing.holding() {
+                self.timing.reset();
+            }
             return AudioMouseResult::default();
         }
         let mut selection = AudioTimingSelection {
@@ -267,7 +270,8 @@ impl AudioPanelView {
         };
         let x = f32::from(event.position.x - bounds.origin.x).floor();
         let y = f32::from(event.position.y - bounds.origin.y).floor();
-        self.pointer_over = x >= 0.0
+        self.pointer_over = self.has_audio()
+            && x >= 0.0
             && y >= 0.0
             && x < f32::from(bounds.size.width)
             && y < self.view.height() as f32;

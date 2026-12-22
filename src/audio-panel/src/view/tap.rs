@@ -15,7 +15,7 @@ use hikari_audio_core::{
 use hikari_document::{LineId, Selection};
 use hikari_i18n::FluentArgs;
 use hikari_settings::ids;
-use hikari_shell::{WorkspaceHandle, active_theme};
+use hikari_shell::{TapTimingOn, WorkspaceHandle, active_theme};
 use hikari_theme::{Colour, ThemeRole, TypeRole, UiFont, UiFontStyled};
 
 use super::tap_calibration::TapCalibrationWindow;
@@ -329,6 +329,7 @@ impl AudioPanelView {
 
     fn set_tap_state(&mut self, state: TapState, cx: &mut Context<Self>) {
         self.tap.state = state;
+        cx.set_global(TapTimingOn(state != TapState::Off));
         cx.notify();
     }
 
