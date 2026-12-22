@@ -5,12 +5,14 @@ sdk: org.gnome.Sdk
 command: hikarisub
 finish-args:
   - --share=ipc
+  - --share=network
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
   - --socket=pulseaudio
   - --filesystem=home
   - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
 modules:
   - name: hikarisub
     buildsystem: simple

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -192,7 +191,7 @@ fn a_plugins_program_connects_only_when_it_declares_it_and_the_user_allows_it() 
         return;
     }
     let f = Fixture::new();
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = server.local_addr().unwrap().port().to_string();
     let connect = ["tcp", "127.0.0.1", port.as_str()];
     assert_eq!(f.probe("offline", true, &connect), [false]);

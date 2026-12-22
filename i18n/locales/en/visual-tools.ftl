@@ -638,6 +638,11 @@ visual-tools-applies = Applies
 
 visual-tools-drops-the-preview = Drops the preview
 
+# Fixed keys, as Qt's NativeText names them
+visual-tools-key-enter = Enter
+
+visual-tools-key-esc = Esc
+
 # The shape a visual tool draws for a handle on the frame
 visual-tools-square-cf0c5e13 = square
 

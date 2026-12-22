@@ -1,8 +1,10 @@
 use hikari_ffms2::Ffms2VideoDecoder;
 use hikari_video::frame::{FramePool, VideoDecoder, VideoFrame};
 use hikari_video::playback::{SessionState, VideoSession};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -218,4 +220,65 @@ fn general_player_ffms2_playback_contract() {
             d.target_frame as i32
         );
     }
+}
+
+#[test]
+fn an_index_file_is_reused_only_while_it_fits_the_video() {
+    let folder = std::env::temp_dir().join(format!("hikari-index-{}", std::process::id()));
+    fs::create_dir_all(&folder).expect("folder");
+    let video = folder.join("video.webm");
+    fs::copy(webm_fixture("vp9-opus.webm"), &video).expect("copy");
+    let index = folder.join("video.ffindex");
+    let named = index.clone();
+    let name: hikari_ffms2::IndexFileOf = Arc::new(move |_, _| named.clone());
+    let set_time = |file: &Path, time: SystemTime| {
+        File::options()
+            .write(true)
+            .open(file)
+            .and_then(|f| f.set_modified(time))
+            .expect("set time");
+    };
+    let times = || {
+        Ffms2VideoDecoder::open_indexed(&video, 1, Some(&name), &mut |_, _| true)
+            .expect("open")
+            .timecodes()
+            .clone()
+    };
+    let written = || {
+        fs::metadata(&index)
+            .and_then(|m| m.modified())
+            .expect("index")
+    };
+    let expected = Ffms2VideoDecoder::open(&video, 1)
+        .expect("open")
+        .timecodes()
+        .clone();
+    let (long_ago, later) = (
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000),
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_100_000_000),
+    );
+
+    set_time(&video, long_ago);
+    assert_eq!(times(), expected);
+    set_time(&index, later);
+    assert_eq!(times(), expected);
+    assert_eq!(
+        written(),
+        later,
+        "a fitting index is read, not written again"
+    );
+
+    set_time(&video, later + Duration::from_secs(1));
+    assert_eq!(times(), expected);
+    assert_ne!(
+        written(),
+        later,
+        "an index older than the video is replaced"
+    );
+
+    fs::remove_file(&index).expect("remove");
+    let other = webm_fixture("vp9-vfr.webm");
+    Ffms2VideoDecoder::open_indexed(&other, 1, Some(&name), &mut |_, _| true).expect("other video");
+    assert_eq!(times(), expected, "another video's index is not used");
+    fs::remove_dir_all(&folder).expect("clean up");
 }

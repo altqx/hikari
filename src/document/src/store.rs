@@ -92,10 +92,10 @@ pub fn document_with_save_extras(plan: &SavePlan) -> Option<SubtitleDocument> {
             value: Some(row.clone()),
         });
     }
-    apply_project_garbage_edits(&mut doc, garbage);
     if let Some(ref layout) = plan.layout {
         doc.set_hikari_property(LAYOUT_KEY, layout.clone());
     }
+    apply_project_garbage_edits(&mut doc, garbage);
     Some(doc)
 }
 

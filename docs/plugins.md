@@ -460,7 +460,7 @@ HikariSub refuses the request, with the error `refused` and its `reason`, or `no
 - **`not_granted`**, with `host`. The host isn't one of the manifest's `permissions.network.hosts`, matched exactly. The plugin manager shows those hosts, and so does the install.
 - **`too_large`**, **`not_text`** (an answer that isn't UTF-8, without `encoding = "base64"`), **`failed`** and **`timeout`** (30 seconds).
 
-Redirects are followed up to 5 times, each checked the same way. HikariSub sends no cookies and keeps no cache. Requests still running when the plugin stops are dropped.
+Redirects are followed up to 5 times, each checked the same way. HikariSub sends no cookies and keeps no cache. Requests go through the system's proxy when the user has one. Requests still running when the plugin stops are dropped.
 
 ## Git
 

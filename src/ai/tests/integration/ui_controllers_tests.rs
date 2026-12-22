@@ -407,3 +407,32 @@ fn agent_controller_threads_models_links_and_cited_answer() {
     }));
     ctrl.shutdown();
 }
+
+#[test]
+fn agent_thread_exports_qt_final_markdown() {
+    let folder = std::env::temp_dir().join(format!("hikari-agent-md-{}", std::process::id()));
+    let threads = folder.join("ai").join("threads");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(
+        threads.join("tmd.json"),
+        r#"{"version":1,"id":"tmd","title":"Fix the karaoke — ep01","renamed":true,"created":1000,"updated":2000,"mode":"auto","history":[],"items":[{"kind":"user","text":"Retime line 2"},{"kind":"text","text":"Done.\nSee the guide.","citations":[{"index":1,"title":"Timing guide","url":"https://example.com/timing"},{"index":2,"title":"ASS spec","url":"https://example.com/ass"}]},{"kind":"change","name":"Shift times","title":"Line 2"},{"kind":"tool","name":"ignored"},{"kind":"text","text":"Anything else?"}],"files":[],"cost":0,"costUnknown":false,"contextTokens":0,"cap":2.0,"allowed":[],"project":""}"#,
+    )
+    .unwrap();
+    let (ai, settings) = new_ai_features(true, true);
+    let ctrl = AgentController::new(
+        ai,
+        settings,
+        Arc::new(FakeAgentHost::new(None)) as Arc<dyn AgentWorkspaceHost>,
+        Some(folder.clone()),
+    );
+
+    let out = folder.join("export.md");
+    assert!(ctrl.export_markdown("tmd", &out));
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap(),
+        "# Fix the karaoke — ep01\n\n**You:** Retime line 2\n\nDone.\nSee the guide.\n\n[1] [Timing guide](https://example.com/timing)\n[2] [ASS spec](https://example.com/ass)\n\n- Shift times (Line 2)\n\nAnything else?\n\n"
+    );
+    assert!(!ctrl.export_markdown("missing", &folder.join("missing.md")));
+    ctrl.shutdown();
+    let _ = std::fs::remove_dir_all(&folder);
+}

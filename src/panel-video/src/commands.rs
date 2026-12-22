@@ -150,6 +150,26 @@ pub fn register_video_commands(cx: &mut App) {
             active_video_panel(cx).is_some_and(|v| v.read(cx).is_fullscreen())
         });
 
+        reg.register_handler("VIDEO_FULLSCREEN_BAR", |_args, _window, cx| {
+            with_active_video("VIDEO_FULLSCREEN_BAR", cx, |view, cx| {
+                let mode = view.update(cx, |v, cx| v.cycle_fullscreen_bar_mode(cx));
+                Ok(json!({ "mode": mode as i64 }))
+            })
+        });
+
+        reg.register_handler("VIDEO_HIDE_PROGRESS_BAR", |_args, _window, cx| {
+            with_active_video("VIDEO_HIDE_PROGRESS_BAR", cx, |view, cx| {
+                let visible = view.update(cx, |v, cx| {
+                    v.set_progress_bar_visible(!v.progress_bar_visible(), cx);
+                    v.progress_bar_visible()
+                });
+                Ok(json!({ "visible": visible }))
+            })
+        });
+        reg.set_checked("VIDEO_HIDE_PROGRESS_BAR", |cx| {
+            active_video_panel(cx).is_some_and(|v| v.read(cx).progress_bar_visible())
+        });
+
         reg.register_handler("GLOBAL_VIDEO_ZOOM", |_args, _window, cx| {
             with_active_video("GLOBAL_VIDEO_ZOOM", cx, |view, cx| {
                 let on = view.update(cx, |v, cx| {
@@ -171,19 +191,6 @@ pub fn register_video_commands(cx: &mut App) {
                 });
                 Ok(json!({ "playing": playing }))
             })
-        });
-
-        reg.register_handler("GLOBAL_FULL_SCREEN_TYPESETTING", |_args, window, cx| {
-            with_active_video("GLOBAL_FULL_SCREEN_TYPESETTING", cx, |view, cx| {
-                let fullscreen = view.update(cx, |v, cx| {
-                    v.toggle_typesetting_fullscreen(window, cx);
-                    v.is_typesetting_fullscreen()
-                });
-                Ok(json!({ "fullscreen": fullscreen }))
-            })
-        });
-        reg.set_checked("GLOBAL_FULL_SCREEN_TYPESETTING", |cx| {
-            active_video_panel(cx).is_some_and(|v| v.read(cx).is_typesetting_fullscreen())
         });
 
         reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
@@ -218,8 +225,8 @@ pub fn register_video_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_JUMP_TO", |_args, _window, cx| {
             with_active_video("GLOBAL_JUMP_TO", cx, |view, cx| {
                 let timecode = view.update(cx, |v, cx| {
-                    v.open_jump_to(cx);
-                    v.jump_to_state().text().to_owned()
+                    let _ = v.open_jump_to(cx);
+                    v.timecode_text()
                 });
                 Ok(json!({ "timecode": timecode }))
             })
@@ -329,13 +336,11 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
         for id in NEEDS_VIDEO {
-            let reason = (id == "GLOBAL_FULL_SCREEN_TYPESETTING")
-                .then_some("main-window-open-a-video-first");
-            reg.set_availability(id, move |cx| {
+            reg.set_availability(id, |cx| {
                 if video_loaded(cx) {
                     CommandAvailability::Enabled
                 } else {
-                    CommandAvailability::Disabled(reason)
+                    CommandAvailability::Disabled(None)
                 }
             });
         }
@@ -348,8 +353,8 @@ const NEEDS_VIDEO: [&str; 16] = [
     "GLOBAL_NEXT_FRAME",
     "GLOBAL_JUMP_TO",
     "VIDEO_FULL_SCREEN",
+    "VIDEO_HIDE_PROGRESS_BAR",
     "VIDEO_ASPECT_RATIO",
-    "GLOBAL_FULL_SCREEN_TYPESETTING",
     "GLOBAL_VIDEO_ZOOM",
     "GLOBAL_VIDEO_ZOOM_FIT",
     "GLOBAL_VIDEO_ZOOM_50",

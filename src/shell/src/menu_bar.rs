@@ -16,7 +16,7 @@ use crate::commands::CommandRegistry;
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{HotkeyWindow, Keymap, KeymapHandle, open_shortcut_gesture};
-use crate::menu_help::set_menu_help;
+use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_menu_bar;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
@@ -596,6 +596,7 @@ impl MenuBarHost {
         self.open_menu = Some(index);
         self.nav = MenuNav::opened();
         if switching {
+            clear_menu_help(cx);
             self.nav.skip_hover_guard();
         }
         if self.keyboard_title.is_some() {
@@ -628,9 +629,7 @@ impl MenuBarHost {
         if self.open_menu.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
-            if let Some(window) = self.window_id {
-                set_menu_help(window, None, cx);
-            }
+            clear_menu_help(cx);
             cx.emit(MenuBarEvent::MenuClosed);
             cx.notify();
         }

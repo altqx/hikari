@@ -1,20 +1,12 @@
-use gpui::{
-    App, Context, CursorStyle, IntoElement, MouseButton, MouseDownEvent, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
-};
-use hikari_a11y::ControlA11yExt;
+use gpui::{App, CursorStyle, SharedString};
 use hikari_i18n::FluentArgs;
-use hikari_shell::{
-    HotkeyWindow, I18nHandle, Keymap, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    active_theme, colour_to_rgba,
-};
-use hikari_theme::ThemeMetrics;
+use hikari_shell::{HotkeyWindow, I18nHandle, Keymap};
 use hikari_visual_tools::{
     Family, LineWarning, ToolNotice, ToolOption, ToolOptionKind, ToolValue, ValueEdit, family_info,
     rail_order,
 };
 
-use crate::controller::{VisualToolsHandle, toggle_family};
+use crate::controller::VisualToolsHandle;
 
 /// Returns the Fluent message ID for a visual tool family's short rail label.
 pub const fn family_short_ftl(family: Family) -> &'static str {
@@ -175,11 +167,71 @@ pub fn group_label_text(group: &str, cx: &App) -> String {
         "Frames a step" => Some("visual-tools-frames-a-step"),
         "Past the end" => Some("visual-tools-past-the-end"),
         "Lines" => Some("visual-tools-lines-b135fbdf"),
+        "Shape" => Some("visual-tools-shape-78dddf14"),
+        "Tag" => Some("visual-tools-tag"),
+        "Value" => Some("visual-tools-value"),
         _ => None,
     };
     match ftl_id {
         Some(id) => translate(cx, id).to_string(),
         None => group.to_owned(),
+    }
+}
+
+/// Translates a visual tool choice entry, keeping entries without a catalog message as given.
+pub fn entry_text(text: &str, cx: &App) -> String {
+    if let Some(place) = text.strip_prefix("position-align-") {
+        let ftl_id = format!("visual-tools-{place}");
+        return match cx.try_global::<I18nHandle>() {
+            Some(i18n) => i18n.0.read(cx).get(&ftl_id).into_owned(),
+            None => ftl_id,
+        };
+    }
+    let ftl_id = match text {
+        "Set" => "visual-tools-set",
+        "Add" => "visual-tools-add",
+        "Multiply" => "visual-tools-multiply",
+        "Gradient" => "visual-tools-gradient",
+        "At the cursor" => "visual-tools-at-the-cursor",
+        "At the start of the text" => "visual-tools-at-the-start-of-the",
+        "Clip rectangle with \\t animation" => "visual-tools-clip-rectangle-with-t-animation",
+        "Set by line number" => "visual-tools-set-by-line-number",
+        "Add by line number" => "visual-tools-add-by-line-number",
+        "Across characters, increasing" => "visual-tools-across-characters-increasing",
+        "Across characters, decreasing" => "visual-tools-across-characters-decreasing",
+        "Across lines, increasing" => "visual-tools-across-lines-increasing",
+        "Across lines, decreasing" => "visual-tools-across-lines-decreasing",
+        _ => return text.to_owned(),
+    };
+    translate(cx, ftl_id).to_string()
+}
+
+/// The active tool's one-line hint, as qt-final `VisualToolTexts.hint` words it for the current options.
+pub fn family_hint(family: Family, options: &[ToolOption], cx: &App) -> String {
+    let on = |name: &str| options.iter().any(|o| o.name == name && o.checked);
+    let chosen = |name: &str| options.iter().any(|o| o.name == name && o.index > 0);
+    let special = match family {
+        Family::Position if on("byRectangle") => Some("visual-tools-drag-a-box-to-place"),
+        Family::Move if on("twoPoints") => Some("visual-tools-click-a-point-the-line"),
+        Family::Scale if on("byRectangle") && on("customRectangle") => {
+            Some("visual-tools-drag-a-box-the-text-80de2e86")
+        }
+        Family::Scale if on("byRectangle") => Some("visual-tools-drag-a-box-the-text-8a917056"),
+        Family::RotationZ if on("twoPoints") => Some("visual-tools-click-two-points-along-an"),
+        Family::Drawing if chosen("shape") => Some("visual-tools-drag-a-box-to-draw"),
+        _ => None,
+    };
+    if let Some(id) = special {
+        return translate(cx, id).to_string();
+    }
+    let base = translate(cx, family_hint_ftl(family)).to_string();
+    if matches!(family, Family::VectorClip | Family::Drawing) {
+        format!(
+            "{base} {}",
+            translate(cx, "visual-tools-freehand-hold-and-draw")
+        )
+    } else {
+        base
     }
 }
 
@@ -295,9 +347,9 @@ pub struct VisualToolRailLayout {
 
 impl VisualToolRailLayout {
     pub const RAIL_WIDTH: f32 = 32.0;
-    pub const BUTTON_SIZE: f32 = 26.0;
-    pub const SPACING: f32 = 2.0;
-    pub const PADDING: f32 = 3.0;
+    pub const BUTTON_SIZE: f32 = 28.0;
+    pub const SPACING: f32 = 1.0;
+    pub const PADDING: f32 = 2.0;
 
     /// Computes rail visibility for `available_height` while keeping `active` visible when folded.
     pub fn compute(available_height: f32, active: Family) -> Self {
@@ -707,208 +759,5 @@ impl VisualInspectorState {
         handle.0.update(cx, |ctrl, ccx| {
             ctrl.set_value(&name, &formatted, ValueEdit::Commit, ccx)
         })
-    }
-}
-
-/// Vertical or horizontal rail exposing all 14 visual tool families with Fluent labels and a11y metadata.
-#[derive(Default)]
-pub struct VisualToolRail {
-    _i18n_sub: Option<Subscription>,
-}
-
-impl VisualToolRail {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Render for VisualToolRail {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let surface = colour_to_rgba(roles.panel());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-
-        let (active, enabled) = cx
-            .try_global::<VisualToolsHandle>()
-            .map(|h| {
-                let ctrl = h.0.read(cx);
-                (ctrl.active_family(), ctrl.rail_enabled(cx))
-            })
-            .unwrap_or((Family::Crosshair, false));
-
-        let mut rail = div()
-            .id("visual-tool-rail")
-            .flex()
-            .flex_col()
-            .gap(px(ThemeMetrics::SPACING[0]))
-            .p(px(ThemeMetrics::SPACING[0]))
-            .bg(surface)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::RADIUS));
-
-        for (idx, &family) in rail_order().iter().enumerate() {
-            let checked = active == family;
-            let button_enabled = enabled || family == Family::Crosshair;
-            let label = translate(cx, family_short_ftl(family));
-            let mut button = div()
-                .id(("visual-tool-button", idx))
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .px(px(ThemeMetrics::SPACING[1]))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .text_align_for(dir)
-                .bg(if checked { accent } else { surface })
-                .text_color(if checked {
-                    on_accent
-                } else if button_enabled {
-                    text
-                } else {
-                    muted
-                })
-                .a11y_checkbox(label.clone(), checked)
-                .child(label);
-            if button_enabled {
-                button = button.cursor_pointer().on_mouse_down(
-                    MouseButton::Left,
-                    move |_: &MouseDownEvent, _window, cx| {
-                        toggle_family(family, cx);
-                    },
-                );
-            }
-            rail = rail.child(button);
-        }
-
-        rail
-    }
-}
-
-/// Sub-option and live value strip rendered beside the video canvas for the active visual tool.
-#[derive(Default)]
-pub struct VisualSubBar {
-    _i18n_sub: Option<Subscription>,
-}
-
-impl VisualSubBar {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Render for VisualSubBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self._i18n_sub.is_none()
-            && let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone())
-        {
-            self._i18n_sub = Some(cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| {
-                cx.notify();
-            }));
-        }
-        let dir = cx
-            .try_global::<I18nHandle>()
-            .map(|h| h.0.read(cx).direction())
-            .unwrap_or(LayoutDirection::Ltr);
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let surface = colour_to_rgba(roles.panel());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-
-        let (options, values): (Vec<ToolOption>, Vec<ToolValue>) =
-            if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-                handle.0.update(cx, |ctrl, ctrl_cx| {
-                    (ctrl.options(ctrl_cx), ctrl.values(ctrl_cx))
-                })
-            } else {
-                (Vec::new(), Vec::new())
-            };
-
-        let mut bar = div()
-            .id("visual-sub-bar")
-            .flex()
-            .flex_row_for(dir)
-            .flex_wrap()
-            .items_center()
-            .gap(px(ThemeMetrics::SPACING[1]))
-            .p(px(ThemeMetrics::SPACING[0]))
-            .bg(surface)
-            .border_1()
-            .border_color(border)
-            .rounded(px(ThemeMetrics::RADIUS));
-
-        for (idx, opt) in options.into_iter().enumerate() {
-            let opt_name = opt.name.clone();
-            let next_val = match opt.kind {
-                ToolOptionKind::Toggle | ToolOptionKind::Switch => i32::from(!opt.checked),
-                ToolOptionKind::Action => 1,
-                ToolOptionKind::Choice => opt.index,
-            };
-            let label = SharedString::from(if opt.tooltip_key.is_empty() {
-                opt.name
-            } else {
-                option_tooltip_text(&opt.tooltip_key, cx)
-            });
-            let is_on = opt.checked;
-            let button = div()
-                .id(("visual-option", idx))
-                .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                .px(px(ThemeMetrics::SPACING[1]))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .text_align_for(dir)
-                .cursor_pointer()
-                .bg(if is_on { accent } else { surface })
-                .text_color(if is_on { on_accent } else { text })
-                .a11y_checkbox(label.clone(), is_on)
-                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _window, cx| {
-                    if let Some(handle) = cx.try_global::<VisualToolsHandle>().cloned() {
-                        handle.0.update(cx, |ctrl, ctrl_cx| {
-                            ctrl.set_option(&opt_name, next_val, ctrl_cx);
-                        });
-                    }
-                })
-                .child(label);
-            bar = bar.child(button);
-        }
-
-        for (idx, val) in values.into_iter().enumerate() {
-            let label = SharedString::from(val.label);
-            let text_val = SharedString::from(val.text);
-            let pill = div()
-                .id(("visual-value", idx))
-                .flex()
-                .flex_row_for(dir)
-                .items_center()
-                .gap(px(ThemeMetrics::SPACING[0]))
-                .px(px(ThemeMetrics::SPACING[1]))
-                .child(div().text_color(muted).child(label))
-                .child(div().text_color(text).child(text_val));
-            bar = bar.child(pill);
-        }
-
-        bar
     }
 }
