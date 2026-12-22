@@ -118,8 +118,8 @@ fn runtime(cx: &App) -> Result<Entity<AutomationRuntime>, CommandError> {
 
 /// Lets an API caller run a command only while the script it runs is one the user let in.
 fn script_guard(
-    script: fn(&AutomationRuntime) -> Option<String>,
-) -> impl Fn(&App) -> Result<(), String> + Send + Sync {
+    script: impl Fn(&AutomationRuntime) -> Option<String> + Send + Sync + 'static,
+) -> impl Fn(&App) -> Result<(), String> + Send + Sync + 'static {
     move |cx| {
         let entity = runtime(cx).map_err(|error| error.to_string())?;
         let rt = entity.read(cx);
@@ -337,13 +337,11 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
                 }
                 let run_path = path.clone();
                 registry.register_handler(&id, move |_, _, cx| {
-                    run_script(
-                        cx,
-                        |_| Some(run_path.clone()),
-                        |rt, cx| rt.run(&run_path, ordinal, cx),
-                    )
+                    let ran = runtime(cx)?.update(cx, |rt, cx| rt.run(&run_path, ordinal, cx));
+                    Ok(json!({ "ran": ran }))
                 });
                 let (avail_path, row_path) = (path.clone(), path.clone());
+                registry.set_api_guard(&id, script_guard(move |_| Some(path.clone())));
                 registry.set_availability(&id, move |cx| {
                     let Some(rt) = cx.try_global::<AutomationRuntimeHandle>() else {
                         return CommandAvailability::Disabled(None);
