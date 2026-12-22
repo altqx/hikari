@@ -9,15 +9,15 @@ use hikari_panel_reference::{
 };
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandError, CommandRegistry,
-    DocumentSessionChanged, DocumentSessionEntity, PanelAction, WorkspaceChanged, WorkspaceEntity,
-    WorkspaceHandle, request_panel,
+    DocumentSessionChanged, DocumentSessionEntity, PanelAction, PanelRegistrationStore,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, request_panel,
 };
 use serde_json::{Value, json};
 
 use crate::comparison::reference_comparison;
 
 pub(crate) use dock_panel::ReferenceRegistration;
-use dock_panel::{publish_navigation, publish_title};
+use dock_panel::{install_menu, publish_navigation, publish_title};
 
 const GRID_SHOW_PREVIEW: &str = "GRID_SHOW_PREVIEW";
 
@@ -222,6 +222,10 @@ fn show_preview(cx: &mut App) -> Result<Value, CommandError> {
 }
 
 pub(crate) fn install(cx: &mut App) {
+    if cx.has_global::<PanelRegistrationStore>() {
+        cx.global_mut::<PanelRegistrationStore>()
+            .register(ReferenceRegistration);
+    }
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|reg, _| {
             reg.register_handler(GRID_SHOW_PREVIEW, |_args, _window, cx| show_preview(cx));
@@ -233,6 +237,7 @@ pub(crate) fn install(cx: &mut App) {
                 }
             });
         });
+        install_menu(cx);
     }
 
     let mut state = ReferenceState::default();
