@@ -87,6 +87,7 @@ hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }
 hikari-updates.workspace = true
+hikari-vcs = { path = "../vcs" }
 hikari-vcs-panel = { path = "../vcs-panel" }
 hikari-video = { path = "../video" }
 image.workspace = true

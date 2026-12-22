@@ -1,9 +1,11 @@
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
-use hikari_seams::RowMarksStore;
+use hikari_seams::RegexEngine;
+use hikari_tools::problems::Problems;
+use hikari_vcs::VcsPort;
 use serde_json::Value;
 
 use crate::folder_skills::SkillHost;
-use crate::problems::ProblemStore;
+use crate::marks::RowMarks;
 use crate::registry::{ApiResult, Caller};
 
 /// Minimal workspace view exposed to API operations.
@@ -41,15 +43,12 @@ pub trait DocumentHost {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandState {
-    pub name: String,
-    pub window: String,
     pub enabled: bool,
     pub disabled_reason: String,
     pub keys: Vec<String>,
 }
 
 pub trait CommandHost {
-    fn list_commands(&self) -> Vec<String>;
     fn state(&self, command: &str) -> Option<CommandState>;
     fn run(&mut self, command: &str) -> bool;
 }
@@ -74,15 +73,21 @@ pub trait FileHost {
     fn write(&mut self, path: &str, bytes: &[u8]) -> bool;
 }
 
-/// Stages AI file writes for user review instead of touching disk immediately.
+/// A file an AI caller wants to write, waiting for the user's review.
+pub struct StagedFile<'a> {
+    pub caller_id: &'a str,
+    pub caller_label: &'a str,
+    pub path: &'a str,
+    pub name: &'a str,
+    pub before: Option<Vec<u8>>,
+    pub after: &'a [u8],
+}
+
+/// Holds AI file writes for user review instead of touching disk immediately.
 pub trait AiReviewHost {
-    fn stage_file_write(&mut self, path: &str, bytes: &[u8]) -> Result<Value, String>;
-    fn stage_document_edit(
-        &mut self,
-        document: DocumentId,
-        edits: &Value,
-        summary: &str,
-    ) -> Result<Value, String>;
+    fn stage_file(&mut self, file: StagedFile<'_>);
+    /// The content a file has in the review, when a write to it waits there.
+    fn staged(&self, path: &str) -> Option<Vec<u8>>;
     #[allow(clippy::too_many_arguments)]
     fn record_document_edit(
         &mut self,
@@ -101,7 +106,7 @@ pub trait AiReviewHost {
 pub struct ProjectState {
     pub name: String,
     pub root: String,
-    pub has_project_file: bool,
+    pub trusted: bool,
 }
 
 pub trait ProjectHost {
@@ -110,7 +115,7 @@ pub trait ProjectHost {
 }
 
 pub trait TranslationHost {
-    fn project_folder(&self, document: DocumentId) -> Option<String>;
+    fn project_folder(&self, id: DocumentId, document: &SubtitleDocument) -> Option<String>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -127,9 +132,14 @@ pub struct PluginState {
     pub id: String,
     pub name: String,
     pub version: String,
-    pub tier: String,
+    pub description: String,
+    /// `file` or `marketplace`.
+    pub source: String,
+    pub signed: bool,
     pub enabled: bool,
-    pub running: bool,
+    pub full_trust: bool,
+    pub revoked: bool,
+    /// Only while the plugin runs.
     pub commands: Vec<PluginCommandInfo>,
 }
 
@@ -143,11 +153,13 @@ pub struct FormatInfo {
     pub can_export: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PluginRun {
-    pub ok: bool,
-    pub reason: Option<String>,
-    pub message: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginRun {
+    Ran,
+    NotInstalled,
+    NotRunning,
+    UnknownCommand,
+    Disabled,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -176,9 +188,8 @@ pub struct PluginFile {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScaffoldedPlugin {
-    pub id: String,
+    pub folder: String,
     pub package: String,
-    pub digest: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -205,7 +216,9 @@ pub trait PluginHost {
     }
     fn manifest(&self, plugin: &str) -> Option<String>;
     fn run(&mut self, plugin: &str, command: &str, via: &str) -> PluginRun;
+    /// `plugin` is the plugin's id, without the caller id's `plugin:`.
     fn set_status_item(&mut self, plugin: &str, change: &StatusItemChange) -> StatusItemSet;
+    /// Replaces the plugin's folder in the AI plugins folder with the files and packs them.
     fn scaffold(&mut self, plugin: &str, files: &[PluginFile]) -> Result<ScaffoldedPlugin, String>;
     fn scaffolded_package(&self, plugin: &str) -> Option<String>;
     fn review(&mut self, package: &str) -> Result<PluginReview, String>;
@@ -225,41 +238,28 @@ pub struct SettingInfo {
     pub secret: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingRefusal {
+    /// The value doesn't fit the setting, and why (English).
+    Invalid(String),
+    Refused,
+}
+
+/// The settings callers see: the app's, with `source` [`APP_SETTINGS`], and plugins' as
+/// `plugin.<plugin id>.<setting id>`.
 pub trait SettingsHost {
-    fn list(&self, include_private: bool) -> Vec<SettingInfo>;
-    fn get(&self, key: &str, include_private: bool) -> Option<Value>;
-    fn set(&mut self, key: &str, value: &Value) -> Result<(), String>;
+    fn list(&self) -> Vec<SettingInfo>;
+    fn find(&self, key: &str) -> Option<SettingInfo> {
+        self.list().into_iter().find(|setting| setting.key == key)
+    }
+    fn set(&mut self, key: &str, value: &Value) -> Result<(), SettingRefusal>;
     fn open(&mut self, setting: &str, project: bool);
-    fn is_secret(&self, _key: &str) -> bool {
-        false
-    }
-    fn has_setting(&self, key: &str) -> bool {
-        self.list(true).iter().any(|s| s.key == key) || self.get(key, true).is_some()
-    }
-    fn setting_type(&self, key: &str) -> Option<String> {
-        self.list(true)
-            .into_iter()
-            .find(|s| s.key == key)
-            .map(|s| s.setting_type)
-    }
-    fn can_open_window(&self) -> bool {
-        true
-    }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VcsRef {
-    pub name: String,
-    pub commit: String,
-    pub kind: String,
-}
-
-pub trait VcsHost {
-    fn refs(&self, project_root: &str) -> Result<Vec<VcsRef>, String>;
-    fn show(&self, project_root: &str, rev: &str, path: &str) -> Result<Vec<u8>, String>;
-}
+pub const APP_SETTINGS: &str = "app";
 
 pub trait PresenceHost {
+    /// `plugin` is the plugin's id, without the caller id's `plugin:`.
     fn set_plugin_text(&mut self, plugin: &str, text: &str);
 }
 
@@ -373,15 +373,24 @@ pub struct VideoFrameRequest {
     pub from: u64,
     pub to: u64,
     pub stride: u64,
-    pub width: u32,
-    pub height: u32,
+    pub max_edge: u32,
     pub luma: bool,
 }
 
+/// A decoded picture: `width * 4` BGRA bytes per row, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoFrameData {
-    pub frame: u64,
-    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Every picture a [`VideoFrameRequest`] asked for, in order, as `hikari_media_helper::shrink` makes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmallFrames {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,7 +452,6 @@ pub trait MediaHost {
     fn frame_shown(&self) -> u64 {
         0
     }
-    fn frame_count(&self) -> u64;
     fn frame_from_ms(&self, _ms: i64) -> Option<u64> {
         None
     }
@@ -453,8 +461,9 @@ pub trait MediaHost {
     fn keyframes(&self) -> Option<Vec<i64>> {
         None
     }
-    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<Vec<u8>>;
-    fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<Vec<VideoFrameData>> {
+    fn frame_bgra(&mut self, frame: u64, with_subtitles: bool) -> Option<VideoFrameData>;
+    /// Frames without subtitles, shrunk where they are decoded; `None` when not offered or one failed.
+    fn small_frames(&mut self, _req: VideoFrameRequest) -> Option<SmallFrames> {
         None
     }
     fn audio_open(&self) -> bool {
@@ -474,8 +483,8 @@ pub trait MediaHost {
 }
 
 pub trait KeyframesHost {
-    fn set_keyframes(&mut self, frames: &[i64]) -> Result<(), String>;
-    fn write_keyframes(&mut self, path: &str, frames: &[i64]) -> Result<(), String>;
+    /// Replaces the keyframes as Open keyframes does; with `file`, writes them there first and opens that file.
+    fn set_keyframes(&mut self, frames: &[i64], file: Option<&str>) -> Result<(), String>;
 }
 
 pub trait EffectsHost {
@@ -566,7 +575,7 @@ pub struct ApiHost<'a> {
     pub project: Option<&'a dyn ProjectHost>,
     pub translation: Option<&'a dyn TranslationHost>,
     pub plugins: Option<&'a mut dyn PluginHost>,
-    pub vcs: Option<&'a dyn VcsHost>,
+    pub vcs: Option<&'a dyn VcsPort>,
     pub presence: Option<&'a mut dyn PresenceHost>,
     pub programs: Option<&'a mut dyn ProgramHost>,
     pub automation: Option<&'a mut dyn AutomationHost>,
@@ -576,7 +585,8 @@ pub struct ApiHost<'a> {
     pub effects: Option<&'a dyn EffectsHost>,
     pub typeset: Option<&'a dyn TypesetHost>,
     pub karaoke: Option<&'a mut dyn KaraokeHost>,
-    pub problems: Option<&'a mut ProblemStore>,
-    pub marks: Option<&'a mut RowMarksStore>,
+    pub problems: Option<&'a mut Problems>,
+    pub marks: Option<&'a mut RowMarks>,
+    pub regex: Option<&'a dyn RegexEngine>,
     pub delegate: Option<&'a mut dyn OperationDelegate>,
 }

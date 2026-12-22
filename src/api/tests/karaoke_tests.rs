@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use hikari_api::{
     AiReviewHost, AlignRequest, AlignResult, AlignedWord, Api, ApiHost, ApiResult, Caller,
-    DocumentHost, KaraokeHost, KaraokeTemplaterHost, TemplatePreviewOutcome, WorkspaceDocument,
-    errors, validate,
+    DocumentHost, KaraokeHost, KaraokeTemplaterHost, StagedFile, TemplatePreviewOutcome,
+    WorkspaceDocument, errors, validate,
 };
 use hikari_ass::load_ass;
 use hikari_document::{ContentId, DocumentId, DocumentSession, Selection, SubtitleDocument};
@@ -153,17 +153,10 @@ struct FakeReview {
 }
 
 impl AiReviewHost for FakeReview {
-    fn stage_file_write(&mut self, _path: &str, _bytes: &[u8]) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
-    }
+    fn stage_file(&mut self, _file: StagedFile<'_>) {}
 
-    fn stage_document_edit(
-        &mut self,
-        _document: DocumentId,
-        _edits: &Value,
-        _summary: &str,
-    ) -> Result<Value, String> {
-        Ok(json!({ "staged": true }))
+    fn staged(&self, _path: &str) -> Option<Vec<u8>> {
+        None
     }
 
     fn record_document_edit(

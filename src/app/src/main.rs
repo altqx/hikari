@@ -8,6 +8,7 @@ mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
 mod ai_updates;
+mod api_host;
 mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
@@ -425,7 +426,8 @@ fn install_ai_runtime(
         key_store: Some(key_store),
         ..AiFeaturePorts::default()
     };
-    ai_ports::sidecar_ports(user_folder, &mut ports);
+    let api_host = api_host::install_api_host(user_folder, cx);
+    ai_ports::sidecar_ports(user_folder, Some(api_host), &mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     if has_ai_updater {

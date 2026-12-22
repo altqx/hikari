@@ -1,23 +1,36 @@
 #![forbid(unsafe_code)]
 
+mod application_ops;
+mod automation_ops;
+mod document_ops;
 mod effects_ops;
 pub mod events;
+mod file_ops;
 pub mod folder;
 pub mod folder_skills;
 pub mod formats;
 pub mod host;
 mod karaoke_ops;
+mod mark_ops;
+pub mod marks;
 mod media_ops;
 pub mod nodes;
 pub mod operations;
 pub mod ordered_json;
-pub mod problems;
+mod plugin_ops;
+mod presence_ops;
+mod problem_ops;
+mod program_ops;
 pub mod reference;
 pub mod registry;
 pub mod schema;
 pub mod skill_check;
+mod skill_ops;
+mod translation_ops;
 mod typeset_ops;
 pub mod undo_groups;
+mod vcs_ops;
+mod write_ops;
 
 pub use events::{ApiEvent, EventBus, EventCallback};
 pub use folder::{
@@ -29,23 +42,25 @@ pub use folder_skills::{
     SkillFolder, SkillHost, SkillOrigin, SkillReport, SkillTiers, is_skill_name,
 };
 pub use formats::{all_formats, built_in_formats, document_from_import};
-pub use host::{
-    AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo, AudioPeaks,
-    AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer, DialogControlInfo,
-    DocumentHost, EffectsHost, FileHost, FormatInfo, KaraokeHost, KaraokeTemplaterHost,
-    KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest, MacroStart, MediaHost,
-    OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect, PluginCommandInfo,
-    PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost, ProgramCall,
-    ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, ScaffoldedPlugin, SettingInfo,
-    SettingsHost, StatusItemChange, StatusItemSet, TemplatePreviewOutcome, TranslationHost,
-    TypesetHost, VcsHost, VcsRef, VideoFrameData, VideoFrameRequest, WorkspaceDocument,
+pub use hikari_tools::problems::{
+    Problem, ProblemEdit, ProblemField, ProblemFix, ProblemSeverity, Problems,
 };
+pub use hikari_vcs::{VcsCommit, VcsFailure, VcsFile, VcsPort, VcsProblem, VcsRef, VcsRefs};
+pub use host::{
+    APP_SETTINGS, AiReviewHost, AlignRequest, AlignResult, AlignedWord, ApiHost, AudioInfo,
+    AudioPeaks, AudioPeaksError, AutomationHost, CommandHost, CommandState, DialogAnswer,
+    DialogControlInfo, DocumentHost, EffectsHost, FileHost, FormatInfo, KaraokeHost,
+    KaraokeTemplaterHost, KeyframesHost, LuaRun, LuaScript, LuaStart, MacroInfo, MacroRequest,
+    MacroStart, MediaHost, OperationDelegate, OverlayFrame, PanelHost, PanelState, PixelRect,
+    PluginCommandInfo, PluginFile, PluginHost, PluginReview, PluginRun, PluginState, PresenceHost,
+    ProgramCall, ProgramFile, ProgramHost, ProjectHost, ProjectState, RenderHost, ScaffoldedPlugin,
+    SettingInfo, SettingRefusal, SettingsHost, SmallFrames, StagedFile, StatusItemChange,
+    StatusItemSet, TemplatePreviewOutcome, TranslationHost, TypesetHost, VideoFrameData,
+    VideoFrameRequest, WorkspaceDocument,
+};
+pub use marks::{MOST_MARKS_PER_DOCUMENT, RowMark, RowMarks, ShownMark};
 pub use nodes::{NodeCatalogue, NodePort, NodeType, node_catalogue};
 pub use ordered_json::OrderedJson;
-pub use problems::{
-    ListedProblem, Problem, ProblemEdit, ProblemField, ProblemFilter, ProblemFix, ProblemSeverity,
-    ProblemStore, StoredProblemRef,
-};
 pub use reference::{
     FROZEN_REFERENCE_JSON, api_reference, lua_annotations, reference_markdown, typescript_types,
 };

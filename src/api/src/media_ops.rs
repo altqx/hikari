@@ -1,11 +1,14 @@
 use hikari_base64::encode as b64_encode;
 use hikari_document::{DocumentId, SubtitleDocument};
+use hikari_media_helper::shrink::shrink_frame;
 use hikari_subtitle::{Line, LineId};
 use serde_json::{Value, json};
 
-use crate::host::{ApiHost, AudioPeaksError, MediaHost, OverlayFrame, PixelRect};
+use crate::host::{
+    ApiHost, AudioPeaksError, MediaHost, OverlayFrame, PixelRect, VideoFrameData, VideoFrameRequest,
+};
 use crate::operations::resolve_document;
-use crate::registry::{ApiError, ApiResult, Caller, errors, fail, fail_with};
+use crate::registry::{Api, ApiError, ApiResult, Caller, errors, fail, fail_with};
 
 const MAX_KEYFRAMES: usize = 500;
 
@@ -298,6 +301,30 @@ fn draw_lines(
     render.render(doc_id, &doc_copy, frame, width, height)
 }
 
+fn decoded(
+    media: &mut dyn MediaHost,
+    index: u64,
+    subtitles: bool,
+) -> Result<VideoFrameData, Box<ApiError>> {
+    media
+        .frame_bgra(index, subtitles)
+        .filter(|picture| {
+            let whole = (picture.width as usize)
+                .checked_mul(picture.height as usize)
+                .and_then(|pixels| pixels.checked_mul(4));
+            i32::try_from(picture.width).is_ok_and(|w| w > 0)
+                && i32::try_from(picture.height).is_ok_and(|h| h > 0)
+                && whole.is_some_and(|bytes| picture.bgra.len() >= bytes)
+        })
+        .ok_or_else(|| {
+            Box::new(ApiError::with_data(
+                errors::UNAVAILABLE,
+                format!("Frame {index} could not be decoded."),
+                json!({ "frame": index }),
+            ))
+        })
+}
+
 fn ass_colour(r: u8, g: u8, b: u8) -> String {
     format!("&H{b:02X}{g:02X}{r:02X}&")
 }
@@ -385,31 +412,15 @@ pub(crate) fn op_video_frame(host: &mut ApiHost<'_>, caller: &Caller, params: &V
             .map(|l| (**l).clone())
     });
 
-    let (index, src_w, src_h, mut bgra) = {
-        let Some(media) = host.media.as_deref_mut() else {
-            return no_video();
-        };
-        let index = frame_of(media, params, target_line.as_ref());
-        let (src_w, src_h) = media.video_size();
-        let Some(bgra) = media.frame_bgra(index, subtitles && only.is_none()) else {
-            return fail_with(
-                errors::UNAVAILABLE,
-                format!("Frame {index} could not be decoded."),
-                json!({ "frame": index }),
-            );
-        };
-        let expected_bytes = (src_w as usize)
-            .checked_mul(src_h as usize)
-            .and_then(|n| n.checked_mul(4));
-        if src_w == 0 || src_h == 0 || expected_bytes.is_none_or(|n| bgra.len() < n) {
-            return fail_with(
-                errors::UNAVAILABLE,
-                format!("Frame {index} could not be decoded."),
-                json!({ "frame": index }),
-            );
-        }
-        (index, src_w, src_h, bgra)
+    let Some(media) = host.media.as_deref_mut() else {
+        return no_video();
     };
+    let index = frame_of(media, params, target_line.as_ref());
+    let VideoFrameData {
+        width: src_w,
+        height: src_h,
+        mut bgra,
+    } = decoded(media, index, subtitles && only.is_none())?;
 
     if let Some((doc_id, line_id)) = only {
         let Some(overlay) = draw_lines(host, doc_id, Some(line_id), index, src_w, src_h) else {
@@ -527,30 +538,9 @@ pub(crate) fn op_video_colours(host: &mut ApiHost<'_>, params: &Value) -> ApiRes
         .get("subtitles")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let Some(bgra) = media.frame_bgra(index, subtitles) else {
-        return fail_with(
-            errors::UNAVAILABLE,
-            format!("Frame {index} could not be decoded."),
-            json!({ "frame": index }),
-        );
-    };
-    let (Ok(w), Ok(h)) = (i32::try_from(src_w), i32::try_from(src_h)) else {
-        return fail_with(
-            errors::UNAVAILABLE,
-            format!("Frame {index} could not be decoded."),
-            json!({ "frame": index }),
-        );
-    };
-    let expected_bytes = (src_w as usize)
-        .checked_mul(src_h as usize)
-        .and_then(|n| n.checked_mul(4));
-    if w <= 0 || h <= 0 || expected_bytes.is_none_or(|n| bgra.len() < n) {
-        return fail_with(
-            errors::UNAVAILABLE,
-            format!("Frame {index} could not be decoded."),
-            json!({ "frame": index }),
-        );
-    }
+    let picture = decoded(media, index, subtitles)?;
+    let bgra = &picture.bgra;
+    let (w, h) = (picture.width as i32, picture.height as i32);
     let mut colours = Vec::with_capacity(points.len());
     for pt in &points {
         let Ok(x) = i32::try_from(pt["x"].as_i64().unwrap_or(0)) else {
@@ -682,4 +672,150 @@ pub(crate) fn op_audio_peaks(host: &ApiHost<'_>, params: &Value) -> ApiResult {
         ),
         Err(AudioPeaksError::Unavailable) => no_audio(),
     }
+}
+
+const MOST_FRAMES: u64 = 256;
+const MOST_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+
+fn bad_to(message: &str) -> ApiResult {
+    fail_with(
+        errors::INVALID_PARAMS,
+        format!("Parameter /to: {message}"),
+        json!({ "pointer": "/to" }),
+    )
+}
+
+pub(crate) fn op_video_frames(host: &mut ApiHost<'_>, params: &Value) -> ApiResult {
+    let Some(media) = host.media.as_deref_mut() else {
+        return no_video();
+    };
+    if !media.video_open() {
+        return no_video();
+    }
+    let from = params["from"].as_u64().unwrap_or(0);
+    let to = params["to"].as_u64().unwrap_or(0);
+    let stride = params
+        .get("stride")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1);
+    let max_edge = params.get("maxEdge").and_then(Value::as_u64).unwrap_or(64) as u32;
+    let luma = params.get("format").and_then(Value::as_str) != Some("bgra");
+    let subtitles = params
+        .get("subtitles")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if to < from {
+        return bad_to("it must not be before from.");
+    }
+    let count = ((to - from) / stride).saturating_add(1);
+    let (width, height) = media.video_size();
+    let edge = u64::from(max_edge.min(width.max(height)));
+    let per_frame = edge * edge * if luma { 1 } else { 4 };
+    if count > MOST_FRAMES || count * per_frame > MOST_FRAME_BYTES {
+        return bad_to(
+            "at most 256 frames and 16 MiB of pixels come in one call; ask for fewer or a larger stride.",
+        );
+    }
+
+    let format = if luma { "luma" } else { "bgra" };
+    let frame_json =
+        |frame: u64, bytes: &[u8]| json!({ "frame": frame, "data": b64_encode(bytes) });
+    let request = VideoFrameRequest {
+        from,
+        to,
+        stride,
+        max_edge,
+        luma,
+    };
+    if !subtitles && let Some(small) = media.small_frames(request) {
+        let frames: Vec<Value> = small
+            .pixels
+            .iter()
+            .enumerate()
+            .map(|(i, bytes)| frame_json(from + i as u64 * stride, bytes))
+            .collect();
+        return Ok(json!({
+            "width": small.width,
+            "height": small.height,
+            "format": format,
+            "frames": frames,
+        }));
+    }
+
+    let mut frames = Vec::with_capacity(count as usize);
+    let (mut width, mut height) = (0, 0);
+    for i in 0..count {
+        let index = from + i * stride;
+        let picture = decoded(media, index, subtitles)?;
+        let shrunk = shrink_frame(
+            &picture.bgra,
+            picture.width as i32,
+            picture.height as i32,
+            picture.width as usize * 4,
+            max_edge as i32,
+            luma,
+        );
+        (width, height) = (shrunk.width, shrunk.height);
+        frames.push(frame_json(index, &shrunk.bytes));
+    }
+    Ok(json!({
+        "width": width,
+        "height": height,
+        "format": format,
+        "frames": frames,
+    }))
+}
+
+pub(crate) fn op_video_set_keyframes(
+    api: &Api,
+    host: &mut ApiHost<'_>,
+    caller: &Caller,
+    params: &Value,
+) -> ApiResult {
+    if !host.media.as_deref().is_some_and(MediaHost::video_open) {
+        return no_video();
+    }
+    let Some(keyframes) = host.keyframes.as_deref_mut() else {
+        return fail(errors::UNAVAILABLE, "Keyframes can't be set here.");
+    };
+    let mut frames: Vec<i64> = params["frames"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    frames.sort_unstable();
+    frames.dedup();
+
+    let handle = params.get("file").and_then(Value::as_str);
+    let mut path = None;
+    if let Some(handle) = handle {
+        let Some(granted) = api
+            .caller_grants(&caller.id)
+            .and_then(|g| g.find_file(handle))
+        else {
+            return fail_with(
+                errors::NOT_GRANTED,
+                "The file isn't granted to the caller.",
+                json!({ "file": handle }),
+            );
+        };
+        if !granted.writable {
+            return fail_with(
+                errors::READ_ONLY,
+                "The file is granted read-only.",
+                json!({ "file": handle }),
+            );
+        }
+        path = Some(granted.path.as_str());
+    }
+    if let Err(problem) = keyframes.set_keyframes(&frames, path) {
+        return fail_with(errors::REFUSED, problem, json!({ "reason": "not_set" }));
+    }
+    let mut result = json!({ "count": frames.len() });
+    if let Some(handle) = handle {
+        result["file"] = Value::from(handle);
+    }
+    Ok(result)
 }
