@@ -107,6 +107,11 @@ impl HeaderFocus {
     }
 }
 
+/// `Window::refresh` does nothing while gpui is drawing, which is when headers measure themselves.
+pub(crate) fn redraw_after_this_frame(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
 /// Whether a focused button or tab takes this key itself, before any shortcut bound to it.
 pub(crate) fn activates_control(event: &KeyDownEvent) -> bool {
     let ks = &event.keystroke;
@@ -250,7 +255,7 @@ pub(crate) fn render_group_header(
                     || (f32::from(old.size.width) - f32::from(bounds.size.width)).abs() > 0.5
             }) {
                 known.insert(node, bounds);
-                window.refresh();
+                redraw_after_this_frame(window);
             }
         },
         |_, _, _, _| {},
@@ -631,7 +636,7 @@ pub(crate) fn render_group_header(
                     .is_none_or(|old| (old - measured).abs() > 0.5)
                 {
                     widths.insert(suffix_key.clone(), measured);
-                    window.refresh();
+                    redraw_after_this_frame(window);
                 }
             },
             |_, _, _, _| {},
