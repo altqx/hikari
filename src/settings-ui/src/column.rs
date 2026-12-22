@@ -2,14 +2,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
     div, point, prelude::FluentBuilder as _, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::catalogue_section_of;
 use hikari_shell::controls::{ControlColours, LinkButton, rgba};
-use hikari_shell::{SettingsPageId, SettingsTab};
+use hikari_shell::{InlineBarParts, InlineBarSeverity, SettingsPageId, SettingsTab, inline_bar};
 
 use crate::panel::SettingsPanelView;
 use crate::qt_page::{HEADING_TEXT, line_of};
@@ -176,6 +176,20 @@ impl SettingsPanelView {
         let mut column = Column::default();
         if let Some(problem) = self.render_file_problem(window, cx) {
             column.push(None, problem);
+        }
+        if let Some(text) = self.landing_note.clone() {
+            let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.landing_note = None;
+                cx.notify();
+            });
+            let note = InlineBarParts {
+                severity: InlineBarSeverity::Info,
+                icon_role: None,
+                text,
+                actions: Vec::new(),
+                on_close: Some(Box::new(close)),
+            };
+            column.push(None, inline_bar("settings-landing-note", note, window, cx));
         }
         if let Some(text) = self.no_results(cx) {
             column.push(None, div().text_color(rgba(c.muted)).child(text));
