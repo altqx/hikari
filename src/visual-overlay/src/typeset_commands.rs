@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use gpui::App;
 use hikari_document::{CommandRefusal, DocumentSession};
+use hikari_editor_core::{CycleTagKind, parse_cycle_values};
 use hikari_seams::TextMeasurePort;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     CommandAvailability, CommandRegistry, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
 };
 use hikari_subtitle::{Line, LineId};
-use hikari_visual_tools::position_commands::{self, Axis, Edge, Geometry, Keep, RelativeTo, Size};
+use hikari_visual_tools::position_commands::{
+    self, Axis, CycleTag, Edge, Geometry, Keep, RelativeTo, Size,
+};
 use hikari_visual_tools::script_resolution::script_resolution;
 use hikari_visual_tools::transform::{Context, line_style, text_size};
 use hikari_visual_tools::{ToolNotice, decode_styles};
@@ -42,6 +45,45 @@ const ALIGNMENTS: [&str; 9] = [
     "GLOBAL_ALIGNMENT_KEEP_POSITION_AN9",
 ];
 
+const CYCLES: [(&str, &str, CycleTag, CycleTagKind); 6] = [
+    (
+        "GLOBAL_CYCLE_BLUR",
+        "GLOBAL_CYCLE_BLUR_BACK",
+        CycleTag::Blur,
+        CycleTagKind::Blur,
+    ),
+    (
+        "GLOBAL_CYCLE_BORD",
+        "GLOBAL_CYCLE_BORD_BACK",
+        CycleTag::Bord,
+        CycleTagKind::Bord,
+    ),
+    (
+        "GLOBAL_CYCLE_SHAD",
+        "GLOBAL_CYCLE_SHAD_BACK",
+        CycleTag::Shad,
+        CycleTagKind::Shad,
+    ),
+    (
+        "GLOBAL_CYCLE_ALPHA",
+        "GLOBAL_CYCLE_ALPHA_BACK",
+        CycleTag::Alpha,
+        CycleTagKind::Alpha,
+    ),
+    (
+        "GLOBAL_CYCLE_AN",
+        "GLOBAL_CYCLE_AN_BACK",
+        CycleTag::An,
+        CycleTagKind::An,
+    ),
+    (
+        "GLOBAL_CYCLE_FSP",
+        "GLOBAL_CYCLE_FSP_BACK",
+        CycleTag::Fsp,
+        CycleTagKind::Fsp,
+    ),
+];
+
 type Visible<'a> = Option<&'a dyn Fn(LineId) -> bool>;
 
 pub(crate) fn has_editing_target(cx: &App) -> bool {
@@ -68,6 +110,7 @@ fn run_positioned(
         .try_global::<ServiceRegistryGlobal>()
         .map(|reg| Arc::clone(reg.text_measure()))
         .filter(|tm| !tm.is_noop());
+    entity.update(cx, |doc, dcx| doc.commit_draft(dcx));
     let filter = ShownLines::now(cx);
     let document = entity.read(cx).document().clone();
     let resolution = script_resolution(&document);
@@ -115,6 +158,25 @@ fn phantom(keep: Keep, cx: &mut App) -> bool {
         doc.commit_draft(dcx);
         doc.update_session(dcx, |session| {
             position_commands::phantom(session, keep, None).is_ok()
+        })
+    })
+}
+
+fn cycle(tag: CycleTag, kind: CycleTagKind, back: bool, cx: &mut App) -> bool {
+    let Some(entity) = editable_session_entity(cx) else {
+        return false;
+    };
+    let listed = cx
+        .try_global::<SettingsHandle>()
+        .map(|settings| settings.0.read(cx).text(kind.setting_id(), WindowId(0)))
+        .unwrap_or_default();
+    let values = parse_cycle_values(&listed, kind);
+    let filter = ShownLines::now(cx);
+    let shown = |id| filter.contains(id);
+    entity.update(cx, |doc, dcx| {
+        doc.commit_draft(dcx);
+        doc.update_session(dcx, |session| {
+            position_commands::cycle(session, tag, &values, back, Some(&shown)).is_ok()
         })
     })
 }
@@ -181,6 +243,14 @@ pub(crate) fn register(reg: &mut CommandRegistry) {
         });
         reg.set_availability(id, when_editing);
     }
+    for (forward, backward, tag, kind) in CYCLES {
+        for (id, back) in [(forward, false), (backward, true)] {
+            reg.register_handler(id, move |_args, _window, cx| {
+                Ok(json!({ "applied": cycle(tag, kind, back, cx) }))
+            });
+            reg.set_availability(id, when_editing);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -188,17 +258,29 @@ mod tests {
     use gpui::AppContext as _;
     use hikari_ass::load_ass;
     use hikari_document::{Selection, SubtitleDocument};
-    use hikari_shell::{WorkspaceEntity, install_shell_globals};
+    use hikari_settings::{Defaults, SettingValue};
+    use hikari_shell::{SettingsEntity, WorkspaceEntity, install_shell_globals};
 
     use super::*;
 
     #[test]
-    fn phantom_changes_the_typed_text_in_one_undo_step() {
+    fn commands_change_the_typed_text_in_one_undo_step() {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 install_shell_globals(cx);
                 let workspace = cx.new(|_| WorkspaceEntity::new());
                 cx.set_global(WorkspaceHandle(workspace.clone()));
+                let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+                settings.update(cx, |settings, cx| {
+                    settings
+                        .set(
+                            ids::EDITING_CYCLE_VALUES_BLUR,
+                            SettingValue::Text("0.2, 1.5, 4".to_owned()),
+                            cx,
+                        )
+                        .expect("blur list")
+                });
+                cx.set_global(SettingsHandle(settings));
                 crate::register(cx);
                 let script =
                     "[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
@@ -213,25 +295,34 @@ mod tests {
                     let line = session.document().line(line).expect("line");
                     String::from_utf8_lossy(&line.text).into_owned()
                 };
-                for (command, phantom) in [
+                for (command, typed, written) in [
                     (
                         "GLOBAL_PHANTOM_KEEP_START",
+                        "a{}b{}c",
                         "{\\alpha&HFF&}b{\\alpha}ab{\\alpha&HFF&}c",
                     ),
                     (
                         "GLOBAL_PHANTOM_KEEP_END",
+                        "a{}b{}c",
                         "{\\alpha&HFF&}a{\\alpha}bc{\\alpha&HFF&}b",
+                    ),
+                    ("GLOBAL_CYCLE_AN", "{\\an8}x", "{\\an9}x"),
+                    ("GLOBAL_CYCLE_BLUR_BACK", "{\\blur1.5}x", "{\\blur0.2}x"),
+                    (
+                        "GLOBAL_ALIGNMENT_KEEP_POSITION_AN8",
+                        "{\\an2\\pos(10,20)}x",
+                        "{\\an8\\pos(10,20)}x",
                     ),
                 ] {
                     entity.update(cx, |doc, cx| {
                         doc.set_selection(Selection::single(line), cx);
-                        doc.edit_draft_text(line, b"a{}b{}c".to_vec(), cx);
+                        doc.edit_draft_text(line, typed.as_bytes().to_vec(), cx);
                     });
                     CommandRegistry::dispatch_global(command, &json!({}), None, cx)
                         .expect("handled");
-                    assert_eq!(text(cx), phantom);
+                    assert_eq!(text(cx), written);
                     entity.update(cx, |doc, cx| doc.undo(cx));
-                    assert_eq!(text(cx), "a{}b{}c");
+                    assert_eq!(text(cx), typed);
                 }
             });
             Ok(())
