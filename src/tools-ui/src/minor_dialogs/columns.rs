@@ -1,13 +1,14 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use hikari_document::DocumentId;
 use hikari_grid_core::{PasteConversion, column, copy_columns, paste_columns, translation_mode};
 use hikari_i18n::FluentValue;
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::CheckBox;
 use hikari_shell::{DialogContent, SettingsHandle};
 use hikari_subtitle::SubtitleFormat;
 
@@ -19,6 +20,15 @@ use super::{active_session, with_active_session};
 
 const DIALOG_ID: &str = "columns";
 const MAX_TEXT_WIDTH: f32 = 352.0;
+
+/// A column of qt-final's `GridLayout`, whose filling columns grow in proportion to their own width.
+fn grid_column(natural_width: f32) -> Div {
+    div()
+        .flex_basis(px(0.0))
+        .flex_grow(natural_width)
+        .flex()
+        .flex_col()
+}
 
 pub(super) fn open_copy(cx: &mut App) {
     open(false, cx);
@@ -244,6 +254,16 @@ impl ColumnsWindow {
         .into_any_element()
     }
 
+    fn natural_width<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a usize>,
+        window: &Window,
+        cx: &App,
+    ) -> f32 {
+        rows.map(|i| CheckBox::natural_width(&tr(cx, self.rows[*i].0), window))
+            .fold(0.0, f32::max)
+    }
+
     fn intro(&self, cx: &App) -> SharedString {
         let count = FluentValue::from(self.line_count as i64);
         match (self.paste, self.line_count == 1) {
@@ -328,7 +348,7 @@ impl DialogContent for ColumnsWindow {
 }
 
 impl Render for ColumnsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::of(cx);
         let frame = || div().border_1().border_color(p.line).p(px(8.0));
         let plain: Vec<usize> = (0..self.rows.len())
@@ -342,6 +362,10 @@ impl Render for ColumnsWindow {
             .collect();
         let named = (0..self.rows.len()).find(|i| self.rows[*i].1 == column::NAMED_TAGS);
         let half = plain.len().div_ceil(2);
+        let plain_widths = [&plain[..half], &plain[half..]]
+            .map(|rows| self.natural_width(rows.iter(), window, cx));
+        let tag_widths =
+            [0, 1].map(|at| self.natural_width(tag_rows.iter().skip(at).step_by(2), window, cx));
         let first: Vec<AnyElement> = plain[..half].iter().map(|i| self.box_for(*i, cx)).collect();
         let second: Vec<AnyElement> = plain[half..].iter().map(|i| self.box_for(*i, cx)).collect();
         let plain_frame = frame().child(
@@ -349,15 +373,16 @@ impl Render for ColumnsWindow {
                 .flex()
                 .flex_row()
                 .gap(px(16.0))
-                .child(div().flex_auto().flex().flex_col().children(first))
-                .child(div().flex_auto().flex().flex_col().children(second)),
+                .child(grid_column(plain_widths[0]).children(first))
+                .child(grid_column(plain_widths[1]).children(second)),
         );
         let tag_lines: Vec<gpui::Div> = tag_rows
             .chunks(2)
             .map(|pair| {
                 div().flex().flex_row().gap(px(16.0)).children(
                     pair.iter()
-                        .map(|i| div().flex_auto().child(self.box_for(*i, cx))),
+                        .zip(tag_widths)
+                        .map(|(i, width)| grid_column(width).child(self.box_for(*i, cx))),
                 )
             })
             .collect();

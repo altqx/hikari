@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use gpui::accesskit::Role;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, FocusHandle, Focusable, InteractiveElement as _,
@@ -413,8 +414,23 @@ impl RemoveTagsDialog {
             } else {
                 String::from_utf8_lossy(&change.after).into_owned().into()
             };
+            let spoken = if change.deleted {
+                tr(cx, "tags-deleted-e92cda6b")
+            } else {
+                after.clone()
+            };
+            let name = tr_args(
+                cx,
+                "tags-line",
+                &[
+                    ("arg1", FluentValue::from(change.row.to_string())),
+                    ("arg2", FluentValue::from(spoken.to_string())),
+                ],
+            );
             div()
                 .id(("removeTagsPreviewRow", i))
+                .role(Role::ListItem)
+                .aria_label(name)
                 .flex()
                 .flex_row()
                 .px(px(8.0))
@@ -465,6 +481,8 @@ impl RemoveTagsDialog {
             .child(
                 div()
                     .id("removeTagsPreview")
+                    .role(Role::List)
+                    .aria_label(tr(cx, "tags-preview"))
                     .size_full()
                     .overflow_y_scroll()
                     .children(rows),

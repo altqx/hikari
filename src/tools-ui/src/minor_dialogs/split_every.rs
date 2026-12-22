@@ -46,6 +46,8 @@ impl SplitEveryDialog {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (count, seconds) = remembered(cx);
         let count = cx.new(|cx| SpinBox::new(count, 1, MAX_COUNT, window, cx));
+        let piece_length = tr(cx, "grid-piece-length");
+        count.update(cx, |count, cx| count.set_aria_label(piece_length, cx));
         let sub = cx.subscribe(&count, |_, _, _: &SpinBoxEvent, cx| cx.notify());
         Self {
             focus: cx.focus_handle(),
@@ -149,15 +151,18 @@ impl Render for SplitEveryDialog {
             .gap(px(8.0))
             .child(label(tr(cx, "grid-every")))
             .child(spin_box(&self.count, 120.0))
-            .child(segmented(
-                "splitEveryUnit",
-                vec![tr(cx, "grid-frames"), tr(cx, "grid-seconds")],
-                usize::from(self.seconds),
-                cx.listener(|this, index: &usize, _, cx| {
-                    this.seconds = *index == 1;
-                    cx.notify();
-                }),
-            ));
+            .child(
+                segmented(
+                    "splitEveryUnit",
+                    vec![tr(cx, "grid-frames"), tr(cx, "grid-seconds")],
+                    usize::from(self.seconds),
+                    cx.listener(|this, index: &usize, _, cx| {
+                        this.seconds = *index == 1;
+                        cx.notify();
+                    }),
+                )
+                .aria_label(tr(cx, "grid-unit")),
+            );
         let body = body_column().child(div().flex().flex_col().gap(px(10.0)).child(row).when(
             !usable,
             |d| {
