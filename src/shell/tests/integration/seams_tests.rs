@@ -6,17 +6,19 @@ use gpui::{AppContext as _, Bounds, TestAppContext, WindowId as GpuiWindowId, po
 use hikari_document::Selection;
 use hikari_seams::{AudioMetadata, Timecodes, VideoMetadata};
 use hikari_shell::{
-    CommandRegistry, InlineOverlayPlacement, MediaSessionEntity, MediaSessionHandle, Need,
-    OcclusionRegion, OverlayOcclusion, OverlayOcclusionHandle, PrepareOutcome, WorkspaceEntity,
-    WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
+    CommandRegistry, InlineOverlayPlacement, MediaSessionEntity, MediaSessionHandle, MenuItem,
+    Need, OcclusionRegion, OverlayOcclusion, OverlayOcclusionHandle, PrepareOutcome,
+    WorkspaceEntity, WorkspaceHandle, compute_inline_overlay_bounds, install_shell_globals,
+    row_state,
 };
 use serde_json::Value;
 
 #[gpui::test]
 fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppContext) {
-    const COMMANDS: [(&str, &[Need]); 5] = [
+    const COMMANDS: [(&str, &[Need]); 6] = [
         ("needs.document", &[Need::Document, Need::AssDocument]),
         ("needs.line", &[Need::ActiveLine, Need::Selection]),
+        ("needs.editable_line", &[Need::EditableLine]),
         ("needs.video", &[Need::Video]),
         ("needs.video_and_document", &[Need::Document, Need::Video]),
         ("needs.audio", &[Need::Audio]),
@@ -34,11 +36,19 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
         }
         cx.set_global(reg);
         let runs = |cx: &mut gpui::App| {
-            COMMANDS
-                .map(|(id, _)| CommandRegistry::dispatch_global(id, &Value::Null, None, cx).is_ok())
+            COMMANDS.map(|(id, needs)| {
+                let ran = CommandRegistry::dispatch_global(id, &Value::Null, None, cx).is_ok();
+                let submenu = MenuItem::submenu(id, "", vec![MenuItem::command(id, "")]);
+                let opens = row_state(&submenu.submenu_needs(needs), cx).enabled;
+                assert_eq!(
+                    ran, opens,
+                    "{id}: the command and a submenu with the same needs"
+                );
+                ran
+            })
         };
 
-        assert_eq!(runs(cx), [false; 5]);
+        assert_eq!(runs(cx), [false; 6]);
 
         media.update(cx, |media, cx| {
             media.update_timeline(
@@ -48,12 +58,17 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
                 cx,
             )
         });
-        assert_eq!(runs(cx), [false, false, true, false, false]);
+        assert_eq!(runs(cx), [false, false, false, true, false, false]);
 
         let id = ws.update(cx, |ws, cx| ws.create_new(cx));
-        assert_eq!(runs(cx), [true, true, true, true, false]);
+        assert_eq!(runs(cx), [true, true, true, true, true, false]);
 
         let session = ws.read(cx).session_entity(id).expect("open document");
+        session.update(cx, |s, cx| {
+            s.update_session(cx, |s| s.set_protected(true));
+        });
+        assert_eq!(runs(cx), [true, true, false, true, true, false]);
+
         session.update(cx, |s, cx| s.set_selection(Selection::default(), cx));
         media.update(cx, |media, cx| {
             media.update_timeline(
@@ -64,7 +79,7 @@ fn a_command_is_refused_until_everything_it_needs_is_there(cx: &mut TestAppConte
                 cx,
             )
         });
-        assert_eq!(runs(cx), [true, false, false, false, true]);
+        assert_eq!(runs(cx), [true, false, false, false, false, true]);
     });
 }
 

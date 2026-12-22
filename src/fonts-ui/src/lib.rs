@@ -22,7 +22,7 @@ use hikari_fonts::{
 };
 use hikari_seams::FontResolver;
 use hikari_shell::{
-    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, ServiceRegistryGlobal,
+    CommandRegistry, EditboxSelection, I18nHandle, MediaSessionHandle, Need, ServiceRegistryGlobal,
     SettingsHandle, WorkspaceHandle, editbox_selection,
 };
 use hikari_subtitle::{AttachmentKind, Document, DocumentParts, Record, SharedLine};
@@ -495,6 +495,7 @@ pub fn register_fonts_ui(
                 open_font_collector(cx);
                 Ok(Default::default())
             });
+            registry.set_needs(GLOBAL_OPEN_FONT_COLLECTOR, &[Need::AssDocument]);
             registry.register_handler(EDITBOX_CHANGE_FONT, move |args, _, cx| {
                 let selection = editbox_selection_from_args(args).or_else(|| editbox_selection(cx));
                 Ok(serde_json::json!({ "opened": open_font_picker(selection, cx) }))

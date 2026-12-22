@@ -15,6 +15,7 @@ use hikari_i18n::I18n;
 use hikari_theme::{IconBridge, ResolvedTheme, TypeRole, UiFont, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
+use crate::command_needs::needs_met;
 use crate::commands::{CommandAvailability, CommandRegistry};
 use crate::i18n_layout::LayoutDirection;
 use crate::keymap::{Keymap, KeymapHandle, open_button_shortcut_gesture, open_shortcut_gesture};
@@ -532,10 +533,11 @@ pub fn row_state(item: &MenuItem, cx: &App) -> MenuRowState {
         MenuItem::Submenu {
             items,
             enabled,
+            needs,
             checked,
             ..
         } => {
-            let open = !items.is_empty() && enabled.unwrap_or(true);
+            let open = !items.is_empty() && enabled.unwrap_or(true) && needs_met(needs, cx);
             MenuRowState {
                 visible: true,
                 enabled: open,

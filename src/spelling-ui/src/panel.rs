@@ -19,7 +19,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
-    LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
+    LocaleDirectionExt as _, Need, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SharedSessionHandle, panel_padding_px, set_current_misspell,
 };
 use hikari_spelling::WordTier;
@@ -926,6 +926,7 @@ pub fn register_spellchecker_panel(
                 open_spellchecker(cx);
                 Ok(json!({ "panel": SPELLCHECKER_PANEL_NAME }))
             });
+            registry.set_needs(SPELL_CHECK_COMMAND_ID, &[Need::Document]);
         });
     }
 }

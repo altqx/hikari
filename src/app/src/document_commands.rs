@@ -505,9 +505,9 @@ pub fn register_document_commands(cx: &mut App) {
                 None => CommandAvailability::Disabled(None),
             }
         });
-        for id in ["GLOBAL_SAVE_SUBS", "GLOBAL_UNDO", "GLOBAL_REDO"] {
-            reg.set_needs(id, &[Need::Document]);
-        }
+        reg.set_needs("GLOBAL_SAVE_SUBS", &[Need::EditableLine]);
+        reg.set_needs("GLOBAL_UNDO", &[Need::ActiveLine]);
+        reg.set_needs("GLOBAL_REDO", &[Need::ActiveLine]);
         reg.register_handler("grid.duplicate_bulk", |args, _window, cx| {
             duplicate_lines(args, cx)
         });

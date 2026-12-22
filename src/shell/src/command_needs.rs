@@ -10,6 +10,8 @@ pub enum Need {
     Document,
     AssDocument,
     ActiveLine,
+    /// An active line outside the protected reference document.
+    EditableLine,
     Selection,
     Video,
     Audio,
@@ -20,7 +22,11 @@ impl Need {
         match self {
             Self::Video => media_has(cx, |timeline| timeline.video().is_some()),
             Self::Audio => media_has(cx, |timeline| timeline.audio().is_some()),
-            Self::Document | Self::AssDocument | Self::ActiveLine | Self::Selection => {
+            Self::Document
+            | Self::AssDocument
+            | Self::ActiveLine
+            | Self::EditableLine
+            | Self::Selection => {
                 let Some(session) = cx
                     .try_global::<WorkspaceHandle>()
                     .and_then(|ws| ws.0.read(cx).active_session_entity())
@@ -34,6 +40,9 @@ impl Need {
                         SubtitleFormat::Ass | SubtitleFormat::PlainText
                     ),
                     Self::ActiveLine => session.selection().active.is_some(),
+                    Self::EditableLine => {
+                        session.selection().active.is_some() && !session.session().is_protected()
+                    }
                     Self::Selection => !session.selection().selected.is_empty(),
                     _ => true,
                 }

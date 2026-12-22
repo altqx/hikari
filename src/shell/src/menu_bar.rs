@@ -13,6 +13,7 @@ use hikari_i18n::I18n;
 use hikari_theme::{ResolvedTheme, ThemeMetrics, TypeRole, UiFontStyled as _};
 
 use crate::adapters::{I18nEntity, LocaleChanged};
+use crate::command_needs::Need;
 use crate::commands::CommandRegistry;
 use crate::dynamic_menu::fill_open_submenus;
 use crate::i18n_layout::LocaleDirectionExt as _;
@@ -113,14 +114,16 @@ pub enum MenuItem {
     Heading {
         label_ftl: Cow<'static, str>,
     },
-    /// `icon` overrides the label's icon role; `enabled: Some(false)` greys the row and keeps it shut;
-    /// `checked` draws a check like a checkable row. A submenu with no rows is always disabled.
+    /// `icon` overrides the label's icon role; `enabled: Some(false)` or an unmet `needs` greys the
+    /// row and keeps it shut; `checked` draws a check like a checkable row. A submenu with no rows is
+    /// always disabled.
     Submenu {
         id: Cow<'static, str>,
         label_ftl: Cow<'static, str>,
         items: Vec<MenuItem>,
         icon: Option<SharedString>,
         enabled: Option<bool>,
+        needs: &'static [Need],
         checked: Option<bool>,
         detail: Option<SharedString>,
     },
@@ -195,6 +198,7 @@ impl MenuItem {
             items,
             icon: None,
             enabled: None,
+            needs: &[],
             checked: None,
             detail: None,
         }
@@ -220,6 +224,14 @@ impl MenuItem {
     pub fn submenu_enabled(mut self, on: bool) -> Self {
         if let Self::Submenu { enabled, .. } = &mut self {
             *enabled = Some(on);
+        }
+        self
+    }
+
+    /// Sets what a submenu row needs before it can open; other rows are returned unchanged.
+    pub fn submenu_needs(mut self, on: &'static [Need]) -> Self {
+        if let Self::Submenu { needs, .. } = &mut self {
+            *needs = on;
         }
         self
     }
