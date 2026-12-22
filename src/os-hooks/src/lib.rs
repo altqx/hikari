@@ -1,5 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+mod agent_pipe;
 pub mod crash;
 pub mod credentials;
 pub mod freed_memory;
@@ -16,6 +18,8 @@ pub mod user_alone;
 pub mod win_update;
 pub mod x11_place;
 
+#[cfg(windows)]
+pub use agent_pipe::{AgentPipe, AgentPipeStream, connect_agent_pipe};
 pub use crash::{
     CRASH_MONITOR_FLAG, CrashError, CrashGuard, discover_pending_dumps, install_panic_record_hook,
     run_crash_monitor_server, write_panic_record,
@@ -30,7 +34,7 @@ pub use hang_watchdog::{
     install_crash_signal_handler, trigger_crash_for_test,
 };
 pub use locale_formats::{UserLocaleFormats, user_locale_formats};
-pub use private_pipe::{PipeAdmitsFn, PrivatePipeServer, PrivatePipeStream, channel_problem};
+pub use private_pipe::channel_problem;
 pub use protocol_channel::{ProtocolWriter, protect_protocol_channel};
 #[cfg(windows)]
 pub use reveal::can_resolve_shell_item;

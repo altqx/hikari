@@ -183,6 +183,10 @@ impl PipedChild {
         self.child.wait_timeout(timeout)
     }
 
+    pub fn runs(&self, pid: u32) -> bool {
+        self.launcher.runs(pid)
+    }
+
     /// Ends the child and every process it started, and reaps the child.
     pub fn kill_tree(&mut self) {
         self.child.inner.kill_group();
