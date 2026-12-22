@@ -127,7 +127,12 @@ impl SpellCheckerPanel {
     ) -> Self {
         let mut subs = vec![
             cx.subscribe(&i18n, |_, _, _: &LocaleChanged, cx| cx.notify()),
-            cx.subscribe(&spelling, |_, _, _: &SpellingUiEvent, cx| cx.notify()),
+            cx.subscribe(&spelling, |this, _, event: &SpellingUiEvent, cx| {
+                if *event == SpellingUiEvent::DictionaryReady && this.needs_new_check(cx) {
+                    this.run(WalkOp::Start, cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe(&grammar, |_, _, _: &GrammarUiEvent, cx| cx.notify()),
             cx.on_release(|_, cx| set_current_misspell(None, cx)),
         ];
@@ -284,6 +289,16 @@ impl SpellCheckerPanel {
         self.checking = true;
         self.focus_replacement = true;
         self.run(WalkOp::Start, cx);
+    }
+
+    /// Whether the check has nothing to lose by starting over with the dictionary just loaded.
+    fn needs_new_check(&self, cx: &App) -> bool {
+        let Some(walk) = self.walk.as_ref().filter(|_| self.checking) else {
+            return false;
+        };
+        let language = self.spelling.read(cx).dictionary_language();
+        self.mode == CheckPanelMode::Spelling
+            && (walk.current.is_none() || walk.dictionary_language != language)
     }
 
     fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {

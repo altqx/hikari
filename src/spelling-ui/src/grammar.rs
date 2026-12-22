@@ -15,7 +15,9 @@ use hikari_i18n::{FluentArgs, I18n};
 use hikari_seams::{EditorField, ProblemMarker, ProblemSeverity};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{ProblemsEntity, SettingsChanged, SettingsEntity};
-use hikari_spelling::{WordTier, append_to_word_list, read_word_list, spells_translation};
+use hikari_spelling::{
+    WordTier, append_to_project_words, append_to_word_list, read_word_list, spells_translation,
+};
 use hikari_subtitle::SubtitleFormat;
 use serde_json::{Map, Value, json};
 
@@ -586,7 +588,7 @@ impl GrammarServiceEntity {
     fn current_config(&self, cx: &gpui::App) -> GrammarConfig {
         let hunspell_on = self.spelling.as_ref().is_some_and(|s| {
             let st = s.read(cx);
-            st.spelling_on() && st.has_backend() && st.ready()
+            st.spelling_on() && st.has_backend() && (st.ready() || st.is_opening())
         });
         GrammarConfig {
             dialect: self.dialect,
@@ -680,20 +682,13 @@ impl GrammarServiceEntity {
         if trimmed.is_empty() {
             return false;
         }
-        let target = if project_scope {
-            let Some(path) = self.project_dictionary_path() else {
-                return false;
-            };
-            path
+        let added = if project_scope {
+            self.project_dictionary_path()
+                .is_some_and(|list| append_to_project_words(&list, trimmed))
         } else {
-            self.user_dictionary_path()
+            append_to_word_list(&self.user_dictionary_path(), trimmed)
         };
-        if let Some(parent) = target.parent()
-            && fs::create_dir_all(parent).is_err()
-        {
-            return false;
-        }
-        if !append_to_word_list(&target, trimmed) {
+        if !added {
             return false;
         }
         if let Some(spelling) = self.spelling.clone() {
