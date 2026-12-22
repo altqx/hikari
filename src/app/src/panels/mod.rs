@@ -303,6 +303,7 @@ pub(crate) fn build_dock(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockWorkspace> {
+    hikari_dock::set_space_sharing(ids::shares_space_with, cx);
     let catalog = PanelCatalog::new();
     if cx.has_global::<PanelRegistrationStore>() {
         cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
