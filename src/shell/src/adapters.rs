@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
-use hikari_document::document_files::{ProjectGarbageEdit, select_saved_active_line};
+use hikari_document::document_files::{
+    ProjectGarbageEdit, active_line_to_save, select_saved_active_line,
+};
 use hikari_document::{
     ACTIVE_LINE_KEY, BackgroundLoadOptions, Command, CommandRefusal, Companion, ContentId,
     DocumentId, DocumentParts, DocumentSession, DocumentTime, DraftChange, DraftProblem,
@@ -1426,6 +1428,22 @@ impl WorkspaceEntity {
         self.project_garbage_source = Some(source);
     }
 
+    /// The `[Aegisub Project Garbage]` edits a copy of `id` written for `destination` takes.
+    pub fn project_garbage_to_save(
+        &self,
+        id: DocumentId,
+        destination: &Path,
+        cx: &App,
+    ) -> Vec<ProjectGarbageEdit> {
+        let ass = self
+            .session(id, cx)
+            .is_some_and(|s| s.parts().format == SubtitleFormat::Ass);
+        let source = self.project_garbage_source.as_ref().filter(|_| ass);
+        source
+            .map(|source| source(id, destination, self.active == Some(id), cx))
+            .unwrap_or_default()
+    }
+
     pub fn tab_text_max_chars(&self) -> usize {
         self.tab_text_max_chars
     }
@@ -1775,29 +1793,9 @@ impl WorkspaceEntity {
         let snapshot = entity
             .update(cx, |doc, cx| doc.prepare_save_with_flush(cx))
             .map_err(|_| SaveRefusal::InvalidDraft)?;
-        let active_line = {
-            let doc = entity.read(cx);
-            if doc.parts().format == SubtitleFormat::Ass {
-                let row = doc
-                    .selection()
-                    .active
-                    .and_then(|line_id| doc.document().row(line_id))
-                    .unwrap_or(0);
-                Some(row.to_string().into_bytes())
-            } else {
-                None
-            }
-        };
-        let (layout, project_garbage) = if snapshot.parts.format == SubtitleFormat::Ass {
-            let garbage = self
-                .project_garbage_source
-                .clone()
-                .map(|source| source(id, &destination, self.active == Some(id), cx))
-                .unwrap_or_default();
-            (layout, garbage)
-        } else {
-            (None, Vec::new())
-        };
+        let active_line = active_line_to_save(entity.read(cx).session());
+        let layout = layout.filter(|_| snapshot.parts.format == SubtitleFormat::Ass);
+        let project_garbage = self.project_garbage_to_save(id, &destination, cx);
         Ok(SavePlan {
             document: id,
             generation,
