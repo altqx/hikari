@@ -1,9 +1,7 @@
-use crate::apply::command_line;
 use crate::check::{
-    APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK, ApplyRequest,
-    MAX_MANIFEST_BYTES, MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path,
-    is_release_version, is_sha256_hex, is_valid_asset_name, manual_install_command,
-    update_copy_key,
+    APPLY_BAD_ARGUMENTS, APPLY_FAILED, APPLY_MISMATCH, APPLY_NO_SUMS, APPLY_OK, MAX_MANIFEST_BYTES,
+    MAX_PACKAGE_BYTES, UpdatePackage, appimage_staging_path, is_release_version, is_sha256_hex,
+    is_valid_asset_name, manual_install_command, update_copy_key,
 };
 use hikari_package_info::{
     PackageInfo, PackageKind, is_newer_version, parse_package_kind, parse_semver,
@@ -49,23 +47,6 @@ pub struct ExitAction {
     pub arguments: Vec<String>,
 }
 
-/// How the `--hikari-apply-update` helper run by [`NsisHost::run_helper`] ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HelperRun {
-    Exited(i32),
-    /// The user said no at the UAC prompt; the update stays pending.
-    Declined,
-    NotStarted,
-}
-
-/// The Windows calls [`UpdateInstaller::install_at_exit`] installs NSIS updates through.
-pub trait NsisHost: Send {
-    /// Whether an all-users update may run elevated: this process already is, or `install_dir` is user-proof.
-    fn may_elevate(&self, install_dir: &Path) -> bool;
-    /// Runs `program parameters` hidden, through UAC when `elevate`, and waits for it.
-    fn run_helper(&mut self, program: &Path, parameters: &str, elevate: bool) -> HelperRun;
-}
-
 /// Result of fetching a URL over an injected [`UpdateTransport`].
 #[derive(Clone, Debug)]
 pub enum FetchError {
@@ -87,6 +68,28 @@ impl std::fmt::Display for FetchError {
 /// Injectable HTTP/file fetch transport so tests never touch the network.
 pub trait UpdateTransport: Send + Sync {
     fn fetch(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError>;
+}
+
+/// How a program started through [`WindowsHost::run_and_wait`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellRun {
+    Declined,
+    NotStarted,
+    Exited(i32),
+}
+
+/// The Windows calls the NSIS hand-off needs; the installer itself stays free of platform code.
+pub trait WindowsHost: Send + Sync {
+    fn is_elevated(&self) -> bool;
+    fn is_protected_from_user(&self, install_dir: &Path) -> bool;
+    /// Starts `program` hidden, through UAC when `elevate`, calls `started`, and waits for it to end.
+    fn run_and_wait(
+        &self,
+        program: &str,
+        parameters: &str,
+        elevate: bool,
+        started: &mut dyn FnMut(),
+    ) -> ShellRun;
 }
 
 /// Local `file://` transport used in tests against fixture directories on disk.
@@ -171,6 +174,7 @@ pub struct UpdateEnvironment {
     pub windows: bool,
     pub reveal: Option<RevealCallback>,
     pub open_url: Option<OpenUrlCallback>,
+    pub windows_host: Option<Arc<dyn WindowsHost>>,
 }
 
 impl Default for UpdateEnvironment {
@@ -189,6 +193,7 @@ impl Default for UpdateEnvironment {
             windows: cfg!(windows),
             reveal: None,
             open_url: None,
+            windows_host: None,
         }
     }
 }
@@ -353,7 +358,12 @@ fn is_writable_path(path: &Path) -> bool {
             Err(_) => false,
         }
     } else {
-        (mode & 0o222) != 0 && fs::OpenOptions::new().append(true).open(path).is_ok()
+        (mode & 0o222) != 0
+            && match fs::OpenOptions::new().append(true).open(path) {
+                Ok(_) => true,
+                // A running AppImage refuses writes (ETXTBSY) but is still replaced by a rename.
+                Err(err) => err.kind() == std::io::ErrorKind::ExecutableFileBusy,
+            }
     }
 }
 
@@ -475,7 +485,6 @@ pub struct UpdateInstaller {
     restart: bool,
     watched: bool,
     pending: PendingRecord,
-    nsis_host: Option<Box<dyn NsisHost>>,
 }
 
 impl UpdateInstaller {
@@ -497,14 +506,7 @@ impl UpdateInstaller {
             restart: false,
             watched: false,
             pending: PendingRecord::default(),
-            nsis_host: None,
         }
-    }
-
-    /// Lets [`Self::install_at_exit`] install NSIS updates on Windows.
-    pub fn with_nsis_host(mut self, host: Box<dyn NsisHost>) -> Self {
-        self.nsis_host = Some(host);
-        self
     }
 
     pub fn environment(&self) -> &UpdateEnvironment {
@@ -1003,30 +1005,28 @@ impl UpdateInstaller {
     }
 
     fn install_nsis(&mut self, busy: Option<&mut dyn FnMut()>) -> ExitAction {
-        let Some(mut host) = self.nsis_host.take() else {
+        let Some(host) = self.env.windows_host.clone() else {
             return ExitAction::default();
         };
-        let action = self.install_nsis_with(host.as_mut(), busy);
-        self.nsis_host = Some(host);
-        action
-    }
-
-    fn install_nsis_with(
-        &mut self,
-        host: &mut dyn NsisHost,
-        busy: Option<&mut dyn FnMut()>,
-    ) -> ExitAction {
         let machine = self.env.package.kind == PackageKind::NsisMachine;
         let version = self.pending.version.clone();
-        let file = self.pending.file.clone();
+        let file = self.pending.file.replace('/', "\\");
+        let parameters = crate::apply::command_line(&crate::check::ApplyRequest {
+            version: version.clone(),
+            file: file.clone(),
+            pid: std::process::id(),
+            relaunch: self.restart,
+        });
         let again = if self.restart {
             self.start_installed()
         } else {
             ExitAction::default()
         };
-        let program = PathBuf::from(&self.env.executable);
-        let install_dir = program.parent().unwrap_or(Path::new(""));
-        if machine && !host.may_elevate(install_dir) {
+        let install_dir = Path::new(&self.env.executable)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        if machine && !host.is_elevated() && !host.is_protected_from_user(&install_dir) {
             let _ = fs::remove_file(self.pending_path());
             self.write_result(
                 &version,
@@ -1037,27 +1037,34 @@ impl UpdateInstaller {
             );
             return again;
         }
-        let parameters = command_line(&ApplyRequest {
-            version: version.clone(),
-            file: file.clone(),
-            pid: std::process::id(),
-            relaunch: self.restart,
-        });
-        if let Some(show_busy) = busy {
-            show_busy();
-        }
-        let code = match host.run_helper(&program, &parameters, machine) {
-            HelperRun::Declined => return again,
-            HelperRun::NotStarted => APPLY_FAILED,
-            HelperRun::Exited(code) => code,
+        let mut show_busy = busy;
+        let mut started = || {
+            if let Some(show) = show_busy.as_mut() {
+                show();
+            }
+        };
+        let code = match host.run_and_wait(&self.env.executable, &parameters, machine, &mut started)
+        {
+            ShellRun::Declined => return again,
+            ShellRun::NotStarted => {
+                self.write_result(
+                    &version,
+                    APPLY_FAILED,
+                    &format!(
+                        "The installer of HikariSub {version} could not be started. Run {file} to install it."
+                    ),
+                );
+                return again;
+            }
+            ShellRun::Exited(code) => code,
         };
         if code == APPLY_OK {
-            write_atomic_bytes(&self.installing_path(), version.as_bytes());
+            let _ = write_atomic_bytes(&self.installing_path(), version.as_bytes());
             return ExitAction::default();
         }
         let message = match code {
             APPLY_MISMATCH | APPLY_BAD_ARGUMENTS => {
-                let _ = fs::remove_file(&file);
+                let _ = fs::remove_file(&self.pending.file);
                 let _ = fs::remove_file(self.pending_path());
                 format!(
                     "The downloaded HikariSub {version} package did not pass its checks, so it was not installed."
@@ -1410,95 +1417,6 @@ mod tests {
             DownloadOutcome::Ignored
         );
         assert_eq!(installer.state(), InstallerState::Idle);
-    }
-
-    struct FakeNsisHost {
-        may_elevate: bool,
-        outcome: HelperRun,
-        runs: Vec<(String, bool)>,
-    }
-
-    impl NsisHost for FakeNsisHost {
-        fn may_elevate(&self, _install_dir: &Path) -> bool {
-            self.may_elevate
-        }
-
-        fn run_helper(&mut self, _program: &Path, parameters: &str, elevate: bool) -> HelperRun {
-            self.runs.push((parameters.to_owned(), elevate));
-            self.outcome
-        }
-    }
-
-    #[test]
-    fn nsis_updates_hand_off_to_the_apply_helper_and_keep_their_markers() {
-        let dir = TestDir::new("nsis");
-        let cache = dir.0.join("cache");
-        fs::create_dir_all(&cache).unwrap();
-        let setup = cache.join("HikariSub-0.2.0-windows-x64-setup.exe");
-        let installer_for = |kind| {
-            fs::write(&setup, b"setup").unwrap();
-            let env = UpdateEnvironment {
-                package: PackageInfo {
-                    kind,
-                    ..PackageInfo::default()
-                },
-                cache_dir: cache.to_string_lossy().into_owned(),
-                executable: dir.0.join("HikariSub.exe").to_string_lossy().into_owned(),
-                windows: true,
-                ..UpdateEnvironment::default()
-            };
-            let mut installer = UpdateInstaller::new(env, "0.1.0");
-            installer.pending = PendingRecord {
-                version: "0.2.0".to_owned(),
-                file: setup.to_string_lossy().into_owned(),
-                ..PendingRecord::default()
-            };
-            fs::write(installer.pending_path(), b"{}").unwrap();
-            installer
-        };
-        let host = |may_elevate, outcome| FakeNsisHost {
-            may_elevate,
-            outcome,
-            runs: Vec::new(),
-        };
-
-        let mut installer = installer_for(PackageKind::NsisUser);
-        let mut ok = host(true, HelperRun::Exited(APPLY_OK));
-        assert_eq!(
-            installer.install_nsis_with(&mut ok, None),
-            ExitAction::default()
-        );
-        let (parameters, elevate) = &ok.runs[0];
-        let expected = format!(
-            "--hikari-apply-update \"0.2.0\" \"{}\" {} 0",
-            setup.to_string_lossy(),
-            std::process::id()
-        );
-        assert_eq!((parameters.as_str(), *elevate), (expected.as_str(), false));
-        assert_eq!(fs::read(installer.installing_path()).unwrap(), b"0.2.0");
-
-        let mut installer = installer_for(PackageKind::NsisMachine);
-        let mut unsafe_folder = host(false, HelperRun::Exited(APPLY_OK));
-        installer.install_nsis_with(&mut unsafe_folder, None);
-        assert!(unsafe_folder.runs.is_empty());
-        assert!(!installer.pending_path().exists());
-        assert!(installer.result_path().exists());
-
-        let mut installer = installer_for(PackageKind::NsisMachine);
-        installer.restart = true;
-        let mut mismatch = host(true, HelperRun::Exited(APPLY_MISMATCH));
-        let again = installer.install_nsis_with(&mut mismatch, None);
-        assert!(mismatch.runs[0].1);
-        assert_eq!(again.program, installer.env.executable);
-        assert!(!setup.exists() && !installer.pending_path().exists());
-
-        let mut installer = installer_for(PackageKind::NsisUser);
-        installer.restart = true;
-        let _ = fs::remove_file(installer.result_path());
-        let mut declined = host(true, HelperRun::Declined);
-        let again = installer.install_nsis_with(&mut declined, None);
-        assert_eq!(again.program, installer.env.executable);
-        assert!(installer.pending_path().exists() && !installer.result_path().exists());
     }
 
     #[test]

@@ -1,0 +1,664 @@
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    App, Bounds, DispatchPhase, ElementId, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, ScrollDelta,
+    ScrollEvent, SharedString, Window, accesskit, canvas, div, point, prelude::*, px, size,
+};
+
+use super::focus::{control_focus, visual_focus};
+use super::style::{ControlColours, focus_ring, rgba, with_opacity};
+
+pub type ValueHandler = Rc<dyn Fn(f64, &mut Window, &mut App)>;
+
+const HANDLE: f32 = 12.0;
+const HANDLE_PRESSED: f32 = 14.0;
+const GROOVE: f32 = 3.0;
+
+#[derive(Default)]
+struct Drag {
+    pressed: bool,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+/// The value at `x` along a horizontal slider of `bounds`, snapped to `step`.
+pub fn slider_value_at(x: Pixels, bounds: Bounds<Pixels>, min: f64, max: f64, step: f64) -> f64 {
+    let travel = f32::from(bounds.size.width) - HANDLE;
+    let along = f32::from(x - bounds.origin.x) - HANDLE / 2.0;
+    let fraction = if travel > 0.0 {
+        f64::from((along / travel).clamp(0.0, 1.0))
+    } else {
+        0.0
+    };
+    snap(min + fraction * (max - min), min, max, step)
+}
+
+fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
+    let stepped = if step > 0.0 {
+        min + ((value - min) / step).round() * step
+    } else {
+        value
+    };
+    stepped.clamp(min.min(max), max.max(min))
+}
+
+/// qt-final's horizontal `Slider`: a 3 px groove filled with accent up to a 12 px round
+/// handle that grows to 14 px while pressed and gets a hover halo. The wheel only moves it
+/// when [`Slider::wheel`] is set, as with Qt's `wheelEnabled`.
+#[derive(IntoElement)]
+pub struct Slider {
+    id: ElementId,
+    value: f64,
+    min: f64,
+    max: f64,
+    step: f64,
+    disabled: bool,
+    wheel: bool,
+    label: SharedString,
+    focus: Option<FocusHandle>,
+    on_change: Option<ValueHandler>,
+}
+
+impl Slider {
+    pub fn new(id: impl Into<ElementId>, value: f64, min: f64, max: f64) -> Self {
+        Self {
+            id: id.into(),
+            value,
+            min,
+            max,
+            step: 0.0,
+            disabled: false,
+            wheel: false,
+            label: SharedString::default(),
+            focus: None,
+            on_change: None,
+        }
+    }
+
+    pub fn step(mut self, step: f64) -> Self {
+        self.step = step;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn wheel(mut self, enabled: bool) -> Self {
+        self.wheel = enabled;
+        self
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn on_change(mut self, handler: impl Fn(f64, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Slider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let enabled = !self.disabled;
+        let drag =
+            window.use_keyed_state(ElementId::from((self.id.clone(), "drag")), cx, |_, _| {
+                Drag::default()
+            });
+        let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let pressed = enabled && drag.read(cx).pressed;
+        let span = self.max - self.min;
+        let position = if span.abs() > f64::EPSILON {
+            ((self.value - self.min) / span).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let handle = if pressed { HANDLE_PRESSED } else { HANDLE };
+        let groove_colour = if !enabled {
+            c.disabled
+        } else if c.high_contrast {
+            c.muted
+        } else {
+            c.line
+        };
+        let (min, max, step, value) = (self.min, self.max, self.step, self.value);
+        let key_step = if step > 0.0 { step } else { span / 100.0 };
+
+        let group: SharedString = format!("hikari-slider-{:?}", self.id).into();
+        let halo = c.hover;
+        let mut knob = div()
+            .absolute()
+            .top(px((HANDLE_PRESSED - handle) / 2.0))
+            .size(px(handle))
+            .rounded_full()
+            .bg(rgba(if enabled { c.text } else { c.disabled }))
+            .border_1()
+            .border_color(rgba(if enabled { c.control } else { c.disabled }))
+            .child(
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgba(c.panel)),
+            );
+        if enabled && !pressed {
+            knob = knob.group_hover(group.clone(), move |s| {
+                s.shadow(vec![gpui::BoxShadow {
+                    color: gpui::Hsla::from(rgba(halo)),
+                    offset: gpui::point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(3.0),
+                    inset: false,
+                }])
+            });
+        }
+        if ring {
+            knob = knob.shadow(focus_ring(&c));
+        }
+
+        let recorder = drag.clone();
+        let mut root = div()
+            .id(self.id.clone())
+            .group(group)
+            .role(accesskit::Role::Slider)
+            .aria_label(self.label.clone())
+            .aria_numeric_value(value)
+            .aria_min_numeric_value(min)
+            .aria_max_numeric_value(max)
+            .relative()
+            .h(px(HANDLE_PRESSED))
+            .min_w(px(HANDLE_PRESSED))
+            .flex_1()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px((HANDLE_PRESSED - GROOVE) / 2.0))
+                    .h(px(GROOVE))
+                    .rounded(px(GROOVE / 2.0))
+                    .bg(rgba(groove_colour))
+                    .when(enabled, |groove| {
+                        groove.child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(position))
+                                .rounded(px(GROOVE / 2.0))
+                                .bg(rgba(c.accent)),
+                        )
+                    }),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, cx| recorder.update(cx, |d, _| d.bounds = Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        let knob_left = gpui::relative(position);
+        root = root.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(0.0))
+                .right(px(handle))
+                .child(div().absolute().left(knob_left).child(knob)),
+        );
+        if let Some(focus) = &focus {
+            root = root.track_focus(focus);
+        }
+        let Some(handler) = self.on_change.filter(|_| enabled) else {
+            return root;
+        };
+
+        let press = drag.clone();
+        let press_handler = Rc::clone(&handler);
+        root = root.on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                let bounds = press.read(cx).bounds;
+                press.update(cx, |d, _| d.pressed = true);
+                if let Some(bounds) = bounds {
+                    press_handler(
+                        slider_value_at(event.position.x, bounds, min, max, step),
+                        window,
+                        cx,
+                    );
+                }
+                window.refresh();
+            },
+        );
+        if pressed {
+            let moving = drag.clone();
+            let move_handler = Rc::clone(&handler);
+            let releasing = drag.clone();
+            root = root.child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moving = moving.clone();
+                        let move_handler = Rc::clone(&move_handler);
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble || !event.dragging() {
+                                return;
+                            }
+                            if let Some(bounds) = moving.read(cx).bounds {
+                                move_handler(
+                                    slider_value_at(event.position.x, bounds, min, max, step),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        });
+                        let releasing = releasing.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                releasing.update(cx, |d, _| d.pressed = false);
+                                window.refresh();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
+        }
+        let key_handler = Rc::clone(&handler);
+        root = root.on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let next = match event.keystroke.key.as_str() {
+                "left" | "down" => value - key_step,
+                "right" | "up" => value + key_step,
+                "pagedown" => value - key_step * 10.0,
+                "pageup" => value + key_step * 10.0,
+                "home" => min,
+                "end" => max,
+                _ => return,
+            };
+            key_handler(snap(next, min, max, step), window, cx);
+            cx.stop_propagation();
+        });
+        if self.wheel {
+            root = root.on_scroll(move |event: &ScrollEvent, window, cx| {
+                let dy = match event.delta {
+                    ScrollDelta::Lines(lines) => lines.y,
+                    ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
+                };
+                if dy.abs() >= 0.5 {
+                    handler(
+                        snap(value + f64::from(dy.signum()) * key_step, min, max, step),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }
+            });
+        }
+        root
+    }
+}
+
+/// qt-final's run progress bar: a raised track with a 1 px line border and an accent fill;
+/// `None` slides a 30 % block across it every 1.2 s.
+#[derive(IntoElement)]
+pub struct ProgressBar {
+    id: ElementId,
+    fraction: Option<f32>,
+    height: f32,
+}
+
+impl ProgressBar {
+    pub fn new(id: impl Into<ElementId>, fraction: Option<f32>) -> Self {
+        Self {
+            id: id.into(),
+            fraction: fraction.map(|f| f.clamp(0.0, 1.0)),
+            height: 6.0,
+        }
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl RenderOnce for ProgressBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut track = div()
+            .id(self.id)
+            .role(accesskit::Role::ProgressIndicator)
+            .aria_min_numeric_value(0.0)
+            .aria_max_numeric_value(1.0)
+            .relative()
+            .h(px(self.height))
+            .min_w(px(60.0))
+            .rounded(px(1.0))
+            .bg(rgba(c.raised))
+            .border_1()
+            .border_color(rgba(c.line))
+            .overflow_hidden();
+        match self.fraction {
+            Some(fraction) => {
+                track = track.aria_numeric_value(f64::from(fraction)).child(
+                    div()
+                        .h_full()
+                        .w(gpui::relative(fraction))
+                        .bg(rgba(c.accent)),
+                );
+            }
+            None => {
+                let period = Duration::from_millis(1200).as_secs_f32();
+                let t = (animation_clock() % period) / period;
+                window.request_animation_frame();
+                track = track.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(gpui::relative(0.3))
+                        .left(gpui::relative(-0.3 + 1.3 * t))
+                        .bg(rgba(c.accent)),
+                );
+            }
+        }
+        track
+    }
+}
+
+fn animation_clock() -> f32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
+}
+
+/// The position of a scroll bar thumb: offset and length along a track of `track` pixels.
+pub fn scroll_thumb(
+    track: f32,
+    viewport: f32,
+    content: f32,
+    offset: f32,
+    minimum: f32,
+) -> (f32, f32) {
+    if content <= viewport || track <= 0.0 {
+        return (0.0, track.max(0.0));
+    }
+    let length = (track * viewport / content).max(minimum.min(track));
+    let travel = track - length;
+    let range = content - viewport;
+    let at = (offset / range).clamp(0.0, 1.0) * travel;
+    (at, length)
+}
+
+/// Which look a [`ScrollBar`] takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScrollBarStyle {
+    /// Fusion's default: a 6 px line-coloured thumb at 75 % opacity, no track, at least as long as
+    /// the bar is wide (`minimumSize: width / height`).
+    #[default]
+    Fusion,
+    /// qt-final's `GridScrollBars`: a 6 px field-coloured track with a line border and a muted
+    /// thumb at 60 % (90 % hovered or dragged), always shown.
+    Grid,
+}
+
+/// A vertical scroll bar for a `gpui::ScrollHandle`, painted and dragged the way Qt did.
+#[derive(IntoElement)]
+pub struct ScrollBar {
+    id: ElementId,
+    handle: gpui::ScrollHandle,
+    style: ScrollBarStyle,
+}
+
+#[derive(Default)]
+struct ScrollDrag {
+    grab: Option<f32>,
+    track: Option<Bounds<Pixels>>,
+    hovered: bool,
+}
+
+struct ThumbGeometry {
+    at: f32,
+    length: f32,
+    content: f32,
+    viewport: f32,
+}
+
+fn thumb_geometry(
+    handle: &gpui::ScrollHandle,
+    track: Bounds<Pixels>,
+    minimum: f32,
+) -> Option<ThumbGeometry> {
+    let viewport = f32::from(handle.bounds().size.height);
+    let content = viewport + f32::from(handle.max_offset().y);
+    if content <= viewport + 0.5 {
+        return None;
+    }
+    let offset = -f32::from(handle.offset().y);
+    let (at, length) = scroll_thumb(
+        f32::from(track.size.height),
+        viewport,
+        content,
+        offset,
+        minimum,
+    );
+    Some(ThumbGeometry {
+        at,
+        length,
+        content,
+        viewport,
+    })
+}
+
+impl ScrollBar {
+    pub const THICKNESS: f32 = 6.0;
+
+    pub fn vertical(id: impl Into<ElementId>, handle: &gpui::ScrollHandle) -> Self {
+        Self {
+            id: id.into(),
+            handle: handle.clone(),
+            style: ScrollBarStyle::Fusion,
+        }
+    }
+
+    pub fn style(mut self, style: ScrollBarStyle) -> Self {
+        self.style = style;
+        self
+    }
+}
+
+impl RenderOnce for ScrollBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let drag = window.use_keyed_state(self.id.clone(), cx, |_, _| ScrollDrag::default());
+        let pad = match self.style {
+            ScrollBarStyle::Fusion => 2.0,
+            ScrollBarStyle::Grid => 0.0,
+        };
+        let minimum = match self.style {
+            ScrollBarStyle::Fusion => Self::THICKNESS + 2.0 * pad,
+            ScrollBarStyle::Grid => 24.0,
+        };
+        let dragging = drag.read(cx).grab.is_some();
+        let (thumb_colour, rest, lit) = match self.style {
+            ScrollBarStyle::Fusion => (c.line, 0.75, 0.75),
+            ScrollBarStyle::Grid => (if dragging { c.text } else { c.muted }, 0.6, 0.9),
+        };
+        let thumb_opacity = if dragging || drag.read(cx).hovered {
+            lit
+        } else {
+            rest
+        };
+        let thumb_ink = rgba(with_opacity(thumb_colour, thumb_opacity));
+
+        let recorder = drag.clone();
+        let painter = self.handle.clone();
+        let lane = div().relative().size_full().child(
+            canvas(
+                move |bounds, _, cx| recorder.update(cx, |d, _| d.track = Some(bounds)),
+                move |track, _, window, _| {
+                    if let Some(g) = thumb_geometry(&painter, track, minimum) {
+                        let thumb = Bounds::new(
+                            point(track.origin.x, track.origin.y + px(g.at)),
+                            size(track.size.width, px(g.length)),
+                        );
+                        window.paint_quad(
+                            gpui::fill(thumb, gpui::Hsla::from(thumb_ink))
+                                .corner_radii(gpui::Corners::all(px(Self::THICKNESS / 2.0))),
+                        );
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+        let hover = drag.clone();
+        let mut bar = div()
+            .id(self.id)
+            .w(px(Self::THICKNESS + 2.0 * pad))
+            .h_full()
+            .p(px(pad))
+            .flex_shrink_0()
+            .on_hover(move |hovered: &bool, _, cx| {
+                let hovered = *hovered;
+                hover.update(cx, |d, cx| {
+                    d.hovered = hovered;
+                    cx.notify();
+                });
+            });
+        if self.style == ScrollBarStyle::Grid {
+            bar = bar
+                .rounded(px(Self::THICKNESS / 2.0))
+                .bg(rgba(c.field))
+                .border_1()
+                .border_color(rgba(c.line));
+        }
+        let handle = self.handle.clone();
+        let press = drag.clone();
+        bar = bar.on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                let Some(track) = press.read(cx).track else {
+                    return;
+                };
+                let Some(g) = thumb_geometry(&handle, track, minimum) else {
+                    return;
+                };
+                let y = f32::from(event.position.y - track.origin.y);
+                let grab = if y >= g.at && y <= g.at + g.length {
+                    y - g.at
+                } else {
+                    g.length / 2.0
+                };
+                press.update(cx, |d, _| d.grab = Some(grab));
+                scroll_to(&handle, y - grab, track, g.length, g.content, g.viewport);
+                window.refresh();
+                cx.stop_propagation();
+            },
+        );
+        if dragging {
+            let moving = drag.clone();
+            let handle = self.handle.clone();
+            bar = bar.child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moving_for_move = moving.clone();
+                        let handle = handle.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble || !event.dragging() {
+                                return;
+                            }
+                            let state = moving_for_move.read(cx);
+                            if let (Some(grab), Some(track)) = (state.grab, state.track)
+                                && let Some(g) = thumb_geometry(&handle, track, minimum)
+                            {
+                                let y = f32::from(event.position.y - track.origin.y);
+                                scroll_to(
+                                    &handle,
+                                    y - grab,
+                                    track,
+                                    g.length,
+                                    g.content,
+                                    g.viewport,
+                                );
+                                window.refresh();
+                            }
+                        });
+                        let releasing = moving.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                releasing.update(cx, |d, _| d.grab = None);
+                                window.refresh();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            );
+        }
+        bar.child(lane)
+    }
+}
+
+fn scroll_to(
+    handle: &gpui::ScrollHandle,
+    thumb_top: f32,
+    track: Bounds<Pixels>,
+    length: f32,
+    content: f32,
+    viewport: f32,
+) {
+    let travel = f32::from(track.size.height) - length;
+    let fraction = if travel > 0.0 {
+        (thumb_top / travel).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut offset = handle.offset();
+    offset.y = px(-(fraction * (content - viewport)));
+    handle.set_offset(Point {
+        x: offset.x,
+        y: offset.y,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{point, size};
+
+    use super::*;
+
+    #[test]
+    fn slider_and_scroll_bar_geometry_follow_qt() {
+        let track = Bounds::new(point(px(100.0), px(0.0)), size(px(112.0), px(14.0)));
+        assert_eq!(slider_value_at(px(106.0), track, 0.0, 100.0, 1.0), 0.0);
+        assert_eq!(slider_value_at(px(156.0), track, 0.0, 100.0, 1.0), 50.0);
+        assert_eq!(slider_value_at(px(400.0), track, 0.0, 100.0, 1.0), 100.0);
+        assert_eq!(slider_value_at(px(130.0), track, 0.0, 10.0, 5.0), 0.0);
+        assert_eq!(slider_value_at(px(136.0), track, 0.0, 10.0, 5.0), 5.0);
+
+        assert_eq!(scroll_thumb(100.0, 100.0, 80.0, 0.0, 24.0), (0.0, 100.0));
+        assert_eq!(scroll_thumb(100.0, 100.0, 400.0, 0.0, 24.0), (0.0, 25.0));
+        assert_eq!(scroll_thumb(100.0, 100.0, 400.0, 300.0, 24.0), (75.0, 25.0));
+        assert_eq!(
+            scroll_thumb(100.0, 100.0, 10_000.0, 9_900.0, 24.0),
+            (76.0, 24.0)
+        );
+    }
+}

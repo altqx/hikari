@@ -198,7 +198,7 @@ pub fn to_gpui_component_colors(resolved: &ResolvedTheme) -> ThemeColor {
 
     c.title_bar = bg.to_hsla();
     c.title_bar_border = line.to_hsla();
-    c.status_bar = panel.to_hsla();
+    c.status_bar = bg.to_hsla();
     c.status_bar_border = line.to_hsla();
 
     c.sidebar = panel.to_hsla();

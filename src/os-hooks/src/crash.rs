@@ -1,8 +1,8 @@
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -99,29 +99,23 @@ impl ServerHandler for DumpHandler {
     }
 }
 
-const DEFAULT_SERVER_POLL_TIMEOUT: Duration = Duration::from_millis(25);
-
-/// Runs the out-of-process minidump server until a crash dump is written, all clients disconnect, or `stop` is raised.
+/// Runs the out-of-process minidump server until a crash dump is written, all clients disconnect, `stop` is raised,
+/// or `app` ends: the read end of a pipe the watched app holds open for as long as it runs.
+///
+/// An app that says nothing is kept: sleep, a debugger or a stopped process can silence a healthy one.
 pub fn run_crash_monitor_server(
     socket_path: &Path,
     dump_dir: &Path,
     stop: &Arc<AtomicBool>,
+    mut app: impl Read + Send + 'static,
 ) -> Result<(), CrashError> {
-    run_crash_monitor_server_with_poll_timeout(
-        socket_path,
-        dump_dir,
-        stop,
-        DEFAULT_SERVER_POLL_TIMEOUT,
-    )
-}
-
-/// Runs the out-of-process minidump server with a custom abort-poll timeout.
-pub fn run_crash_monitor_server_with_poll_timeout(
-    socket_path: &Path,
-    dump_dir: &Path,
-    stop: &Arc<AtomicBool>,
-    poll_timeout: Duration,
-) -> Result<(), CrashError> {
+    let app_ended = Arc::clone(stop);
+    std::thread::Builder::new()
+        .name("hikari-crash-app".to_owned())
+        .spawn(move || {
+            let _ = io::copy(&mut app, &mut io::sink());
+            app_ended.store(true, Ordering::Release);
+        })?;
     ensure_dir(dump_dir)?;
     if let Some(parent) = socket_path.parent()
         && !parent.as_os_str().is_empty()
@@ -140,7 +134,7 @@ pub fn run_crash_monitor_server_with_poll_timeout(
         shutdown_requested: Arc::clone(stop),
     };
 
-    let result = server.run(Box::new(handler), stop.as_ref(), Some(poll_timeout));
+    let result = server.run(Box::new(handler), stop.as_ref(), None);
     #[cfg(unix)]
     {
         let _ = fs::remove_file(socket_path);
@@ -188,7 +182,8 @@ impl CrashGuard {
         })
     }
 
-    /// Spawns `<exe> --crash-monitor <socket_path> <dump_dir>`, waits for IPC readiness, and attaches.
+    /// Spawns `<exe> --crash-monitor <socket_path> <dump_dir>`, waits for IPC readiness, and attaches. The monitor's
+    /// standard input is the pipe that tells it this process still runs.
     pub fn spawn_monitor_and_attach(
         exe: &Path,
         socket_path: &Path,
@@ -198,6 +193,7 @@ impl CrashGuard {
             .arg(CRASH_MONITOR_FLAG)
             .arg(socket_path)
             .arg(dump_dir)
+            .stdin(Stdio::piped())
             .spawn()?;
 
         let deadline = Instant::now() + MONITOR_CONNECT_TIMEOUT;
@@ -221,14 +217,6 @@ impl CrashGuard {
                 }
             }
         }
-    }
-
-    /// Sends a heartbeat ping to the out-of-process crash monitor.
-    pub fn ping(&self) -> Result<(), CrashError> {
-        if let Some(client) = &self.client {
-            client.ping()?;
-        }
-        Ok(())
     }
 }
 

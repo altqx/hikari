@@ -1,0 +1,813 @@
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels,
+    Render, ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    canvas, div, point, prelude::*, px, size,
+};
+use gpui_component::input::InputState;
+use hikari_settings::Tier;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::button::{Button, ButtonKind, JoinedEdges, LinkButton, ToolButton};
+use super::date_picker::{DatePicker, DateShortcut, local_today};
+use super::field::{ComboBox, SpinBox, TextField};
+use super::focus::control_scope;
+use super::popover::Popover;
+use super::range::{ProgressBar, ScrollBar, ScrollBarStyle, Slider};
+use super::style::{BODY_TEXT, ControlColours, rgba};
+use super::surface::{FieldError, GroupBox, popover_surface};
+use super::tier_save::TierSaveButton;
+use super::toggle::{CheckBox, CheckState, Segment, SegmentedButtons, Tab, TabBar};
+use crate::adapters::I18nEntity;
+use crate::overlays::{
+    DialogContent, DialogHost, DialogSpec, DialogWindowHandle, DialogWindowSpec, Modality,
+    ToastButton, ToastHost, ToastLevel, open_dialog_window,
+};
+use crate::popup_kit::{
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, MessageHost, NoticeSeverity,
+};
+use crate::seams_adapters::I18nHandle;
+
+/// Set to open the control gallery next to the main window.
+pub const CONTROL_GALLERY_ENV: &str = "HIKARI_CONTROL_GALLERY";
+
+/// Every shared control in every state it can be put in without a pointer, for side-by-side
+/// comparison with the Qt app.
+pub struct ControlGallery {
+    i18n: Entity<I18nEntity>,
+    checks: [bool; 2],
+    radio: usize,
+    combo: Option<usize>,
+    slider: f64,
+    segment: usize,
+    tab: usize,
+    tier_save: [Tier; 2],
+    search: Entity<InputState>,
+    filled: Entity<InputState>,
+    disabled_field: Entity<InputState>,
+    spin: Entity<SpinBox>,
+    disabled_spin: Entity<SpinBox>,
+    list_scroll: ScrollHandle,
+    grid_scroll: ScrollHandle,
+    messages: Entity<MessageHost>,
+    dialogs: Entity<DialogHost>,
+    toasts: Entity<ToastHost>,
+    date: Entity<DatePicker>,
+    popover_date: Entity<DatePicker>,
+    popover_anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    popover_open: bool,
+    focus: FocusHandle,
+}
+
+impl Focusable for ControlGallery {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ControlGallery {
+    pub fn new(i18n: Entity<I18nEntity>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let placeholder = i18n.read(cx).get("select-lines-search-text").into_owned();
+        let sample = i18n.read(cx).get("select-lines-dialogue").into_owned();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
+        let filled = cx.new(|cx| InputState::new(window, cx).default_value(sample.clone()));
+        let disabled_field = cx.new(|cx| InputState::new(window, cx).default_value(sample));
+        let spin = cx.new(|cx| SpinBox::new(12, 0, 999, window, cx));
+        let disabled_spin = cx.new(|cx| {
+            let mut spin = SpinBox::new(3, 0, 9, window, cx);
+            spin.set_disabled(true, cx);
+            spin
+        });
+        let messages = cx.new(|cx| MessageHost::new(i18n.clone(), cx));
+        let dialogs = cx.new(|_| DialogHost::new(i18n.clone()));
+        let toasts = cx.new(|_| ToastHost::new(i18n.clone()));
+        let date = cx.new(|cx| {
+            let mut picker = DatePicker::new(i18n.clone(), local_today(), window, cx);
+            picker.set_shortcuts(vec![
+                DateShortcut::days(i18n.read(cx).get("main-window-a-week-ago").into_owned(), 7),
+                DateShortcut::months(i18n.read(cx).get("main-window-a-month-ago").into_owned(), 1),
+            ]);
+            picker
+        });
+        let popover_date = cx.new(|cx| DatePicker::new(i18n.clone(), local_today(), window, cx));
+        Self {
+            i18n,
+            checks: [true, false],
+            radio: 0,
+            combo: Some(0),
+            slider: 40.0,
+            segment: 0,
+            tab: 0,
+            tier_save: [Tier::Project, Tier::Mine],
+            search,
+            filled,
+            disabled_field,
+            spin,
+            disabled_spin,
+            list_scroll: ScrollHandle::new(),
+            grid_scroll: ScrollHandle::new(),
+            messages,
+            dialogs,
+            toasts,
+            date,
+            popover_date,
+            popover_anchor: Rc::default(),
+            popover_open: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn text(&self, key: &str, cx: &App) -> SharedString {
+        self.i18n.read(cx).get(key).into_owned().into()
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let spec = MessageBoxSpec {
+            title: self.text("select-lines-select-lines", cx).to_string(),
+            text: self.text("main-window-don-t-ask-again", cx).to_string(),
+            detail: Some(self.text("select-lines-search-text", cx).to_string()),
+            severity: NoticeSeverity::Warning,
+            dont_ask: true,
+            details: Some("line 1\nline 2\nline 3".into()),
+            choices: vec![
+                MessageChoice::new(
+                    "cancel",
+                    self.text("main-window-cancel", cx),
+                    MessageChoiceRole::Reject,
+                    false,
+                ),
+                MessageChoice::new(
+                    "ok",
+                    self.text("main-window-ok", cx),
+                    MessageChoiceRole::Accept,
+                    true,
+                ),
+            ],
+        };
+        self.messages
+            .update(cx, |host, cx| host.ask(spec, None, cx));
+    }
+
+    fn row(label: &str, colours: &ControlColours) -> gpui::Div {
+        div().flex().flex_row().items_center().gap(px(8.0)).child(
+            div()
+                .w(px(110.0))
+                .flex_shrink_0()
+                .text_color(rgba(colours.muted))
+                .child(SharedString::from(label.to_owned())),
+        )
+    }
+}
+
+impl Render for ControlGallery {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let t = |key: &str| self.text(key, cx);
+        let ok = t("main-window-ok");
+        let cancel = t("main-window-cancel");
+        let apply = t("main-window-apply");
+        let details = t("main-window-details");
+        let close = t("main-window-close");
+        let fields: Vec<SharedString> = [
+            "select-lines-text",
+            "select-lines-style",
+            "select-lines-actor",
+            "select-lines-effect",
+            "select-lines-start-time",
+            "select-lines-end-time",
+        ]
+        .iter()
+        .map(|k| t(k))
+        .collect();
+        let entity = cx.entity();
+
+        let buttons = Self::row("Button", &c)
+            .child(Button::new("g-normal", apply.clone()))
+            .child(Button::new("g-highlighted", ok.clone()).kind(ButtonKind::Highlighted))
+            .child(Button::new("g-flat", details.clone()).flat())
+            .child(Button::new("g-checked", close.clone()).checked(true))
+            .child(Button::new("g-icon", t("main-window-copy-details")).icon("edit-copy"))
+            .child(Button::new("g-disabled", apply.clone()).disabled(true));
+        let primaries = Self::row("Primary", &c)
+            .child(Button::new("g-primary", ok.clone()).primary())
+            .child(Button::new("g-quiet", ok.clone()).kind(ButtonKind::QuietPrimary))
+            .child(
+                Button::new("g-primary-off", ok.clone())
+                    .primary()
+                    .disabled(true),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(
+                        Button::new("g-split-a", ok.clone())
+                            .primary()
+                            .joined(JoinedEdges {
+                                left: false,
+                                right: true,
+                            }),
+                    )
+                    .child(
+                        Button::new("g-split-b", "▾")
+                            .primary()
+                            .min_width(24.0)
+                            .joined(JoinedEdges {
+                                left: true,
+                                right: false,
+                            }),
+                    ),
+            )
+            .child(Button::new("g-danger", t("main-window-dismiss")).danger())
+            .child(
+                Button::new("g-danger-off", t("main-window-dismiss"))
+                    .danger()
+                    .disabled(true),
+            );
+        let tools = Self::row("ToolButton", &c)
+            .child(ToolButton::new(
+                "g-tool",
+                "edit-copy",
+                t("main-window-copy-details"),
+            ))
+            .child(ToolButton::new("g-tool-on", "help", t("main-window-details")).checked(true))
+            .child(ToolButton::new("g-tool-off", "tab-close", close.clone()).disabled(true))
+            .child(LinkButton::new("g-link", t("main-window-open-the-log")).icon("log"));
+        let save = t("main-window-save-eb22fb70");
+        let tier_saves = Self::row("TierSaveButton", &c)
+            .child(
+                TierSaveButton::new(
+                    "g-tier-project",
+                    &self.i18n,
+                    save.clone(),
+                    self.tier_save[0],
+                    true,
+                )
+                .on_tier_change({
+                    let entity = entity.clone();
+                    move |tier, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.tier_save[0] = tier;
+                            cx.notify();
+                        })
+                    }
+                }),
+            )
+            .child(
+                TierSaveButton::new(
+                    "g-tier-mine",
+                    &self.i18n,
+                    save.clone(),
+                    self.tier_save[1],
+                    true,
+                )
+                .on_tier_change({
+                    let entity = entity.clone();
+                    move |tier, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.tier_save[1] = tier;
+                            cx.notify();
+                        })
+                    }
+                }),
+            )
+            .child(TierSaveButton::new(
+                "g-tier-plain",
+                &self.i18n,
+                save.clone(),
+                Tier::Mine,
+                false,
+            ))
+            .child(
+                TierSaveButton::new("g-tier-icon", &self.i18n, save, self.tier_save[0], true)
+                    .icon("save"),
+            );
+
+        let checks = Self::row("CheckBox", &c)
+            .child(
+                CheckBox::new("g-check-a", t("select-lines-match-case"))
+                    .checked(self.checks[0])
+                    .on_toggle({
+                        let entity = entity.clone();
+                        move |on, _, cx| {
+                            entity.update(cx, |g, cx| {
+                                g.checks[0] = on;
+                                cx.notify();
+                            })
+                        }
+                    }),
+            )
+            .child(
+                CheckBox::new("g-check-b", t("select-lines-regular-expressions"))
+                    .checked(self.checks[1])
+                    .on_toggle({
+                        let entity = entity.clone();
+                        move |on, _, cx| {
+                            entity.update(cx, |g, cx| {
+                                g.checks[1] = on;
+                                cx.notify();
+                            })
+                        }
+                    }),
+            )
+            .child(
+                CheckBox::new("g-check-p", t("select-lines-comments")).state(CheckState::Partial),
+            )
+            .child(
+                CheckBox::new("g-check-d", t("select-lines-dialogue"))
+                    .checked(true)
+                    .disabled(true),
+            )
+            .child(CheckBox::new("g-check-du", t("select-lines-selection")).disabled(true));
+        let radio_labels = [t("select-lines-with"), t("select-lines-without")];
+        let mut radios = Self::row("RadioButton", &c);
+        for (index, label) in radio_labels.into_iter().enumerate() {
+            let entity = entity.clone();
+            radios = radios.child(
+                CheckBox::radio(("g-radio", index), label)
+                    .checked(self.radio == index)
+                    .on_toggle(move |_, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.radio = index;
+                            cx.notify();
+                        })
+                    }),
+            );
+        }
+        radios = radios.child(
+            CheckBox::radio("g-radio-d", t("select-lines-add-to-selection"))
+                .checked(true)
+                .disabled(true),
+        );
+
+        let text_fields = Self::row("TextField", &c)
+            .child(
+                div()
+                    .w(px(180.0))
+                    .child(TextField::new("g-search", &self.search)),
+            )
+            .child(
+                div()
+                    .w(px(140.0))
+                    .child(TextField::new("g-filled", &self.filled)),
+            )
+            .child(
+                div()
+                    .w(px(140.0))
+                    .child(TextField::new("g-error", &self.filled).error(true)),
+            )
+            .child(
+                div()
+                    .w(px(140.0))
+                    .child(TextField::new("g-field-off", &self.disabled_field).disabled(true)),
+            );
+        let combos = Self::row("ComboBox", &c)
+            .child(div().w(px(160.0)).child(
+                ComboBox::new("g-combo", fields.clone(), self.combo).on_select({
+                    let entity = entity.clone();
+                    move |index, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.combo = Some(index);
+                            cx.notify();
+                        })
+                    }
+                }),
+            ))
+            .child(
+                div()
+                    .w(px(160.0))
+                    .child(ComboBox::new("g-combo-off", fields.clone(), Some(1)).disabled(true)),
+            )
+            .child(div().w(px(90.0)).child(self.spin.clone()))
+            .child(div().w(px(90.0)).child(self.disabled_spin.clone()));
+        let sliders = Self::row("Slider", &c)
+            .child(
+                div().w(px(200.0)).flex().child(
+                    Slider::new("g-slider", self.slider, 0.0, 100.0)
+                        .step(1.0)
+                        .on_change({
+                            let entity = entity.clone();
+                            move |value, _, cx| {
+                                entity.update(cx, |g, cx| {
+                                    g.slider = value;
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                ),
+            )
+            .child(
+                div()
+                    .w(px(200.0))
+                    .flex()
+                    .child(Slider::new("g-slider-off", 60.0, 0.0, 100.0).disabled(true)),
+            )
+            .child(
+                div()
+                    .w(px(120.0))
+                    .child(ProgressBar::new("g-progress", Some(0.6))),
+            )
+            .child(div().w(px(120.0)).child(ProgressBar::new("g-busy", None)));
+        let segments = Self::row("Segmented", &c).child(
+            SegmentedButtons::new(
+                "g-segments",
+                vec![
+                    Segment::new(t("select-lines-dialogue")),
+                    Segment::new(t("select-lines-comments")),
+                    Segment::new(t("select-lines-selection")).enabled(false),
+                ],
+                self.segment,
+            )
+            .on_activate({
+                let entity = entity.clone();
+                move |index, _, cx| {
+                    entity.update(cx, |g, cx| {
+                        g.segment = index;
+                        cx.notify();
+                    })
+                }
+            }),
+        );
+        let tabs = Self::row("TabBar", &c).child(
+            div().w(px(420.0)).child(
+                TabBar::new(
+                    "g-tabs",
+                    fields.iter().take(4).cloned().map(Tab::new).collect(),
+                    self.tab,
+                )
+                .on_select({
+                    let entity = entity.clone();
+                    move |index, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            g.tab = index;
+                            cx.notify();
+                        })
+                    }
+                }),
+            ),
+        );
+        let mut list = div()
+            .id("g-list")
+            .track_scroll(&self.list_scroll)
+            .overflow_y_scroll()
+            .size_full()
+            .flex()
+            .flex_col();
+        let mut grid = div()
+            .id("g-grid")
+            .track_scroll(&self.grid_scroll)
+            .overflow_y_scroll()
+            .size_full()
+            .flex()
+            .flex_col();
+        for index in 0..30 {
+            let label: SharedString = format!("{} {index}", fields[index % fields.len()]).into();
+            list = list.child(div().h(px(22.0)).px(px(6.0)).child(label.clone()));
+            grid = grid.child(div().h(px(22.0)).px(px(6.0)).child(label));
+        }
+        let scrolls = Self::row("ScrollBar", &c)
+            .child(
+                div()
+                    .w(px(200.0))
+                    .h(px(110.0))
+                    .flex()
+                    .flex_row()
+                    .border_1()
+                    .border_color(rgba(c.line))
+                    .child(div().flex_1().child(list))
+                    .child(ScrollBar::vertical("g-list-bar", &self.list_scroll)),
+            )
+            .child(
+                div()
+                    .w(px(200.0))
+                    .h(px(110.0))
+                    .flex()
+                    .flex_row()
+                    .border_1()
+                    .border_color(rgba(c.line))
+                    .child(div().flex_1().child(grid))
+                    .child(
+                        div().p(px(2.0)).h_full().child(
+                            ScrollBar::vertical("g-grid-bar", &self.grid_scroll)
+                                .style(ScrollBarStyle::Grid),
+                        ),
+                    ),
+            );
+        let group = Self::row("GroupBox", &c)
+            .child(
+                div().w(px(260.0)).child(
+                    GroupBox::new(t("select-lines-in-field"))
+                        .child(CheckBox::radio("g-group-a", t("select-lines-text")).checked(true))
+                        .child(CheckBox::radio("g-group-b", t("select-lines-style"))),
+                ),
+            )
+            .child(div().w(px(220.0)).child(FieldError::new(
+                "g-error-text",
+                t("select-lines-search-text"),
+            )))
+            .child(
+                popover_surface(&c)
+                    .p(px(12.0))
+                    .child(t("main-window-choose-a-date")),
+            );
+        let surfaces = Self::row("Surfaces", &c)
+            .child(
+                Button::new("g-open-message", t("main-window-details")).on_click({
+                    let entity = entity.clone();
+                    move |_, _, cx| entity.update(cx, |g, cx| g.ask(cx))
+                }),
+            )
+            .child(
+                Button::new("g-open-dialog", t("select-lines-select-lines")).on_click({
+                    let entity = entity.clone();
+                    move |_, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            let spec = DialogSpec::confirm(
+                                "control-gallery",
+                                "select-lines-select-lines",
+                                g.text("select-lines-search-text", cx),
+                            );
+                            g.dialogs.update(cx, |d, cx| d.open(spec, cx));
+                        })
+                    }
+                }),
+            )
+            .child(
+                Button::new("g-open-toast", t("main-window-open-the-log")).on_click({
+                    let entity = entity.clone();
+                    move |_, _, cx| {
+                        entity.update(cx, |g, cx| {
+                            let title = g.text("main-window-enjoying-hikarisub", cx);
+                            let text = g.text("main-window-a-star-on-github-helps", cx);
+                            let actions = vec![
+                                ToastButton::new("main-window-star-on-github", None),
+                                ToastButton::new(
+                                    "getting-started-help-getting-started-opens-the",
+                                    None,
+                                ),
+                            ];
+                            g.toasts.update(cx, |toasts, cx| {
+                                toasts.push_notice_with_actions(
+                                    ToastLevel::Info,
+                                    title,
+                                    text,
+                                    actions,
+                                    cx,
+                                )
+                            });
+                        })
+                    }
+                }),
+            )
+            .child(
+                Button::new("g-tooltip", t("main-window-dismiss"))
+                    .tooltip(t("select-lines-regular-expressions")),
+            )
+            .child({
+                let recorder = self.popover_anchor.clone();
+                div()
+                    .relative()
+                    .child(
+                        Button::new("g-popover", t("main-window-choose-a-date")).on_click({
+                            let entity = entity.clone();
+                            move |_, _, cx| {
+                                entity.update(cx, |g, cx| {
+                                    g.popover_open = true;
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                    )
+                    .child(
+                        canvas(move |b, _, _| recorder.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+            })
+            .child(
+                Button::new("g-prompt", t("main-window-warnings")).on_click({
+                    let message = t("main-window-choose-a-date");
+                    let detail = t("getting-started-help-getting-started-opens-the");
+                    let buttons = [
+                        gpui::PromptButton::ok(ok.clone()),
+                        gpui::PromptButton::cancel(cancel.clone()),
+                    ];
+                    move |_, window, cx| {
+                        drop(window.prompt(
+                            gpui::PromptLevel::Warning,
+                            &message,
+                            Some(&*detail),
+                            &buttons,
+                            cx,
+                        ));
+                    }
+                }),
+            )
+            .child(self.date.clone())
+            .child(
+                Button::new("g-open-window", t("select-lines-search-text")).on_click({
+                    let title = t("select-lines-select-lines");
+                    let label = t("select-lines-search-text");
+                    let (ok, cancel) = (ok.clone(), cancel.clone());
+                    move |_, window, cx| {
+                        open_sample_window(
+                            title.clone(),
+                            label.clone(),
+                            ok.clone(),
+                            cancel.clone(),
+                            window,
+                            cx,
+                        )
+                    }
+                }),
+            );
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .p(px(24.0))
+            .child(buttons)
+            .child(primaries)
+            .child(tools)
+            .child(tier_saves)
+            .child(checks)
+            .child(radios)
+            .child(text_fields)
+            .child(combos)
+            .child(sliders)
+            .child(segments)
+            .child(tabs)
+            .child(scrolls)
+            .child(group)
+            .child(surfaces)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(Button::new("g-cancel", cancel))
+                    .child(Button::new("g-ok", ok).primary()),
+            );
+
+        control_scope(
+            div()
+                .id("hikari-control-gallery")
+                .track_focus(&self.focus)
+                .relative()
+                .size_full()
+                .bg(rgba(c.panel))
+                .text_color(rgba(c.text))
+                .text_size(px(BODY_TEXT))
+                .child(body)
+                .children(self.popover_open.then(|| {
+                    let close = entity.clone();
+                    Popover::new(
+                        "g-popover-panel",
+                        self.popover_anchor.get(),
+                        t("main-window-choose-a-date"),
+                    )
+                    .show_title(true)
+                    .on_keep({
+                        let close = close.clone();
+                        move |_, cx| {
+                            close.update(cx, |g, cx| {
+                                g.popover_open = false;
+                                cx.notify();
+                            })
+                        }
+                    })
+                    .on_revert(move |_, cx| {
+                        close.update(cx, |g, cx| {
+                            g.popover_open = false;
+                            cx.notify();
+                        })
+                    })
+                    .child(
+                        CheckBox::new("g-popover-check", t("select-lines-dialogue")).checked(true),
+                    )
+                    .child(self.popover_date.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(Button::new("g-popover-ok", t("main-window-today")).primary()),
+                    )
+                }))
+                .child(self.messages.read(cx).box_view().clone())
+                .child(self.dialogs.clone())
+                .child(self.toasts.clone()),
+        )
+    }
+}
+
+/// Opens the control gallery window.
+pub fn open_control_gallery(cx: &mut App) {
+    let i18n = cx
+        .try_global::<I18nHandle>()
+        .map(|h| h.0.clone())
+        .unwrap_or_else(|| cx.new(|_| I18nEntity::bundled()));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(300.0), px(40.0)),
+            size(px(1100.0), px(900.0)),
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Control gallery".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    cx.open_window(options, move |window, cx| {
+        cx.new(|cx| ControlGallery::new(i18n, window, cx))
+    })
+    .detach();
+}
+
+type SampleHandle = Rc<std::cell::RefCell<Option<DialogWindowHandle>>>;
+
+struct SampleWindow {
+    label: SharedString,
+    spin: Entity<SpinBox>,
+    field: Entity<InputState>,
+    ok: SharedString,
+    cancel: SharedString,
+    handle: SampleHandle,
+}
+
+impl Render for SampleWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.spin.clone())
+                    .child(self.spin.read(cx).value().to_string()),
+            )
+            .child(self.label.clone())
+            .child(TextField::new("g-window-field", &self.field))
+    }
+}
+
+impl DialogContent for SampleWindow {
+    fn buttons(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let (accept, reject) = (self.handle.clone(), self.handle.clone());
+        vec![
+            Button::new("g-window-ok", self.ok.clone())
+                .primary()
+                .on_click(move |_, _, cx| {
+                    if let Some(handle) = accept.borrow().clone() {
+                        handle.accept(cx);
+                    }
+                })
+                .into_any_element(),
+            Button::new("g-window-cancel", self.cancel.clone())
+                .on_click(move |_, _, cx| {
+                    if let Some(handle) = reject.borrow().clone() {
+                        handle.reject(cx);
+                    }
+                })
+                .into_any_element(),
+        ]
+    }
+}
+
+fn open_sample_window(
+    title: SharedString,
+    label: SharedString,
+    ok: SharedString,
+    cancel: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let handle: SampleHandle = Rc::default();
+    let field = cx.new(|cx| InputState::new(window, cx));
+    let spin = cx.new(|cx| SpinBox::new(12, 0, 999, window, cx));
+    let view = cx.new(|_| SampleWindow {
+        label,
+        spin,
+        field,
+        ok,
+        cancel,
+        handle: handle.clone(),
+    });
+    let enter = handle.clone();
+    let mut spec = DialogWindowSpec::new("control-gallery-window", title);
+    spec.modality = Modality::Window;
+    spec.resizable = true;
+    spec.shrink = size(px(0.0), px(40.0));
+    spec.on_enter = Some(Rc::new(move |_, cx| {
+        if let Some(handle) = enter.borrow().clone() {
+            handle.accept(cx);
+        }
+    }));
+    *handle.borrow_mut() = open_dialog_window(window, cx, view, spec);
+}

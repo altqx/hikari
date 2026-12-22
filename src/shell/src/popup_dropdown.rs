@@ -1,21 +1,22 @@
 use std::sync::{Arc, Mutex};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, SharedString,
-    Size, Task, Window, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, accesskit,
-    div, prelude::*, px,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent,
+    SharedString, Size, Task, Window, WindowHandle, WindowId, accesskit, div, prelude::*, px,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
+use crate::controls::{BODY_TEXT, ControlColours, FieldLook, field_frame, rgba};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::occlusion::{
     OcclusionId, OcclusionRegion, acquire_global_occlusion, release_global_occlusion,
 };
-use crate::theme_bridge::{active_theme, colour_to_rgba};
+use crate::popup_window::{PopupSide, PopupWindowSpec, popup_window_options};
 
-pub const DEFAULT_FILTER_THRESHOLD: usize = 10;
+/// qt-final's combo box list never shows a filter field; typing jumps to a matching item.
+pub const DEFAULT_FILTER_THRESHOLD: usize = usize::MAX;
 const SCREEN_MARGIN: f32 = 8.0;
 const HORIZONTAL_PADDING: f32 = 24.0;
 const SCROLLBAR_GUTTER: f32 = 12.0;
@@ -398,6 +399,8 @@ pub struct PopupDropdownSpec {
     pub initial_filter: Option<String>,
     pub anchor_screen: Bounds<Pixels>,
     pub screen: Bounds<Pixels>,
+    /// The host window and the anchor in its coordinates, which Wayland needs to place the list.
+    pub host: Option<(AnyWindowHandle, Bounds<Pixels>)>,
     pub max_item_width: Option<Pixels>,
     pub filter_threshold: usize,
     pub aria_label: SharedString,
@@ -418,6 +421,7 @@ impl PopupDropdownSpec {
             initial_filter: None,
             anchor_screen,
             screen,
+            host: None,
             max_item_width: None,
             filter_threshold: DEFAULT_FILTER_THRESHOLD,
             aria_label: aria_label.into(),
@@ -603,16 +607,12 @@ impl Render for PopupDropdownWindow {
             self.occlusion_id = acquire_global_occlusion(Some(win_id), OcclusionRegion::Window, cx);
         }
 
-        let theme = active_theme(cx);
-        let roles = theme.roles;
-        let raised = colour_to_rgba(roles.raised());
-        let border = colour_to_rgba(roles.line());
-        let text = colour_to_rgba(roles.text());
-        let muted = colour_to_rgba(roles.muted());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
-        let hover_bg = colour_to_rgba(roles.hover());
-        let control_bg = colour_to_rgba(roles.control());
+        let colours = ControlColours::active(cx);
+        let panel = rgba(colours.panel);
+        let border = rgba(colours.line);
+        let text = rgba(colours.text);
+        let muted = rgba(colours.muted);
+        let select = rgba(colours.select);
 
         let dir = self
             .i18n
@@ -635,10 +635,13 @@ impl Render for PopupDropdownWindow {
             .id("hikari-popup-dropdown")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(raised)
+            .ui_font(cx)
+            .p(px(1.0))
+            .bg(panel)
             .border_1()
             .border_color(border)
             .rounded(px(ThemeMetrics::POPUP_RADIUS))
+            .text_size(px(BODY_TEXT))
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -690,19 +693,18 @@ impl Render for PopupDropdownWindow {
                     .flex()
                     .items_center()
                     .child(
-                        div()
-                            .w_full()
-                            .h(px(ThemeMetrics::CONTROL_HEIGHT))
-                            .px(px(ThemeMetrics::SPACING[1]))
-                            .bg(control_bg)
-                            .border_1()
-                            .border_color(border)
-                            .rounded(px(ThemeMetrics::RADIUS))
-                            .flex()
-                            .items_center()
-                            .text_align_for(dir)
-                            .text_color(if is_placeholder { muted } else { text })
-                            .child(shown_filter),
+                        field_frame(
+                            FieldLook {
+                                editing: true,
+                                ..FieldLook::default()
+                            },
+                            &colours,
+                        )
+                        .w_full()
+                        .px(px(8.0))
+                        .text_align_for(dir)
+                        .text_color(if is_placeholder { muted } else { text })
+                        .child(shown_filter),
                     ),
             );
         }
@@ -726,7 +728,7 @@ impl Render for PopupDropdownWindow {
                 .aria_label(label.clone())
                 .aria_selected(is_highlighted || is_selected)
                 .h(row_h)
-                .px(px(ThemeMetrics::SPACING[2]))
+                .px(px(6.0))
                 .flex()
                 .flex_row_for(dir)
                 .items_center()
@@ -738,10 +740,12 @@ impl Render for PopupDropdownWindow {
                         this.select_row(item_idx, window, cx);
                     }),
                 );
+            row = row.text_color(text).hover(move |s| s.bg(select));
             if is_highlighted {
-                row = row.bg(accent).text_color(on_accent);
-            } else {
-                row = row.text_color(text).hover(move |s| s.bg(hover_bg));
+                row = row.bg(select);
+            }
+            if is_selected {
+                row = row.font_weight(gpui::FontWeight::SEMIBOLD);
             }
             list = list.child(row.child(label));
         }
@@ -778,16 +782,19 @@ pub fn open_popup_dropdown(
     );
     state.ensure_highlighted_visible(layout.visible_rows);
 
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(layout.bounds)),
-        titlebar: None,
-        focus: true,
-        show: true,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        ..Default::default()
-    };
+    let host_spec = spec.host.map(|(host, anchor)| PopupWindowSpec {
+        host,
+        anchor,
+        anchor_screen: spec.anchor_screen,
+        screen: spec.screen,
+        size: layout.bounds.size,
+        side: match layout.side {
+            PopupPlacementSide::Below => PopupSide::Below,
+            PopupPlacementSide::Above => PopupSide::Above,
+        },
+        gap: px(0.0),
+    });
+    let options = popup_window_options(layout.bounds, host_spec.as_ref(), cx);
 
     let aria_label = spec.aria_label;
     let i18n = spec.i18n;

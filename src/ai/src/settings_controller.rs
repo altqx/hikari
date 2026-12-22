@@ -516,6 +516,11 @@ impl AiSettingsController {
         }
     }
 
+    /// Whether the AI component runs wholly confined, for the privacy text.
+    pub fn sandboxed(&self) -> bool {
+        self.features.sandboxed()
+    }
+
     pub fn install_component(&self) -> Result<(), String> {
         if !self.features.on() {
             return Err("off".to_owned());

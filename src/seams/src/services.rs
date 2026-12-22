@@ -698,6 +698,44 @@ pub struct TextMeasureStyle {
     pub encoding: i32,
 }
 
+impl TextMeasureStyle {
+    /// Reads positional ASS v4+ style fields (Name first, as `aegisub.text_extents` passes them).
+    pub fn from_ass_style_fields(fields: &[String]) -> Self {
+        let mut style = Self::default();
+        if let Some(font) = fields.get(1)
+            && !font.is_empty()
+        {
+            style.font_family = font.clone();
+        }
+        if let Some(size) = fields.get(2).and_then(|s| s.trim().parse::<f64>().ok()) {
+            style.font_size = size;
+        }
+        let flag = |idx: usize| {
+            fields
+                .get(idx)
+                .and_then(|s| s.trim().parse::<i32>().ok())
+                .is_some_and(|v| v != 0)
+        };
+        style.bold = flag(7);
+        style.italic = flag(8);
+        style.underline = flag(9);
+        style.strikeout = flag(10);
+        if let Some(sx) = fields.get(11).and_then(|s| s.trim().parse::<f64>().ok()) {
+            style.scale_x = sx;
+        }
+        if let Some(sy) = fields.get(12).and_then(|s| s.trim().parse::<f64>().ok()) {
+            style.scale_y = sy;
+        }
+        if let Some(sp) = fields.get(13).and_then(|s| s.trim().parse::<f64>().ok()) {
+            style.spacing = sp;
+        }
+        if let Some(enc) = fields.get(22).and_then(|s| s.trim().parse::<i32>().ok()) {
+            style.encoding = enc;
+        }
+        style
+    }
+}
+
 impl Default for TextMeasureStyle {
     fn default() -> Self {
         Self {

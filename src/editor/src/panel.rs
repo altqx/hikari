@@ -31,9 +31,7 @@ use hikari_subtitle::{LineId, SubtitleFormat};
 use serde_json::json;
 
 use crate::ass_input::{AssTextInput, AssTextInputEvent};
-use crate::colour_popover::{
-    ColourPopover, ColourPopoverEvent, FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
-};
+use crate::colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 use crate::fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, InspectorLayout,
     MaskedTimeFieldState, NumberFieldState, PanelOptionEntry, TagStripFoldState,
@@ -195,18 +193,8 @@ impl EditorPanel {
         let original_input = cx.new(|cx| AssTextInput::new(original_label, "", cx));
         let translation_input = cx.new(|cx| AssTextInput::new(translation_label, "", cx));
         let tag_button_popover = cx.new(|_| TagButtonEditorPopover::new(i18n.clone()));
-        let sampler_backend = cx
-            .try_global::<ScreenSamplerFactoryGlobal>()
-            .map(|factory| (factory.0)())
-            .unwrap_or_else(|| Box::new(FallbackScreenSamplerBackend::from_env()));
         let colour_popover = cx.new(|cx| {
-            ColourPopover::new_with_backend(
-                i18n.clone(),
-                settings.clone(),
-                settings_window,
-                sampler_backend,
-                cx,
-            )
+            ColourPopover::installed(i18n.clone(), settings.clone(), settings_window, cx)
         });
         let tag_list_popup = cx.new(|_| TagListPopup::new());
 
@@ -305,6 +293,8 @@ impl EditorPanel {
                 this.apply_focus_request(req, window, cx);
             },
         );
+        let line_text_focus = original_input.focus_handle(cx);
+        hikari_dock::set_panel_initial_focus(&panel.focus_handle, &line_text_focus, cx);
         let sub_orig = cx.subscribe_in(
             &original_input,
             window,
@@ -374,7 +364,7 @@ impl EditorPanel {
                             .update(cx, |view, cx| view.focus(window, cx));
                     }
                 }
-                ColourPopoverEvent::StartScreenSample => {}
+                ColourPopoverEvent::Clear | ColourPopoverEvent::StartScreenSample => {}
             },
         );
         let sub_tag_list = cx.subscribe_in(
@@ -722,6 +712,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) {
         if from_keyboard && self.state.tag_list().open() {
+            self.context_menu.open = false;
             self.open_tag_list_options(cx);
             return;
         }
@@ -1324,6 +1315,16 @@ impl EditorPanel {
         ok
     }
 
+    fn colour_title(&self, slot: i32, cx: &gpui::App) -> SharedString {
+        let key = match slot {
+            1 => "editor-primary-colour",
+            2 => "editor-secondary-colour-for-karaoke",
+            3 => "editor-border-colour",
+            _ => "editor-shadow-colour",
+        };
+        self.i18n.read(cx).get(key).into_owned().into()
+    }
+
     pub fn open_colour_dialog(&mut self, slot: i32, cx: &mut Context<Self>) -> bool {
         self.open_colour_dialog_with_click(slot, false, cx)
     }
@@ -1335,8 +1336,12 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.colour_popover.read(cx).is_open() {
-            self.colour_popover
+            let unreported = self
+                .colour_popover
                 .update(cx, |pop, cx| pop.accept_for_reopen(cx));
+            if let Some(colour) = unreported {
+                self.preview_colour(colour, cx);
+            }
             self.end_dialog(true, cx);
         }
         let role = self.active_role;
@@ -1354,10 +1359,14 @@ impl EditorPanel {
                 .settings
                 .read(cx)
                 .boolean(ids::COLOUR_PICKER_SWITCH_CLICKS, self.settings_window);
-            let start_dropper = right_click != switch_clicks;
-            self.colour_popover.update(cx, |pop, cx| {
-                pop.open_for_with_dropper(slot, colour, start_dropper, cx)
-            });
+            let options = ColourPickerOptions {
+                slot,
+                title: self.colour_title(slot, cx),
+                start_dropper: right_click != switch_clicks,
+                ..ColourPickerOptions::default()
+            };
+            self.colour_popover
+                .update(cx, |pop, cx| pop.open_with(colour, options, cx));
             cx.notify();
             true
         } else {
@@ -3049,8 +3058,10 @@ impl EditorPanel {
                     self.input_for(role).update(cx, |view, cx| {
                         view.select_utf16(stop.from, stop.to, Some(window), cx);
                     });
+                } else if *reverse {
+                    window.focus_prev(cx);
                 } else {
-                    window.focus(&self.focus_handle, cx);
+                    window.focus_next(cx);
                 }
             }
             AssTextInputEvent::Escape => {
@@ -3084,6 +3095,9 @@ impl EditorPanel {
                 ..
             } => {
                 self.open_context_menu_for(role, *offset_utf8, *from_keyboard, cx);
+                if self.context_menu.open {
+                    self.show_text_menu(role, *from_keyboard, window, cx);
+                }
             }
             AssTextInputEvent::DoubleClicked {
                 offset_utf8,
@@ -3373,7 +3387,26 @@ impl EditorPanel {
         });
     }
 
-    fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
+    pub(crate) fn i18n_entity(&self) -> &Entity<I18nEntity> {
+        &self.i18n
+    }
+
+    pub(crate) fn refresh_spelling(&mut self, cx: &mut Context<Self>) {
+        self.refresh_spell_marks(EditorTextRole::Original, cx);
+        self.refresh_spell_marks(EditorTextRole::Translation, cx);
+        self.sync_inputs(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_bool_setting(&mut self, id: &str, value: bool, cx: &mut Context<Self>) {
+        let _ = self.settings.update(cx, |s, cx| s.set(id, value, cx));
+    }
+
+    pub fn active_role(&self) -> EditorTextRole {
+        self.active_role
+    }
+
+    pub(crate) fn input_for(&self, role: EditorTextRole) -> &Entity<AssTextInput> {
         match role {
             EditorTextRole::Original => &self.original_input,
             EditorTextRole::Translation => &self.translation_input,
@@ -3768,6 +3801,7 @@ impl Render for EditorPanel {
 
         div()
             .id("editor-panel")
+            .key_context(hikari_shell::EDITOR_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
             .flex()

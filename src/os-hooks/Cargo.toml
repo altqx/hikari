@@ -39,12 +39,13 @@ libc.workspace = true
 ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "screenshot"] }
 futures-lite.workspace = true
 oo7.workspace = true
-x11rb = { version = "=0.13.2", default-features = false }
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",
@@ -71,6 +72,7 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 use hikari_grid_core::{GridColumn, LineFilterModel, LineTableModel};
 
-pub const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
-pub const DEFAULT_ROW_HEIGHT: f32 = 22.0;
+pub const DEFAULT_HEADER_HEIGHT: f32 = 21.0;
+pub const DEFAULT_ROW_HEIGHT: f32 = 21.0;
 pub const SCROLLBAR_ROOM: f32 = 14.0;
 pub const MINIMAP_WIDTH: f32 = 44.0;
 pub const MINIMAP_MIN_PANEL_WIDTH: f32 = 280.0;
@@ -84,15 +84,14 @@ impl GridGeometry {
 /// Default width in logical pixels for each column before user overrides or autofit.
 pub fn default_column_width(col: GridColumn) -> f32 {
     match col {
-        GridColumn::Number => 52.0,
-        GridColumn::Layer => 34.0,
-        GridColumn::Start | GridColumn::End => 86.0,
-        GridColumn::Style => 96.0,
-        GridColumn::Actor => 84.0,
-        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 48.0,
-        GridColumn::Effect => 84.0,
-        GridColumn::Cps => 44.0,
-        GridColumn::Wraps => 54.0,
+        GridColumn::Number => 44.0,
+        GridColumn::Layer => 30.0,
+        GridColumn::Start | GridColumn::End => 88.0,
+        GridColumn::Style | GridColumn::Actor => 90.0,
+        GridColumn::MarginLeft | GridColumn::MarginRight | GridColumn::MarginVertical => 38.0,
+        GridColumn::Effect => 60.0,
+        GridColumn::Cps => 36.0,
+        GridColumn::Wraps => 46.0,
         GridColumn::Text | GridColumn::Translation => MIN_TEXT_COLUMN_WIDTH,
     }
 }
@@ -108,6 +107,7 @@ pub struct ColumnLayout {
     columns: Vec<GridColumn>,
     widths: Vec<f32>,
     saved_widths: HashMap<GridColumn, f32>,
+    fitted_widths: HashMap<GridColumn, f32>,
     qc_gutter_extra: f32,
     marks_gutter_extra: f32,
     v_scroll_shown: bool,
@@ -131,11 +131,16 @@ impl ColumnLayout {
             columns: Vec::new(),
             widths: Vec::new(),
             saved_widths: HashMap::new(),
+            fitted_widths: HashMap::new(),
             qc_gutter_extra: 0.0,
             marks_gutter_extra: 0.0,
             v_scroll_shown: false,
             h_scroll_shown: false,
         }
+    }
+
+    pub fn marks_gutter(&self) -> f32 {
+        self.marks_gutter_extra
     }
 
     pub fn columns(&self) -> &[GridColumn] {
@@ -206,6 +211,11 @@ impl ColumnLayout {
 
     pub fn saved_widths(&self) -> &HashMap<GridColumn, f32> {
         &self.saved_widths
+    }
+
+    /// Unsaved widths of fixed columns, already widened to fit their header labels.
+    pub fn set_fitted_widths(&mut self, widths: HashMap<GridColumn, f32>) {
+        self.fitted_widths = widths;
     }
 
     pub fn load_saved_widths(&mut self, widths: HashMap<GridColumn, f32>) {
@@ -281,6 +291,7 @@ impl ColumnLayout {
                 .saved_widths
                 .get(&col)
                 .copied()
+                .or_else(|| self.fitted_widths.get(&col).copied())
                 .unwrap_or_else(|| default_column_width(col));
             if col == GridColumn::Number {
                 w += self.qc_gutter_extra + self.marks_gutter_extra;

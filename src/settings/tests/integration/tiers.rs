@@ -1,9 +1,9 @@
 use hikari_settings::{
     ClashAction, ClashChoice, HasTierMark, NamedPreset, PresetsFile, Tier, TierMark, TierRule,
     TieredName, TieredPresets, combine_tiers, hide_by_name, items_in, landing_name,
-    other_tier_clash, presets_of_rows, project_path_of, resolve_by_name, resolve_item, rows_of,
-    send_to_other_tier, tier_clash_suggestion, tier_from_text, tier_store, tier_text,
-    visible_items,
+    other_tier_clash, presets_of_rows, project_path_of, remember_save_tier, remembered_save_tier,
+    resolve_by_name, resolve_item, rows_of, send_to_other_tier, tier_clash_suggestion,
+    tier_from_text, tier_store, tier_text, visible_items,
 };
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use std::fs;
@@ -381,4 +381,46 @@ fn tiered_presets_round_trip_and_clash_handling() {
         tier_clash_suggestion(&all, &all[1], name_of, same_ascii),
         "logo (2)"
     );
+}
+
+#[test]
+fn save_tier_rows_keep_one_row_per_bucket() {
+    let rows = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+    let stored = rows(&[
+        "styleCatalogs\tmine",
+        "dictionary\tproject",
+        "shiftPresets\tsideways",
+    ]);
+
+    assert_eq!(
+        remembered_save_tier(&stored, "styleCatalogs"),
+        Some(Tier::Mine)
+    );
+    assert_eq!(
+        remembered_save_tier(&stored, "dictionary"),
+        Some(Tier::Project)
+    );
+    assert_eq!(remembered_save_tier(&stored, "shiftPresets"), None);
+    assert_eq!(remembered_save_tier(&stored, "dialogPresets"), None);
+    assert_eq!(remembered_save_tier(&stored, "dictionar"), None);
+
+    let replaced = remember_save_tier(stored.clone(), "dictionary", Tier::Mine);
+    assert_eq!(
+        replaced,
+        rows(&[
+            "styleCatalogs\tmine",
+            "shiftPresets\tsideways",
+            "dictionary\tmine"
+        ])
+    );
+    let added = remember_save_tier(replaced, "dialogPresets", Tier::Project);
+    assert_eq!(
+        remembered_save_tier(&added, "dialogPresets"),
+        Some(Tier::Project)
+    );
+    assert_eq!(
+        remembered_save_tier(&added, "styleCatalogs"),
+        Some(Tier::Mine)
+    );
+    assert_eq!(added.len(), 4);
 }

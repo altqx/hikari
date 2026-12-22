@@ -137,6 +137,8 @@ node-effects-yes-or-no = Yes or no
 
 node-effects-units = Units
 
+node-effects-texture = Texture
+
 # Over the Add node list after a wire is dropped in empty space: "Nodes with a Tags input, for fade › tags"
 node-effects-nodes-with-a-input-for = Nodes with a { $arg1 } input, for { $arg2 } › { $arg3 }
 

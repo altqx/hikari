@@ -2,12 +2,14 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Subscription};
+use gpui::{App, Subscription, Window};
 use hikari_launch::{
     ArtVariant, DARK_LOOK, LIGHT_LOOK, Look, ThemeType as LookType, art_for, format_startup_look,
     parse_look, starts_window, write_startup_look_if_changed,
 };
-use hikari_os_hooks::splash::{SplashColours, SplashScreen, apps_use_light_theme, show_splash};
+use hikari_os_hooks::splash::{
+    SplashColours, SplashScreen, apps_use_light_theme, dismiss_splash, show_splash,
+};
 use hikari_os_hooks::{RUNNING_MUTEX_NAME, named_setup_running, setup_running};
 use hikari_settings::{UserFolder, UserFolderEnv};
 use hikari_shell::active_theme;
@@ -72,6 +74,12 @@ pub fn show(version: &str) {
     });
 }
 
+/// Called before the first frame draws: keeps the splash until that frame is on the screen.
+pub fn dismiss_after_first_draw(window: &Window, cx: &mut App) {
+    window.on_next_frame(|_, _| dismiss_splash());
+    keep_startup_look(cx).detach();
+}
+
 fn saved_look() -> Option<Look> {
     let local = PathBuf::from(env::var_os("LOCALAPPDATA")?);
     let bytes = fs::read(local.join("HikariSub").join("cache").join(LOOK_FILE)).ok()?;
@@ -79,7 +87,7 @@ fn saved_look() -> Option<Look> {
 }
 
 /// Writes the active theme's look for the next start's splash, now and whenever the theme changes.
-pub fn keep_startup_look(cx: &mut App) -> Subscription {
+fn keep_startup_look(cx: &mut App) -> Subscription {
     let file = UserFolder::locate(&UserFolderEnv::current(false, None))
         .cache()
         .join(LOOK_FILE);

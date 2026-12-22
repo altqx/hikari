@@ -9,7 +9,7 @@ use hikari_a11y::ControlA11yExt;
 use hikari_shell::{
     I18nHandle, LayoutDirection, LocaleDirectionExt as _, active_theme, colour_to_rgba,
 };
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{ThemeMetrics, UiFontRoot, open_hikari_window};
 
 const POPOVER_WIDTH: f32 = 240.0;
 const POPOVER_HEIGHT_RGB: f32 = 176.0;
@@ -236,7 +236,7 @@ pub fn place_colour_popover(
 }
 
 pub struct ColourPopoverHandle {
-    pub window: WindowHandle<ScriptColourPopover>,
+    pub window: WindowHandle<UiFontRoot>,
     pub view: Entity<ScriptColourPopover>,
     pub bounds: Bounds<Pixels>,
 }
@@ -488,7 +488,7 @@ pub fn open_colour_popover(
     let view_slot: Arc<Mutex<Option<Entity<ScriptColourPopover>>>> = Arc::new(Mutex::new(None));
     let view_slot_init = Arc::clone(&view_slot);
 
-    let opening = cx.open_window(options, move |window, cx| {
+    let opening = open_hikari_window(cx, options, move |window, cx| {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let entity = cx.new(move |cx| {

@@ -1,0 +1,523 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement,
+    RenderOnce, SharedString, Window, accesskit, div, prelude::*, px,
+};
+
+use super::button::{ClickHandler, icon_element};
+use super::style::{ControlColours, POPUP_RADIUS, RADIUS, over, popover_shadow, rgba};
+use super::tooltip::with_tooltip;
+use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
+use crate::window_frame::FrameMode;
+
+/// qt-final's `PopoverBackground`: panel colour, line border, radius 4, eight soft shadow rings.
+pub fn popover_surface(colours: &ControlColours) -> Div {
+    div()
+        .bg(rgba(colours.panel))
+        .border_1()
+        .border_color(rgba(colours.line))
+        .rounded(px(RADIUS))
+        .shadow(popover_shadow())
+}
+
+/// The surface of a combo box list or menu: panel colour, line border, radius 6.
+pub fn list_surface(colours: &ControlColours) -> Div {
+    div()
+        .bg(rgba(colours.panel))
+        .border_1()
+        .border_color(rgba(colours.line))
+        .rounded(px(POPUP_RADIUS))
+}
+
+/// qt-final's `StyleRow` focus frame (Style manager and Styles panel lists): a 1 px focus-colour
+/// border over the whole current row while its list has active focus. Add it as the last child
+/// of a `relative` row.
+pub fn row_focus_frame(colours: &ControlColours) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .border_1()
+        .border_color(rgba(colours.focus))
+}
+
+/// qt-final's `GroupBox`: the title 9 px in, then a radius-4 line border around the content
+/// with 9 px padding.
+#[derive(IntoElement)]
+pub struct GroupBox {
+    title: Option<SharedString>,
+    children: Vec<AnyElement>,
+}
+
+impl GroupBox {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        let title: SharedString = title.into();
+        Self {
+            title: (!title.is_empty()).then_some(title),
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for GroupBox {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for GroupBox {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut group = div().flex().flex_col().gap(px(6.0));
+        if let Some(title) = self.title {
+            group = group.child(
+                div()
+                    .px(px(9.0))
+                    .text_color(rgba(c.text))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(title),
+            );
+        }
+        group.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(9.0))
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(rgba(c.line))
+                .children(self.children),
+        )
+    }
+}
+
+/// qt-final's `Frame`: a square 1 px line border with 9 px padding.
+pub fn frame(colours: &ControlColours) -> Div {
+    div().p(px(9.0)).border_1().border_color(rgba(colours.line))
+}
+
+/// qt-final's `FieldError`: a 14 px error icon and wrapped danger-coloured text, 6 px apart.
+#[derive(IntoElement)]
+pub struct FieldError {
+    id: SharedString,
+    text: SharedString,
+}
+
+impl FieldError {
+    pub fn new(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for FieldError {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let mut row = div()
+            .id(self.id)
+            .role(accesskit::Role::Alert)
+            .aria_label(self.text.clone())
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(6.0))
+            .text_color(rgba(c.danger));
+        if self.text.is_empty() {
+            return row;
+        }
+        if let Some(icon) = icon_element("notice-error", 14.0, c.danger, false, window, cx) {
+            row = row.child(div().mt(px(1.0)).child(icon));
+        }
+        row.child(div().flex_1().min_w_0().child(self.text))
+    }
+}
+
+/// A dialog button's `DialogButtonBox` role, which decides where it sits in the footer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterRole {
+    Accept,
+    Destructive,
+    Action,
+    Reject,
+}
+
+/// Qt's `QPlatformDialogHelper::ButtonLayout`, which qt-final's `DialogButtonBox` took from the
+/// platform theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterLayout {
+    /// Windows, and Linux desktops Qt has no theme for (Hyprland, a bare X server).
+    Windows,
+    /// macOS and GNOME-family desktops: reject before accept, accept rightmost.
+    Gnome,
+    Kde,
+}
+
+impl FooterLayout {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            return Self::Gnome;
+        }
+        if cfg!(target_os = "windows") {
+            return Self::Windows;
+        }
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let mut desktops = desktops.split(':').map(str::to_ascii_lowercase);
+        let first_match = desktops.find_map(|d| match d.as_str() {
+            "kde" => Some(Self::Kde),
+            "gnome" | "unity" | "x-cinnamon" | "mate" | "xfce" | "lxde" | "budgie" | "pantheon" => {
+                Some(Self::Gnome)
+            }
+            _ => None,
+        });
+        first_match.unwrap_or(Self::Windows)
+    }
+
+    fn rank(self, role: FooterRole) -> usize {
+        use FooterRole::{Accept, Action, Destructive, Reject};
+        let order = match self {
+            Self::Windows => [Accept, Destructive, Action, Reject],
+            Self::Gnome => [Action, Destructive, Reject, Accept],
+            Self::Kde => [Action, Accept, Destructive, Reject],
+        };
+        order.iter().position(|r| *r == role).unwrap_or(0)
+    }
+}
+
+/// Indices of `roles` in the order Qt's `DialogButtonBox` lays them out on this platform.
+pub fn footer_order(roles: &[FooterRole]) -> Vec<usize> {
+    footer_order_in(FooterLayout::current(), roles)
+}
+
+pub fn footer_order_in(layout: FooterLayout, roles: &[FooterRole]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..roles.len()).collect();
+    order.sort_by_key(|&i| layout.rank(roles[i]));
+    order
+}
+
+/// qt-final's `DialogWindow` as a card in the window: a 32 px title bar with the title 12 px
+/// in and a 46 px close button, the body 24 px from the sides and 12 px below the bar, and a
+/// footer 24 px in with leading actions on the left and the button box on the right.
+#[derive(IntoElement)]
+pub struct DialogCard {
+    id: gpui::ElementId,
+    title: SharedString,
+    body: Vec<AnyElement>,
+    leading: Vec<AnyElement>,
+    buttons: Vec<AnyElement>,
+    title_buttons: Vec<TitleButton>,
+    zoomable: bool,
+    footer_rule: bool,
+    footer_margin: Option<f32>,
+    dir: LayoutDirection,
+    custom_frame: bool,
+    windowed: bool,
+    flush: bool,
+}
+
+impl DialogCard {
+    pub const TITLE_BAR_HEIGHT: f32 = 32.0;
+    const TITLE_BUTTON_WIDTH: f32 = 46.0;
+
+    pub fn new(id: impl Into<gpui::ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            body: Vec::new(),
+            leading: Vec::new(),
+            buttons: Vec::new(),
+            title_buttons: Vec::new(),
+            zoomable: false,
+            footer_rule: false,
+            footer_margin: None,
+            dir: LayoutDirection::Ltr,
+            custom_frame: true,
+            windowed: false,
+            flush: false,
+        }
+    }
+
+    /// qt-final's `flush`: the body fills the card without the 24 px side and top margins.
+    pub fn flush(mut self, flush: bool) -> Self {
+        self.flush = flush;
+        self
+    }
+
+    /// The card is its dialog window's whole content: the bar moves the window, a custom frame
+    /// gets qt-final's 1 px boundary off Windows, and the window manager draws everything else.
+    pub fn windowed(mut self, frame: FrameMode) -> Self {
+        self.windowed = true;
+        self.custom_frame = frame == FrameMode::Custom;
+        self
+    }
+
+    /// qt-final draws its own 32 px title bar only on Windows, KDE and GNOME (`appearance.titleBar`
+    /// "auto"); elsewhere the window manager does and the body starts 24 px from the top.
+    pub fn custom_frame(mut self, custom: bool) -> Self {
+        self.custom_frame = custom;
+        self
+    }
+
+    pub fn body(mut self, child: impl IntoElement) -> Self {
+        self.body.push(child.into_any_element());
+        self
+    }
+
+    pub fn leading(mut self, child: impl IntoElement) -> Self {
+        self.leading.push(child.into_any_element());
+        self
+    }
+
+    pub fn button(mut self, child: impl IntoElement) -> Self {
+        self.buttons.push(child.into_any_element());
+        self
+    }
+
+    pub fn footer_rule(mut self, rule: bool) -> Self {
+        self.footer_rule = rule;
+        self
+    }
+
+    /// qt-final's `footerMargin`: the footer's top and bottom margin, 20 with a rule and 24 without.
+    /// Mirrors the title bar and the footer, as qt-final's LayoutMirroring on every window.
+    pub fn direction(mut self, dir: LayoutDirection) -> Self {
+        self.dir = dir;
+        self
+    }
+
+    pub fn footer_margin(mut self, margin: Option<f32>) -> Self {
+        self.footer_margin = margin;
+        self
+    }
+
+    /// The Maximise or Restore button; double-clicking the title bar then does the same.
+    pub fn zoom_button(mut self, maximized: bool, label: impl Into<SharedString>) -> Self {
+        self.zoomable = true;
+        let icon = if maximized {
+            "window-restore"
+        } else {
+            "window-maximize"
+        };
+        self.title_button(icon, label, |_, window, _| window.zoom_window())
+    }
+
+    /// Adds a title bar button after the ones already there; qt-final's order is Help, Maximise, Close.
+    pub fn title_button(
+        mut self,
+        icon: &'static str,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.title_buttons.push(TitleButton {
+            icon,
+            label: label.into(),
+            on_click: Rc::new(handler),
+        });
+        self
+    }
+
+    pub fn on_close(
+        self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.title_button("window-close", label, handler)
+    }
+}
+
+fn pad_start(row: Div, dir: LayoutDirection) -> Div {
+    match dir {
+        LayoutDirection::Ltr => row.pl(px(12.0)),
+        LayoutDirection::Rtl => row.pr(px(12.0)),
+    }
+}
+
+fn footer_group(dir: LayoutDirection, buttons: Vec<AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_row_for(dir)
+        .gap(px(8.0))
+        .children(buttons)
+}
+
+struct TitleButton {
+    icon: &'static str,
+    label: SharedString,
+    on_click: ClickHandler,
+}
+
+fn title_bar_button(
+    button: TitleButton,
+    c: &ControlColours,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let TitleButton {
+        icon,
+        label,
+        on_click,
+    } = button;
+    let inactive = !window.is_window_active();
+    let high_contrast = c.high_contrast;
+    let line = c.line;
+    let hover = if high_contrast { c.select } else { c.raised };
+    let pressed = if high_contrast {
+        c.select
+    } else {
+        over(c.pressed, Some(c.raised))
+    };
+    let face = div()
+        .id(icon)
+        .role(accesskit::Role::Button)
+        .aria_label(label.clone())
+        .flex_shrink_0()
+        .w(px(DialogCard::TITLE_BUTTON_WIDTH))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |s| {
+            let s = s.bg(rgba(hover));
+            if high_contrast {
+                s.border_1().border_color(rgba(line))
+            } else {
+                s
+            }
+        })
+        .active(move |s| s.bg(rgba(pressed)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .children(icon_element(icon, 16.0, c.text, inactive, window, cx));
+    with_tooltip(face, Some(label))
+}
+
+impl RenderOnce for DialogCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = ControlColours::active(cx);
+        let dir = self.dir;
+        let mut bar = div()
+            .flex()
+            .flex_row_for(dir)
+            .items_center()
+            .h(px(Self::TITLE_BAR_HEIGHT))
+            .map(|bar| pad_start(bar, dir))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .map(|title| pad_start(title, dir.flipped()))
+                    .text_align_for(dir)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(rgba(if self.windowed && !window.is_window_active() {
+                        c.disabled
+                    } else {
+                        c.text
+                    }))
+                    .child(self.title.clone()),
+            );
+        if self.windowed {
+            let zoomable = self.zoomable;
+            bar = bar
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, _| {
+                        if event.click_count != 2 {
+                            window.start_window_move();
+                        } else if zoomable {
+                            window.zoom_window();
+                        }
+                    },
+                )
+                .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _| {
+                    window.show_window_menu(event.position);
+                });
+        }
+        for button in self.title_buttons {
+            bar = bar.child(title_bar_button(button, &c, window, cx));
+        }
+        if c.high_contrast {
+            bar = bar.border_b_1().border_color(rgba(c.line));
+        }
+        let has_footer = !self.buttons.is_empty() || !self.leading.is_empty();
+        let fills_screen = window.is_maximized() || window.is_fullscreen();
+        let boundary = !self.windowed || (self.custom_frame && !cfg!(windows) && !fills_screen);
+        let mut card = div()
+            .id(self.id)
+            .flex()
+            .flex_col()
+            .bg(rgba(c.panel))
+            .when(boundary, |card| card.border_1().border_color(rgba(c.line)))
+            .when(!self.windowed, |card| card.shadow(popover_shadow()))
+            .when(self.windowed, |card| card.size_full())
+            .text_color(rgba(c.text))
+            .when(self.custom_frame, |card| card.child(bar))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .when(self.windowed, |body| body.flex_grow_1().min_h_0())
+                    .when(!self.flush, |body| {
+                        body.px(px(24.0))
+                            .pt(px(if self.custom_frame { 12.0 } else { 24.0 }))
+                    })
+                    .children(self.body),
+            );
+        if has_footer {
+            if self.footer_rule {
+                card = card.child(div().h(px(1.0)).bg(rgba(c.line)));
+            }
+            let margin = self
+                .footer_margin
+                .unwrap_or(if self.footer_rule { 20.0 } else { 24.0 });
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row_for(dir)
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(24.0))
+                    .py(px(margin))
+                    .child(footer_group(dir, self.leading))
+                    .child(div().flex_1())
+                    .child(footer_group(dir, self.buttons)),
+            );
+        } else {
+            card = card.child(div().h(px(24.0)));
+        }
+        card
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dialog_buttons_take_qts_platform_layout_order() {
+        let roles = [
+            FooterRole::Reject,
+            FooterRole::Action,
+            FooterRole::Accept,
+            FooterRole::Destructive,
+            FooterRole::Reject,
+        ];
+        assert_eq!(
+            footer_order_in(FooterLayout::Windows, &roles),
+            vec![2, 3, 1, 0, 4]
+        );
+        assert_eq!(
+            footer_order_in(FooterLayout::Gnome, &roles),
+            vec![1, 3, 0, 4, 2]
+        );
+        assert_eq!(
+            footer_order_in(FooterLayout::Kde, &roles),
+            vec![1, 2, 3, 0, 4]
+        );
+    }
+}

@@ -1,30 +1,27 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Render,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, Render,
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::I18n;
 use hikari_shell::{
     EmptyStateView, I18nEntity, LayoutDirection, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
+    LogNoticeRequest, LogPost, PanelDescriptor, PanelRegistration, ToastHandle, ToastLevel,
+    active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::ThemeMetrics;
 
 pub const PANEL_LOG: &str = "Log";
 pub const MAX_LOG_ENTRIES: usize = 10_000;
 pub const MAX_UNSHOWN_NOTICES: usize = 10;
+const INFO_NOTICE_FADES_AFTER: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(usize)]
-pub enum LogSeverity {
-    Info = 0,
-    Warning = 1,
-    Error = 2,
-}
+pub use hikari_shell::LogSeverity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
@@ -420,13 +417,91 @@ impl LogController {
     }
 }
 
+/// The application's one Log: every Log panel and the windows model read and write this store.
+#[derive(Clone, Default)]
+pub struct AppLog(Arc<Mutex<LogController>>);
+
+impl AppLog {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, LogController> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+struct AppLogHandle(AppLog);
+
+impl Global for AppLogHandle {}
+
+/// The installed application Log, installing it on first use.
+pub fn app_log(cx: &mut App) -> AppLog {
+    if let Some(handle) = cx.try_global::<AppLogHandle>() {
+        return handle.0.clone();
+    }
+    let log = AppLog::new();
+    log.lock().set_clock(Arc::new(|| {
+        let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+        format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
+    }));
+    cx.set_global(AppLogHandle(log.clone()));
+    let sink = log.clone();
+    hikari_shell::set_app_log_sink(cx, move |post, cx| {
+        match post {
+            LogPost::Line {
+                severity,
+                title,
+                text,
+            } => {
+                sink.lock().log(text, severity, title);
+            }
+            LogPost::Notice(request) => {
+                pop_notice(&request, cx);
+                let window = request.window.map_or(0, |window| window.0 as i32);
+                sink.lock().notice(
+                    request.severity,
+                    request.title,
+                    request.text,
+                    request.details,
+                    window,
+                );
+            }
+        }
+        cx.refresh_windows();
+    });
+    log
+}
+
+fn pop_notice(request: &LogNoticeRequest, cx: &mut App) {
+    let Some(toasts) = cx
+        .try_global::<ToastHandle>()
+        .map(|handle| handle.0.clone())
+    else {
+        return;
+    };
+    let (level, fades_after) = match request.severity {
+        LogSeverity::Info => (ToastLevel::Info, Some(INFO_NOTICE_FADES_AFTER)),
+        LogSeverity::Warning => (ToastLevel::Warning, None),
+        LogSeverity::Error => (ToastLevel::Error, None),
+    };
+    let message = if request.title.is_empty() {
+        request.text.clone()
+    } else {
+        format!("{}: {}", request.title, request.text)
+    };
+    toasts.update(cx, |host, cx| {
+        host.push(level, message, fades_after, cx);
+    });
+}
+
 /// GPUI Dock panel rendering the application [`LogController`].
 pub struct LogPanelView {
     title: SharedString,
     empty_title: SharedString,
     cached_i18n_gen: u64,
     i18n: Option<Entity<I18nEntity>>,
-    controller: LogController,
+    log: AppLog,
     focus_handle: FocusHandle,
     _i18n_sub: Option<Subscription>,
 }
@@ -434,7 +509,7 @@ pub struct LogPanelView {
 impl EventEmitter<PanelEvent> for LogPanelView {}
 
 impl LogPanelView {
-    pub fn new(i18n: Option<Entity<I18nEntity>>, cx: &mut Context<Self>) -> Self {
+    pub fn new(i18n: Option<Entity<I18nEntity>>, log: AppLog, cx: &mut Context<Self>) -> Self {
         let (title, empty_title, cached_i18n_gen, i18n_sub) = match &i18n {
             Some(entity) => {
                 let r = entity.read(cx);
@@ -463,7 +538,7 @@ impl LogPanelView {
             empty_title,
             cached_i18n_gen,
             i18n,
-            controller: LogController::new(),
+            log,
             focus_handle: cx.focus_handle(),
             _i18n_sub: i18n_sub,
         }
@@ -490,16 +565,12 @@ impl LogPanelView {
         }
     }
 
-    pub fn controller(&self) -> &LogController {
-        &self.controller
-    }
-
-    pub fn controller_mut(&mut self) -> &mut LogController {
-        &mut self.controller
+    pub fn controller(&self) -> MutexGuard<'_, LogController> {
+        self.log.lock()
     }
 
     pub fn drain_queued(&mut self, cx: &mut Context<Self>) -> usize {
-        let n = self.controller.drain_queued();
+        let n = self.log.lock().drain_queued();
         if n > 0 {
             cx.notify();
         }
@@ -544,7 +615,8 @@ impl Render for LogPanelView {
         let sel = colour_to_rgba(roles.select());
         let pad = panel_padding_px();
 
-        let shown = self.controller.tail_shown_entries(200);
+        let controller = self.log.lock();
+        let shown = controller.tail_shown_entries(200);
         if shown.is_empty() {
             return div()
                 .id("log-panel-empty")
@@ -556,7 +628,7 @@ impl Render for LogPanelView {
                 .into_any_element();
         }
 
-        let marked = self.controller.marked();
+        let marked = controller.marked();
         let mut list = div()
             .id("log-panel-list")
             .size_full()
@@ -609,7 +681,8 @@ impl PanelRegistration for LogPanelRegistration {
     ) -> DockPanelEntry {
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
         let i18n = i18n.clone();
-        let entity = cx.new(|cx| LogPanelView::new(Some(i18n), cx));
+        let log = app_log(cx);
+        let entity = cx.new(|cx| LogPanelView::new(Some(i18n), log, cx));
         DockPanelEntry::new(meta, entity)
     }
 }

@@ -3,30 +3,45 @@
 pub use hikari_seams;
 
 pub mod adapters;
+pub mod app_log;
+pub mod colour_picker_content;
+mod colour_picker_parts;
+pub mod colour_popover;
 pub mod commands;
+pub mod controls;
 pub mod crash_scrub;
 pub mod dialog_frame;
+pub mod dynamic_menu;
 pub mod file_dialog;
+pub mod focus;
 pub mod fonts;
 pub mod guide;
 pub mod hotkey_capture;
 pub mod i18n_layout;
 pub mod inline_overlay;
+pub mod key_router;
 pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod menu_bar;
 pub mod menu_data;
+pub mod menu_help;
+pub mod menu_hosts;
+pub mod menu_icons;
 pub mod menu_placement;
+pub mod menu_popup;
 pub mod occlusion;
 pub mod overlays;
 pub mod panel;
 pub mod panel_chrome;
 pub mod popup_dropdown;
 pub mod popup_kit;
+pub mod popup_window;
 pub mod preferences;
+pub mod projects;
 pub mod seams_adapters;
 pub mod settings_page;
+pub mod shell_windows;
 pub mod status_bar;
 pub mod theme_bridge;
 pub mod title_bar;
@@ -37,8 +52,14 @@ pub mod window_frame;
 pub use adapters::{
     ActiveDocumentChanged, DocumentSessionChanged, DocumentSessionEntity, DraftFlushHook,
     I18nEntity, LocaleChanged, SettingsChanged, SettingsEntity, SharedSessionEntity,
-    WorkspaceChanged, WorkspaceEntity,
+    WindowDocumentChanged, WorkspaceChanged, WorkspaceEntity,
 };
+pub use app_log::{
+    LogNoticeRequest, LogPost, LogSeverity, log_line, notice as log_notice, post_notice,
+    set_app_log_sink,
+};
+pub use colour_picker_content::ColourPickerContent;
+pub use colour_popover::{ColourPickerOptions, ColourPopover, ColourPopoverEvent};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, KeyDispatchContext,
@@ -51,6 +72,7 @@ pub use dialog_frame::{
     WrappedTextLayout, centred_dialog_rect, find_dialog_geometry, replace_dialog_geometry,
     restored_dialog_rect,
 };
+pub use dynamic_menu::{fill_open_submenus, register_submenu_provider};
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,
     FileDialogService, FileFilter, GpuiFileDialogBackend, LastDirMemory, OpenFileRequest,
@@ -68,6 +90,11 @@ pub use guide::{
     GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
     has_guide_page,
 };
+pub use hikari_editor_core::TagColour;
+pub use hikari_theme::{
+    DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, RoleScale, TypeRole, UiFont, UiFontRoot,
+    UiFontStyled, open_hikari_window, points_to_px,
+};
 pub use hotkey_capture::{
     CustomCaptureValidator, HotkeyCaptureCallback, HotkeyCaptureConflict, HotkeyCaptureEvent,
     HotkeyCaptureHandle, HotkeyCaptureMode, HotkeyCapturePopup, HotkeyCaptureRequest,
@@ -80,6 +107,10 @@ pub use inline_overlay::{
     InlineAnchorTarget, InlineOverlayEvent, InlineOverlayHost, InlineOverlayPlacement,
     InlineOverlaySpec, compute_inline_overlay_bounds,
 };
+pub use key_router::{
+    AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
+    TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, key_dispatch_context, route_shell_keys,
+};
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
     HotkeyWindow, HoveredPanelKeyRouter, Keymap, KeymapChanged, KeymapEntity, KeymapHandle,
@@ -88,8 +119,8 @@ pub use keymap::{
     display_shortcut, format_accel, hotkey_actions, hotkey_ftl_id, hotkey_id_of, hotkey_label,
     hotkey_name, hotkey_symbol, hotkey_window_label, hotkey_window_of, hotkey_window_short_ftl_id,
     is_ai_command, is_ai_command_id, is_retired_hotkey, legacy_name_of, main_default_hotkeys,
-    open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys, portable_keys,
-    retired_hotkey_notice_ftl, text_field_owns_key,
+    open_button_shortcut_gesture, open_shortcut_gesture, parse_accel, parse_legacy_script_hotkeys,
+    portable_keys, retired_hotkey_notice_ftl, shown_keys, text_field_owns_key,
 };
 pub use launch::{
     APP_LINK_SCHEME, AppLinkHandler, AppLinkRouter, CRASH_FORMAT_HEADER, CRASH_FREEZE_TYPE,
@@ -99,23 +130,32 @@ pub use launch::{
     parse_file_url,
 };
 pub use menu_bar::{
-    MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, ParsedLabel,
-    RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
+    LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuItem, MenuRowColours, MenuView,
+    ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::default_menu_bar;
+pub use menu_help::{MenuHelp, menu_help, menu_help_text};
+pub use menu_hosts::{
+    MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
+    menu_bar_for, show_context_menu, show_dialog, update_context_menu,
+};
+pub use menu_icons::menu_icon_role;
 pub use menu_placement::{MENU_HOVER_MOTION_SLACK_PX, MenuHoverMotionGuard, fit_menu_origin};
+pub use menu_popup::{MenuAnchor, MenuCheck, MenuKeyOutcome, MenuNav, MenuRowState, row_state};
 pub use occlusion::{
     DEFAULT_OCCLUSION_PREPARE_TIMEOUT, OcclusionId, OcclusionPrepareHook, OcclusionRegion,
     OverlayOcclusion, OverlayOcclusionEvent, PrepareOutcome, PrepareToken,
 };
 pub use overlays::{
-    ContextMenuEvent, ContextMenuHost, ContextMenuSpec, DialogButton, DialogButtonRole,
-    DialogCallback, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
-    DialogResult, DialogSpec, DialogValue, DialogValueType, LastDialogAnswer, MAX_DIALOG_MEMORY,
-    MAX_TOASTS, NamedDialogValues, SheetHost, SheetHostEvent, SheetSide, SheetSpec, ToastAction,
-    ToastHost, ToastHostEvent, ToastItem, ToastLevel, accepted_dialog_value, cancel_answer,
-    clamp_popup_origin, dialog_value_type, filled_by_name, initial_dialog_result, is_question,
-    last_dialog_answer, named_dialog_values, replayed_answer, safe_prefill, same_dialog,
+    ContextMenuEvent, ContextMenuHandler, ContextMenuHost, ContextMenuSpec, DialogAction,
+    DialogButton, DialogButtonLook, DialogButtonRole, DialogButtonState, DialogCallback,
+    DialogContent, DialogControl, DialogHost, DialogHostEvent, DialogMemoryStore, DialogRequest,
+    DialogResult, DialogSpec, DialogValue, DialogValueType, DialogWindowHandle, DialogWindowSpec,
+    LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
+    SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
+    ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
+    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelCatalog, PanelDescriptor, PanelId,
@@ -133,7 +173,7 @@ pub use popup_dropdown::{
 };
 pub use popup_kit::{
     CalendarDate, ChooseStylesEvent, ChooseStylesPopover, ClashAction, ClashReviewCallback,
-    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind, DatePicker,
+    ClashReviewDialog, ClashReviewSpec, ClashRow, ClashRowResult, ContextMenuFieldKind,
     InlineBarEvent, InlineBarHost, ListChooser, ListChooserCallback, ListChooserRow,
     ListChooserSpec, MAX_VISIBLE_TOAST_STACK, MESSAGE_BOX_DETAILS_MAX_HEIGHT_PX,
     MIN_TOOLTIP_TIMEOUT_MS, MessageBoxCallback, MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec,
@@ -142,7 +182,17 @@ pub use popup_kit::{
     ToastStackEvent, ToastStackHost, ToolTipTiming, days_in_month, field_opens_context_menu,
     is_leap_year,
 };
+pub use popup_window::{
+    PopupSide, PopupWindowSpec, open_popup_window, popup_needs_window, popup_window_bounds,
+    resize_popup_window,
+};
 pub use preferences::{DEFAULT_TAB_TEXT_MAX_CHARS, ShellPreferences, effective_tab_text_max_chars};
+pub use projects::{
+    OpenProject, ProjectChanged, ProjectValueSource, ProjectValues, ProjectWriteError,
+    ProjectsEntity, ProjectsHandle, active_project, active_settings_window, document_project,
+    document_settings_window, load_project_tier, project_overrides, project_values,
+    put_project_setting, set_project_trusted, window_project,
+};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,
@@ -153,6 +203,10 @@ pub use settings_page::{
     SettingsPageId, SettingsPageMeta, SettingsPageRegistration, SettingsPageRegistry,
     SettingsPageState, SettingsSectionMeta, SettingsTab,
 };
+pub use shell_windows::{
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
+};
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
     SourceGeometry, StatusAlignment, StatusBarController, StatusBarEvent, StatusBarField,
@@ -162,7 +216,7 @@ pub use status_bar::{
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{
     SystemColorScheme, TitleBarDarkModeBackend, TitleBarThemeCoordinator, TitleBarThemeEvent,
-    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar,
+    TitleBarWindowKind, TitleBarWindowSpec, is_themed_title_bar, theme_pair_setting,
 };
 pub use video_overlay::{
     PointPickCallback, PointPickRequest, VideoOverlay, VideoOverlayOutcome, VideoOverlayRegistry,
@@ -173,16 +227,19 @@ pub use wheel_scroll::{
     WheelSource, wheel_scroll_pixels,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameVisibility, TitleBarHit, TitleBarLayout,
-    TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints, classify_desktop,
-    system_title_bar_by_default, uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
+    TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
+    WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
+    granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
 };
 
 use gpui::AppContext as _;
 
 /// Registers default L2 shell globals on `cx` when not already installed.
 pub fn install_shell_globals(cx: &mut gpui::App) {
+    fonts::register_last_resort_fonts(cx);
     hikari_dock::init(cx);
+    focus::install_panel_cycle_keys(cx);
     ensure_theme_initialized(cx);
     if !cx.has_global::<CommandRegistry>() {
         cx.set_global(CommandRegistry::with_builtin_actions());
@@ -226,6 +283,18 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<DialogMemoryStore>() {
         cx.set_global(DialogMemoryStore::new());
+    }
+    if !cx.has_global::<controls::ControlKeysBound>() {
+        controls::bind_control_keys(cx);
+        cx.set_global(controls::ControlKeysBound);
+        popup_kit::install_prompt_builder(cx);
+        if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {
+            cx.defer(controls::open_control_gallery);
+        }
+    }
+    if !cx.has_global::<ProjectsHandle>() {
+        let projects = cx.new(|_| ProjectsEntity::new());
+        cx.set_global(ProjectsHandle(projects));
     }
     if !cx.has_global::<KeymapHandle>() {
         let keymap = cx.new(|_| KeymapEntity::with_defaults());

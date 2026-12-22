@@ -227,7 +227,7 @@ impl AssTextInput {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             aria_label: aria_label.into(),
             placeholder: placeholder.into(),
             content: SharedString::default(),
@@ -249,6 +249,15 @@ impl AssTextInput {
 
     pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.aria_label = label.into();
+        cx.notify();
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
         cx.notify();
     }
 
@@ -1656,9 +1665,12 @@ impl Render for AssTextInput {
             },
         );
 
+        let mut key_context = gpui::KeyContext::default();
+        key_context.add(ASS_TEXT_INPUT_CONTEXT);
+        key_context.add(hikari_shell::TEXT_INPUT_KEY_CONTEXT);
         let mut container = div()
             .id(("ass-text-input", cx.entity_id()))
-            .key_context(ASS_TEXT_INPUT_CONTEXT)
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .w_full()

@@ -1,0 +1,289 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui::{App, AsyncApp, BorrowAppContext as _, Global, Window};
+use hikari_os_hooks::{HangWatchdog, HangWatchdogConfig};
+use hikari_shell::{
+    CommandAvailability, CommandError, CommandRegistry, GuideSurface, UserGuideRouter, guide_url,
+};
+use hikari_updates::ExitAction;
+use serde_json::{Value, json};
+
+mod autosave;
+mod crash_window;
+mod dialog_window;
+mod file_menu;
+mod help_dialogs;
+mod local_time;
+mod recent;
+mod release_notes;
+mod report_issue;
+mod saving;
+pub(crate) mod session;
+mod update_transport;
+mod updates_ui;
+
+pub(crate) use file_menu::admit_window_close;
+use help_dialogs::{AboutDialog, CreditsDialog};
+pub(crate) use saving::save_active;
+use updates_ui::{UpdatesUi, WhatsNewDialog, updates};
+
+const WATCHDOG_ENV: &str = "HIKARISUB_HANG_WATCHDOG_MS";
+
+pub(crate) struct LifecycleConfig {
+    pub user_folder: Option<PathBuf>,
+    pub version: String,
+    pub interactive: bool,
+    pub health_launch: bool,
+    pub started_with_paths: bool,
+}
+
+struct Lifecycle {
+    user_folder: Option<PathBuf>,
+    version: String,
+    health_launch: bool,
+    watchdog: Option<Arc<HangWatchdog>>,
+    started: bool,
+}
+
+impl Global for Lifecycle {}
+
+static EXIT_ACTION: Mutex<Option<ExitAction>> = Mutex::new(None);
+
+pub(crate) fn crash_folder(user_folder: &Path) -> PathBuf {
+    user_folder.join("crashes")
+}
+
+fn start_watchdog(record: PathBuf, version: String, cx: &mut App) -> Option<Arc<HangWatchdog>> {
+    let threshold = std::env::var(WATCHDOG_ENV)
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
+    if threshold.is_some_and(|ms| ms <= 0) {
+        return None;
+    }
+    let mut config = HangWatchdogConfig {
+        record_path: record,
+        version,
+        ..HangWatchdogConfig::default()
+    };
+    if let Some(ms) = threshold {
+        config.threshold_ms = ms;
+        config.tick_ms = (ms / 10).clamp(50, 1000);
+    }
+    let tick = Duration::from_millis((config.tick_ms / 2).max(25) as u64);
+    let recovered = crash_window::freeze_sink(cx);
+    let watchdog = Arc::new(HangWatchdog::start(config, recovered));
+    let beating = Arc::clone(&watchdog);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        loop {
+            beating.beat();
+            cx.background_executor().timer(tick).await;
+        }
+    })
+    .detach();
+    Some(watchdog)
+}
+
+fn user_folder_url(folder: &Path) -> Option<String> {
+    url::Url::from_directory_path(folder)
+        .ok()
+        .map(|u| u.to_string())
+}
+
+fn open_user_guide(cx: &mut App) -> Value {
+    let active = cx.active_window();
+    let dialog = active.and_then(|handle| dialog_window::id_of(handle, cx));
+    let url = match dialog {
+        Some(id) => guide_url(GuideSurface::Window, id),
+        None => cx
+            .try_global::<UserGuideRouter>()
+            .map(UserGuideRouter::resolved_panel_url)
+            .unwrap_or_else(|| guide_url(GuideSurface::Panel, "")),
+    };
+    cx.open_url(&url);
+    json!({ "url": url })
+}
+
+fn report_issue(cx: &mut App) {
+    report_issue::ReportIssueWindow::open(cx);
+}
+
+fn register_commands(cx: &mut App) {
+    cx.update_global::<CommandRegistry, _>(|reg, _| {
+        reg.register_handler("GLOBAL_ANSI", |_, window, cx| {
+            dialog_window::note_opener(window, cx);
+            report_issue(cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_ABOUT", |_, window, cx| {
+            dialog_window::note_opener(window, cx);
+            let label = updates(cx)
+                .map(|u| u.read(cx).version_label.clone())
+                .unwrap_or_else(|| cx.global::<Lifecycle>().version.clone());
+            AboutDialog::open(label, Arc::new(report_issue), cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_HELPERS", |_, window, cx| {
+            dialog_window::note_opener(window, cx);
+            CreditsDialog::open(cx);
+            Ok(Value::Null)
+        });
+        reg.register_handler("GLOBAL_HELP", |_, _, cx| Ok(open_user_guide(cx)));
+        reg.register_handler("app.whats_new", |_, window, cx| {
+            dialog_window::note_opener(window, cx);
+            WhatsNewDialog::open(cx);
+            Ok(Value::Null)
+        });
+        reg.set_availability("app.whats_new", |cx| {
+            if updates(cx).is_some() {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Disabled(None)
+            }
+        });
+        reg.register_handler("app.open_user_folder", |_, _, cx| {
+            let folder = cx
+                .global::<Lifecycle>()
+                .user_folder
+                .clone()
+                .ok_or_else(|| CommandError::Execution("no user folder".into()))?;
+            std::fs::create_dir_all(&folder)
+                .map_err(|e| CommandError::Execution(format!("{}: {e}", folder.display())))?;
+            let url = user_folder_url(&folder)
+                .ok_or_else(|| CommandError::Execution("user folder is not absolute".into()))?;
+            cx.open_url(&url);
+            Ok(json!({ "url": url }))
+        });
+        reg.set_availability("app.open_user_folder", |cx| {
+            if cx
+                .try_global::<Lifecycle>()
+                .is_some_and(|l| l.user_folder.is_some())
+            {
+                CommandAvailability::Enabled
+            } else {
+                CommandAvailability::Hidden
+            }
+        });
+        reg.register_handler("GLOBAL_CHECK_FOR_UPDATES", |_, _, cx| {
+            let ui = updates(cx)
+                .ok_or_else(|| CommandError::Execution("updates are off in this run".into()))?;
+            ui.update(cx, |ui, cx| ui.check_now(cx));
+            Ok(Value::Null)
+        });
+        reg.set_availability("GLOBAL_CHECK_FOR_UPDATES", |cx| match updates(cx) {
+            Some(ui) if !ui.read(cx).checking => CommandAvailability::Enabled,
+            _ => CommandAvailability::Disabled(None),
+        });
+    });
+}
+
+/// Installs updates, help commands, the hang watchdog and crash reports, as qt-final's `runWindow` did.
+pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
+    let watchdog = match (&config.user_folder, config.interactive) {
+        (Some(folder), true) => {
+            let crashes = crash_folder(folder);
+            crash_window::install(folder, &config.version, cx);
+            start_watchdog(crashes.join("hang-record.txt"), config.version.clone(), cx)
+        }
+        _ => None,
+    };
+    cx.set_global(Lifecycle {
+        user_folder: config.user_folder.clone(),
+        version: config.version.clone(),
+        health_launch: config.health_launch,
+        watchdog,
+        started: false,
+    });
+    if config.interactive {
+        UpdatesUi::install(config.version.clone(), cx);
+        updates_ui::register_bar_commands(cx);
+        cx.on_app_quit(|cx| {
+            let action = updates(cx).map(|u| u.read(cx).install_at_exit());
+            *EXIT_ACTION.lock().unwrap_or_else(|e| e.into_inner()) = action;
+            async {}
+        })
+        .detach();
+    }
+    register_commands(cx);
+    file_menu::register(cx);
+    recent::install(cx);
+    let session_folder = config.user_folder.as_deref().filter(|_| config.interactive);
+    session::install(
+        session_folder,
+        &config.version,
+        config.started_with_paths,
+        cx,
+    );
+    autosave::install(session_folder, cx);
+}
+
+pub(crate) fn before_save(id: hikari_document::DocumentId, cx: &mut App) {
+    saving::apply_script_info_on_save(id, cx);
+}
+
+pub(crate) fn earlier_save_source(destination: &std::path::Path, cx: &App) -> Option<Vec<u8>> {
+    autosave::earlier_save_source(destination, cx)
+}
+
+pub(crate) fn document_saved(
+    id: hikari_document::DocumentId,
+    destination: &std::path::Path,
+    previous: Option<Vec<u8>>,
+    cx: &mut App,
+) {
+    autosave::document_saved(id, destination, previous, cx);
+}
+
+pub(crate) fn main_window_bounds(cx: &App) -> Option<gpui::WindowBounds> {
+    session::main_window_bounds(cx)
+}
+
+pub(crate) fn attach_main_window(window: &mut Window, cx: &mut App) {
+    dialog_window::set_main_window(window, cx);
+}
+
+pub(crate) fn first_frame(cx: &mut App) {
+    if !cx.has_global::<Lifecycle>() {
+        return;
+    }
+    let lifecycle = cx.global_mut::<Lifecycle>();
+    if std::mem::replace(&mut lifecycle.started, true) {
+        return;
+    }
+    if let Some(watchdog) = &lifecycle.watchdog {
+        watchdog.first_frame_shown();
+    }
+    let health = lifecycle.health_launch;
+    session::started(cx);
+    if let Some(ui) = updates(cx) {
+        ui.read(cx).start_up(health);
+    }
+    crash_window::started(cx);
+}
+
+/// Runs the installer's hand-off after the event loop: deb/rpm relaunch or a restarted AppImage.
+pub(crate) fn exec_exit_action() {
+    let action = EXIT_ACTION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_default();
+    if action.program.is_empty() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let err = std::process::Command::new(&action.program)
+            .args(&action.arguments)
+            .exec();
+        eprintln!("cannot start {}: {err}", action.program);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::process::Command::new(&action.program)
+            .args(&action.arguments)
+            .spawn();
+    }
+}

@@ -1,12 +1,13 @@
 use std::collections::BTreeSet;
 
-use gpui::{App, Entity, Global, SharedString, Subscription, px};
+use gpui::{App, Entity, Global, SharedString, Subscription};
 use gpui_component::Theme;
 use hikari_settings::{SettingValue, WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, DialogMemoryStore, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity,
-    SettingsHandle, ShellPreferences, StatusBarHandle, ToastHandle, WorkspaceHandle,
-    set_active_theme,
+    CommandRegistry, DEFAULT_UI_FONT_FAMILY, DEFAULT_UI_FONT_POINTS, DialogMemoryStore,
+    FontRegistry, I18nEntity, I18nHandle, SettingsChanged, SettingsEntity, SettingsHandle,
+    ShellPreferences, StatusBarHandle, ToastHandle, UiFont, WorkspaceHandle, points_to_px,
+    set_active_theme, theme_pair_setting,
 };
 use hikari_theme::{
     BuiltinTheme, IconBridge, ResolvedTheme, ThemeType, builtin_resolved, picks_from_settings,
@@ -24,7 +25,7 @@ impl Default for FontUpdateState {
     fn default() -> Self {
         Self {
             family: SharedString::new_static(DEFAULT_UI_FONT_FAMILY),
-            size_px: DEFAULT_UI_FONT_PX,
+            size_px: points_to_px(DEFAULT_UI_FONT_POINTS),
             generation: 0,
         }
     }
@@ -38,20 +39,8 @@ pub struct SystemColorScheme(pub Option<ThemeType>);
 
 impl Global for SystemColorScheme {}
 
-const DEFAULT_UI_FONT_FAMILY: &str = "Tahoma";
-const MIN_UI_FONT_PX: f32 = 8.0;
-const MAX_UI_FONT_PX: f32 = 48.0;
-const DEFAULT_UI_FONT_PX: f32 = 10.0;
-
-fn builtin_from_id(id: &str) -> Option<BuiltinTheme> {
-    match id {
-        "dark" => Some(BuiltinTheme::Dark),
-        "light" => Some(BuiltinTheme::Light),
-        "highContrastBlack" => Some(BuiltinTheme::HighContrastBlack),
-        "highContrastWhite" => Some(BuiltinTheme::HighContrastWhite),
-        _ => None,
-    }
-}
+const MIN_UI_FONT_POINTS: f32 = 8.0;
+const MAX_UI_FONT_POINTS: f32 = 48.0;
 
 /// Resolves the active built-in theme and user accent/colour picks from `settings`.
 pub fn resolve_theme_from_settings(
@@ -59,28 +48,12 @@ pub fn resolve_theme_from_settings(
     system_scheme: Option<ThemeType>,
     window: WindowId,
 ) -> (String, ResolvedTheme) {
-    let follow_system = settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window);
-    let chosen_id = if follow_system {
-        match system_scheme {
-            Some(ThemeType::Light) => settings.text(ids::APPEARANCE_LIGHT_THEME, window),
-            Some(ThemeType::HighContrastLight) => {
-                settings.text(ids::APPEARANCE_HIGH_CONTRAST_LIGHT_THEME, window)
-            }
-            Some(ThemeType::HighContrastDark) => {
-                settings.text(ids::APPEARANCE_HIGH_CONTRAST_DARK_THEME, window)
-            }
-            Some(ThemeType::Dark) | None => settings.text(ids::APPEARANCE_DARK_THEME, window),
-        }
-    } else {
-        settings.text(ids::APPEARANCE_THEME, window)
-    };
-
-    let builtin = builtin_from_id(&chosen_id).unwrap_or(match system_scheme {
-        Some(ThemeType::Light) => BuiltinTheme::Light,
-        Some(ThemeType::HighContrastLight) => BuiltinTheme::HighContrastWhite,
-        Some(ThemeType::HighContrastDark) => BuiltinTheme::HighContrastBlack,
-        Some(ThemeType::Dark) | None => BuiltinTheme::Dark,
-    });
+    let builtin = BuiltinTheme::effective(
+        &settings.text(ids::APPEARANCE_THEME, window),
+        settings.boolean(ids::APPEARANCE_FOLLOW_SYSTEM, window),
+        system_scheme.map(ThemeType::is_dark),
+        |side| settings.text(theme_pair_setting(side), window),
+    );
 
     let accents = settings.list(ids::APPEARANCE_ACCENTS, window);
     let colours = settings.list(ids::APPEARANCE_COLOURS, window);
@@ -97,12 +70,12 @@ fn font_from_settings(settings: &SettingsEntity, window: WindowId) -> (SharedStr
         SharedString::from(family_raw)
     };
     let size_raw = settings.integer(ids::PROGRAM_FONT_SIZE, window);
-    let size_px = if size_raw <= 0 {
-        DEFAULT_UI_FONT_PX
+    let points = if size_raw <= 0 {
+        DEFAULT_UI_FONT_POINTS
     } else {
-        (size_raw as f32).clamp(MIN_UI_FONT_PX, MAX_UI_FONT_PX)
+        (size_raw as f32).clamp(MIN_UI_FONT_POINTS, MAX_UI_FONT_POINTS)
     };
-    (family, size_px)
+    (family, points)
 }
 
 /// Applies the theme, UI font, interface language, and live shell preferences stored in `settings`
@@ -129,7 +102,7 @@ pub fn apply_settings_to_app(
     ) = {
         let s = settings.read(cx);
         let (id, resolved) = resolve_theme_from_settings(s, system_scheme, WindowId(0));
-        let (family, size_px) = font_from_settings(s, WindowId(0));
+        let (family, points) = font_from_settings(s, WindowId(0));
         let lang = s.text(ids::PROGRAM_LANGUAGE, WindowId(0));
         let icon_theme = s.text(ids::APPEARANCE_ICON_THEME, WindowId(0));
         let ai_off = s.boolean(ids::AI_OFF, WindowId(0));
@@ -142,7 +115,7 @@ pub fn apply_settings_to_app(
             id,
             resolved,
             family,
-            size_px,
+            points,
             lang,
             icon_theme,
             ai_off,
@@ -244,7 +217,8 @@ fn apply_dialog_memory(fill_last_answers: bool, rows: Option<&[String]>, cx: &mu
     }
 }
 
-fn apply_font_to_gpui(family: SharedString, size_px: f32, force_bump: bool, cx: &mut App) {
+fn apply_font_to_gpui(family: SharedString, points: f32, force_bump: bool, cx: &mut App) {
+    let size_px = points_to_px(points);
     let should_update = cx
         .try_global::<FontUpdateState>()
         .is_none_or(|state| force_bump || state.family != family || state.size_px != size_px);
@@ -260,10 +234,20 @@ fn apply_font_to_gpui(family: SharedString, size_px: f32, force_bump: bool, cx: 
         size_px,
         generation: next_gen,
     });
+    UiFont::install(family, points, cx);
+    let UiFont {
+        family: drawn,
+        mono_family: mono,
+        ..
+    } = cx.global::<UiFont>().clone();
+    if cx.has_global::<FontRegistry>() {
+        let registry = cx.global_mut::<FontRegistry>();
+        registry.set_ui_family(Some(drawn.to_string()));
+        registry.set_mono_family(Some(mono.to_string()));
+    }
     if cx.has_global::<Theme>() {
         Theme::update(cx, |theme| {
-            theme.font_family = family;
-            theme.font_size = px(size_px);
+            theme.font_family = drawn;
         });
     }
     cx.refresh_windows();
@@ -357,8 +341,8 @@ pub fn install_settings_live_sync(cx: &mut App) -> Subscription {
             apply_icon_theme_to_gpui(&icon_theme, cx);
         }
         if font_changed {
-            let (family, size_px) = font_from_settings(settings.read(cx), WindowId(0));
-            apply_font_to_gpui(family, size_px, true, cx);
+            let (family, points) = font_from_settings(settings.read(cx), WindowId(0));
+            apply_font_to_gpui(family, points, true, cx);
         }
         if language_changed {
             let lang = settings.read(cx).text(ids::PROGRAM_LANGUAGE, WindowId(0));

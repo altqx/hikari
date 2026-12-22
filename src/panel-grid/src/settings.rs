@@ -5,6 +5,7 @@ use hikari_grid_core::{
 };
 use hikari_settings::{WindowId, ids};
 use hikari_shell::SettingsEntity;
+use hikari_theme::points_to_px;
 use serde_json::{Value, json};
 
 use crate::geometry::{DEFAULT_ROW_HEIGHT, MIN_COLUMN_WIDTH, MIN_TEXT_COLUMN_WIDTH};
@@ -180,7 +181,7 @@ pub fn format_split_every(pref: SplitEveryPreference) -> String {
 /// Converts a stored `grid.fontSize` point size into clamped logical pixels.
 pub fn grid_font_size_px(font_size_pt: i32) -> f32 {
     let pt = font_size_pt.clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
-    (pt * 1.3).round().clamp(8.0, 96.0)
+    points_to_px(pt).clamp(8.0, 96.0)
 }
 
 /// Computes the grid row height for a logical pixel font size.
@@ -188,7 +189,7 @@ pub fn grid_row_height_for_font_size(font_size_px: f32) -> f32 {
     if !font_size_px.is_finite() {
         return DEFAULT_ROW_HEIGHT;
     }
-    (font_size_px + 9.0).max(DEFAULT_ROW_HEIGHT).round()
+    (font_size_px * 1.1 + 6.0).ceil().max(DEFAULT_ROW_HEIGHT)
 }
 
 pub(crate) const FILTER_SETTING_IDS: &[&str] = &[
@@ -208,6 +209,7 @@ pub(crate) fn touches_filter_setting(changed_ids: &[&str]) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GridPreferences {
     pub auto_hide_columns: bool,
+    pub fold_generated: bool,
     pub hide_columns: u32,
     pub tags_mode: GridTagsMode,
     pub tags_swap_character: String,
@@ -252,6 +254,7 @@ impl Default for GridPreferences {
         let limits = ReadingLimits::default();
         Self {
             auto_hide_columns: true,
+            fold_generated: false,
             hide_columns: 0,
             tags_mode: GridTagsMode::Show,
             tags_swap_character: "☀".to_owned(),
@@ -316,6 +319,7 @@ impl GridPreferences {
         ) as i32;
         Self {
             auto_hide_columns: settings.boolean(ids::GRID_AUTO_HIDE_COLUMNS, window),
+            fold_generated: settings.boolean(ids::GRID_FOLD_GENERATED, window),
             hide_columns: settings
                 .integer(ids::GRID_HIDE_COLUMNS, window)
                 .clamp(0, u32::MAX as i64) as u32,
@@ -398,6 +402,14 @@ impl GridPreferences {
         grid_font_size_px(self.font_size)
     }
 
+    /// Size of the muted number and time columns: 12/13 of the grid's, at least 8 pt.
+    pub fn muted_font_size_px(&self) -> f32 {
+        let pt = self
+            .font_size
+            .clamp(MIN_GRID_FONT_SIZE_PT, MAX_GRID_FONT_SIZE_PT) as f32;
+        points_to_px((pt * 12.0 / 13.0).max(8.0))
+    }
+
     pub fn row_height_px(&self) -> f32 {
         grid_row_height_for_font_size(self.font_size_px())
     }
@@ -429,6 +441,7 @@ impl GridPreferences {
 
     pub(crate) fn display_differs(&self, other: &Self) -> bool {
         self.auto_hide_columns != other.auto_hide_columns
+            || self.fold_generated != other.fold_generated
             || self.hide_columns != other.hide_columns
             || self.tags_mode != other.tags_mode
             || self.tags_swap_character != other.tags_swap_character

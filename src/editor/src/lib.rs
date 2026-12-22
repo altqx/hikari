@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod ass_input;
-pub mod colour_popover;
 pub mod commands;
+mod context_menu;
 pub mod fields;
 pub mod panel;
 pub mod remove_tags_options;
@@ -13,10 +13,6 @@ pub mod text_menu;
 pub use ass_input::{
     ASS_TEXT_INPUT_CONTEXT, AssTextInput, AssTextInputEvent, bind_ass_input_keys, build_text_runs,
 };
-pub use colour_popover::{
-    ColourMode, ColourPopover, ColourPopoverEvent, ColourPopoverField,
-    FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
-};
 pub use commands::register_editor_commands;
 pub use fields::{
     AlignmentPopoverState, EditorFocusField, INSPECTOR_CHROME_X, INSPECTOR_CONTROL_HEIGHT,
@@ -25,6 +21,10 @@ pub use fields::{
     alignment_icon_role, alignment_tooltip, editor_panel_options, editor_problem_text,
     editor_tab_order, field_base_tooltip, field_label_text, inspector_label_font_pt,
     margin_hint_text, pending_field_text,
+};
+pub use hikari_shell::colour_popover::{
+    self, ColourMode, ColourPickerOptions, ColourPopover, ColourPopoverEvent,
+    FallbackScreenSamplerBackend, ScreenSamplerFactoryGlobal,
 };
 pub use panel::{
     EDITOR_PANEL_NAME, EditorPanel, EditorPanelRegistration, TAG_LIST_OVERLAY_ID,

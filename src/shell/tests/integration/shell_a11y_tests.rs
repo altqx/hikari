@@ -177,12 +177,9 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     });
     dialogs.update(vcx, |host, cx| {
         host.open(
-            DialogSpec {
-                id: String::from("confirm-delete"),
-                title_ftl: "Delete style".into(),
-                message: Some("Delete Default?".into()),
-                body: None,
-                buttons: vec![
+            DialogSpec::new("confirm-delete", "Delete style")
+                .message("Delete Default?")
+                .buttons(vec![
                     DialogButton {
                         id: "cancel".into(),
                         label_ftl: "Cancel".into(),
@@ -193,16 +190,13 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
                         label_ftl: "Delete".into(),
                         role: DialogButtonRole::Danger,
                     },
-                ],
-                dismissible_with_escape: true,
-                on_close: None,
-            },
+                ]),
             cx,
         );
     });
 
     let tree = capture_tree(vcx);
-    assert!(tree.has_node("MenuBar", "Menu bar"));
+    assert!(tree.has_node("MenuBar", "Application menu"));
     let file_menu = tree
         .find_by_role_and_name("MenuItem", "File")
         .expect("File top menu");
@@ -222,13 +216,23 @@ fn menu_bar_overlays_toasts_and_status_bar_expose_a11y_roles(cx: &mut TestAppCon
     assert!(tree.has_node("Status", "Saved episode.ass"));
     assert!(tree.has_node("Alert", "Audio decode failed"));
     assert!(tree.has_node("Dialog", "Styles"));
+    assert!(!tree.has_node("AlertDialog", "Delete style"));
+
+    let dialog_window = dialogs
+        .read_with(vcx, |host, _| host.dialog_windows())
+        .first()
+        .copied()
+        .expect("the dialog opens in its own window");
+    let mut dialog_cx = VisualTestContext::from_window(dialog_window, vcx);
+    activate_a11y(&mut dialog_cx);
+    let tree = capture_tree(&mut dialog_cx);
     assert!(tree.has_node("AlertDialog", "Delete style"));
     assert!(tree.has_node("Button", "Cancel"));
     assert!(tree.has_node("Button", "Delete"));
 }
 
 #[gpui::test]
-fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut TestAppContext) {
+fn disabled_menu_rows_keep_text_colours_in_every_builtin_theme(cx: &mut TestAppContext) {
     let disabled_invoked = Arc::new(Mutex::new(0usize));
     let disabled_invoked_cb = Arc::clone(&disabled_invoked);
 
@@ -323,9 +327,9 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             expected_disabled, expected_raised,
             "{builtin:?}: disabled colour must differ from menu surface colour"
         );
-        let disabled_pair = menu_row_colours(&resolved, false);
-        assert_eq!(disabled_pair.label, expected_disabled);
-        assert_eq!(disabled_pair.shortcut, expected_disabled);
+        let row_pair = menu_row_colours(&resolved);
+        assert_eq!(row_pair.label, expected_text);
+        assert_eq!(row_pair.shortcut, expected_muted);
 
         vcx.update(|_, cx| set_active_theme(builtin.id(), resolved, cx));
 
@@ -343,8 +347,8 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 
@@ -361,13 +365,13 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
         menu_bar.update(vcx, |mb, cx| mb.close(cx));
         context_menu.update(vcx, |cm, cx| {
             cm.open(
-                ContextMenuSpec {
-                    anchor: point(px(0.0), px(40.0)),
-                    items: vec![
+                ContextMenuSpec::new(
+                    point(px(0.0), px(40.0)),
+                    vec![
                         MenuItem::command("GLOBAL_SAVE_SUBS", "Reset zoom and pan"),
                         MenuItem::label_only("No recent items"),
                     ],
-                },
+                ),
                 cx,
             );
         });
@@ -381,16 +385,16 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 
         context_menu.update(vcx, |cm, cx| {
             cm.open(
-                ContextMenuSpec {
-                    anchor: point(px(0.0), px(40.0)),
-                    items: vec![MenuItem::submenu(
+                ContextMenuSpec::new(
+                    point(px(0.0), px(40.0)),
+                    vec![MenuItem::submenu(
                         "zoom",
                         "Zoom",
                         vec![
@@ -398,7 +402,7 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
                             MenuItem::label_only("None"),
                         ],
                     )],
-                },
+                ),
                 cx,
             );
             cm.move_highlight(1, cx);
@@ -414,8 +418,8 @@ fn disabled_menu_rows_draw_in_disabled_colour_in_every_builtin_theme(cx: &mut Te
             );
             for row in rows {
                 assert!(!row.enabled);
-                assert_eq!(row.colours.label, expected_disabled);
-                assert_eq!(row.colours.shortcut, expected_disabled);
+                assert_eq!(row.colours.label, expected_text);
+                assert_eq!(row.colours.shortcut, expected_muted);
             }
         });
 

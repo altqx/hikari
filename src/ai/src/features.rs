@@ -15,6 +15,7 @@ use crate::providers::{
     Config, ConfigStore, KeyError, KeyStore, Providers, SearchKeys, search_service_from_id,
 };
 use crate::requests::{AiRequests, ProjectKeys};
+use crate::sandbox::{SandboxCoverage, SandboxLauncher};
 use crate::sidecar_host::{AiSidecarHost, WeakSidecarHost};
 use crate::signin::AiSignIn;
 use crate::updater::{AiSidecarUpdater, SidecarDownloadError, SidecarInstall, SidecarRollback};
@@ -185,7 +186,8 @@ impl Default for AiTiming {
 
 pub type KeyStoreFactory = Arc<dyn Fn() -> Box<dyn KeyStore + Send> + Send + Sync>;
 pub type ConfigStoreFactory = Arc<dyn Fn() -> Box<dyn ConfigStore + Send> + Send + Sync>;
-pub type SidecarHostFactory = Arc<dyn Fn(&SidecarInstall) -> AiSidecarHost + Send + Sync>;
+/// Makes the host of an installed sidecar; `None` when its files can't run.
+pub type SidecarHostFactory = Arc<dyn Fn(&SidecarInstall) -> Option<AiSidecarHost> + Send + Sync>;
 pub type SidecarUpdaterFactory = Arc<dyn Fn() -> AiSidecarUpdater + Send + Sync>;
 pub type AgentsBinder = Arc<dyn Fn(&AgentBroker, &Arc<Mutex<DynKeyStore>>) + Send + Sync>;
 pub type AcpCliFinder = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
@@ -225,6 +227,7 @@ pub struct AiFeaturePorts {
     pub agent_update: Option<AgentUpdateFn>,
     pub report_rollback: Option<ReportRollbackFn>,
     pub file_sandbox_missing: Option<SandboxCoverageFn>,
+    pub sandbox_launcher: Option<Arc<dyn SandboxLauncher>>,
     pub tools_channel_problem: Option<ToolsChannelCheckFn>,
     pub codex_auth_path: Option<PathBuf>,
     pub working_dir: Option<PathBuf>,
@@ -979,7 +982,7 @@ impl AiFeatures {
         }
         let install = self.runnable()?;
         let host_factory = self.state.ports.sidecar_host.as_ref()?;
-        let host = host_factory(&install);
+        let host = host_factory(&install)?;
         let weak = host.weak();
 
         let (relay, mcp, keys, broker) = {
@@ -988,7 +991,9 @@ impl AiFeatures {
                 host.shutdown();
                 return None;
             };
-            let broker = Arc::new(AgentBroker::new());
+            let broker = Arc::new(AgentBroker::with_launcher(
+                self.state.ports.sandbox_launcher.clone(),
+            ));
             live.agents = Some(Arc::clone(&broker));
             live.host_version = install.version.clone();
             live.host_ready = false;
@@ -1018,6 +1023,21 @@ impl AiFeatures {
         }
         self.sync_acp_agents();
         Some(weak)
+    }
+
+    /// Whether the sidecar runs wholly confined, or would on this machine.
+    pub fn sandboxed(&self) -> bool {
+        let inner = self.state.inner.lock().expect("features");
+        if let Some(host) = inner.live.as_ref().and_then(|live| live.host.as_ref()) {
+            return host
+                .sandbox_coverage()
+                .is_some_and(SandboxCoverage::complete);
+        }
+        self.state
+            .ports
+            .sandbox_launcher
+            .as_ref()
+            .is_some_and(|launcher| launcher.system_coverage(false).complete())
     }
 
     pub fn auto_update_off_by_policy(&self) -> bool {
