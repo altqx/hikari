@@ -524,7 +524,10 @@ impl GrammarServiceEntity {
         root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        self.window = window;
+        if std::mem::replace(&mut self.window, window) != window {
+            self.forget_line();
+            cx.emit(GrammarUiEvent::MarksChanged);
+        }
         (self.dialect, self.groups_on) = read_grammar_settings(self.settings.read(cx), window);
         self._spelling_sub = spelling.as_ref().map(|s| Self::follow_spelling(s, cx));
         self.spelling = spelling;
@@ -707,6 +710,9 @@ impl GrammarServiceEntity {
         format: SubtitleFormat,
         cx: &mut Context<Self>,
     ) -> Vec<GrammarMark> {
+        if window != self.window {
+            return Vec::new();
+        }
         let same =
             |line: &EditedLine| line.window == window && line.raw == raw && line.format == format;
         if let Some((_, marks)) = self.line_marks.as_ref().filter(|(line, _)| same(line)) {
@@ -717,9 +723,8 @@ impl GrammarServiceEntity {
             return Vec::new();
         }
         self.line_check = None;
-        let checkable = self.dialect.is_on()
-            && window == self.window
-            && raw.encode_utf16().count() <= GRAMMAR_MAX_LINE_UTF16;
+        let checkable =
+            self.dialect.is_on() && raw.encode_utf16().count() <= GRAMMAR_MAX_LINE_UTF16;
         let checked = checkable
             .then(|| checked_text(raw, format))
             .filter(|checked| !checked.text.trim().is_empty());

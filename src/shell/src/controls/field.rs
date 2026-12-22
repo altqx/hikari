@@ -137,6 +137,7 @@ pub struct TextField {
     description: Option<SharedString>,
     disabled: bool,
     error: bool,
+    invalid: bool,
     align: FieldAlign,
     font: Option<(SharedString, f32)>,
     italic: bool,
@@ -158,6 +159,7 @@ impl TextField {
             description: None,
             disabled: false,
             error: false,
+            invalid: false,
             align: FieldAlign::Left,
             font: None,
             italic: false,
@@ -204,6 +206,13 @@ impl TextField {
 
     pub fn error(mut self, error: bool) -> Self {
         self.error = error;
+        self
+    }
+
+    /// Red text in a 2 px red border over the field, as qt-final's script dialogs draw text that
+    /// isn't a number or colour.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 
@@ -286,7 +295,13 @@ impl RenderOnce for TextField {
             .py(px(0.0))
             .h_full()
             .text_size(px(size))
-            .text_color(rgba(if self.disabled { c.disabled } else { c.text }));
+            .text_color(rgba(if self.disabled {
+                c.disabled
+            } else if self.invalid {
+                c.danger
+            } else {
+                c.text
+            }));
         if let Some(family) = family {
             input = input.font_family(family);
         }
@@ -321,6 +336,16 @@ impl RenderOnce for TextField {
             .pl(px(self.left_padding))
             .pr(px(self.right_padding))
             .child(input);
+        if self.invalid {
+            frame = frame.child(
+                div()
+                    .absolute()
+                    .inset(px(-1.0))
+                    .rounded(px(1.0))
+                    .border_2()
+                    .border_color(rgba(c.danger)),
+            );
+        }
         if let Some((leading, x)) = self.leading {
             frame = frame.child(
                 div()
@@ -1288,7 +1313,7 @@ impl RenderOnce for ComboPopupList {
                 .attach(self.anchor, Anchor::TopLeft)
                 .anchor(Anchor::TopLeft)
                 .snap_to_window_with_margin(px(6.0))
-                .child(list),
+                .child(div().child(list).child(crate::covers_web_views())),
         )
         .with_priority(1)
     }

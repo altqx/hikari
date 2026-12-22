@@ -7,12 +7,14 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_channel;
 mod ai_ports;
+#[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
 mod ai_updates;
 mod api_host;
 mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
+mod automation_plugins;
 mod background_open;
 mod banners;
 mod chapters_wiring;
@@ -89,8 +91,8 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, acquire_or_forward, app_key_store,
-    install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
+    NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_if_free, acquire_or_forward,
+    app_key_store, install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
     session_scope_key,
 };
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
@@ -104,6 +106,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
+use hikari_plugin_runtime::supervisor::ConfinedHostProcessFactory;
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -702,7 +705,6 @@ impl Global for SettingsLiveSyncGuard {}
 fn install_standard_globals(
     cx: &mut App,
     user_folder: Option<&Path>,
-    settings_folder: Option<&Path>,
     services: ServiceRegistry,
     plugin_runtime: PluginRuntimeGlobal,
 ) {
@@ -725,9 +727,10 @@ fn install_standard_globals(
         cx.set_global(TaskPoolGlobal(Arc::new(TaskPool::new(default_workers()))));
     }
     if !cx.has_global::<SettingsHandle>() {
-        let settings = match settings_folder {
-            Some(folder) => cx.new(|_| settings_start::open(folder)),
-            None => cx.new(|_| SettingsEntity::in_memory(Defaults::default())),
+        let defaults = Defaults::for_build(hikari_updates::is_prerelease_tag(&app_version()));
+        let settings = match user_folder {
+            Some(folder) => cx.new(|_| settings_start::open(folder, defaults)),
+            None => cx.new(|_| SettingsEntity::in_memory(defaults)),
         };
         cx.set_global(SettingsHandle(settings));
     }
@@ -883,6 +886,12 @@ fn install_standard_globals(
             lua_helper_path(),
             automation_include_dir(),
             default_karaoke_templater(),
+            cx,
+        );
+        automation_plugins::install(
+            lua_helper_path(),
+            &automation_include_dir(),
+            user_folder,
             cx,
         );
     }
@@ -1333,6 +1342,11 @@ fn setup_crash_capture(
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(code) = lifecycle::windows_process_mode(&app_version()) {
+        return ExitCode::from(code as u8);
+    }
+    hikari_os_hooks::hold_running_mutex();
     let start = Instant::now();
     let mut config = match Config::from_process() {
         AppMode::Version => {
@@ -1382,15 +1396,13 @@ fn main() -> ExitCode {
     let located_folder = UserFolder::locate(&UserFolderEnv::current(false, None));
     let user_folder = located_folder.root().to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
-    // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
-    let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
-    let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
-    let (mut services, audio_peaks) =
+    let plugin_runtime = PluginRuntimeGlobal::with_factory(
+        user_folder_for_app.clone(),
+        Some(Arc::new(ConfinedHostProcessFactory(Arc::new(OsSandbox)))),
+    );
+    let (services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
-    if settings_folder.is_none() {
-        services.set_credential_store(app_key_store(None));
-    }
     if let Err(err) =
         check_service_registry(&services, config.strict_services, cfg!(debug_assertions))
     {
@@ -1407,7 +1419,7 @@ fn main() -> ExitCode {
         launch_handover::Handover,
         futures::channel::mpsc::UnboundedReceiver<()>,
     )> = None;
-    if interactive && !config.no_single_instance && config.health_file.is_none() {
+    if interactive && !config.no_single_instance {
         let ipc_dir = runtime_ipc_dir(&user_folder);
         let scope = session_scope_key(&user_folder);
         if let Ok(endpoint) = InstanceEndpoint::for_scope(&ipc_dir, &scope) {
@@ -1418,15 +1430,22 @@ fn main() -> ExitCode {
             let cache = located_folder.cache().to_path_buf();
             let handover = launch_handover::Handover::new(cache, endpoint.id());
             handover.take_kept(&mut config.files);
-            match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
-                Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
-                Ok(AcquireOutcome::Primary(server)) => {
+            let acquired = if config.health_file.is_some() {
+                acquire_if_free(endpoint, Some(wake))
+            } else {
+                match acquire_or_forward(endpoint, &config.to_payload(), Some(wake)) {
+                    Ok(AcquireOutcome::Forwarded) => return ExitCode::SUCCESS,
+                    Ok(AcquireOutcome::Primary(server)) => Ok(Some(server)),
+                    Err(err) => Err(err),
+                }
+            };
+            match acquired {
+                Ok(Some(server)) => {
                     handover.listen(server);
                     single_instance = Some((handover, wake_rx));
                 }
-                Err(err) => {
-                    eprintln!("single-instance IPC unavailable: {err}");
-                }
+                Ok(None) => {}
+                Err(err) => eprintln!("single-instance IPC unavailable: {err}"),
             }
         }
     }
@@ -1452,13 +1471,7 @@ fn main() -> ExitCode {
     gpui_platform::application()
         .with_assets(HikariAssets)
         .run(move |cx: &mut App| {
-            install_standard_globals(
-                cx,
-                user_folder_for_app.as_deref(),
-                settings_folder.as_deref(),
-                services,
-                plugin_runtime,
-            );
+            install_standard_globals(cx, user_folder_for_app.as_deref(), services, plugin_runtime);
             crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);
@@ -1504,11 +1517,12 @@ fn main() -> ExitCode {
             let bounds =
                 lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
-            let old_dictionaries_in = settings_folder.clone();
+            let old_dictionaries_in = user_folder_for_app.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
                 lifecycle::attach_main_window(window, cx);
                 window.on_next_frame(move |window: &mut Window, cx: &mut App| {
+                    lifecycle::telemetry::app_started(window, start.elapsed(), cx);
                     lifecycle::first_frame(cx);
                     load_dictionaries(
                         move || {
@@ -1825,7 +1839,7 @@ mod tests {
             let expected = session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, None, services, plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 assert!(cx.has_global::<TaskPoolGlobal>());
                 assert!(cx.has_global::<PluginRuntimeGlobal>());
                 assert!(cx.has_global::<SettingsHandle>());
@@ -2068,7 +2082,7 @@ mod tests {
             session.update(|cx| {
                 let runtime = PluginRuntimeGlobal::new(None);
                 let wired = build_service_registry(&runtime, None);
-                install_standard_globals(cx, None, None, wired, runtime);
+                install_standard_globals(cx, None, wired, runtime);
                 assert!(cx.has_global::<VideoFrameSourceHandle>());
                 let source = Arc::clone(&cx.global::<VideoFrameSourceHandle>().0);
                 assert!(source.metadata().is_none());

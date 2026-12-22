@@ -89,7 +89,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                 MenuItem::command("GLOBAL_UNDO_TO_LAST_SAVE", "main-window-undo-to-last-save"),
                 MenuItem::command("GLOBAL_HISTORY", "main-window-history-9809277b"),
                 MenuItem::Separator,
-                MenuItem::label_only("agent-turn-on-ai-2d9447b4"),
+                MenuItem::command("EDIT_SET_UP_AGENT", "agent-turn-on-ai-2d9447b4"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_SEARCH", "main-window-find"),
                 MenuItem::command("GLOBAL_FIND_REPLACE", "main-window-re-place"),
@@ -502,12 +502,10 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "GLOBAL_AUTOMATION_REPEAT_LAST_RUN",
                     "main-window-repeat-last-run",
                 ),
-                MenuItem::label_only("main-window-cancel-macro"),
+                MenuItem::command("GLOBAL_AUTOMATION_CANCEL_MACRO", "main-window-cancel-macro"),
                 MenuItem::Separator,
-                MenuItem::label_only("main-window-show-panel"),
+                MenuItem::command("GLOBAL_AUTOMATION_SHOW_PANEL", "main-window-show-panel"),
                 MenuItem::command("GLOBAL_PLUGINS", "main-window-pl-ugins"),
-                MenuItem::Separator,
-                MenuItem::Separator,
             ],
         ),
         TopMenu::new(
@@ -699,24 +697,3 @@ pub const LAYOUT_PRESETS: [(&str, &str, &str); 5] = [
     ),
     ("Karaoke", "VIEW_LAYOUT_KARAOKE", "audio-karaoke"),
 ];
-
-/// Qt's `LayoutMenu` for the title-bar layout switcher.
-pub fn layout_menu_items() -> Vec<MenuItem> {
-    let mut items: Vec<MenuItem> = LAYOUT_PRESETS
-        .iter()
-        .map(|(_, command, label)| MenuItem::command(*command, *label))
-        .collect();
-    items.extend([
-        MenuItem::Separator,
-        MenuItem::command("VIEW_LAYOUT_SAVE_AS", "workspace-save-layout-as-6ca35613"),
-        MenuItem::command("VIEW_LAYOUT_RESET", "workspace-reset-this-layout"),
-        MenuItem::command(
-            "VIEW_LAYOUT_RESTORE_PREVIOUS",
-            "workspace-restore-the-previous-layout",
-        ),
-        MenuItem::command("VIEW_LAYOUT_MANAGE", "workspace-manage-layouts"),
-        MenuItem::Separator,
-        MenuItem::command("GLOBAL_TOGGLE_LOCK_LAYOUT", "hotkeys-lock-layout"),
-    ]);
-    items
-}

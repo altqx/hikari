@@ -469,6 +469,14 @@ pub fn capture_hotkey(
     }
 }
 
+/// Marks a keymap action that runs a macro or plugin command; the rest is its command id.
+const SCRIPT_ACTION: &str = "automation:";
+
+/// The id in [`CommandRegistry`](crate::CommandRegistry) that a keymap action runs.
+pub(crate) fn command_id_of(action: &str) -> &str {
+    action.strip_prefix(SCRIPT_ACTION).unwrap_or(action)
+}
+
 /// Active keymap built from `qt-final` defaults overlaid with `hotkeys.toml` overrides.
 #[derive(Debug, Clone, Default)]
 pub struct Keymap {
@@ -546,7 +554,7 @@ impl Keymap {
         for m in macros {
             let window =
                 HotkeyWindow::from_toml_table_name(&m.window).unwrap_or(HotkeyWindow::Global);
-            let action = format!("automation:{}", m.id);
+            let action = format!("{SCRIPT_ACTION}{}", m.id);
             let normalized = normalize_hotkey_accel(&m.shortcut);
             if normalized.is_empty() {
                 self.remove_raw(window, &action);
@@ -560,7 +568,7 @@ impl Keymap {
     /// Replaces every `automation:*` binding atomically (dropping stale entries and empty-shortcut clear tombstones).
     pub fn replace_automation_hotkeys(&mut self, macros: &[AutomationHotkey]) {
         self.bindings
-            .retain(|action, _| !action.starts_with("automation:"));
+            .retain(|action, _| !action.starts_with(SCRIPT_ACTION));
         for m in macros {
             let normalized = normalize_hotkey_accel(&m.shortcut);
             if normalized.is_empty() {
@@ -568,7 +576,7 @@ impl Keymap {
             }
             let window =
                 HotkeyWindow::from_toml_table_name(&m.window).unwrap_or(HotkeyWindow::Global);
-            let action = format!("automation:{}", m.id);
+            let action = format!("{SCRIPT_ACTION}{}", m.id);
             self.insert_raw(window, &action, &normalized);
         }
         self.rebuild_dispatch();
@@ -596,6 +604,12 @@ impl Keymap {
     pub fn clear_binding(&mut self, window: HotkeyWindow, action: &str) {
         self.remove_raw(window, action);
         self.rebuild_dispatch();
+    }
+
+    /// The shortcut `ks` has in `scope` itself.
+    pub fn own_shortcut(&self, scope: HotkeyWindow, ks: &Keystroke) -> Option<&str> {
+        let key = NormalizedKey::from_keystroke(&pressed_keystroke(ks, self.last_press))?;
+        self.dispatch.get(&(scope, key)).map(String::as_str)
     }
 
     /// Resolves a live keystroke against `scope`, falling back to [`HotkeyWindow::Global`].
@@ -627,7 +641,10 @@ impl Keymap {
     }
 
     pub fn shortcut_for(&self, action: &str, preferred: Option<HotkeyWindow>) -> Option<&str> {
-        let slots = self.bindings.get(action)?;
+        let slots = self
+            .bindings
+            .get(action)
+            .or_else(|| self.bindings.get(&format!("{SCRIPT_ACTION}{action}")))?;
         if let Some(window) = preferred
             && let Some(accel) = slots[window.index()].as_deref()
         {

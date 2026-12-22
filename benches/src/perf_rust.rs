@@ -522,7 +522,7 @@ fn run_all(opts: &Options) -> Result<Vec<BenchmarkResult>, String> {
                 &spec_for("ui.grid_filter.run_marks_toggle.50k_lines", opts.quick),
                 || {
                     marks = !marks;
-                    model.set_run_marks(marks);
+                    model.set_run_marks(marks.then_some(|_| None));
                     shown.sync(&model);
                     model.run_marks_generation()
                 },
