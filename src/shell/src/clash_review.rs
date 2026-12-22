@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_i18n::FluentArgs;
-use hikari_theme::{TypeRole, UiFont, UiFontStyled as _};
+use hikari_theme::{TypeRole, UiFont};
 
 use crate::adapters::I18nEntity;
 use crate::controls::{
