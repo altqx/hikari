@@ -939,14 +939,17 @@ impl SettingsPanelView {
             cx.notify();
         });
         let on_leave = Rc::clone(&save);
+        let typed_key = key.clone();
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |this, state, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+            move |this, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Blur | InputEvent::PressEnter { .. } => {
                     let raw = state.read(cx).value();
                     on_leave(this, &raw, cx);
                 }
+                InputEvent::Change => this.save_text_soon(&typed_key, cx),
+                _ => {}
             },
         );
         self.input_subscriptions.push(sub);

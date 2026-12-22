@@ -270,7 +270,10 @@ impl SettingsPanelView {
         let field = input.field.clone();
         if input.shown.as_deref() != Some(stored) {
             input.shown = Some(stored.to_owned());
-            if field.read(cx).value().as_ref() != stored {
+            let typed = field.read(cx).value();
+            let still_typing =
+                typed.trim() == stored && field.read(cx).focus_handle(cx).is_focused(window);
+            if typed.as_ref() != stored && !still_typing {
                 let stored = stored.to_owned();
                 field.update(cx, |field, cx| field.set_value(stored, window, cx));
             }
