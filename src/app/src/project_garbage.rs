@@ -163,7 +163,7 @@ fn with_forward_slashes(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
-    use hikari_ass::load_subtitle;
+    use hikari_ass::load_ass;
     use hikari_document::SubtitleDocument;
     use hikari_panel_video::VideoPanelView;
     use hikari_shell::{
@@ -193,8 +193,7 @@ mod tests {
             panel
         });
         let plan = cx.update(|cx| {
-            let loaded = load_subtitle(b"[Events]\n", "ass").expect("script");
-            let document = SubtitleDocument::new(loaded.document);
+            let document = SubtitleDocument::new(load_ass(b"[Events]\n").document);
             let id = workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx));
             update_tab_media(id, cx, |media| media.set_video("/v/ep01.mkv".to_owned()));
             workspace.update(cx, |workspace, cx| {
