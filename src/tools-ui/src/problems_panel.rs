@@ -495,15 +495,12 @@ fn utf16_range_to_byte_range(
     (end > start).then_some(start..end)
 }
 
-/// Projects non-reading problems for `document_id` into `ProblemsEntity` (grid row marks).
-pub fn project_problems_to_entity(
+/// The Grid's markers for `document_id`'s problems that still match `doc`.
+pub fn problem_markers(
     problems: &Problems,
     document_id: DocumentId,
     doc: &SubtitleDocument,
-    rev: u64,
-    entity: &Entity<ProblemsEntity>,
-    cx: &mut App,
-) {
+) -> Vec<ProblemMarker> {
     let mut markers: Vec<ProblemMarker> = Vec::new();
     problems.for_each(document_id.0, |held, _| {
         if held.source == READING_SOURCE || held.source == QC_SOURCE {
@@ -532,7 +529,19 @@ pub fn project_problems_to_entity(
             fixes: Vec::new(),
         });
     });
+    markers
+}
 
+/// Projects non-reading problems for `document_id` into `ProblemsEntity` (grid row marks).
+pub fn project_problems_to_entity(
+    problems: &Problems,
+    document_id: DocumentId,
+    doc: &SubtitleDocument,
+    rev: u64,
+    entity: &Entity<ProblemsEntity>,
+    cx: &mut App,
+) {
+    let markers = problem_markers(problems, document_id, doc);
     entity.update(cx, |store, cx| {
         store.replace_source("problems", markers, rev, cx);
     });

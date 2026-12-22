@@ -28,7 +28,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DocumentSessionEntity, EditorFocusEntity, I18nHandle, LocaleChanged, SettingsEntity, TypeRole,
-    UiFont, WorkspaceEntity, active_theme, colour_to_rgba, commit_pending_edits,
+    UiFont, WorkspaceEntity, active_theme, colour_to_rgba, commit_pending_edits, shown_lines,
 };
 
 use crate::dialog_window::{DialogLayout, DialogWindowSpec, open_dialog_window};
@@ -41,8 +41,6 @@ use hikari_tools::export_steps::{
 use hikari_workspace::nearest_project_root;
 use hikari_workspace::project_file::ProjectFile;
 use serde_json::{Map, Value, json};
-
-use crate::translation_matching::shown_lines;
 
 pub const EXPORT_COMMAND_ID: &str = "GLOBAL_EXPORT_SUBS_AS";
 

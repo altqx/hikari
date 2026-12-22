@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription};
+use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Window};
 use hikari_document::DocumentId;
 use hikari_grid_core::LineComparison as GridLineComparison;
 use hikari_panel_grid::set_grid_comparison;
@@ -12,7 +12,8 @@ use hikari_panel_reference::{
 use hikari_settings::{SettingValue, WindowId};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, SettingsHandle, WorkspaceChanged, WorkspaceEntity, WorkspaceHandle,
+    DocumentSessionEntity, I18nHandle, LiteralMenuItem, MenuItem, SettingsHandle, TabId,
+    WorkspaceChanged, WorkspaceEntity, WorkspaceHandle, update_context_menu,
 };
 use hikari_tools::subtitle_comparison::{
     ComparedDocument, SubtitleComparison, common_styles, compare_by,
@@ -21,6 +22,7 @@ use hikari_workspace::OpenEntryPoint;
 use serde_json::{Value, json};
 
 use crate::background_open::BackgroundOpenHandle;
+use crate::tab_menu::{tab_from, tab_json};
 
 pub(crate) const COMPARE_WITH_FILE_ON_DISK: &str = "comparison.compare_with_file_on_disk";
 const COMPARE_WITH_TAB: &str = "comparison.compare_with_tab";
@@ -253,8 +255,43 @@ fn on_reference(reference: DocumentId, cx: &mut App) {
     }
 }
 
+struct ComparisonMenuState {
+    enabled: bool,
+    can_compare: bool,
+    active: bool,
+    times: bool,
+    visible: bool,
+    selections: bool,
+    selections_enabled: bool,
+    styles: bool,
+    chosen_styles: bool,
+    style_items: Vec<(String, bool)>,
+}
+
+impl ComparisonMenuState {
+    fn into_json(self) -> Value {
+        let style_items: Vec<Value> = self
+            .style_items
+            .into_iter()
+            .map(|(name, checked)| json!({ "name": name, "checked": checked }))
+            .collect();
+        json!({
+            "enabled": self.enabled,
+            "canCompare": self.can_compare,
+            "active": self.active,
+            "times": self.times,
+            "visible": self.visible,
+            "selections": self.selections,
+            "selectionsEnabled": self.selections_enabled,
+            "styles": self.styles,
+            "chosenStyles": self.chosen_styles,
+            "styleItems": style_items,
+        })
+    }
+}
+
 /// qt-final `openComparisonMenu`: the tab menu's Subtitle comparison submenu for tab `index`.
-fn menu_state(index: Option<usize>, cx: &mut App) -> Value {
+fn menu_state(index: Option<usize>, cx: &mut App) -> ComparisonMenuState {
     let tabs = tabs(cx);
     let target = editing_target(cx);
     let other = index.and_then(|i| tabs.get(i).copied());
@@ -283,24 +320,119 @@ fn menu_state(index: Option<usize>, cx: &mut App) -> Value {
         style_items = items
             .into_iter()
             .map(|item| {
-                json!({ "name": String::from_utf8_lossy(&item.name), "checked": item.checked })
+                (
+                    String::from_utf8_lossy(&item.name).into_owned(),
+                    item.checked,
+                )
             })
             .collect();
     }
     let by = compare_type(cx);
     let comparison = &cx.global::<Comparison>().model;
-    json!({
-        "enabled": can_compare || comparison.active(),
-        "canCompare": can_compare,
-        "active": comparison.active(),
-        "times": by & compare_by::TIMES != 0,
-        "visible": by & compare_by::VISIBLE != 0,
-        "selections": by & compare_by::SELECTIONS != 0,
-        "selectionsEnabled": selections_enabled,
-        "styles": by & compare_by::STYLES != 0,
-        "chosenStyles": comparison.chosen_styles_shown(),
-        "styleItems": style_items,
-    })
+    ComparisonMenuState {
+        enabled: can_compare || comparison.active(),
+        can_compare,
+        active: comparison.active(),
+        times: by & compare_by::TIMES != 0,
+        visible: by & compare_by::VISIBLE != 0,
+        selections: by & compare_by::SELECTIONS != 0,
+        selections_enabled,
+        styles: by & compare_by::STYLES != 0,
+        chosen_styles: comparison.chosen_styles_shown(),
+        style_items,
+    }
+}
+
+/// qt-final `SubtitleComparisonMenu`: the "Subtitle comparison" row of `document`'s tab menu.
+/// The toggles rebuild that menu, so they carry its `first_visible` tab along.
+pub(crate) fn comparison_submenu(
+    document: DocumentId,
+    first_visible: Option<TabId>,
+    cx: &mut App,
+) -> MenuItem {
+    let first_visible = first_visible.map(tab_json);
+    let tab = tabs(cx).iter().position(|&id| id == document);
+    let state = menu_state(tab, cx);
+    let tr = |id: &str| cx.global::<I18nHandle>().0.read(cx).get(id).into_owned();
+    let toggle_bit_row = |ftl: &str, bit: i32, checked: bool, enabled: bool| {
+        LiteralMenuItem::new(TOGGLE_BIT, tr(ftl))
+            .args(json!({ "bit": bit, "document": document.0, "first_visible": first_visible }))
+            .enabled(enabled)
+            .checked(checked)
+            .into()
+    };
+    let style_rows = state
+        .style_items
+        .iter()
+        .map(|(name, checked)| {
+            LiteralMenuItem::new(TOGGLE_STYLE, name.clone())
+                .args(
+                    json!({ "name": name, "document": document.0, "first_visible": first_visible }),
+                )
+                .enabled(state.can_compare)
+                .checked(*checked)
+                .into()
+        })
+        .collect();
+    let rows = vec![
+        LiteralMenuItem::new(COMPARE_WITH_TAB, tr("tabs-compare"))
+            .args(json!({ "tab": tab }))
+            .icon("compare")
+            .enabled(state.can_compare)
+            .into(),
+        LiteralMenuItem::new(TURN_OFF, tr("tabs-turn-off-comparison"))
+            .icon("compare-off")
+            .enabled(state.active)
+            .into(),
+        MenuItem::Separator,
+        toggle_bit_row(
+            "tabs-compare-by-times",
+            compare_by::TIMES,
+            state.times,
+            state.can_compare,
+        ),
+        toggle_bit_row(
+            "tabs-compare-by-visible-lines",
+            compare_by::VISIBLE,
+            state.visible,
+            state.can_compare,
+        ),
+        toggle_bit_row(
+            "tabs-compare-by-selections",
+            compare_by::SELECTIONS,
+            state.selections,
+            state.selections_enabled,
+        ),
+        toggle_bit_row(
+            "tabs-compare-by-styles",
+            compare_by::STYLES,
+            state.styles,
+            state.can_compare,
+        ),
+        MenuItem::submenu(
+            "compareStylesMenu",
+            "tabs-compare-by-selected-styles",
+            style_rows,
+        )
+        .submenu_icon("styles")
+        .submenu_enabled(state.can_compare)
+        .submenu_checked(state.chosen_styles),
+    ];
+    MenuItem::submenu("subtitleComparisonMenu", "tabs-subtitle-comparison", rows)
+        .submenu_icon("compare")
+        .submenu_enabled(state.enabled)
+}
+
+/// Checkable rows keep the tab menu open, so it takes new rows once the toggle has run.
+fn refresh_tab_menu(args: &Value, window: Option<&mut Window>, cx: &mut App) {
+    let (Some(tab), Some(window)) = (tab_from(args), window) else {
+        return;
+    };
+    let first_visible = tab_from(&args["first_visible"]);
+    window.defer(cx, move |window, cx| {
+        let rows = crate::tab_menu::tab_menu_items(Some(tab), first_visible, cx);
+        update_context_menu(window, cx, rows);
+    });
 }
 
 fn toggle_bit(bit: i32, cx: &mut App) -> i32 {
@@ -319,10 +451,11 @@ fn toggle_bit(bit: i32, cx: &mut App) -> i32 {
     by
 }
 
-fn toggle_style(name: &str, checked: bool, cx: &mut App) -> bool {
+fn toggle_style(name: &str, cx: &mut App) -> bool {
     let by = compare_type(cx);
     let (by, styles, shown) = cx.update_global::<Comparison, _>(|c, _| {
-        let by = c.model.toggle_style(by, name.as_bytes(), checked);
+        let chosen = c.model.chosen_styles().iter().any(|s| s == name.as_bytes());
+        let by = c.model.toggle_style(by, name.as_bytes(), !chosen);
         let styles = c
             .model
             .chosen_styles()
@@ -366,24 +499,24 @@ fn register_commands(cx: &mut App) {
             Ok(Value::Null)
         });
         reg.register_handler(MENU_STATE, |args, _, cx| {
-            Ok(menu_state(index_arg(args), cx))
+            Ok(menu_state(index_arg(args), cx).into_json())
         });
-        reg.register_handler(TOGGLE_BIT, |args, _, cx| {
+        reg.register_handler(TOGGLE_BIT, |args, window, cx| {
             let bit = args.get("bit").and_then(Value::as_i64).unwrap_or(0) as i32;
-            Ok(json!({ "type": toggle_bit(bit, cx) }))
+            let by = toggle_bit(bit, cx);
+            refresh_tab_menu(args, window, cx);
+            Ok(json!({ "type": by }))
         });
-        reg.register_handler(TOGGLE_STYLE, |args, _, cx| {
+        reg.register_handler(TOGGLE_STYLE, |args, window, cx| {
             let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
-            let checked = args
-                .get("checked")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            Ok(json!({ "chosenStyles": toggle_style(name, checked, cx) }))
+            let shown = toggle_style(name, cx);
+            refresh_tab_menu(args, window, cx);
+            Ok(json!({ "chosenStyles": shown }))
         });
     });
 }
 
-/// Installs the comparison state, its commands, and the Document close rule (closing either turns it off).
+/// Installs the comparison state, its commands, and the Document close rule (closing any Document turns it off).
 pub(crate) fn install(cx: &mut App) {
     cx.set_global(Comparison::default());
     register_commands(cx);

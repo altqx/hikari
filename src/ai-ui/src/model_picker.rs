@@ -513,6 +513,7 @@ impl Render for ModelPickerView {
                     .px(px(0.0))
                     .py(px(0.0))
                     .h_full()
+                    .selection_colors(rgba(c.accent), rgba(c.on_accent))
                     .text_size(px(BODY_TEXT))
                     .text_color(rgba(c.text))
                     .aria_label(tr_cx(cx, "agent-model")),
