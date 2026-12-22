@@ -54,6 +54,7 @@ pub enum LogEvent {
 }
 
 pub type LogClock = Arc<dyn Fn() -> String + Send + Sync>;
+pub type LogMask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 enum QueuedLogOp {
     Log {
@@ -114,6 +115,7 @@ pub struct LogController {
     unshown: VecDeque<(i32, i32)>,
     has_notice_listener: bool,
     clock: LogClock,
+    mask: LogMask,
     tx: mpsc::SyncSender<QueuedLogOp>,
     rx: mpsc::Receiver<QueuedLogOp>,
     emitted_notices: VecDeque<LogNotice>,
@@ -139,6 +141,7 @@ impl LogController {
             unshown: VecDeque::new(),
             has_notice_listener: false,
             clock: Arc::new(|| "00:00:00".to_owned()),
+            mask: Arc::new(str::to_owned),
             tx,
             rx,
             emitted_notices: VecDeque::new(),
@@ -154,6 +157,11 @@ impl LogController {
 
     pub fn set_clock(&mut self, clock: LogClock) {
         self.clock = clock;
+    }
+
+    /// Passes every text through `mask` before it is stored.
+    pub fn set_mask(&mut self, mask: LogMask) {
+        self.mask = mask;
     }
 
     pub fn set_notice_listener_connected(&mut self, connected: bool) {
@@ -300,9 +308,9 @@ impl LogController {
             id,
             time,
             severity,
-            title,
-            text,
-            details,
+            title: (self.mask)(&title),
+            text: (self.mask)(&text),
+            details: (self.mask)(&details),
         });
         id
     }
