@@ -11,10 +11,12 @@ use hikari_os_hooks::{
 use std::io::{self, Write};
 use std::path::Path;
 use std::process;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
+
+const NEVER_LISTENING_SOCKET: &str = "never-listening.sock";
 
 struct NoisyHandler;
 
@@ -48,7 +50,13 @@ fn role_exit_code(role: SingleInstanceRole) -> i32 {
 fn run_monitored(how: &str, dir: &Path) -> ! {
     disable_core_dumps();
     let exe = std::env::current_exe().expect("own path");
-    let (socket, dumps) = (dir.join("crash.sock"), dir.join("dumps"));
+    let dumps = dir.join("dumps");
+    let socket = dir.join(match how {
+        "quit-while-connecting" => NEVER_LISTENING_SOCKET,
+        "monitor-ends-early" => "a-file/crash.sock",
+        _ => "crash.sock",
+    });
+    std::fs::write(dir.join("a-file"), "").expect("write a file");
     let guard = if how == "fault-after-monitor-ended" {
         let (app_input, app) = io::pipe().expect("app pipe");
         let (server_socket, stop) = (socket.clone(), Arc::new(AtomicBool::new(false)));
@@ -56,7 +64,7 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
             run_crash_monitor_server(&server_socket, &dumps, &stop, app_input)
         });
         let guard = loop {
-            match CrashGuard::attach_to_server(&socket, None) {
+            match CrashGuard::attach_to_server(&socket) {
                 Ok(guard) => break guard,
                 Err(_) => thread::sleep(Duration::from_millis(15)),
             }
@@ -65,7 +73,20 @@ fn run_monitored(how: &str, dir: &Path) -> ! {
         let _ = server.join();
         guard
     } else {
-        CrashGuard::spawn_monitor_and_attach(&exe, &socket, &dumps).expect("start monitor")
+        let (settled, connected) = mpsc::channel();
+        let guard = CrashGuard::start(&socket, &dumps, move |outcome| {
+            let _ = settled.send(outcome.is_ok());
+        });
+        if how == "quit-while-connecting" {
+            drop(guard);
+            process::exit(i32::from(connected.recv().is_ok()));
+        }
+        let connected = connected.recv().expect("hear about the monitor");
+        if how == "monitor-ends-early" {
+            process::exit(i32::from(connected));
+        }
+        assert!(connected, "start monitor");
+        guard.expect("crash guard")
     };
     let child = process::Command::new(&exe)
         .args(["sandbox-probe", "sleep", "30", "write"])
@@ -159,6 +180,13 @@ fn main() {
             }
             "crash-probe" if args.len() >= 4 => {
                 trigger_crash_for_test(&args[3], Path::new(&args[1]), &args[2]);
+            }
+            CRASH_MONITOR_FLAG if args.len() >= 3 && args[1].ends_with(NEVER_LISTENING_SOCKET) => {
+                thread::sleep(Duration::from_secs(30));
+                let _ = std::fs::write(
+                    Path::new(&args[1]).with_file_name("monitor-outlived-app.txt"),
+                    "",
+                );
             }
             CRASH_MONITOR_FLAG if args.len() >= 3 => {
                 let stop = Arc::new(AtomicBool::new(false));
