@@ -35,6 +35,7 @@ pub mod keymap;
 pub use hikari_hotkeys as keymap_data;
 pub mod launch;
 pub mod line_advance;
+pub mod lua_trust;
 pub mod menu_bar;
 pub mod menu_data;
 pub mod menu_help;
@@ -178,6 +179,7 @@ pub use launch::{
     format_crash_record, is_app_link, launch_files, parse_app_link, parse_crash_record,
     parse_file_url,
 };
+pub use lua_trust::{LuaTrustGlobal, lua_trust, lua_trust_given};
 pub use menu_bar::{
     LiteralMenuItem, MenuBarEvent, MenuBarHost, MenuBarModel, MenuContributions, MenuItem,
     MenuOpenHook, MenuOpenHooks, MenuRowColours, MenuView, ParsedLabel, RenderedMenuRow, TopMenu,

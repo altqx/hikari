@@ -270,7 +270,7 @@ impl AutomationMacroExecutor {
             self.shared_include.to_string_lossy().into_owned(),
             0,
         ));
-        host.set_service_handler(Some(build_service_handler(
+        host.set_service_handler(Some(measure_service_handler(
             self.text_measure.clone(),
             self.glyph_outlines.clone(),
         )));
@@ -353,7 +353,8 @@ fn resolve_macro(
     }
 }
 
-pub fn build_service_handler(
+/// Answers a script's text measuring and outline requests; the rest are unavailable.
+pub fn measure_service_handler(
     text_measure: Option<Arc<dyn TextMeasurePort>>,
     glyph_outlines: Option<Arc<dyn GlyphOutlinePort>>,
 ) -> ServiceHandler {

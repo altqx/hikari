@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, SharedString};
-use hikari_automation::build_service_handler;
+use hikari_automation::measure_service_handler;
 use hikari_i18n::FluentArgs;
 use hikari_lua_protocol::ScriptState;
 use hikari_shell::{
@@ -46,7 +46,7 @@ pub fn register_automation_runtime(
     let services = cx.try_global::<ServiceRegistryGlobal>().map(|services| {
         let measure = Some(Arc::clone(services.text_measure())).filter(|p| !p.is_noop());
         let outlines = Some(Arc::clone(services.glyph_outlines())).filter(|p| !p.is_noop());
-        build_service_handler(measure, outlines)
+        measure_service_handler(measure, outlines)
     });
     let runtime = cx.new(|cx| AutomationRuntime::new(config, services, cx));
     cx.set_global(AutomationRuntimeHandle(runtime.clone()));

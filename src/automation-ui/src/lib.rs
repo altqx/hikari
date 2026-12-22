@@ -16,6 +16,7 @@ pub mod script_dialog;
 pub mod services_ui;
 pub mod template_editor;
 pub mod template_presets;
+pub mod template_state;
 mod widgets;
 pub mod wiring;
 
@@ -82,9 +83,8 @@ pub use services_ui::{
     ScaledTextMeasurePort, name_filters_of,
 };
 pub use template_editor::{
-    DocumentKey, PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedDocumentSession, SharedTemplater,
-    TEMPLATE_EDITOR_FOLD_WIDTH, TemplateApplyOutcome, TemplateApplySummary,
-    TemplateEditorController, TemplateEditorPanelEvent, TemplateEditorPanelView, TemplateIssue,
+    PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedTemplater, TEMPLATE_EDITOR_FOLD_WIDTH,
+    TemplateApplyOutcome, TemplateApplySummary, TemplateEditorController, TemplateIssue,
     TemplateListRow, template_editor_panel_meta,
 };
 pub use template_presets::{
@@ -93,6 +93,7 @@ pub use template_presets::{
     effect_with_class, effect_with_modifier, has_modifier, list_presets, load_preset_at,
     lua_message, stock_effect_of, strip_ass_tags_plain,
 };
+pub use template_state::{TemplateEditor, TemplateEditorEvent, set_up_template_editor};
 pub use wiring::{
     MACRO_COMMAND_PREFIX, ShowPanelHook, macro_command_id, register_automation_runtime,
 };

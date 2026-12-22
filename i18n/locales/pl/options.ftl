@@ -124,7 +124,6 @@ options-load-audio-into-ram = Wczytuj audio do pamięci RAM
 
 options-device = Urządzenie
 
-options-api = API
 
 options-lead-in = Wstęp
 
@@ -532,7 +531,6 @@ options-warn-when-the-video-has-9c878c26 = Ostrzegaj, gdy wideo ma kolory HDR lu
 
 options-output = Wyjście
 
-options-applies-when-the-output-opens = Działa po ponownym otwarciu wyjścia.
 
 options-audio-delay = Opóźnienie audio
 
