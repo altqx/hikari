@@ -29,7 +29,7 @@ use hikari_shell::{
     ShowFocusedContextMenu, VideoFullscreenControl, VideoFullscreenRequest, VideoFullscreenState,
     VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
     VideoToolChrome, VideoToolChromeFactory, WorkspaceHandle, active_theme, colour_to_rgba,
-    open_shortcut_gesture,
+    note_window_panel, open_shortcut_gesture,
 };
 use hikari_video::fullscreen::{
     FullscreenBarMode, FullscreenBarPosition, FullscreenBarState, FullscreenMode,
@@ -3187,17 +3187,34 @@ impl VideoPanelView {
         } else {
             self.no_video_text(cx).to_string()
         };
+        // MUST KILL: a pointer readout without room wraps to a second line that is not shown
         transport = transport.child(
             div()
                 .flex_1()
                 .min_w_0()
+                .h(px(TRANSPORT_MIN_HEIGHT))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .content_start()
                 .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(pal.muted)
-                .font_family("monospace")
-                .child(div().pl(px(8.0)).pr(px(4.0)).child(readout)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(px(8.0))
+                        .pr(px(4.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(pal.muted)
+                        .font_family("monospace")
+                        .child(readout),
+                )
+                .children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone())),
         );
-        transport = transport.children(tool_chrome.as_ref().map(|chrome| chrome.readout.clone()));
         if has_video {
             transport = transport.child(self.render_zoom_readout(pal, pal.text, cx));
         }
@@ -3683,7 +3700,7 @@ impl PanelRegistration for VideoPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let title = SharedString::from(i18n.read(cx).get("options-video").into_owned());
@@ -3692,6 +3709,7 @@ impl PanelRegistration for VideoPanelRegistration {
         meta.preferred_placement = DockPlacement::Left;
         let i18n = i18n.clone();
         let entity = cx.new(|cx| VideoPanelView::new(i18n, cx));
+        note_window_panel(&entity, window, cx);
         DockPanelEntry::new(meta, entity)
     }
 }

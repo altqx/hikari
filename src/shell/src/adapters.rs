@@ -1011,8 +1011,9 @@ impl DocumentSessionEntity {
         cx.notify();
     }
 
+    /// See [`DocumentSession::move_selection`].
     pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) -> bool {
-        self.mutate(cx, |s| s.set_selection(selection))
+        self.mutate(cx, |s| s.move_selection(selection))
     }
 
     pub fn navigate_to(&mut self, line: LineId, cx: &mut Context<Self>) -> bool {
@@ -1579,6 +1580,12 @@ impl WorkspaceEntity {
         self.meta
             .get(&id)
             .and_then(|entry| entry.known_bytes.as_deref())
+    }
+
+    pub fn set_known_bytes(&mut self, id: DocumentId, bytes: Vec<u8>) {
+        if let Some(entry) = self.meta.get_mut(&id) {
+            entry.known_bytes = Some(bytes);
+        }
     }
 
     pub fn generation(&self, id: DocumentId) -> u64 {

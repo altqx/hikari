@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::ass_diff::{ChangeKind, LineDiffKind, diff_ass};
 use crate::ass_merge::merge_ass_three_way;
-use crate::engine::GitEngine;
+use crate::engine::{GitEngine, check_output};
 use crate::error::{VcsFailure, VcsProblem};
 
 const ASS_ATTR_LINE: &str = "*.ass merge=hikarisub diff=hikarisub";
@@ -33,7 +33,13 @@ pub fn run_git_merge_driver(
     let ours = read_driver_file(ours_path)?;
     let theirs = read_driver_file(theirs_path)?;
 
-    let merged = merge_ass_three_way(&base, &ours, &theirs);
+    let Some(merged) = merge_ass_three_way(&base, &ours, &theirs) else {
+        return merge_as_text(
+            [ours_path, base_path, theirs_path],
+            marker_size,
+            [ours_label, "base", theirs_label],
+        );
+    };
     let output = if merged.is_clean() {
         merged.render_resolved(&[], &[])?
     } else {
@@ -46,6 +52,33 @@ pub fn run_git_merge_driver(
         )
     })?;
     Ok(merged.is_clean())
+}
+
+/// Merges like Git does without a driver, into the first of `files`.
+fn merge_as_text(
+    files: [&Path; 3],
+    marker_size: usize,
+    labels: [&str; 3],
+) -> Result<bool, VcsFailure> {
+    const MOST_CONFLICTS: i32 = 127;
+    let mut args = vec![
+        "merge-file".to_owned(),
+        "-q".to_owned(),
+        format!("--marker-size={marker_size}"),
+    ];
+    for label in labels {
+        args.extend(["-L".to_owned(), label.to_owned()]);
+    }
+    args.push("--".to_owned());
+    args.extend(files.map(|file| file.to_string_lossy().into_owned()));
+    let engine = GitEngine::new();
+    let here = Path::new(".");
+    let out = engine.run_untrusted(here, &args, engine.list_bytes(), b"")?;
+    if (1..=MOST_CONFLICTS).contains(&out.exit_code) {
+        return Ok(false);
+    }
+    check_output(&out, here)?;
+    Ok(true)
 }
 
 /// Formats a per-Line human-readable terminal diff for `git diff` (`diff=hikarisub`).

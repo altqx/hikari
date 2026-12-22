@@ -81,7 +81,7 @@ pub struct OpenTarget {
 
 #[derive(Clone)]
 enum LoadedFile {
-    Staged(StagedOpen),
+    Staged(Box<StagedOpen>),
     Failed(String),
     Cancelled,
 }
@@ -289,7 +289,7 @@ impl BackgroundOpenService {
                     open_reference(staged.clone(), cx);
                     continue;
                 }
-                LoadCompletion::Loaded(staged) => LoadedFile::Staged(staged.clone()),
+                LoadCompletion::Loaded(staged) => LoadedFile::Staged(Box::new(staged.clone())),
                 LoadCompletion::Failed { path, error } => {
                     LoadedFile::Failed(load_error_message(path, error, cx))
                 }
@@ -349,7 +349,7 @@ fn task_pool(cx: &App) -> Arc<TaskPool> {
         .unwrap_or_else(|| Arc::new(TaskPool::new(2)))
 }
 
-fn load_options() -> BackgroundLoadOptions {
+pub(crate) fn load_options() -> BackgroundLoadOptions {
     BackgroundLoadOptions {
         lyrics_decoder: Some(Arc::new(|bytes| {
             lyrics_utf8(bytes, detect_lyrics_encoding(bytes))
@@ -459,7 +459,7 @@ fn show_loaded(mut request: OpenRequest, cx: &mut App) {
     let mut files = Vec::with_capacity(request.jobs.len());
     for job in &request.jobs {
         match request.done.remove(job) {
-            Some(LoadedFile::Staged(staged)) => files.push(staged),
+            Some(LoadedFile::Staged(staged)) => files.push(*staged),
             Some(LoadedFile::Failed(message)) => {
                 push_error_toast(message, cx);
                 if !target.past_failures {

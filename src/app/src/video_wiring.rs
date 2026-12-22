@@ -9,7 +9,9 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext, Entity, Global, Subscription, Window};
 use hikari_ass::{SaveOptions, encode_ass, load_subtitle};
 use hikari_dock::DockWorkspace;
-use hikari_document::{DocumentId, DocumentSession, Selection, SharedLine, SubtitleDocument};
+use hikari_document::{
+    DocumentId, DocumentSession, Selection, SharedLine, StagedOpen, SubtitleDocument,
+};
 use hikari_editor::EDITOR_PANEL_NAME;
 use hikari_fonts_ui::{FontCatalogsEvent, FontCatalogsHandle};
 use hikari_panel_grid::grid_action_lines;
@@ -528,15 +530,19 @@ pub fn open_subtitle_file(path: &Path, cx: &mut App) -> Result<usize, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("ass");
     let loaded = load_subtitle(&bytes, ext)
         .ok_or_else(|| format!("unrecognized subtitle format: {}", path.display()))?;
-    let doc = SubtitleDocument::new(loaded.document);
-    let line_count = doc.lines().count();
-    let encoded = renderer_script(doc.parts(), cx);
+    let line_count = loaded.document.lines().count();
+    let encoded = renderer_script(&loaded.document, cx);
 
     if let Some(ws_entity) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
-        ws_entity.update(cx, |ws, cx| {
-            let id = ws.create_unsaved(doc, cx);
-            ws.set_destination(id, Some(path.to_path_buf()), cx);
-        });
+        let staged = StagedOpen {
+            path: path.to_path_buf(),
+            loaded,
+            file_bytes: bytes,
+            replaces: None,
+        };
+        ws_entity
+            .update(cx, |ws, cx| ws.activate_staged(staged, cx))
+            .map_err(|err| format!("cannot open {}: {err:?}", path.display()))?;
     }
     if let Some(live) = cx.try_global::<LiveVideoHandle>().map(|h| Arc::clone(&h.0)) {
         let _ = live.set_subtitles(encoded);
