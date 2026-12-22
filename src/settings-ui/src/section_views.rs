@@ -13,6 +13,13 @@ const OWN_SECTIONS: &[&str] = &[
     "updates.installing",
 ];
 
+pub(crate) fn has_own_view(section: &str, cx: &App) -> bool {
+    OWN_SECTIONS.contains(&section)
+        || cx
+            .try_global::<SettingsPageRegistry>()
+            .is_some_and(|registry| registry.has_section(section))
+}
+
 /// Whether `section` is its page's first, which has no line above its title.
 pub(crate) fn opens_page(section: &str) -> bool {
     let page = parent_page_of(section);
@@ -80,15 +87,9 @@ impl SettingsPanelView {
                 let found = self
                     .search_result()
                     .is_none_or(|found| found.sections.contains_key(id));
-                let drawn = !own.is_empty()
-                    || (found && (OWN_SECTIONS.contains(&id) || has_registered_section(id, cx)));
+                let drawn = !own.is_empty() || (found && has_own_view(id, cx));
                 drawn.then_some((id, own))
             })
             .collect()
     }
-}
-
-fn has_registered_section(id: &str, cx: &App) -> bool {
-    cx.try_global::<SettingsPageRegistry>()
-        .is_some_and(|registry| registry.has_section(id))
 }

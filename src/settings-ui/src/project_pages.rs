@@ -120,6 +120,13 @@ pub(crate) struct ProjectSection {
     items: Vec<Item>,
 }
 
+impl ProjectSection {
+    /// Whether it has fields that aren't setting rows.
+    pub(crate) fn has_other_fields(&self) -> bool {
+        self.items.iter().any(|item| matches!(item, Item::AiKeys))
+    }
+}
+
 /// qt-final `elsewhere()` on the Project tab.
 struct Elsewhere {
     ftl: &'static str,
