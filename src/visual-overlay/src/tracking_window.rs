@@ -17,6 +17,7 @@ use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::dialogs::PerspectiveTrackingDialogState;
+use crate::host::commit_typed_text;
 use crate::motion_window::{Kind, status_row};
 use crate::views::translate;
 use crate::widgets::{BoundsCell, MenuEntry, Palette, below, bounds_probe, popup_menu};
@@ -464,6 +465,7 @@ pub fn open_perspective_tracking(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(cx);
     let mut state = PerspectiveTrackingDialogState::default();
     if !state.open_from_clipboard(cx) {
         return false;

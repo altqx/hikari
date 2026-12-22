@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
 use crate::grid_lines::ShownLines;
-use crate::host::editable_session_entity;
+use crate::host::{commit_typed_text, editable_session_entity};
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, icon, tip_builder, tool_button};
 
@@ -1820,6 +1820,7 @@ pub(crate) fn open_blur_and_glow(window: &mut Window, cx: &mut App) -> bool {
         return true;
     }
     let handle: DialogHandle = Rc::default();
+    commit_typed_text(cx);
     let view = cx.new(|cx| BlurGlowWindow::new(handle.clone(), cx));
     let enter = view.downgrade();
     let mut spec = DialogWindowSpec::new(

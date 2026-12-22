@@ -16,7 +16,7 @@ use hikari_visual_tools::{
 
 use crate::controller::VisualToolsHandle;
 use crate::grid_lines::ShownLines;
-use crate::host::{editable_session_entity, session_supports_visual_tools};
+use crate::host::{commit_typed_text, editable_session_entity, session_supports_visual_tools};
 use crate::motion_window::{Kind, Status, general, tr};
 use crate::views::{family_hint_ftl, family_tooltip_ftl, translate, translate_count};
 
@@ -300,9 +300,7 @@ impl PerspectiveTrackingDialogState {
 
     /// Applies the parsed Power-Pin data to the active session in one `"Perspective tracking"` undo step.
     pub fn apply(&mut self, cx: &mut App) -> bool {
-        if let Some(session) = editable_session_entity(cx) {
-            session.update(cx, |doc, dcx| doc.commit_draft(dcx));
-        }
+        commit_typed_text(cx);
         self.revalidate(cx);
         if !self.status.can_apply {
             return false;
@@ -647,6 +645,7 @@ fn translate_row(cx: &App, ftl_id: &'static str, row: i32) -> String {
 
 /// Copies the selected lines as CC Power Pin data, returning the toast text or the refusal.
 pub fn copy_power_pin_track(cx: &mut App) -> Result<String, String> {
+    commit_typed_text(cx);
     let open_first = || translate(cx, "tracking-open-a-video-first-tracking").to_string();
     let Some(session_ent) = editable_session_entity(cx) else {
         return Err(open_first());

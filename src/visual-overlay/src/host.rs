@@ -106,6 +106,12 @@ fn colour_to_argb(c: hikari_theme::Colour) -> u32 {
         | u32::from(c.b())
 }
 
+pub(crate) fn commit_typed_text(cx: &mut App) {
+    if let Some(entity) = editable_session_entity(cx) {
+        entity.update(cx, |doc, dcx| doc.commit_draft(dcx));
+    }
+}
+
 pub(crate) fn editable_session_entity(cx: &App) -> Option<Entity<DocumentSessionEntity>> {
     let entity = cx
         .try_global::<WorkspaceHandle>()

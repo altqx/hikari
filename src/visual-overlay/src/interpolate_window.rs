@@ -25,7 +25,7 @@ use serde_json::json;
 
 use crate::dialog_kit::{DialogHandle, check_box, push_button};
 use crate::grid_lines::ShownLines;
-use crate::host::editable_session_entity;
+use crate::host::{commit_typed_text, editable_session_entity};
 use crate::typeset_commands::has_editing_target;
 use crate::views::translate;
 use crate::widgets::{Palette, icon, tip_builder};
@@ -780,6 +780,7 @@ fn set_preview(texts: Option<Vec<(LineId, String)>>, cx: &mut App) {
 }
 
 fn open_interpolate_lines(window: &mut Window, cx: &mut App) -> bool {
+    commit_typed_text(cx);
     if let Some((handle, view)) = cx
         .try_global::<OpenInterpolate>()
         .map(|open| (open.handle.clone(), open.view.clone()))

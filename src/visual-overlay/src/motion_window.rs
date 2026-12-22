@@ -29,7 +29,7 @@ use crate::dialog_kit::{
     DialogHandle, check_box, combo_box, icon_push_button, push_button, spin_box,
 };
 use crate::grid_lines::ShownLines;
-use crate::host::editable_session_entity;
+use crate::host::{commit_typed_text, editable_session_entity};
 use crate::typeset_commands::when_editing;
 use crate::views::translate;
 use crate::widgets::{
@@ -1234,6 +1234,7 @@ pub fn open_motion_data(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(cx);
     let Some(at) = opening(cx) else {
         return false;
     };
@@ -1602,6 +1603,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
         open.raise(cx);
         return true;
     }
+    commit_typed_text(cx);
     let Some(at) = opening(cx) else {
         return false;
     };
@@ -1655,6 +1657,7 @@ pub fn open_extend_tracking(window: &mut Window, cx: &mut App) -> bool {
 }
 
 fn revert_motion_data(cx: &mut App) -> Result<(), String> {
+    commit_typed_text(cx);
     let refused = || translate(cx, "tracking-no-selected-line-has-motion").to_string();
     let Some(entity) = editable_session_entity(cx) else {
         return Err(refused());
@@ -1668,6 +1671,7 @@ fn revert_motion_data(cx: &mut App) -> Result<(), String> {
 }
 
 fn extrapolate_selected_moves(cx: &mut App) -> Result<String, String> {
+    commit_typed_text(cx);
     let filter = ShownLines::now(cx);
     let shown = |id| filter.contains(id);
     let changed = editable_session_entity(cx).and_then(|entity| {
@@ -1689,6 +1693,7 @@ fn extrapolate_selected_moves(cx: &mut App) -> Result<String, String> {
 }
 
 fn copy_motion_data(cx: &mut App) -> Result<String, String> {
+    commit_typed_text(cx);
     let (Some(entity), Some(times)) = (editable_session_entity(cx), motion_times(cx)) else {
         return Err(translate(cx, "tracking-open-a-video-first-motion").to_string());
     };

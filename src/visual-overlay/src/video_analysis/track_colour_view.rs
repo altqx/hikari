@@ -11,6 +11,7 @@ use hikari_video::analysis::{ColourTrackOptions, KeyColour};
 
 use super::point_picker::{NATURAL_WIDTH, SharedParts, bold, row, swatch};
 use super::{Mode, VideoAnalysis, key_rgba, open, problem_text, raise_open};
+use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::Palette;
@@ -388,6 +389,7 @@ pub fn open_track_colour(cx: &mut App) -> Result<(), SharedString> {
     if raise_open(mode, cx) {
         return Ok(());
     }
+    commit_typed_text(cx);
     let analysis = open(mode, cx).map_err(|problem| problem_text(problem, mode, cx))?;
     let mut spec = super::dialog_spec(&analysis, cx);
     spec.smallest_width = Some(px(632.0));

@@ -12,6 +12,7 @@ use hikari_video::analysis::FadeOptions;
 use super::fade_chart::FadeChart;
 use super::point_picker::{NATURAL_WIDTH, SPIN_WIDTH, SharedParts, bold, row, swatch, sync_spin};
 use super::{Mode, VideoAnalysis, open, problem_text, raise_open};
+use crate::host::commit_typed_text;
 use crate::motion_window::tr;
 use crate::views::translate;
 use crate::widgets::{BoundsCell, Palette, bounds_probe, tip_builder};
@@ -224,6 +225,7 @@ pub fn open_find_fade(cx: &mut App) -> Result<(), SharedString> {
     if raise_open(mode, cx) {
         return Ok(());
     }
+    commit_typed_text(cx);
     let analysis = open(mode, cx).map_err(|problem| problem_text(problem, mode, cx))?;
     let mut spec = super::dialog_spec(&analysis, cx);
     spec.shrink = size(px(0.0), px(115.0));

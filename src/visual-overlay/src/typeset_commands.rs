@@ -22,7 +22,7 @@ mod align_to_video;
 pub use align_to_video::open_align_to_video;
 
 use crate::grid_lines::ShownLines;
-use crate::host::editable_session_entity;
+use crate::host::{commit_typed_text, editable_session_entity};
 
 const EDGES: [(&str, Edge); 6] = [
     ("GLOBAL_ALIGN_LEFT_EDGES", Edge::Left),
@@ -110,7 +110,7 @@ fn run_positioned(
         .try_global::<ServiceRegistryGlobal>()
         .map(|reg| Arc::clone(reg.text_measure()))
         .filter(|tm| !tm.is_noop());
-    entity.update(cx, |doc, dcx| doc.commit_draft(dcx));
+    commit_typed_text(cx);
     let filter = ShownLines::now(cx);
     let document = entity.read(cx).document().clone();
     let resolution = script_resolution(&document);
@@ -308,6 +308,11 @@ mod tests {
                     ),
                     ("GLOBAL_CYCLE_AN", "{\\an8}x", "{\\an9}x"),
                     ("GLOBAL_CYCLE_BLUR_BACK", "{\\blur1.5}x", "{\\blur0.2}x"),
+                    (
+                        "GLOBAL_EXTRAPOLATE_MOVE",
+                        "{\\move(0,0,10,0,250,750)}x",
+                        "{\\move(-5.00,0.00,15.00,0.00)}x",
+                    ),
                     (
                         "GLOBAL_ALIGNMENT_KEEP_POSITION_AN8",
                         "{\\an2\\pos(10,20)}x",
