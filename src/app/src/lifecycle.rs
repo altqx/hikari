@@ -15,6 +15,7 @@ pub(crate) mod dialog_window;
 mod file_menu;
 mod help_dialogs;
 pub(crate) mod hss;
+mod line_groups;
 mod local_time;
 mod message_box;
 mod open_video_question;
@@ -267,6 +268,7 @@ pub(crate) fn install(config: LifecycleConfig, cx: &mut App) {
     register_commands(cx);
     file_menu::register(cx);
     recent::install(cx);
+    line_groups::install(cx);
     let session_folder = config.user_folder.as_deref().filter(|_| config.interactive);
     session::install(
         session_folder,

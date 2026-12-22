@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use gpui::{App, BorrowAppContext as _, ClipboardItem, Entity, WeakEntity};
 use hikari_document::{CommandRefusal, DocumentSession, SubtitleDocument};
 use hikari_grid_core::{
-    FilterSettings, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere, JoinKind,
-    LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
+    FilterSettings, FoldConversion, FrameAnimations, FrameTimes, GridTagsMode, InsertWhere,
+    JoinKind, LegacyTimebase, OriginalColumns, PasteConversion, SortKey, SplitText, TextExtents,
     TextMeasurePort, convert_folds_to_groups, copy_rows, copy_rows_extradata,
     default_word_segments, delete_lines, delete_text, delete_text_keep_tags, duplicate_lines,
     filter_by, filter_lines, hide_selected_lines, insert_line, insert_with_frame_times, join_lines,
@@ -13,11 +13,13 @@ use hikari_grid_core::{
     split_at_video_time, split_by_karaoke, split_by_text, split_into_frames, swap_lines,
     translation_mode, turn_off_filtering,
 };
+use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_seams::{TextMeasureStyle, Timecodes};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, MediaSessionHandle,
-    MenuItem, ServiceRegistryGlobal, SettingsHandle, WorkspaceHandle,
+    CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity, I18nHandle,
+    LogSeverity, MediaSessionHandle, MenuItem, ServiceRegistryGlobal, SettingsHandle,
+    WorkspaceHandle, log_notice,
 };
 use hikari_subtitle::{LineId, LineVisibility, Record, SubtitleFormat};
 use hikari_tools::text_commands::{self, TextCommand, TextServices};
@@ -490,6 +492,31 @@ fn register(
     reg.set_availability(id, move |cx| available(need, cx));
 }
 
+fn tell_folds_converted(folds: FoldConversion, cx: &mut App) {
+    let Some(i18n) = cx.try_global::<I18nHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let (title, text) = {
+        let i18n = i18n.read(cx);
+        let counted = |id: &str, count: usize| {
+            let mut args = FluentArgs::new();
+            args.set("count", FluentValue::from(count as i64));
+            i18n.format(id, &args)
+        };
+        let mut text = counted("grid-aegisub-folds-became-line-groups", folds.converted);
+        if folds.skipped > 0 {
+            text.push(' ');
+            text.push_str(&counted(
+                "grid-folds-were-skipped-they-overlap",
+                folds.skipped,
+            ));
+        }
+        let title = i18n.get("grid-convert-aegisub-folds-to-line");
+        (title.into_owned(), text)
+    };
+    log_notice(cx, LogSeverity::Info, title, text);
+}
+
 fn copy_lines(cx: &mut App) -> Result<Value, CommandError> {
     let session = require_session(cx)?;
     let (text, extradata) = {
@@ -733,7 +760,17 @@ pub fn register_grid_commands(grid: WeakEntity<GridView>, cx: &mut App) {
             c,
             "GLOBAL_CONVERT_FOLDS_TO_GROUPS",
             Session,
-            |c, cx| c.filter(cx, |s, _| convert_folds_to_groups(s).map(|_| ())),
+            |c, cx| {
+                let mut converted = None;
+                let out = c.filter(cx, |s, _| {
+                    converted = Some(convert_folds_to_groups(s)?);
+                    Ok(())
+                });
+                if let Some(folds) = converted {
+                    tell_folds_converted(folds, cx);
+                }
+                out
+            },
         );
         reg.set_availability("GLOBAL_CONVERT_FOLDS_TO_GROUPS", |cx| {
             if active_session(cx).is_some() && !GridView::active_has_aegisub_folds(cx) {

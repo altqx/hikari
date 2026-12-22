@@ -1813,6 +1813,10 @@ impl LineTableModel {
             .find(|&(s, e)| s <= end && e >= start)
     }
 
+    pub fn qc_note_counts(&self) -> impl Iterator<Item = usize> {
+        self.qc_marks.values().map(Vec::len)
+    }
+
     pub fn has_qc_notes(&self) -> bool {
         self.qc_marks
             .iter()

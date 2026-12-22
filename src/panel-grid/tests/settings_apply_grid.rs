@@ -838,7 +838,7 @@ fn presses_open_hidden_blocks_groups_and_generated_runs(cx: &mut TestAppContext)
 
     press(start_x, row_y(0), false, cx);
     press(start_x, row_y(4), true, cx);
-    assert_eq!(selection(cx).1, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(selection(cx), (Some(6), vec![1, 2, 3, 4, 5, 6]));
 
     let arrow_x = cx.read(|cx| {
         let layout = &grid.read(cx).layout;

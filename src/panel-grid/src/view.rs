@@ -1013,17 +1013,15 @@ impl GridView {
             .i18n
             .as_ref()
             .map_or(0, |entity| entity.read(cx).generation());
-        if self
+        let known = self
             .a11y_strings
-            .as_ref()
-            .is_some_and(|s| s.generation == generation)
-        {
-            return;
-        }
-        let strings = match &self.i18n {
-            Some(entity) => GridA11yStrings::from_i18n(entity.read(cx).runtime(), generation),
-            None => with_bundled_i18n(|rt| GridA11yStrings::from_i18n(rt, generation)),
-        };
+            .take()
+            .filter(|s| s.generation == generation);
+        let strings = self.with_menu_i18n(cx, |i18n| {
+            let mut strings = known.unwrap_or_else(|| GridA11yStrings::from_i18n(i18n, generation));
+            strings.add_qc_notes(i18n, self.model.qc_note_counts());
+            strings
+        });
         self.a11y_strings = Some(strings);
     }
 
@@ -1065,10 +1063,10 @@ impl GridView {
         }
         let qc = self.model.qc_notes_at(src);
         if !qc.is_empty() {
-            parts.push(format!("{} QC note(s)", qc.len()));
+            parts.push(words.qc_notes(qc.len()));
         }
         for mark in self.model.row_marks_at(src) {
-            parts.push(format!("marked by {}", mark.note));
+            parts.push(words.marked_by(&mark.note));
         }
         if self.model.is_draft_row(src) && !self.model.run_folded(src) {
             parts.push(words.uncommitted.to_string());
@@ -1467,7 +1465,9 @@ impl GridView {
         let displayed: Vec<LineId> = (0..self.row_count())
             .filter_map(|r| self.line_at_row(r))
             .collect();
-        GridSelection::new(document, displayed)
+        let mut helper = GridSelection::new(document, displayed);
+        helper.set_change_active_on_selection(self.prefs.change_active_on_selection);
+        helper
     }
 
     fn apply_row_click(&mut self, proxy_row: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
@@ -1493,6 +1493,23 @@ impl GridView {
         self.reveal_row(proxy_row);
         cx.emit(GridActiveLineEvent {
             line_id: target_id,
+            fallback: false,
+        });
+        cx.notify();
+    }
+
+    fn extend_selection(&mut self, rows: i64, cx: &mut Context<Self>) {
+        let next = self
+            .grid_selection_helper()
+            .shift_key(self.model.selection(), rows);
+        let next = self.model.with_folded_runs(next);
+        let (Some(line_id), anchor) = (next.active, next.anchor) else {
+            return;
+        };
+        self.model.set_selection(next, anchor);
+        self.reveal_active_row(cx);
+        cx.emit(GridActiveLineEvent {
+            line_id,
             fallback: false,
         });
         cx.notify();
@@ -1910,6 +1927,19 @@ impl GridView {
                     / self.layout.geometry.row_height)
                     .floor()
                     .max(1.0) as usize;
+                if ks.modifiers.shift && !ks.modifiers.control && !ks.modifiers.alt {
+                    let (page, count) = (page as i64, count as i64);
+                    let step = match ks.key.as_str() {
+                        "up" => -1,
+                        "down" => 1,
+                        "pageup" => -page,
+                        "pagedown" => page,
+                        "home" => -count,
+                        _ => count,
+                    };
+                    self.extend_selection(step, cx);
+                    return;
+                }
                 let current = self.current_row();
                 let cur = current.unwrap_or(0);
                 let next = match ks.key.as_str() {
@@ -1926,14 +1956,7 @@ impl GridView {
                     "home" => 0,
                     _ => count - 1,
                 };
-                self.apply_row_click(
-                    next,
-                    Modifiers {
-                        shift: ks.modifiers.shift,
-                        ..Modifiers::default()
-                    },
-                    cx,
-                );
+                self.apply_row_click(next, Modifiers::default(), cx);
             }
             _ => {}
         }
@@ -3352,6 +3375,9 @@ impl GridPanelView {
                 g.refresh_headers_from_i18n(i18n.read(cx).runtime(), i18n_gen);
                 cx.notify();
             });
+            if let Some(problems) = cx.try_global::<ProblemsHandle>().map(|h| h.0.clone()) {
+                this.sync_problems(&problems, cx);
+            }
             cx.notify();
         }));
 
@@ -3774,8 +3800,12 @@ impl GridPanelView {
         };
         let (row_marks, external_minimap) = {
             let p = problems.read(cx);
-            let marks =
-                collect_gutter_row_marks(p.snapshot(), p.row_marks(), line_ids.iter().copied());
+            let marks = collect_gutter_row_marks(
+                p.snapshot(),
+                p.row_marks(),
+                line_ids.iter().copied(),
+                self.i18n.read(cx).runtime(),
+            );
             let mut ext = MinimapExternalMarks::default();
             for &id in &line_ids {
                 if let Some(sev) = p.worst_severity(id) {

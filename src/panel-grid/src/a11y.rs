@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::collections::HashMap;
 
 use gpui::{Bounds, Pixels, SharedString};
 use hikari_a11y::core::{
@@ -18,6 +19,8 @@ pub(crate) fn with_bundled_i18n<R>(f: impl FnOnce(&I18n) -> R) -> R {
     BUNDLED_I18N.with(|cell| f(cell.get_or_init(I18n::bundled)))
 }
 
+const MARK_NOTE: &str = "\u{FFFC}";
+
 #[derive(Clone, Debug)]
 pub(crate) struct GridA11yStrings {
     pub(crate) table_name: SharedString,
@@ -29,12 +32,16 @@ pub(crate) struct GridA11yStrings {
     pub(crate) runs_not_placed: SharedString,
     pub(crate) folded: SharedString,
     pub(crate) unfolded: SharedString,
+    marked_by: SharedString,
+    qc_notes: HashMap<usize, SharedString>,
     pub(crate) generation: u64,
 }
 
 impl GridA11yStrings {
     pub(crate) fn from_i18n(i18n: &I18n, generation: u64) -> Self {
         let text = |key: &str| SharedString::from(i18n.get(key).into_owned());
+        let mut marker = FluentArgs::new();
+        marker.set("arg1", FluentValue::from(MARK_NOTE));
         Self {
             table_name: text("grid-subtitle-lines"),
             changed: text("grid-changed"),
@@ -45,8 +52,30 @@ impl GridA11yStrings {
             runs_not_placed: text("grid-runs-not-placed"),
             folded: text("grid-folded"),
             unfolded: text("grid-unfolded"),
+            marked_by: i18n.format("grid-marked-by", &marker).into(),
+            qc_notes: HashMap::new(),
             generation,
         }
+    }
+
+    pub(crate) fn add_qc_notes(&mut self, i18n: &I18n, counts: impl Iterator<Item = usize>) {
+        for count in counts {
+            self.qc_notes.entry(count).or_insert_with(|| {
+                let mut args = FluentArgs::new();
+                args.set("count", FluentValue::from(count as i64));
+                i18n.format("grid-qc-note-s", &args).into()
+            });
+        }
+    }
+
+    pub(crate) fn qc_notes(&self, count: usize) -> String {
+        self.qc_notes
+            .get(&count)
+            .map_or_else(|| count.to_string(), SharedString::to_string)
+    }
+
+    pub(crate) fn marked_by(&self, note: &str) -> String {
+        self.marked_by.replace(MARK_NOTE, note)
     }
 }
 
