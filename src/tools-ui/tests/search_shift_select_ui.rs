@@ -3,17 +3,19 @@
 mod common;
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
-use gpui::{App, AppContext as _, TestAppContext};
+use gpui::{App, AppContext as _, TestAppContext, VisualTestContext};
 use hikari_document::Selection;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry};
+use hikari_shell::{CommandAvailability, CommandRegistry, WorkspaceHandle};
 use hikari_tools::find_replace::{FindReplaceSettings, FindScope, find_replace_options};
+use hikari_tools::select_lines::SelectAction;
 use hikari_tools::style_manager::document_styles;
 use hikari_tools_ui::{
     EXPORT_COMMAND_ID, FIND_REPLACE_COMMAND_ID, FindReplacePanelView, ProblemsPanelView,
     RESAMPLE_COMMAND_ID, SCRIPT_PROPERTIES_COMMAND_ID, SELECT_LINES_COMMAND_ID,
-    STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, StyleManagerView, StyleStep,
+    STYLE_MANAGER_COMMAND_ID, ScriptPropertiesDialogView, SelectLinesDialogView, ShownLines,
+    StyleManagerView, StyleStep,
 };
 use serde_json::{Value, json};
 
@@ -758,4 +760,60 @@ fn every_dialog_command_opens_one_window_and_brings_it_back(cx: &mut TestAppCont
             assert_eq!(cx.windows().len(), before + 1, "{command}");
         }
     }
+}
+
+#[gpui::test]
+fn select_lines_cuts_once_and_only_lines_the_grid_shows(cx: &mut TestAppContext) {
+    let dir = temp_dir("select-lines-shown");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let episode = K_EPISODE
+        .replace(",one", ",Ähre one")
+        .replace(",two", ",ÄHRE two");
+    cx.update(|cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &episode, cx);
+        cx.set_global(ShownLines(|cx| {
+            let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+            let session = workspace.active_session_entity()?;
+            let second = session.read(cx).document().lines().nth(1)?.id;
+            Some([second].into())
+        }));
+        CommandRegistry::dispatch_global(SELECT_LINES_COMMAND_ID, &Value::Null, None, cx)
+            .expect("open Select lines");
+    });
+    cx.run_until_parked();
+    let window = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SelectLinesDialogView>())
+        .expect("the Select lines window");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_input("ähre");
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.set_action(SelectAction::Cut, cx)
+        })
+        .expect("choose Cut");
+    cx.simulate_keystrokes("enter");
+
+    let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(clipboard.is_some_and(|text| text.contains("ÄHRE two")));
+    let left = cx.update(|_, cx| {
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let lines = session.read(cx).document().lines();
+        lines.map(|line| line.text.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(left, ["Ähre one".as_bytes()]);
+
+    cx.update(|_, cx| {
+        env.settings.update(cx, |s, cx| {
+            s.set(ids::GRID_IGNORE_FILTERING, SettingValue::Bool(true), cx)
+        })
+    })
+    .expect("ignore filtering");
+    cx.simulate_keystrokes("enter");
+    let left = cx.update(|_, cx| {
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        session.read(cx).document().lines().count()
+    });
+    assert_eq!(left, 0);
 }
