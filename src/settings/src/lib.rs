@@ -35,7 +35,8 @@ pub use catalogue::{
     CatalogueSearchResult, CatalogueSection, PluginCatalogueRow, ResolvedCataloguePage,
     ResolvedCatalogueSection, catalogue_description, catalogue_label, catalogue_page_of,
     catalogue_pages, catalogue_projectable, catalogue_section_of, catalogue_section_title,
-    catalogue_settings, search_catalogue, section_shows_in_project, section_shows_in_yours,
+    catalogue_settings, catalogue_text_args, search_catalogue, section_shows_in_project,
+    section_shows_in_yours,
 };
 pub use colour::parse_colour;
 pub use convert::{convert, parse_integer};

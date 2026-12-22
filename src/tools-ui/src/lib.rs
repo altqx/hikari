@@ -4,6 +4,7 @@ pub mod attachments_window;
 pub mod dialog_window;
 pub mod export_dialog;
 pub mod find_replace_panel;
+mod original_text_tools;
 pub mod problems_panel;
 pub mod qt_controls;
 pub mod resample_dialog;
@@ -131,7 +132,7 @@ pub use translation_panel::{
     ORIGINAL_PANEL_NAME, OriginalTextPanelRegistration, OriginalTextPanelView,
     TRANSLATION_MODE_COMMAND_ID, TranslationModeChange, TranslationModeHook,
     translation_mode_available, translation_mode_on, turn_off_translation_mode_now,
-    turn_on_translation_mode,
+    turn_off_translation_mode_of, turn_on_translation_mode,
 };
 
 struct ActiveDocReadHost<'a> {

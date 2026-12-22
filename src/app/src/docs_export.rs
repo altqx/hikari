@@ -19,6 +19,7 @@ use hikari_settings::{
     find_setting, options_binding_shown, options_bindings, options_conversion_fps,
     write_file_atomically,
 };
+use hikari_settings_ui::catalogue_text;
 use hikari_shell::{
     GUIDE_HOME_PATH, GUIDE_SITE_URL, MenuItem, default_menu_bar, guide_links, guide_surface_name,
 };
@@ -506,8 +507,8 @@ fn add_setting_row(
         .unwrap_or_else(|| fallback_section_for(key));
     let page = section_key.split_once('.').map_or(section_key, |(p, _)| p);
     let section_title = catalogue_section_title(section_key, &|id| i18n.get(id));
-    let mut label_text = catalogue_label(key, &|id| i18n.get(id));
-    let hint_text = catalogue_description(key, &|id| i18n.get(id));
+    let mut label_text = catalogue_label(key, &|id| catalogue_text(i18n, id));
+    let hint_text = catalogue_description(key, &|id| catalogue_text(i18n, id));
     let extra = extra_setting_metadata(key, i18n);
     let control = control_override
         .or_else(|| extra.get("control").and_then(Value::as_str))

@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use hikari_hss::merge_hss;
+
 use crate::ass_diff::{ChangeKind, LineDiffKind, diff_ass};
 use crate::ass_merge::merge_ass_three_way;
 use crate::engine::{GitEngine, check_output};
@@ -8,6 +10,9 @@ use crate::error::{VcsFailure, VcsProblem};
 
 const ASS_ATTR_LINE: &str = "*.ass merge=hikarisub diff=hikarisub";
 const HSS_ATTR_LINE: &str = "*.hss merge=hikarisub diff=hikarisub";
+
+const HSS_START: &[u8] = b"HikariSub Source ";
+const EMPTY_HSS: &[u8] = b"HikariSub Source 1\n";
 
 /// Status of HikariSub's Git merge and diff drivers in a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +24,7 @@ pub enum DriverSetupStatus {
 
 /// Runs the windowless Git merge driver (`--git-merge-driver %O %A %B %L %X %Y`).
 ///
-/// Writes the merged `.ass` result in place to `ours_path` (`%A`). Returns `Ok(true)` for a clean
+/// Writes the merged result in place to `ours_path` (`%A`). Returns `Ok(true)` for a clean
 /// merge (exit status 0) and `Ok(false)` when conflict markers were written (exit status 1).
 pub fn run_git_merge_driver(
     base_path: &Path,
@@ -33,17 +38,30 @@ pub fn run_git_merge_driver(
     let ours = read_driver_file(ours_path)?;
     let theirs = read_driver_file(theirs_path)?;
 
-    let Some(merged) = merge_ass_three_way(&base, &ours, &theirs) else {
+    let merged = if [&ours, &theirs]
+        .iter()
+        .all(|side| side.starts_with(HSS_START))
+    {
+        merge_hss_by_block(
+            [&base, &ours, &theirs],
+            marker_size,
+            ours_label,
+            theirs_label,
+        )
+    } else {
+        merge_ass_by_line(
+            [&base, &ours, &theirs],
+            marker_size,
+            ours_label,
+            theirs_label,
+        )
+    };
+    let Some(Merged { output, is_clean }) = merged else {
         return merge_as_text(
             [ours_path, base_path, theirs_path],
             marker_size,
             [ours_label, "base", theirs_label],
         );
-    };
-    let output = if merged.is_clean() {
-        merged.render_resolved(&[], &[])?
-    } else {
-        merged.render_with_conflict_markers(ours_label, theirs_label, marker_size)
     };
     fs::write(ours_path, output).map_err(|e| {
         VcsFailure::new(
@@ -51,7 +69,49 @@ pub fn run_git_merge_driver(
             format!("Failed to write merged subtitle file: {e}"),
         )
     })?;
-    Ok(merged.is_clean())
+    Ok(is_clean)
+}
+
+struct Merged {
+    output: Vec<u8>,
+    is_clean: bool,
+}
+
+/// `None` when the files have to be merged as text.
+fn merge_ass_by_line(
+    [base, ours, theirs]: [&[u8]; 3],
+    marker_size: usize,
+    ours_label: &str,
+    theirs_label: &str,
+) -> Option<Merged> {
+    let merged = merge_ass_three_way(base, ours, theirs)?;
+    let is_clean = merged.is_clean();
+    let output = if is_clean {
+        merged.render_resolved(&[], &[]).ok()?
+    } else {
+        merged.render_with_conflict_markers(ours_label, theirs_label, marker_size)
+    };
+    Some(Merged { output, is_clean })
+}
+
+/// `None` when the files have to be merged as text.
+fn merge_hss_by_block(
+    [base, ours, theirs]: [&[u8]; 3],
+    marker_size: usize,
+    ours_label: &str,
+    theirs_label: &str,
+) -> Option<Merged> {
+    // Git gives an empty base for a file that both sides added.
+    let base = if base.is_empty() { EMPTY_HSS } else { base };
+    let merged = merge_hss(base, ours, theirs).ok()?;
+    let is_clean = merged.is_clean();
+    let output = if is_clean {
+        merged.render_resolved(&[]).ok()?
+    } else {
+        merged.render_with_conflict_markers(ours_label, theirs_label, marker_size)
+    };
+    let output = output.into_bytes();
+    Some(Merged { output, is_clean })
 }
 
 /// Merges like Git does without a driver, into the first of `files`.
