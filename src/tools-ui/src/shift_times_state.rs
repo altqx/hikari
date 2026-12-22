@@ -4,7 +4,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscrip
 use hikari_settings::{SettingsStorage as _, WindowId, find_setting, ids};
 use hikari_shell::{
     LogSeverity, MediaSessionHandle, ProjectChanged, ProjectsHandle, SettingsChanged,
-    SettingsEntity, SettingsHandle, WorkspaceHandle, log_notice,
+    SettingsEntity, SettingsHandle, WorkspaceHandle, active_settings_window, log_notice,
 };
 use hikari_tools::shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftProblem, ShiftTimesSettings, plan_shift,
@@ -63,6 +63,21 @@ pub fn shift_times_state(window: WindowId, cx: &mut App) -> Option<Entity<ShiftT
         .0
         .insert(window, state.clone());
     Some(state)
+}
+
+/// Applies the Timing postprocessor preset the user chose for the Timing layout, if any.
+pub fn apply_timing_layout_preset(cx: &mut App) {
+    let window = active_settings_window(cx);
+    if let Some(state) = shift_times_state(window, cx) {
+        let name = state.read(cx).state().timing_preset().to_owned();
+        if !name.is_empty() {
+            state.update(cx, |state, cx| {
+                state.change(cx, |state| {
+                    state.apply_preset(ShiftTool::Postprocessor, &name, None)
+                });
+            });
+        }
+    }
 }
 
 impl ShiftTimesStateEntity {

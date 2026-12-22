@@ -10,9 +10,15 @@ mod ai_updates;
 mod assistant_wiring;
 mod audio_wiring;
 mod background_open;
+mod banners;
+mod chrome;
 mod document_commands;
+mod file_bars;
 mod lifecycle;
+mod panels;
 mod projects;
+mod sample_frame;
+mod tab_menu;
 mod update_transport;
 mod video_source;
 mod video_wiring;
@@ -43,13 +49,8 @@ use hikari_ai_ui::{
 use hikari_audio_core::SharedAudioPeaks;
 use hikari_automation::{LuaNodeHelper, LuaNodeHelperOptions};
 use hikari_automation_ui::{AutomationCommandsGlobal, register_automation_commands};
-use hikari_dock::{
-    DockLabels, DockLayout, DockWorkspace, FloatingWindowConfig, SideBarFrameState,
-    WorkspaceEnvelope,
-};
-use hikari_editor::{
-    EDITOR_PANEL_NAME, EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys,
-};
+use hikari_dock::{DockLabels, DockWorkspace};
+use hikari_editor::{EditorPanelRegistration, ScreenSamplerFactoryGlobal, bind_ass_input_keys};
 use hikari_ffms2::Ffms2DecoderFactory;
 use hikari_font_sys::LibassFontService;
 use hikari_fonts_ui::{FontCatalogsHandle, register_fonts_ui};
@@ -64,8 +65,7 @@ use hikari_os_hooks::{
 use hikari_package_info::{detect_current_package_kind, format_version, format_version_line};
 use hikari_panel_grid::{GridPanelRegistration, PANEL_GRID, format_grid_panel_description};
 use hikari_panel_video::{
-    DockVideoResizeSink, PANEL_VIDEO, install_video_resize_sink, register_video_commands,
-    register_video_panel,
+    DockVideoResizeSink, install_video_resize_sink, register_video_commands, register_video_panel,
 };
 use hikari_panel_workspace::LogPanelRegistration;
 use hikari_pcre2::Pcre2Engine;
@@ -80,7 +80,7 @@ use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
     HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
-    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost, PanelCatalog,
+    KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
     PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
     SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
     StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
@@ -1032,7 +1032,7 @@ pub(crate) fn process_memory() -> MemorySample {
 }
 
 struct ShellWindow {
-    menu_bar: Entity<MenuBarHost>,
+    chrome: Entity<chrome::WindowChrome>,
     dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
@@ -1099,91 +1099,14 @@ impl ShellWindow {
             host
         });
 
-        let catalog = PanelCatalog::new();
-        if cx.has_global::<PanelRegistrationStore>() {
-            cx.update_global::<PanelRegistrationStore, _>(|store, cx| {
-                store.bind_to_dock_registry(&catalog, i18n.clone(), cx);
-            });
-            for panel_id in [PANEL_GRID, EDITOR_PANEL_NAME, PANEL_VIDEO] {
-                let factory = cx.global::<PanelRegistrationStore>().get(panel_id).cloned();
-                if let Some(factory) = factory {
-                    let entry = factory.build_entry(&i18n, window, cx);
-                    catalog.insert(entry);
-                }
-            }
-        }
-        let catalog_for_init = catalog.clone();
-        let mut sidebars =
-            SideBarFrameState::with_defaults(&[], &[], f32::from(window.bounds().size.width));
-        let (initial_labels, initial_rtl) = {
-            let entity = i18n.read(cx);
-            (
-                DockLabels::from_i18n(entity.runtime()),
-                entity.right_to_left(),
-            )
-        };
-        sidebars.rtl = initial_rtl;
-        let translation_preset = WorkspaceEnvelope::new("translation", Default::default());
-        let dock = cx.new(|cx| {
-            DockWorkspace::new(
-                "hikari-main-dock",
-                catalog,
-                1,
-                move |dock_area, window, cx| {
-                    match (
-                        catalog_for_init.get(EDITOR_PANEL_NAME),
-                        catalog_for_init.get(PANEL_GRID),
-                    ) {
-                        (Some(editor_entry), Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::v_split()
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(editor_entry.panel_view(), cx),
-                                            None,
-                                        )
-                                        .child(
-                                            DockLayout::tabs()
-                                                .panel_view(grid_entry.panel_view(), cx),
-                                            None,
-                                        ),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        (_, Some(grid_entry)) => {
-                            dock_area.update(cx, |area, cx| {
-                                area.set_center(
-                                    DockLayout::tabs().panel_view(grid_entry.panel_view(), cx),
-                                    window,
-                                    cx,
-                                );
-                            });
-                        }
-                        _ => {}
-                    }
-                    WorkspaceEnvelope::new("default", dock_area.read(cx).dump(cx))
-                },
-                translation_preset,
-                sidebars,
-                FloatingWindowConfig {
-                    labels: initial_labels,
-                    decorations: None,
-                    rtl: initial_rtl,
-                },
-                window,
-                cx,
-            )
-        });
+        let dock = panels::build_dock(&i18n, &context_menu, window, cx);
         let initial_grid_desc = active_grid_description(&i18n, cx);
         dock.update(cx, |dock, cx| {
             dock.set_panel_description(PANEL_GRID, initial_grid_desc, cx);
         });
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
-        assistant_wiring::bind_assistant_hosts(&dock, &dialogs, window, cx);
+        assistant_wiring::bind_assistant_hosts(&dialogs, cx);
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
@@ -1215,8 +1138,19 @@ impl ShellWindow {
                 })
             });
 
+        let chrome = cx.new(|cx| {
+            chrome::WindowChrome::new(
+                dock.clone(),
+                menu_bar,
+                context_menu.clone(),
+                dialogs.clone(),
+                app_version(),
+                window,
+                cx,
+            )
+        });
         Self {
-            menu_bar,
+            chrome,
             dock,
             status_bar,
             inline_overlay,
@@ -1232,7 +1166,7 @@ impl ShellWindow {
 }
 
 impl Render for ShellWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(cx);
         let roles = theme.roles;
         hikari_shell::route_shell_keys(div())
@@ -1243,15 +1177,17 @@ impl Render for ShellWindow {
             .ui_font(cx)
             .bg(colour_to_rgba(roles.background()))
             .text_color(colour_to_rgba(roles.text()))
-            .child(self.menu_bar.clone())
+            .child(self.chrome.clone())
             .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
             .child(self.status_bar.clone())
             .child(self.inline_overlay.clone())
             .child(self.sheets.clone())
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
+            .child(self.chrome.read(cx).quick_open())
             .child(self.context_menu.clone())
             .child(self.announcements.read(cx).render_regions())
+            .children(chrome::window_edges(window, cx))
     }
 }
 
@@ -1442,7 +1378,8 @@ fn main() -> ExitCode {
                 .detach();
             }
 
-            let bounds = lifecycle::main_window_bounds(cx);
+            let bounds =
+                lifecycle::main_window_bounds(cx).or_else(|| panels::layout_main_window_bounds(cx));
             let trace_for_frame = trace_path.clone();
             let opened = windows::open(bounds, cx, move |window: &mut Window, cx: &mut App| {
                 projects::attach_window(WindowId(0), window, cx);
@@ -1561,6 +1498,9 @@ fn main() -> ExitCode {
                             }
                         }
                     } else {
+                        if !quit_after_first && idle_ms == 0 {
+                            chrome::open_getting_started_if_due(window, cx);
+                        }
                         finish_after_commands(window, cx);
                     }
                 });
@@ -1790,7 +1730,7 @@ mod tests {
                 );
                 assert!(
                     cx.global::<PanelRegistrationStore>()
-                        .get(PANEL_VIDEO)
+                        .get(hikari_panel_video::PANEL_VIDEO)
                         .is_some()
                 );
                 assert!(cx.has_global::<AutomationCommandsGlobal>());
@@ -1845,12 +1785,12 @@ mod tests {
                 );
             });
             let win = session
-                .open_window(hikari_test_support::viewport(320, 240), |window, cx| {
+                .open_window(hikari_test_support::viewport(1280, 800), |window, cx| {
                     cx.new(|cx| ShellWindow::new(window, cx))
                 })
                 .await?;
             let frame = session.capture_frame(win)?;
-            assert_eq!((frame.width, frame.height), (320, 240));
+            assert_eq!((frame.width, frame.height), (1280, 800));
             let _ = expected;
             assert!(frame.rgba.iter().any(|&b| b != 0));
 
