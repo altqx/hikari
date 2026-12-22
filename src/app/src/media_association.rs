@@ -7,12 +7,9 @@ use hikari_i18n::FluentArgs;
 use hikari_panel_video::{
     ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, active_video_panel,
 };
-use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, MediaSessionHandle, WorkspaceChanged,
-    WorkspaceHandle,
-};
+use hikari_shell::{CommandError, CommandRegistry, I18nHandle, WorkspaceChanged, WorkspaceHandle};
 use hikari_workspace::{
-    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, TabMediaPaths,
+    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, SavedView, TabMediaPaths,
     association_load, association_offer, find_same_named_file, resolve_media_associations,
     saved_view,
 };
@@ -20,7 +17,8 @@ use serde_json::{Value, json};
 
 use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
 use crate::media_commands::{keyframes_file, timecodes_file};
-use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, open_video_file};
+use crate::video_open::{VideoAudio, open_video_then};
+use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible};
 
 #[derive(Default)]
 struct PendingOffers(HashMap<DocumentId, AssociationOffer>);
@@ -221,7 +219,7 @@ fn offer_prompt(offer: &AssociationOffer, cx: &App) -> AssociationOfferPrompt {
 
 fn answer_association(
     args: &Value,
-    window: Option<&mut Window>,
+    _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let document = active_document(cx)
@@ -239,62 +237,69 @@ fn answer_association(
         offers.clear();
     }
     let load = association_load(&offer, answer);
-    load_associations(document, &load, window, cx);
+    load_associations(document, &load, cx);
     Ok(json!({ "loaded": load.loads_anything() }))
 }
 
-fn load_associations(
-    document: DocumentId,
-    load: &AssociationLoad,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) {
-    if !load.video.is_empty() {
+fn load_associations(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
+    let timing = [
+        ("GLOBAL_OPEN_KEYFRAMES", load.keyframes.clone()),
+        ("GLOBAL_OPEN_TIMECODES", load.timecodes.clone()),
+    ];
+    let open_timing = move |cx: &mut App| {
+        for (command, file) in timing {
+            if !file.is_empty() {
+                let args = json!({ "file": file });
+                let _ = CommandRegistry::dispatch_global(command, &args, None, cx);
+            }
+        }
+    };
+    if load.video.is_empty() {
+        open_timing(cx);
+    } else {
         let saved = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
             ws.0.read(cx)
                 .session(document, cx)
                 .map(|s| saved_view(s.document()))
         });
-        let dock = main_dock(cx);
-        match open_video_file(Path::new(&load.video), dock.as_ref(), window, cx) {
-            Ok(meta) => {
-                if let (Some(panel), Some(saved)) = (active_video_panel(cx), saved) {
-                    let frame = saved
-                        .video_position
-                        .map(i64::from)
-                        .filter(|frame| *frame > 0 && *frame < meta.frame_count);
-                    panel.update(cx, |panel, cx| {
-                        if let Some(aspect) = saved.aspect {
-                            panel.set_aspect_choice(aspect_choice(aspect), cx);
-                        }
-                        if let Some(frame) = frame {
-                            panel.seek_to_frame(frame, cx);
-                        }
-                    });
-                    if let (Some(frame), Some(media)) = (
-                        frame,
-                        cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()),
-                    ) {
-                        media.update(cx, |media, cx| {
-                            media.set_current_frame(Some(frame), cx);
-                        });
-                    }
+        let audio = if load.video_audio {
+            VideoAudio::Own
+        } else {
+            VideoAudio::KeepLoaded
+        };
+        open_video_then(
+            PathBuf::from(&load.video),
+            audio,
+            move |meta, cx| {
+                open_timing(cx);
+                if let Some(saved) = saved {
+                    show_saved_view(&saved, meta.frame_count, cx);
                 }
-            }
-            Err(err) => eprintln!("associated video skipped: {err}"),
-        }
+            },
+            cx,
+        );
     }
     if !load.audio.is_empty() {
         open_audio_file_in_background(PathBuf::from(&load.audio), cx);
     }
-    if !load.keyframes.is_empty() {
-        let args = json!({ "file": load.keyframes });
-        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_KEYFRAMES", &args, None, cx);
-    }
-    if !load.timecodes.is_empty() {
-        let args = json!({ "file": load.timecodes });
-        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_TIMECODES", &args, None, cx);
-    }
+}
+
+fn show_saved_view(saved: &SavedView, frame_count: i64, cx: &mut App) {
+    let Some(panel) = active_video_panel(cx) else {
+        return;
+    };
+    let frame = saved
+        .video_position
+        .map(i64::from)
+        .filter(|frame| *frame > 0 && *frame < frame_count);
+    panel.update(cx, |panel, cx| {
+        if let Some(aspect) = saved.aspect {
+            panel.set_aspect_choice(aspect_choice(aspect), cx);
+        }
+        if let Some(frame) = frame {
+            panel.seek_to_frame(frame, cx);
+        }
+    });
 }
 
 fn aspect_choice(width_over_height: f64) -> AspectChoice {

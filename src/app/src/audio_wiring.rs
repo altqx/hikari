@@ -354,8 +354,15 @@ fn decode_ffms2_audio(
     let track = first_audio_track(&indexer)
         .ok_or_else(|| format!("no audio track in {}", path.display()))?;
     let file = index_file.map(|name| name(path, track));
-    let index = read_or_index(path, indexer, Some(track), file.as_deref(), true)
-        .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
+    let index = read_or_index(
+        path,
+        indexer,
+        Some(track),
+        file.as_deref(),
+        true,
+        &mut |_, _| true,
+    )
+    .map_err(|e| format!("FFMS2 indexing failed: {}", String::from_utf8_lossy(&e.0)))?;
     let mut source = AudioSource::open(path_bytes, track, &index, Delay::FirstVideoTrack)
         .map_err(|e| format!("FFMS2 audio open failed: {}", String::from_utf8_lossy(&e.0)))?;
     source.output_display().map_err(|e| {

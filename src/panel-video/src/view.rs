@@ -20,6 +20,7 @@ use hikari_dock::{
 use hikari_i18n::FluentArgs;
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{SettingValue, WindowId, ids};
+use hikari_shell::controls::ProgressBar;
 use hikari_shell::{
     CommandRegistry, EmptyStateView, HotkeyCaptureConflict, HotkeyCaptureHandle, HotkeyCaptureMode,
     HotkeyWindow, I18nEntity, Keymap, KeymapChanged, KeymapHandle, LocaleChanged,
@@ -269,6 +270,16 @@ pub struct AssociationOfferPrompt {
 /// associated, load from directory, or dismiss.
 pub const ANSWER_ASSOCIATION_COMMAND: &str = "VIDEO_ANSWER_ASSOCIATION";
 
+/// Command the indexing bar's Cancel button dispatches.
+pub const CANCEL_VIDEO_OPEN_COMMAND: &str = "VIDEO_CANCEL_OPEN";
+
+/// A video that is being opened; `fraction` is `None` until its size is known.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoIndexing {
+    pub file_name: SharedString,
+    pub fraction: Option<f32>,
+}
+
 /// Video view state written to a subtitle file's `[Aegisub Project Garbage]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProjectViewState {
@@ -339,6 +350,7 @@ pub struct VideoPanelView {
     local_resize_sink: Option<Arc<dyn VideoResizeSink>>,
     reported_min_body_width: Rc<Cell<f32>>,
     association_offer: Option<AssociationOfferPrompt>,
+    indexing: Option<VideoIndexing>,
     offer_apply_to_all: bool,
     local_keymap: Option<Keymap>,
     scroll_settings: VideoScrollSettings,
@@ -403,6 +415,42 @@ impl Focusable for VideoPanelView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
+}
+
+fn top_bar(id: &'static str, pal: &TransportPalette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .p(px(6.0))
+        .bg(pal.panel)
+        .border_1()
+        .border_color(pal.line)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn bar_button(id: &'static str, label: SharedString, pal: &TransportPalette) -> Stateful<Div> {
+    let (hover, pressed) = (pal.hover, pal.pressed);
+    div()
+        .id(id)
+        .h(px(26.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(pal.line)
+        .bg(pal.control)
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .child(label.clone())
+        .a11y_button(label)
 }
 
 impl VideoPanelView {
@@ -534,6 +582,7 @@ impl VideoPanelView {
             local_resize_sink: None,
             reported_min_body_width: Rc::default(),
             association_offer: None,
+            indexing: None,
             offer_apply_to_all: false,
             local_keymap: None,
             scroll_settings,
@@ -1473,6 +1522,43 @@ impl VideoPanelView {
         cx.notify();
     }
 
+    /// Shows how far the video that is being opened has been indexed; `None` hides the bar.
+    pub fn set_indexing(&mut self, indexing: Option<VideoIndexing>, cx: &mut Context<Self>) {
+        if self.indexing != indexing {
+            self.indexing = indexing;
+            cx.notify();
+        }
+    }
+
+    fn render_indexing(&self, pal: &TransportPalette, cx: &App) -> Option<Stateful<Div>> {
+        let indexing = self.indexing.as_ref()?;
+        let title = self.t("video-indexing-video", cx);
+        Some(
+            top_bar("video-indexing", pal)
+                .child(title.clone())
+                .child(
+                    div().flex_1().child(
+                        ProgressBar::new("video-indexing-progress", indexing.fraction)
+                            .aria_label(title),
+                    ),
+                )
+                .child(
+                    bar_button("video-cancel-indexing", self.t("video-cancel", cx), pal)
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            cx.stop_propagation();
+                            window.defer(cx, |window, cx| {
+                                let _ = CommandRegistry::dispatch_global(
+                                    CANCEL_VIDEO_OPEN_COMMAND,
+                                    &json!({}),
+                                    Some(window),
+                                    cx,
+                                );
+                            });
+                        }),
+                ),
+        )
+    }
+
     pub fn association_offer(&self) -> Option<&AssociationOfferPrompt> {
         self.association_offer.as_ref()
     }
@@ -1566,48 +1652,17 @@ impl VideoPanelView {
             if label.is_empty() {
                 continue;
             }
-            let (hover, pressed) = (pal.hover, pal.pressed);
-            actions = actions.child(
-                div()
-                    .id(id)
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(pal.line)
-                    .bg(pal.control)
-                    .hover(move |s| s.bg(hover))
-                    .active(move |s| s.bg(pressed))
-                    .child(label.clone())
-                    .a11y_button(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.answer_association_offer(answer, window, cx);
-                        }),
-                    ),
-            );
+            actions = actions.child(bar_button(id, label, pal).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.answer_association_offer(answer, window, cx);
+                }),
+            ));
         }
         Some(
-            div()
-                .id("video-association-offer")
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .p(px(6.0))
-                .bg(pal.panel)
-                .border_1()
-                .border_color(pal.line)
-                .flex()
-                .flex_row()
+            top_bar("video-association-offer", pal)
                 .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex_1()
@@ -2978,9 +3033,10 @@ impl VideoPanelView {
             .child(stage_el);
 
         if !has_video {
-            stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).child(
-                EmptyStateView::new(self.t("video-no-video-open", cx)).with_icon("open-video"),
-            ));
+            let empty = self.indexing.is_none().then(|| {
+                EmptyStateView::new(self.t("video-no-video-open", cx)).with_icon("open-video")
+            });
+            stage_wrap = stage_wrap.child(div().absolute().inset_0().bg(pal.panel).children(empty));
         }
         if show_render_cost {
             let hud_text = SharedString::from(self.render_cost_text(cx));
@@ -3004,6 +3060,11 @@ impl VideoPanelView {
             && let Some(offer) = self.render_association_offer(pal, cx)
         {
             stage_wrap = stage_wrap.child(offer);
+        }
+        if !self.fullscreen
+            && let Some(bar) = self.render_indexing(pal, cx)
+        {
+            stage_wrap = stage_wrap.child(bar);
         }
         stage_wrap
     }
@@ -3136,6 +3197,9 @@ impl VideoPanelView {
 
         let readout = if has_video {
             self.frame_status_text(cx)
+        } else if let Some(indexing) = &self.indexing {
+            self.t1("video-indexing", &indexing.file_name, cx)
+                .to_string()
         } else {
             self.t("video-no-video-open", cx).to_string()
         };

@@ -54,11 +54,11 @@ pub use source::{
 };
 pub use stage::StagePaintStats;
 pub use view::{
-    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, FullscreenLeave,
-    FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO, PlaybackPlayerBackend,
-    ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler, VideoFullscreenOpener,
-    VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoPanelRegistration, VideoPanelView,
-    ZoomPreset, install_video_fullscreen_leave_handler, install_video_fullscreen_opener,
-    register_video_panel, resolve_playback_player, resolve_subtitle_provider,
-    video_fullscreen_root, video_open_policy_from_settings,
+    ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, CANCEL_VIDEO_OPEN_COMMAND,
+    FullscreenLeave, FullscreenSettings, InstalledSubtitleProviders, PANEL_VIDEO,
+    PlaybackPlayerBackend, ProjectViewState, VideoFullscreenLeaveFn, VideoFullscreenLeaveHandler,
+    VideoFullscreenOpener, VideoFullscreenOpenerFn, VideoFullscreenRoot, VideoIndexing,
+    VideoPanelRegistration, VideoPanelView, ZoomPreset, install_video_fullscreen_leave_handler,
+    install_video_fullscreen_opener, register_video_panel, resolve_playback_player,
+    resolve_subtitle_provider, video_fullscreen_root, video_open_policy_from_settings,
 };

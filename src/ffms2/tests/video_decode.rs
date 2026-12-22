@@ -239,7 +239,7 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
             .expect("set time");
     };
     let times = || {
-        Ffms2VideoDecoder::open_indexed(&video, 1, Some(&name))
+        Ffms2VideoDecoder::open_indexed(&video, 1, Some(&name), &mut |_, _| true)
             .expect("open")
             .timecodes()
             .clone()
@@ -277,7 +277,7 @@ fn an_index_file_is_reused_only_while_it_fits_the_video() {
 
     fs::remove_file(&index).expect("remove");
     let other = webm_fixture("vp9-vfr.webm");
-    Ffms2VideoDecoder::open_indexed(&other, 1, Some(&name)).expect("other video");
+    Ffms2VideoDecoder::open_indexed(&other, 1, Some(&name), &mut |_, _| true).expect("other video");
     assert_eq!(times(), expected, "another video's index is not used");
     fs::remove_dir_all(&folder).expect("clean up");
 }

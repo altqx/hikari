@@ -16,6 +16,7 @@ pub fn read_or_index(
     audio_track: Option<i32>,
     index_file: Option<&Path>,
     ignore_errors: bool,
+    progress: &mut dyn FnMut(i64, i64) -> bool,
 ) -> Result<Index, MediaError> {
     if let Some(index) = index_file.and_then(|file| read_current(source, file)) {
         return Ok(index);
@@ -23,7 +24,7 @@ pub fn read_or_index(
     if audio_track.is_some() {
         indexer.index_audio(audio_track);
     }
-    let index = indexer.index(ignore_errors, |_, _| true)?;
+    let index = indexer.index(ignore_errors, progress)?;
     if let Some(file) = index_file {
         if let Some(folder) = file.parent() {
             let _ = fs::create_dir_all(folder);

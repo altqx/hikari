@@ -978,8 +978,17 @@ impl LiveVideoFrameSource {
         swapped
     }
 
-    pub fn open_path(&self, path: &Path, now: Instant) -> Result<(), VideoDecodeError> {
-        let decoder = self.decoder_factory.open(path)?;
+    pub fn decoder_factory(&self) -> Arc<dyn VideoDecoderFactory> {
+        Arc::clone(&self.decoder_factory)
+    }
+
+    /// Shows the video `decoder` opened from `path`.
+    pub fn show_opened(
+        &self,
+        path: &Path,
+        decoder: Box<dyn VideoDecoder>,
+        now: Instant,
+    ) -> Result<(), VideoDecodeError> {
         let label = path
             .file_name()
             .and_then(|n| n.to_str())

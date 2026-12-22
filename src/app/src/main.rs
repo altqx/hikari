@@ -14,6 +14,7 @@ mod media_association;
 mod media_commands;
 mod project_garbage;
 mod projects;
+mod video_open;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -1190,7 +1191,7 @@ impl ShellWindow {
         install_video_resize_sink(Arc::new(DockVideoResizeSink::new(&dock)), cx);
         audio_wiring::bind_audio_dock(&dock, cx);
         video_wiring::bind_fullscreen_leave(&dock, cx);
-        video_wiring::drain_launch_files(&dock, window, cx);
+        video_wiring::drain_launch_files(cx);
         let dock_for_i18n = dock.clone();
         let _i18n_sub = cx.subscribe(&i18n, move |_, i18n, event: &LocaleChanged, cx| {
             let labels = DockLabels::from_i18n(i18n.read(cx).runtime());
