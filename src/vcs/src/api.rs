@@ -78,7 +78,7 @@ fn map_failure(f: VcsFailure) -> VcsApiError {
         VcsProblem::TooLarge => ("refused", "too_large"),
         VcsProblem::NotText => ("refused", "not_text"),
         VcsProblem::Conflict => ("refused", "conflict"),
-        VcsProblem::Locked => ("unavailable", "locked"),
+        VcsProblem::Locked => ("busy", "locked"),
         VcsProblem::SignInNeeded => ("refused", "sign_in_needed"),
         VcsProblem::ChangedMeanwhile => ("refused", "changed_meanwhile"),
         VcsProblem::NotInParts => ("refused", "not_in_parts"),
