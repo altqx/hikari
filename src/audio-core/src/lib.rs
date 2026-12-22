@@ -95,15 +95,14 @@ pub use line_audition::{
 };
 pub use lyrics_insert::add_lyrics_lines;
 pub use output_routing::{
-    AudioOutputController, HOST_API_DIRECTSOUND, HOST_API_WASAPI, SETTING_OUTPUT_DEVICE,
-    SETTING_OUTPUT_DEVICE_NAME, SETTING_OUTPUT_HOST_API, default_host_api, host_api_for_setting,
+    AudioOutputController, SETTING_OUTPUT_DEVICE, SETTING_OUTPUT_DEVICE_NAME,
 };
 pub use pcm::{
     AudioPcmSource, apply_legacy_volume, audio_scale_from_slider, playback_volume_from_slider,
 };
 pub use playback::{
     AudioPlayback, AudioPlayerPort, FollowedCursor, PlayMode, PlayRange, PlayRequest, Redraw,
-    follow_cursor, legacy_play_range, legacy_play_request,
+    STOP_AFTER_END_SAMPLES, follow_cursor, legacy_play_range, legacy_play_request,
 };
 pub use port::{
     AudioBlock, AudioFailure, AudioInfo, AudioStage, AudioTrack, BlockRead, DisplayAudioOpened,
@@ -127,8 +126,8 @@ pub use tap_calibration_controller::{
 };
 pub use timebase::{AudioVideoFrame, LegacyTimebase, audio_video_frame};
 pub use timing::{
-    AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioKaraokeMouse, AudioMouse,
-    AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
+    AudioAdjacent, AudioCommitOutcome, AudioCommitRequest, AudioFieldTime, AudioKaraokeMouse,
+    AudioMouse, AudioMouseButton, AudioMouseResult, AudioMouseType, AudioSnapContext, AudioTiming,
     AudioTimingOptions, AudioTimingSelection, KaraokeMousePort, KeepSyllablesFn, MicroDvdTime,
     commit_audio_times, committed_audio_time, field_precision_time, legacy_add_lead,
     legacy_boundary_snap, legacy_field_time, legacy_key_from_position_or_none, legacy_zero_it,

@@ -8,48 +8,19 @@ use hikari_settings::{SettingValue, Settings, SettingsStorage};
 
 use crate::box_player::AudioBoxPlayer;
 
-pub const HOST_API_WASAPI: &str = "Windows WASAPI";
-pub const HOST_API_DIRECTSOUND: &str = "Windows DirectSound";
-
-pub const SETTING_OUTPUT_HOST_API: &str = "audio.outputHostApi";
 pub const SETTING_OUTPUT_DEVICE: &str = "audio.outputDevice";
 pub const SETTING_OUTPUT_DEVICE_NAME: &str = "audio.outputDeviceName";
-
-pub const fn default_host_api() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        HOST_API_WASAPI
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        ""
-    }
-}
-
-pub const fn host_api_for_setting(value: i64, has_host_api_setting: bool) -> &'static str {
-    if !has_host_api_setting {
-        return default_host_api();
-    }
-    if value == 1 {
-        HOST_API_DIRECTSOUND
-    } else {
-        HOST_API_WASAPI
-    }
-}
 
 pub struct AudioOutputController {
     routing: AudioOutputRouting,
     chosen_id: Arc<Mutex<String>>,
     chosen_name: String,
-    has_host_api_setting: bool,
-    host_api: &'static str,
 }
 
 impl AudioOutputController {
     pub fn new<S: SettingsStorage>(
         devices: Arc<dyn AudioDevicesPort>,
         settings: &Settings<S>,
-        has_host_api_setting: bool,
         on_route_moved: Option<RouteMovedCallback>,
     ) -> Self {
         let initial_id = settings.text(SETTING_OUTPUT_DEVICE);
@@ -67,21 +38,11 @@ impl AudioOutputController {
             on_route_moved,
             None,
         );
-        let host_api = host_api_for_setting(
-            settings.integer(SETTING_OUTPUT_HOST_API),
-            has_host_api_setting,
-        );
         Self {
             routing,
             chosen_id,
             chosen_name: initial_name,
-            has_host_api_setting,
-            host_api,
         }
-    }
-
-    pub fn host_api(&self) -> &'static str {
-        self.host_api
     }
 
     pub fn route(&self) -> OutputRoute {
@@ -138,14 +99,7 @@ impl AudioOutputController {
         &mut self,
         settings: &Settings<S>,
         player: Option<&AudioBoxPlayer>,
-    ) -> bool {
-        let next_host_api = host_api_for_setting(
-            settings.integer(SETTING_OUTPUT_HOST_API),
-            self.has_host_api_setting,
-        );
-        let host_changed = next_host_api != self.host_api;
-        self.host_api = next_host_api;
-
+    ) {
         let next_id = settings.text(SETTING_OUTPUT_DEVICE);
         let next_name = settings.text(SETTING_OUTPUT_DEVICE_NAME);
         let prev_route = self.routing.route();
@@ -154,16 +108,12 @@ impl AudioOutputController {
         self.routing.refresh();
         let next_route = self.routing.route();
 
-        if let Some(player) = player {
-            if host_changed {
-                player.reopen_output();
-            }
-            if next_route != prev_route {
-                player.set_output_device(next_route.device_id);
-                player.switch_output();
-            }
+        if let Some(player) = player
+            && next_route != prev_route
+        {
+            player.set_output_device(next_route.device_id);
+            player.switch_output();
         }
-        host_changed
     }
 
     pub fn refresh(&self) {
@@ -189,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn output_controller_host_api_and_device_persistence_roundtrip() {
+    fn chosen_output_device_is_kept_while_it_is_disconnected() {
         let monitor = SystemOutputDevice {
             id: "dev-monitor".to_owned(),
             name: "Monitor Audio".to_owned(),
@@ -205,10 +155,8 @@ mod tests {
         let mut ctrl = AudioOutputController::new(
             Arc::new(TestDeviceList(Arc::clone(&list))),
             &settings,
-            true,
             None,
         );
-        assert_eq!(ctrl.host_api(), HOST_API_WASAPI);
         assert_eq!(ctrl.route().device_id, monitor.id);
         assert!(ctrl.route().follows_default);
 
@@ -217,10 +165,6 @@ mod tests {
         assert!(!chosen.follows_default);
         assert_eq!(settings.text(SETTING_OUTPUT_DEVICE), headset.id);
         assert_eq!(settings.text(SETTING_OUTPUT_DEVICE_NAME), headset.name);
-
-        let _ = settings.set(SETTING_OUTPUT_HOST_API, SettingValue::Int(1));
-        assert!(ctrl.sync_from_settings(&settings, None));
-        assert_eq!(ctrl.host_api(), HOST_API_DIRECTSOUND);
 
         list.lock().unwrap().remove(1);
         ctrl.refresh();

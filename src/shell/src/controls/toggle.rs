@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString, TextRun,
-    Window, accesskit, canvas, div, prelude::*, px,
+    AnyElement, App, ElementId, FocusHandle, FontWeight, IntoElement, RenderOnce, SharedString,
+    TextRun, Window, accesskit, canvas, div, prelude::*, px,
 };
 
 use super::focus::{control_focus, is_keyboard_click, space_activates, space_held, tab_focused};
@@ -46,6 +46,7 @@ enum Shape {
 pub struct CheckBox {
     id: ElementId,
     label: SharedString,
+    content: Option<AnyElement>,
     state: CheckState,
     shape: Shape,
     wrap: bool,
@@ -64,6 +65,7 @@ impl CheckBox {
         Self {
             id: id.into(),
             label: label.into(),
+            content: None,
             state: CheckState::Unchecked,
             shape: Shape::Check,
             wrap: false,
@@ -85,6 +87,12 @@ impl CheckBox {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.state = checked.into();
+        self
+    }
+
+    /// Drawn in place of the label, which stays the control's name.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -239,14 +247,17 @@ impl RenderOnce for CheckBox {
             .child(indicator);
         if !self.label.is_empty() {
             let label = div().min_w_0();
+            let content = self
+                .content
+                .unwrap_or_else(|| self.label.into_any_element());
             row = row.child(if self.wrap {
-                label.child(self.label)
+                label.child(content)
             } else {
                 label
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(self.label)
+                    .child(content)
             });
         }
         if let Some(focus) = &focus {
@@ -343,6 +354,15 @@ impl SegmentedButtons {
         self.on_activate = Some(Rc::new(handler));
         self
     }
+
+    pub fn least_width(&self, window: &Window) -> f32 {
+        let cell = self
+            .segments
+            .iter()
+            .map(|segment| segment_width(segment, window))
+            .fold(0.0, f32::max);
+        cell * self.segments.len() as f32 + 2.0
+    }
 }
 
 impl RenderOnce for SegmentedButtons {
@@ -350,11 +370,7 @@ impl RenderOnce for SegmentedButtons {
         let c = ControlColours::active(cx);
         let rule = if self.disabled { c.line } else { c.control };
         let count = self.segments.len();
-        let cell_width = self
-            .segments
-            .iter()
-            .map(|segment| segment_width(segment, window))
-            .fold(0.0, f32::max);
+        let least_width = self.least_width(window);
         let corner = px(RADIUS - 1.0);
         let mut strip = div()
             .id(self.id.clone())
@@ -363,7 +379,7 @@ impl RenderOnce for SegmentedButtons {
             .flex()
             .flex_row()
             .h(px(CONTROL_HEIGHT))
-            .min_w(px(cell_width * count as f32 + 2.0))
+            .min_w(px(least_width))
             .rounded(px(RADIUS))
             .border_1()
             .border_color(rgba(rule))

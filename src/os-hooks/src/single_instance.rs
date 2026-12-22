@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
-use interprocess::local_socket::{ListenerOptions, Stream, prelude::*};
+use interprocess::local_socket::{Listener, ListenerOptions, Stream, prelude::*};
 use serde::{Deserialize, Serialize};
 
 const FRAME_MAGIC: &[u8; 8] = b"HKSI0001";
@@ -34,6 +34,7 @@ pub struct SingleInstancePayload {
 /// Platform-local IPC endpoint for single-instance coordination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceEndpoint {
+    id: String,
     #[cfg(unix)]
     socket_path: PathBuf,
     #[cfg(windows)]
@@ -43,20 +44,26 @@ pub struct InstanceEndpoint {
 impl InstanceEndpoint {
     /// Derives a scoped endpoint from `runtime_dir` (Unix socket parent) and `scope_key`.
     pub fn for_scope(runtime_dir: &Path, scope_key: &str) -> io::Result<Self> {
-        let hash = fnv1a_64(scope_key.as_bytes());
+        let id = format!("{:016x}", fnv1a_64(scope_key.as_bytes()));
         #[cfg(unix)]
         {
             ensure_private_dir(runtime_dir)?;
-            let socket_path = runtime_dir.join(format!("hikari-{hash:016x}.sock"));
-            Ok(Self { socket_path })
+            let socket_path = runtime_dir.join(format!("hikari-{id}.sock"));
+            Ok(Self { id, socket_path })
         }
         #[cfg(windows)]
         {
             let _ = runtime_dir;
             Ok(Self {
-                pipe_name: format!("hikarisub-{hash:016x}.sock"),
+                pipe_name: format!("hikarisub-{id}.sock"),
+                id,
             })
         }
+    }
+
+    /// Names this endpoint's scope in file names.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     #[cfg(unix)]
@@ -148,6 +155,21 @@ impl SingleInstanceServer {
 
 impl Drop for SingleInstanceServer {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl SingleInstanceServer {
+    /// Stops listening and returns the launches that no [`Self::drain`] has taken.
+    pub fn close(mut self) -> Vec<SingleInstancePayload> {
+        self.stop();
+        self.drain()
+    }
+
+    fn stop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
         self.stop.store(true, Ordering::Release);
         let woke = self
             .endpoint
@@ -159,8 +181,8 @@ impl Drop for SingleInstanceServer {
                 let _ = stream.flush();
                 true
             });
-        if woke && let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+        if woke {
+            let _ = worker.join();
         }
         self.endpoint.remove_stale();
     }
@@ -193,7 +215,33 @@ pub fn acquire_or_forward(
         }
         Err(err) => return Err(err),
     };
+    serve(endpoint, listener, wake).map(AcquireOutcome::Primary)
+}
 
+/// Starts listening unless another instance already does. That one is left alone.
+pub fn acquire_if_free(
+    endpoint: InstanceEndpoint,
+    wake: Option<WakeFn>,
+) -> io::Result<Option<SingleInstanceServer>> {
+    if connect(&endpoint)?.is_some() {
+        return Ok(None);
+    }
+    endpoint.remove_stale();
+    match ListenerOptions::new()
+        .name(endpoint.to_local_name()?)
+        .create_sync()
+    {
+        Ok(listener) => serve(endpoint, listener, wake).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::AddrInUse => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn serve(
+    endpoint: InstanceEndpoint,
+    listener: Listener,
+    wake: Option<WakeFn>,
+) -> io::Result<SingleInstanceServer> {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
@@ -226,27 +274,33 @@ pub fn acquire_or_forward(
             }
         })?;
 
-    Ok(AcquireOutcome::Primary(SingleInstanceServer {
+    Ok(SingleInstanceServer {
         endpoint,
         rx,
         stop,
         worker: Some(worker),
-    }))
+    })
 }
 
-fn try_forward(endpoint: &InstanceEndpoint, payload: &SingleInstancePayload) -> io::Result<bool> {
-    let name = endpoint.to_local_name()?;
-    let mut stream = match Stream::connect(name) {
-        Ok(stream) => stream,
+/// `None` when nobody listens.
+fn connect(endpoint: &InstanceEndpoint) -> io::Result<Option<Stream>> {
+    match Stream::connect(endpoint.to_local_name()?) {
+        Ok(stream) => Ok(Some(stream)),
         Err(err)
             if matches!(
                 err.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return Ok(false);
+            Ok(None)
         }
-        Err(err) => return Err(err),
+        Err(err) => Err(err),
+    }
+}
+
+fn try_forward(endpoint: &InstanceEndpoint, payload: &SingleInstancePayload) -> io::Result<bool> {
+    let Some(mut stream) = connect(endpoint)? else {
+        return Ok(false);
     };
 
     let body = serde_json::to_vec(payload)

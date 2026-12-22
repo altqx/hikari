@@ -1,75 +1,50 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui::{
-    App, AsyncApp, ClipboardItem, Context, FocusHandle, FontWeight, Global, IntoElement,
-    ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, FontWeight, Global,
+    IntoElement, ParentElement, Render, SharedString, Styled, Window, canvas, div, prelude::*, px,
 };
+use gpui::{Entity, Focusable as _, Subscription};
+use gpui_component::input::{InputEvent, OutdentInline, TextareaState};
 use hikari_crash_report::{
-    CrashRecord, CrashReports, CrashReportsConfig, ReportEvents, TelemetrySink, record_of_minidump,
+    CrashRecord, CrashReports, CrashReportsConfig, TelemetrySink, record_of_minidump,
     write_crash_record,
 };
 use hikari_os_hooks::{CRASH_RECORD_FILE, RecoveryCallback};
-use hikari_settings::{MemoryStorage, Settings, SettingsStorage, WindowId, find_setting};
-use hikari_shell::{SettingsHandle, ToastHandle, ToastLevel};
-use serde_json::{Map, Value};
+use hikari_settings::WindowId;
+use hikari_shell::controls::Button;
+use hikari_shell::{CommandRegistry, SettingsHandle, ToastButton, ToastHandle, ToastLevel};
+use serde_json::Value;
 
 use super::dialog_window::{
-    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, open_dialog, palette,
-    plain_button, tr, tr_args, tr_count,
+    BODY_TEXT_PX, DialogChrome, DialogSpec, dialog_chrome, field_box, icon, icon_text_button,
+    open_dialog, palette, plain_button, primary_button, tr, tr_args, tr_count,
 };
+use super::report_issue::check_box;
+use super::telemetry::{self, EntitySettings};
 
 const START: &str = "start";
 const FREEZE: &str = "freeze";
+const SENT: &str = "sent";
 
-/// Stand-in until usage data is wired: reports go out only through "Open GitHub issue".
-struct NoTelemetry;
-
-impl TelemetrySink for NoTelemetry {
-    fn active(&self) -> bool {
-        false
-    }
-
-    fn can_send_reports(&self) -> bool {
-        false
-    }
-
-    fn capture(&mut self, _event: &str, _properties: Map<String, Value>) -> bool {
-        false
-    }
-
-    fn begin_send_report(&mut self, _events: ReportEvents) -> bool {
-        false
-    }
-}
-
-pub(super) type Reports = CrashReports<MemoryStorage>;
+pub(super) type Reports = CrashReports<EntitySettings>;
 
 struct CrashUi {
     reports: Rc<RefCell<Reports>>,
     freezes: futures::channel::mpsc::UnboundedSender<CrashRecord>,
     copied: Rc<RefCell<Option<String>>>,
     current_file: Rc<RefCell<Option<PathBuf>>>,
+    last_note: Rc<RefCell<String>>,
+    attachments: PathBuf,
 }
 
 impl Global for CrashUi {}
-
-fn settings_snapshot(cx: &App) -> Settings<MemoryStorage> {
-    let mut storage = MemoryStorage::default();
-    if let Some(handle) = cx.try_global::<SettingsHandle>() {
-        let entity = handle.0.read(cx);
-        for id in entity.modified_setting_ids(WindowId(0)) {
-            if let Some(def) = find_setting(id) {
-                storage.write(def, entity.value(id, WindowId(0)));
-            }
-        }
-    }
-    Settings::new(storage)
-}
 
 /// The crash monitor writes the record beside its dump. A dump of an older version has none yet.
 fn adopt_minidumps(crashes: &Path, version: &str) {
@@ -85,9 +60,14 @@ fn adopt_minidumps(crashes: &Path, version: &str) {
 }
 
 pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
+    telemetry::install(version, cx);
+    let Some(settings) = telemetry::settings(cx) else {
+        return;
+    };
     let crashes = super::crash_folder(user_folder);
     adopt_minidumps(&crashes, version);
     let reports_dir = crashes.join("reports");
+    let attachments = reports_dir.join("issue");
     let copied = Rc::new(RefCell::new(None));
     let current_file = Rc::new(RefCell::new(None));
     let config = CrashReportsConfig {
@@ -96,7 +76,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         pending_file: Some(reports_dir.join("crash-report.json")),
         log_tail: Some(reports_dir.join("log-tail.txt")),
         windows: Some(reports_dir.join("windows.json")),
-        attachments: Some(reports_dir.join("issue")),
+        attachments: Some(attachments.clone()),
         version: version.to_owned(),
         open_url: Box::new(open::url),
         copy: {
@@ -105,8 +85,7 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         },
         ..CrashReportsConfig::default()
     };
-    let settings = Rc::new(RefCell::new(settings_snapshot(cx)));
-    let mut reports = CrashReports::new(settings, &NoTelemetry, config);
+    let mut reports = CrashReports::new(settings, &telemetry::report_sink(cx), config);
     let file = Rc::clone(&current_file);
     reports.set_current_file(move || file.borrow().clone());
     let reports = Rc::new(RefCell::new(reports));
@@ -116,6 +95,8 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         freezes: tx,
         copied,
         current_file,
+        last_note: Rc::default(),
+        attachments,
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(record) = rx.next().await {
@@ -123,6 +104,26 @@ pub(crate) fn install(user_folder: &Path, version: &str, cx: &mut App) {
         }
     })
     .detach();
+    if cfg!(debug_assertions)
+        && let Ok(how) = std::env::var("HIKARISUB_CRASH_TEST")
+    {
+        crash_for_test(&how, cx);
+    }
+}
+
+fn crash_for_test(how: &str, cx: &mut App) {
+    eprintln!("HIKARISUB_CRASH_TEST={how}");
+    match how {
+        "hang" => cx
+            .spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.update(|_| std::thread::sleep(Duration::from_secs(15)));
+            })
+            .detach(),
+        "abort" => std::process::abort(),
+        "rust-panic" => panic!("HIKARISUB_CRASH_TEST=rust-panic"),
+        _ => {}
+    }
 }
 
 mod open {
@@ -150,24 +151,169 @@ pub(super) fn has_reports(cx: &App) -> bool {
     cx.has_global::<CrashUi>()
 }
 
+pub(super) fn attachments_folder(cx: &App) -> Option<PathBuf> {
+    cx.has_global::<CrashUi>()
+        .then(|| cx.global::<CrashUi>().attachments.clone())
+}
+
 /// Runs `f` on the crash-report model, then puts whatever it copied on the clipboard.
 pub(super) fn with_reports<R>(
     cx: &mut App,
-    f: impl FnOnce(&mut Reports, &dyn TelemetrySink) -> R,
+    f: impl FnOnce(&mut Reports, &mut dyn TelemetrySink) -> R,
 ) -> Option<R> {
     let (reports, copied) = cx
         .try_global::<CrashUi>()
         .map(|c| (Rc::clone(&c.reports), Rc::clone(&c.copied)))?;
-    let result = f(&mut reports.borrow_mut(), &NoTelemetry);
+    let mut sink = telemetry::report_sink(cx);
+    let result = f(&mut reports.borrow_mut(), &mut sink);
     if let Some(text) = copied.borrow_mut().take() {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
+    telemetry::finish_report_sink(sink, cx, report_finished);
     Some(result)
 }
 
 pub(super) fn peek<R>(cx: &App, f: impl FnOnce(&Reports, &dyn TelemetrySink) -> R) -> Option<R> {
     let reports = cx.try_global::<CrashUi>()?.reports.borrow();
-    Some(f(&reports, &NoTelemetry))
+    Some(f(&reports, &telemetry::report_sink(cx)))
+}
+
+pub(crate) fn telemetry_active_changed(active: bool, cx: &mut App) {
+    if let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) {
+        reports.borrow_mut().telemetry_active_changed(active);
+    }
+}
+
+fn notice(
+    level: ToastLevel,
+    title: SharedString,
+    text: SharedString,
+    actions: Vec<ToastButton>,
+    cx: &mut App,
+) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    toasts.update(cx, |host, cx| {
+        host.push_notice_with_actions(level, title, text, actions, cx);
+    });
+}
+
+fn open_crash_report_settings(cx: &mut App) {
+    hikari_settings_ui::open_settings_page("updates", false, cx);
+}
+
+fn report_finished(ok: bool, cx: &mut App) {
+    let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
+        return;
+    };
+    let Some(done) = reports.borrow_mut().finish_report_send(ok) else {
+        return;
+    };
+    let failed = if done.source == START {
+        tr(cx, "reports-the-crash-report-could-not-6a1c14a3")
+    } else {
+        tr(cx, "reports-the-crash-report-could-not-042f03f0")
+    };
+    let source = done.source.clone();
+    if done.automatic {
+        if ok {
+            let title = if done.kind == FREEZE {
+                tr(cx, "reports-hikarisub-stopped-responding-a-freeze")
+            } else {
+                tr(cx, "reports-hikarisub-closed-unexpectedly-a-crash")
+            };
+            let kind = done.kind.clone();
+            notice(
+                ToastLevel::Info,
+                title,
+                tr(cx, "reports-always-send-crash-reports-is-ed07951a"),
+                vec![
+                    ToastButton::new(
+                        "reports-show-report",
+                        Some(Arc::new(move |cx: &mut App| {
+                            CrashReportWindow::open_kind(SENT, &kind, cx);
+                        })),
+                    ),
+                    ToastButton::new(
+                        "reports-settings",
+                        Some(Arc::new(open_crash_report_settings)),
+                    ),
+                ],
+                cx,
+            );
+        } else {
+            let actions = source_of(&source)
+                .map(|source| {
+                    ToastButton::new(
+                        "reports-show-report",
+                        Some(Arc::new(move |cx: &mut App| {
+                            CrashReportWindow::open(source, cx);
+                        })),
+                    )
+                })
+                .into_iter()
+                .collect();
+            notice(
+                ToastLevel::Warning,
+                tr(cx, "reports-send-report"),
+                failed,
+                actions,
+                cx,
+            );
+        }
+        return;
+    }
+    if ok {
+        notice(
+            ToastLevel::Info,
+            tr(cx, "reports-crash-report-sent-thank-you"),
+            SharedString::default(),
+            Vec::new(),
+            cx,
+        );
+        return;
+    }
+    let note = cx
+        .try_global::<CrashUi>()
+        .map(|c| c.last_note.borrow().clone())
+        .unwrap_or_default();
+    let actions = source_of(&source)
+        .map(|source| {
+            let retry_note = note.clone();
+            vec![
+                ToastButton::new(
+                    "reports-try-again",
+                    Some(Arc::new(move |cx: &mut App| {
+                        with_reports(cx, |reports, telemetry| {
+                            reports.send(telemetry, source, &retry_note)
+                        });
+                    })),
+                ),
+                ToastButton::new(
+                    "reports-open-github-issue",
+                    Some(Arc::new(move |cx: &mut App| {
+                        open_issue(source, &note, cx);
+                    })),
+                ),
+            ]
+        })
+        .unwrap_or_default();
+    notice(
+        ToastLevel::Warning,
+        tr(cx, "reports-send-report"),
+        failed,
+        actions,
+        cx,
+    );
+}
+
+fn source_of(source: &str) -> Option<&'static str> {
+    match source {
+        START => Some(START),
+        FREEZE => Some(FREEZE),
+        _ => None,
+    }
 }
 
 pub(super) fn set_current_file(file: Option<PathBuf>, cx: &App) {
@@ -185,22 +331,30 @@ pub(crate) fn freeze_sink(cx: &App) -> RecoveryCallback {
     })
 }
 
-fn notice(level: ToastLevel, text: SharedString, cx: &mut App) {
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(10)), cx);
-        });
-    }
+pub(crate) fn ai_component_rolled_back(version: &str, reason: &str, cx: &mut App) -> bool {
+    telemetry::with_analytics(cx, |analytics| {
+        let versions = analytics.ai_versions();
+        analytics.ai_component_rolled_back(version, reason, &versions);
+    });
+    let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
+        return false;
+    };
+    let mut sink = telemetry::report_sink(cx);
+    let sent = reports
+        .borrow()
+        .ai_component_failed(&mut sink, version, reason);
+    telemetry::finish_report_sink(sink, cx, |_, _| {});
+    sent
 }
 
 fn freeze_recovered(record: CrashRecord, cx: &mut App) {
     let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
         return;
     };
-    let Some(seconds) = reports
-        .borrow_mut()
-        .freeze_recovered(&mut NoTelemetry, record)
-    else {
+    let mut sink = telemetry::report_sink(cx);
+    let seconds = reports.borrow_mut().freeze_recovered(&mut sink, record);
+    telemetry::finish_report_sink(sink, cx, report_finished);
+    let Some(seconds) = seconds else {
         return;
     };
     let title = tr_count(
@@ -209,22 +363,18 @@ fn freeze_recovered(record: CrashRecord, cx: &mut App) {
         i64::from(seconds),
         &[],
     );
-    let text = tr(cx, "reports-it-works-again-send-a");
-    let message = SharedString::from(format!("{title}\n{text}"));
-    if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-        toasts.update(cx, |host, cx| {
-            host.push_with_action(
-                ToastLevel::Warning,
-                message,
-                None,
-                Some("reports-report-ff602d80".into()),
-                Some(std::sync::Arc::new(|cx: &mut App| {
-                    CrashReportWindow::open(FREEZE, cx)
-                })),
-                cx,
-            );
-        });
-    }
+    notice(
+        ToastLevel::Warning,
+        title,
+        tr(cx, "reports-it-works-again-send-a"),
+        vec![ToastButton::new(
+            "reports-report-ff602d80",
+            Some(Arc::new(|cx: &mut App| {
+                CrashReportWindow::open(FREEZE, cx);
+            })),
+        )],
+        cx,
+    );
 }
 
 /// Offers the report a crash or freeze left, once the main window shows; Qt's `crashReports.started`.
@@ -232,19 +382,22 @@ pub(crate) fn started(cx: &mut App) {
     let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
         return;
     };
-    reports
-        .borrow_mut()
-        .started(&mut NoTelemetry, hikari_os_package(), 1, 1.0, "editing");
-    let always = cx.try_global::<SettingsHandle>().is_some_and(|s| {
-        s.0.read(cx)
-            .boolean(hikari_crash_report::ALWAYS_SEND_SETTING, WindowId(0))
-    });
-    if !reports.borrow().pending().is_empty() && !(always && NoTelemetry.can_send_reports()) {
+    let facts = telemetry::start_facts(cx);
+    let mut sink = telemetry::report_sink(cx);
+    let auto_sending = reports.borrow_mut().started(
+        &mut sink,
+        &facts.package,
+        facts.screens,
+        facts.scale,
+        &facts.layout,
+    );
+    telemetry::finish_report_sink(sink, cx, report_finished);
+    if !auto_sending && !reports.borrow().pending().is_empty() {
         CrashReportWindow::open(START, cx);
     }
 }
 
-fn hikari_os_package() -> &'static str {
+pub(crate) fn usage_package() -> &'static str {
     match hikari_package_info::detect_current_package_kind().kind {
         hikari_package_info::PackageKind::NsisUser
         | hikari_package_info::PackageKind::NsisMachine => "installer",
@@ -328,19 +481,53 @@ pub(crate) struct CrashReportWindow {
     source: &'static str,
     kind: String,
     expanded: bool,
+    note: Entity<TextareaState>,
+    work: Option<UnsavedWork>,
+    work_height: f32,
+    _subscriptions: [Subscription; 3],
+}
+
+#[derive(PartialEq)]
+struct UnsavedWork {
+    detail: SharedString,
+    restorable: bool,
+    has_autosaves: bool,
+}
+
+impl UnsavedWork {
+    fn left(source: &str, cx: &App) -> Option<Self> {
+        let offer = super::session::startup_offer(cx);
+        (source == START && offer["kind"] == "crash").then(|| Self {
+            detail: offer["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
+            restorable: offer["restorable"] == true,
+            has_autosaves: offer["autosave_count"].as_u64() > Some(0),
+        })
+    }
 }
 
 impl CrashReportWindow {
     pub(crate) fn open(source: &'static str, cx: &mut App) {
+        Self::open_kind(source, "", cx);
+    }
+
+    pub(crate) fn open_kind(source: &'static str, kind: &str, cx: &mut App) {
         let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) else {
             return;
         };
-        let kind = if source == FREEZE {
+        let kind = if !kind.is_empty() {
+            kind.to_owned()
+        } else if source == FREEZE {
             FREEZE.to_owned()
         } else {
             reports.borrow().pending().to_owned()
         };
-        let title = if kind == "crash" {
+        let title = if source == SENT {
+            tr(cx, "reports-crash-report")
+        } else if kind == "crash" {
             tr(cx, "reports-hikarisub-closed-unexpectedly")
         } else if source == FREEZE {
             tr(cx, "reports-report-a-freeze")
@@ -350,15 +537,46 @@ impl CrashReportWindow {
         let spec = DialogSpec {
             id: "crashReport",
             title,
-            width: 620.0,
-            height: 330.0,
+            width: CRASH_SIZE.0,
+            height: CRASH_SIZE.1,
             resizable: false,
             activate: true,
         };
+        let placeholder = if kind == "crash" {
+            tr(cx, "reports-what-were-you-doing-when-fd8d0970")
+        } else {
+            tr(cx, "reports-what-were-you-doing-when-0eeebbe4")
+        };
         open_dialog(spec, cx, move |window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus, cx);
-            window.on_window_should_close(cx, |_, cx| {
+            let note = super::report_issue::text_area_state(placeholder, window, cx);
+            let note_events = cx.subscribe_in(
+                &note,
+                window,
+                |_: &mut Self, input, event: &InputEvent, window, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let limit = Reports::note_limit();
+                    let text = input.read(cx).value();
+                    if text.chars().count() > limit {
+                        let kept: String = text.chars().take(limit).collect();
+                        input.update(cx, |input, cx| input.set_value(kept, window, cx));
+                    }
+                    cx.notify();
+                },
+            );
+            let offer_events = super::session::observe_startup_offer(cx, Self::refresh_work);
+            let activation = cx.observe_window_activation(window, |this: &mut Self, _, cx| {
+                this.refresh_work(cx);
+            });
+            if source == SENT {
+                window.focus(&focus, cx);
+            } else {
+                let note_focus = note.read(cx).focus_handle(cx);
+                window.focus(&note_focus, cx);
+            }
+            window.on_window_should_close(cx, move |_, cx| {
                 dismiss_unanswered(source, cx);
                 true
             });
@@ -366,13 +584,110 @@ impl CrashReportWindow {
                 focus,
                 source,
                 kind,
-                expanded: false,
+                expanded: source == SENT,
+                note,
+                work: UnsavedWork::left(source, cx),
+                work_height: 0.0,
+                _subscriptions: [note_events, offer_events, activation],
             }
         });
     }
 }
 
+impl CrashReportWindow {
+    fn refresh_work(&mut self, cx: &mut Context<Self>) {
+        let work = UnsavedWork::left(self.source, cx);
+        if work != self.work {
+            self.work = work;
+            cx.notify();
+        }
+    }
+
+    fn work_section(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let work = self.work.as_ref()?;
+        let p = palette(cx);
+        let mut row = div()
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .children(icon(
+                "last-session",
+                16.0,
+                p.raw_text,
+                p.raw_accent,
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_w_0().child(work.detail.clone()));
+        if work.restorable {
+            row = row.child(icon_text_button(
+                "crashReportRestore",
+                "last-session",
+                tr(cx, "session-restore-session"),
+                true,
+                window,
+                cx,
+                |_, _, cx| run("app.startup_offer.restore", cx),
+            ));
+        }
+        if work.has_autosaves {
+            row = row.child(icon_text_button(
+                "crashReportAutosaves",
+                "autosave",
+                tr(cx, "session-autosaves-924803ce"),
+                true,
+                window,
+                cx,
+                |_, _, cx| run("GLOBAL_OPEN_AUTO_SAVE", cx),
+            ));
+        }
+        let weak = cx.weak_entity();
+        let measured = canvas(
+            move |bounds, _, cx| {
+                let height = f32::from(bounds.size.height).ceil();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.work_height != height {
+                            this.work_height = height;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        );
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(BODY_GAP))
+                .child(section_head(tr(cx, "reports-your-work"), None, cx))
+                .child(row)
+                .child(measured.absolute().size_full())
+                .into_any_element(),
+        )
+    }
+}
+
+fn run(command: &'static str, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = CommandRegistry::dispatch_global(command, &Value::Null, None, cx);
+    });
+}
+
+const CRASH_SIZE: (f32, f32) = (620.0, 280.0);
+const BODY_GAP: f32 = 12.0;
+const NOTE_HEIGHT: f32 = 56.0;
+const CONTENTS_HEIGHT: f32 = 220.0;
+const CONTENTS_EXTRA: f32 = 8.0 + CONTENTS_HEIGHT + 8.0 + 18.0;
+const REPORT_SECTION: f32 = 6.0 + 18.0 + 4.0 + 1.0 + 12.0 + NOTE_HEIGHT + 12.0;
+
 fn dismiss_unanswered(source: &str, cx: &mut App) {
+    if source == SENT {
+        return;
+    }
     if let Some(reports) = cx.try_global::<CrashUi>().map(|c| Rc::clone(&c.reports)) {
         reports.borrow_mut().dismiss(source);
     }
@@ -410,12 +725,26 @@ impl Render for CrashReportWindow {
         };
         let crashed = self.kind == "crash";
         let source = self.source;
-        let (when, seconds, report_text) = {
+        let sent = source == SENT;
+        let note_text = self.note.read(cx).value().to_string();
+        let (when, seconds, report_text, sending) = {
             let r = reports.borrow();
-            (r.when(source), r.seconds(source), r.text(source, ""))
+            (
+                r.when(source),
+                r.seconds(source),
+                if sent {
+                    r.sent_text().to_owned()
+                } else {
+                    r.text(source, &note_text)
+                },
+                r.sending(),
+            )
         };
+        let can_send = telemetry::report_sink(cx).can_send_reports();
         let when = when_text(when, cx);
-        let headline = if crashed {
+        let headline = if sent {
+            tr(cx, "reports-a-crash-report-was-sent")
+        } else if crashed {
             tr_args(cx, "reports-hikarisub-crashed", &[("arg1", when)])
         } else if source == FREEZE {
             tr_count(
@@ -431,7 +760,9 @@ impl Render for CrashReportWindow {
                 &[("arg1", when)],
             )
         };
-        let subline = if crashed {
+        let subline = if sent {
+            tr(cx, "reports-always-send-crash-reports-is-4d175a72")
+        } else if crashed {
             tr(cx, "reports-a-report-helps-find-the")
         } else if source == FREEZE {
             tr(cx, "reports-it-works-again-a-report")
@@ -468,57 +799,70 @@ impl Render for CrashReportWindow {
             tr(cx, "reports-freeze-record-system-settings-last")
         };
         let expanded = self.expanded;
+        let height = px(CRASH_SIZE.1 + if expanded { CONTENTS_EXTRA } else { 0.0 }
+            - if sent { REPORT_SECTION } else { 0.0 }
+            + self
+                .work
+                .as_ref()
+                .map_or(0.0, |_| self.work_height + BODY_GAP));
+        if window.bounds().size.height != height {
+            window.resize(gpui::size(window.bounds().size.width, height));
+        }
         let entity = cx.entity().downgrade();
-        let mut contents = div().flex().flex_col().gap(px(6.0)).child(
-            div()
-                .id("crashReportContents")
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    let _ = entity.update(cx, |this, cx| {
-                        this.expanded = !this.expanded;
-                        cx.notify();
-                    });
-                })
-                .child(div().child(if expanded { "▾" } else { "▸" }))
-                .child(div().child(tr(cx, "reports-what-the-report-contains")))
-                .child(div().text_color(p.muted).child(summary)),
-        );
+        let mut toggle = div()
+            .id("crashReportContents")
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .min_h(px(20.0))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    this.expanded = !this.expanded;
+                    cx.notify();
+                });
+            });
+        let chevron = if expanded {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        };
+        if let Some(glyph) = icon(chevron, 16.0, p.raw_text, p.raw_text, window, cx) {
+            toggle = toggle.child(glyph);
+        }
+        toggle = toggle
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(tr(cx, "reports-what-the-report-contains")),
+            )
+            .child(div().ml(px(4.0)).text_color(p.muted).child(summary));
+        let mut contents = div().flex().flex_col().gap(px(8.0)).child(toggle);
         if expanded {
             let copy_text = report_text.clone();
-            let mut copy = div()
-                .id("crashReportCopy")
-                .absolute()
-                .top(px(4.0))
-                .right(px(16.0))
-                .p(px(4.0))
-                .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
+            let copy = Button::new("crashReportCopy", "")
+                .icon("edit-copy")
+                .tooltip(tr(cx, "reports-copy-the-report"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()))
                 });
-            if let Some(glyph) = icon("edit-copy", 16.0, p.raw_text, p.raw_accent, window, cx) {
-                copy = copy.child(glyph);
-            }
             contents = contents
                 .child(
                     div()
                         .relative()
-                        .h(px(220.0))
+                        .h(px(CONTENTS_HEIGHT))
                         .child(
                             field_box(cx)
                                 .id("crashReportText")
                                 .size_full()
-                                .p(px(6.0))
+                                .px(px(8.0))
+                                .py(px(6.0))
                                 .overflow_y_scroll()
                                 .font_family("monospace")
-                                .text_size(px(12.0))
+                                .text_size(px(BODY_TEXT_PX))
                                 .child(SharedString::from(report_text)),
                         )
-                        .child(copy),
+                        .child(div().absolute().top(px(4.0)).right(px(4.0)).child(copy)),
                 )
                 .child(
                     div()
@@ -527,61 +871,116 @@ impl Render for CrashReportWindow {
                 );
         }
 
-        let github = plain_button(
-            "crashReportGitHub",
-            tr(cx, "reports-open-github-issue"),
-            true,
-            cx,
-            {
-                let reports = Rc::clone(&reports);
-                move |_, window, cx| {
-                    let result = reports.borrow_mut().open_on_github(source, "");
-                    match result {
-                        Some(r) if r.opened => {
-                            if !r.complete {
-                                notice(
-                                    ToastLevel::Warning,
-                                    tr(cx, "reports-the-report-is-too-long-d0943502"),
-                                    cx,
-                                );
-                            }
-                            window.remove_window();
-                        }
-                        _ => notice(
-                            ToastLevel::Warning,
-                            tr(cx, "reports-the-browser-did-not-open"),
-                            cx,
-                        ),
-                    }
-                }
-            },
-        );
-        let dont = plain_button(
-            "crashReportDontSend",
-            tr(cx, "reports-don-t-send"),
-            true,
-            cx,
-            {
-                move |_, window, cx| {
-                    dismiss_unanswered(source, cx);
-                    window.remove_window();
-                }
-            },
-        );
-        dialog_chrome(
-            DialogChrome {
-                body: vec![
-                    header.into_any_element(),
-                    section_head(
-                        tr(cx, "reports-report-b42f8907"),
-                        Some(tr(cx, "reports-nothing-is-sent-until-you")),
+        let mut body = vec![header.into_any_element()];
+        body.extend(self.work_section(window, cx));
+        let mut leading = Vec::new();
+        let mut buttons = Vec::new();
+        if sent {
+            buttons.push(
+                primary_button(
+                    "crashReportClose",
+                    tr(cx, "reports-close"),
+                    true,
+                    cx,
+                    |_, window, _| window.remove_window(),
+                )
+                .into_any_element(),
+            );
+        } else {
+            body.push(
+                section_head(
+                    tr(cx, "reports-report-b42f8907"),
+                    Some(tr(cx, "reports-nothing-is-sent-until-you")),
+                    cx,
+                )
+                .into_any_element(),
+            );
+            body.push(
+                div()
+                    .w_full()
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        window.focus_prev(cx);
+                        cx.stop_propagation();
+                    })
+                    .child(super::report_issue::text_area(
+                        "reports-note",
+                        &self.note,
+                        NOTE_HEIGHT,
+                        tr(cx, "reports-note"),
+                        window,
                         cx,
+                    ))
+                    .into_any_element(),
+            );
+            if can_send {
+                let always = cx.try_global::<SettingsHandle>().is_some_and(|s| {
+                    s.0.read(cx)
+                        .boolean(hikari_crash_report::ALWAYS_SEND_SETTING, WindowId(0))
+                });
+                let toggle_always = move |cx: &mut App| {
+                    if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
+                        settings.update(cx, |s, cx| {
+                            let _ = s.set(hikari_crash_report::ALWAYS_SEND_SETTING, !always, cx);
+                        });
+                    }
+                };
+                leading.push(
+                    div()
+                        .id("crashReportAlwaysSend")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .cursor_pointer()
+                        .child(check_box("crashReportAlwaysSendBox", always, cx, |_| {}))
+                        .child(tr(cx, "reports-always-send-crash-reports"))
+                        .on_click(move |_, _, cx| toggle_always(cx))
+                        .into_any_element(),
+                );
+                let note = note_text.clone();
+                buttons.push(
+                    primary_button(
+                        "crashReportSend",
+                        tr(cx, "reports-send-report"),
+                        !sending,
+                        cx,
+                        move |_, window, cx| send_report(source, &note, window, cx),
                     )
                     .into_any_element(),
-                    contents.into_any_element(),
-                ],
-                leading: Vec::new(),
-                buttons: vec![github.into_any_element(), dont.into_any_element()],
+                );
+            }
+            let note = note_text.clone();
+            buttons.push(
+                plain_button(
+                    "crashReportGitHub",
+                    tr(cx, "reports-open-github-issue"),
+                    true,
+                    cx,
+                    move |_, window, cx| open_on_github(source, &note, window, cx),
+                )
+                .into_any_element(),
+            );
+            buttons.push(
+                plain_button(
+                    "crashReportDontSend",
+                    tr(cx, "reports-don-t-send"),
+                    true,
+                    cx,
+                    move |_, window, cx| {
+                        dismiss_unanswered(source, cx);
+                        window.remove_window();
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+        body.push(contents.into_any_element());
+        let note = note_text;
+        let note_focus = self.note.read(cx).focus_handle(cx);
+        dialog_chrome(
+            DialogChrome {
+                body,
+                leading,
+                buttons,
                 flush: false,
             },
             &self.focus,
@@ -590,8 +989,66 @@ impl Render for CrashReportWindow {
                 dismiss_unanswered(source, cx);
                 window.remove_window();
             },
-            |_, _| {},
+            move |window, cx| {
+                if note_focus.is_focused(window) {
+                    return;
+                }
+                if sent {
+                    window.remove_window();
+                } else if can_send {
+                    if !sending {
+                        send_report(source, &note, window, cx);
+                    }
+                } else {
+                    open_on_github(source, &note, window, cx);
+                }
+            },
         )
+    }
+}
+
+fn send_report(source: &'static str, note: &str, window: &mut Window, cx: &mut App) {
+    if let Some(ui) = cx.try_global::<CrashUi>() {
+        *ui.last_note.borrow_mut() = note.to_owned();
+    }
+    if with_reports(cx, |reports, telemetry| {
+        reports.send(telemetry, source, note)
+    }) == Some(true)
+    {
+        window.remove_window();
+    }
+}
+
+fn open_issue(source: &'static str, note: &str, cx: &mut App) -> bool {
+    match with_reports(cx, |reports, _| reports.open_on_github(source, note)).flatten() {
+        Some(r) if r.opened => {
+            if !r.complete {
+                notice(
+                    ToastLevel::Info,
+                    tr(cx, "reports-open-github-issue"),
+                    tr(cx, "reports-the-report-is-too-long-238713f8"),
+                    Vec::new(),
+                    cx,
+                );
+            }
+            true
+        }
+        _ => {
+            notice(
+                ToastLevel::Warning,
+                tr(cx, "reports-open-github-issue"),
+                tr(cx, "reports-the-browser-did-not-open"),
+                Vec::new(),
+                cx,
+            );
+            false
+        }
+    }
+}
+
+fn open_on_github(source: &'static str, note: &str, window: &mut Window, cx: &mut App) {
+    if open_issue(source, note, cx) {
+        window.remove_window();
     }
 }
 

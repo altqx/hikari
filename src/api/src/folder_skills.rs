@@ -20,7 +20,7 @@ pub enum SkillOrigin {
 impl SkillOrigin {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Mine => "mine",
+            Self::Mine => "yours",
             Self::Project => "project",
         }
     }
@@ -44,7 +44,7 @@ pub struct SkillReport {
 
 pub trait SkillHost: Send + Sync {
     fn skills(&self, project: &Path) -> Vec<SkillFolder>;
-    fn read(&self, project: &Path, skill: &str, file: &str, at_most: usize) -> Option<String>;
+    fn read(&self, project: &Path, skill: &str, file: &str, at_most: usize) -> Option<Vec<u8>>;
 }
 
 /// Validates an Agent Skills folder name (`1..=64` of `a-z`/`0-9` separated by single `-`).
@@ -85,13 +85,13 @@ fn open_nofollow(path: &Path) -> Option<File> {
     }
 }
 
-fn read_at_most(path: &Path, at_most: usize) -> Option<String> {
+fn read_at_most(path: &Path, at_most: usize) -> Option<Vec<u8>> {
     let mut file = open_nofollow(path)?;
     let mut small = [0u8; 1024];
     let first_want = small.len().min(at_most);
     let first_n = file.read(&mut small[..first_want]).ok()?;
     if first_n < first_want || first_n == at_most {
-        return String::from_utf8(small[..first_n].to_vec()).ok();
+        return Some(small[..first_n].to_vec());
     }
     let mut out = Vec::with_capacity(at_most.min(8192));
     out.extend_from_slice(&small[..first_n]);
@@ -107,7 +107,7 @@ fn read_at_most(path: &Path, at_most: usize) -> Option<String> {
             break;
         }
     }
-    String::from_utf8(out).ok()
+    Some(out)
 }
 
 fn real_dir(path: &Path) -> bool {
@@ -411,7 +411,10 @@ impl FolderSkills {
     }
 
     pub fn offers(&self, skill: &str) -> bool {
-        let Some(text) = self.read(skill, SKILL_FILE, MAX_SKILL_MD_BYTES + 1) else {
+        let Some(text) = self
+            .read(skill, SKILL_FILE, MAX_SKILL_MD_BYTES + 1)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        else {
             return false;
         };
         text.len() <= MAX_SKILL_MD_BYTES && check_skill(skill, &text).problem == SkillProblem::None
@@ -437,7 +440,8 @@ impl FolderSkills {
             if !is_skill_name(&name) {
                 report.check.problem = SkillProblem::NotASkillName;
             } else if let Some(skill) = self.load_folder(name.clone(), &path) {
-                let text = read_at_most(&path.join(SKILL_FILE), MAX_SKILL_MD_BYTES + 1);
+                let text = read_at_most(&path.join(SKILL_FILE), MAX_SKILL_MD_BYTES + 1)
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
                 report.check = match text {
                     Some(t) if t.len() <= MAX_SKILL_MD_BYTES => check_skill(&name, &t),
                     _ => SkillCheck {
@@ -456,7 +460,7 @@ impl FolderSkills {
         out
     }
 
-    pub fn read(&self, skill: &str, file: &str, at_most: usize) -> Option<String> {
+    pub fn read(&self, skill: &str, file: &str, at_most: usize) -> Option<Vec<u8>> {
         if !is_skill_name(skill) {
             return None;
         }
@@ -543,7 +547,7 @@ impl SkillHost for SkillTiers {
         out
     }
 
-    fn read(&self, project: &Path, skill: &str, file: &str, at_most: usize) -> Option<String> {
+    fn read(&self, project: &Path, skill: &str, file: &str, at_most: usize) -> Option<Vec<u8>> {
         if !is_skill_name(skill) {
             return None;
         }
@@ -560,16 +564,12 @@ impl SkillHost for SkillTiers {
                         path.push(SKILL_FILE);
                         if let Some(mut skill_md) = read_at_most(&path, MAX_SKILL_MD_BYTES + 1)
                             && skill_md.len() <= MAX_SKILL_MD_BYTES
-                            && check_skill(skill, &skill_md).problem == SkillProblem::None
+                            && std::str::from_utf8(&skill_md).is_ok_and(|text| {
+                                check_skill(skill, text).problem == SkillProblem::None
+                            })
                         {
                             if file == SKILL_FILE {
-                                if skill_md.len() > at_most {
-                                    let mut cut = at_most;
-                                    while !skill_md.is_char_boundary(cut) {
-                                        cut -= 1;
-                                    }
-                                    skill_md.truncate(cut);
-                                }
+                                skill_md.truncate(at_most);
                                 return Some(skill_md);
                             }
                             path.pop();

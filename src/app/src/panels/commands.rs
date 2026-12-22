@@ -6,8 +6,8 @@ use hikari_shell::menu_ids::{
     PANEL_MENU_FLOAT, PANEL_MENU_MOVE, PANEL_MENU_OUT_OF_SIDE_BAR, PANEL_MENU_SIDE_BAR_LEFT,
     PANEL_MENU_SIDE_BAR_RIGHT, PANEL_MENU_TAB_LEFT, PANEL_MENU_TAB_RIGHT,
     PANEL_MENU_TO_LEFT_SIDE_BAR, PANEL_MENU_TO_RIGHT_SIDE_BAR, VIEW_LAYOUT_MANAGE,
-    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_PANEL_IDS,
-    VIEW_RESET_SIDE_BARS, panel_close_command, panel_float_command, panel_show_command,
+    VIEW_LAYOUT_RESET, VIEW_LAYOUT_RESTORE_PREVIOUS, VIEW_LAYOUT_SAVE_AS, VIEW_RESET_SIDE_BARS,
+    panel_close_command, panel_float_command, panel_show_command,
 };
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
@@ -106,7 +106,7 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 12] = [
+const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
@@ -119,6 +119,11 @@ const PANEL_COMMANDS: [PanelCommand; 12] = [
     )
     .needs_file(),
     PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
+    PanelCommand::new(
+        "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
+        ids::POSTPROCESSOR,
+        Opens::Show,
+    ),
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
         .needs_file()
         .lane_handler_wins(),
@@ -370,7 +375,7 @@ pub(super) fn register(cx: &mut App) {
             reg.set_availability(command.id, move |cx| command.availability(cx));
         }
 
-        for panel in VIEW_PANEL_IDS {
+        for panel in super::view_menu::panels() {
             let show = panel_show_command(panel);
             ensure(reg, &show);
             reg.register_handler(&show, move |_, _, cx| {
@@ -584,8 +589,10 @@ fn register_panel_menu(reg: &mut CommandRegistry) {
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;
+    use gpui::Keystroke;
     use hikari_ass::load_ass;
     use hikari_document::Document;
+    use hikari_panel_grid::GridPanelView;
     use hikari_plugins_ui::PluginRuntimeGlobal;
     use hikari_shell::SettingsHandle;
 
@@ -598,7 +605,7 @@ mod tests {
             session.update(|cx| {
                 let plugin_runtime = PluginRuntimeGlobal::new(None);
                 let services = build_service_registry(&plugin_runtime, None);
-                install_standard_globals(cx, None, None, services, plugin_runtime);
+                install_standard_globals(cx, None, services, plugin_runtime);
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 settings.update(cx, |settings, cx| {
                     settings
@@ -650,6 +657,42 @@ mod tests {
             assert!(
                 !session.update(|cx| panel_shown(ids::SEARCH, cx)),
                 "Find and replace closes the panel that has the keys"
+            );
+
+            assert!(run("GLOBAL_SHOW_GRID")?);
+            let (send, page) = std::sync::mpsc::channel();
+            session.update_window(window, |_, window, cx| {
+                let grid = dock(cx).and_then(|dock| {
+                    let view = dock.read(cx).catalog().get(ids::GRID)?.any_view();
+                    view.downcast::<GridPanelView>().ok()
+                });
+                grid.expect("the Grid panel").update(cx, |_, cx| {
+                    crate::lifecycle::find_guide_page(Some(window), cx, move |_, id, _| {
+                        send.send(id.to_owned()).unwrap();
+                    });
+                });
+            })?;
+            assert_eq!(
+                page.try_recv().as_deref(),
+                Ok("Grid"),
+                "Help asked for by the Grid's own key handler opens the Grid page"
+            );
+
+            let float = session.update_window(window, |_, window, cx| {
+                let dock = dock(cx).expect("the window has a dock");
+                DockWorkspace::toggle_floating(&dock, ids::AUDIO, window, cx)
+            })?;
+            assert!(float.await.expect("Audio floats"));
+            session.update(|cx| {
+                let dock = dock(cx).expect("the window has a dock").read(cx);
+                let floated = dock.floating_host().read(cx).floating_window(ids::AUDIO);
+                floated.expect("a window").update(cx, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse("ctrl-h").unwrap(), cx);
+                })
+            })?;
+            assert!(
+                session.update(|cx| panel_shown(ids::SEARCH, cx)),
+                "Replace pressed in a floated panel opens in the main window"
             );
             Ok(())
         })

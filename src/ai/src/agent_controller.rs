@@ -478,6 +478,7 @@ impl AgentController {
         if want_on == self.on() {
             return;
         }
+        let mut latest = None;
         {
             let mut st = self.state.lock().expect("agent ctrl");
             for list in st.agent_models.values_mut() {
@@ -553,8 +554,12 @@ impl AgentController {
                     }
                 }));
 
+                latest = threads.threads().first().map(|t| t.id.clone());
                 st.threads = Some(threads);
             }
+        }
+        if let Some(id) = latest {
+            self.select(id);
         }
         self.emit_switched();
         self.emit_models_changed();
@@ -866,12 +871,11 @@ impl AgentController {
             .expect("settings")
             .list(setting_ids::AI_MODELS_RECENT);
         let mut request = ModelPickerRequest {
-            groups: Vec::new(),
             recent,
             current: current.to_owned(),
             filter: filter.to_owned(),
-            empty_choice: None,
             settings_row: true,
+            ..ModelPickerRequest::default()
         };
         let offered = self.ai.offered_agents();
         let st = self.state.lock().expect("agent ctrl");
@@ -1294,13 +1298,14 @@ impl AgentController {
     pub fn select_line(&self, document: u64, line: u64) {
         if let Some(api) = self.host.api() {
             let caller = ApiCaller::new("agent-panel", "Agent panel", true);
-            let _ = api.call(
+            api.submit(
                 &caller,
                 "selection.set",
                 json!({
                     "document": document,
                     "selected": [line],
                 }),
+                Box::new(|_| ()),
             );
         }
     }
@@ -1407,7 +1412,7 @@ impl AgentController {
         if text.is_empty() {
             return false;
         }
-        fs::write(path, text.as_bytes()).is_ok()
+        hikari_settings::write_file_atomically(path, text.as_bytes(), None).is_ok()
     }
 
     pub fn project_instructions_file(&self, thread: &AgentThread) -> Option<PathBuf> {

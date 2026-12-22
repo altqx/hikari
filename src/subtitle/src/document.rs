@@ -431,6 +431,11 @@ impl<L: LinePayload> Document<L> {
         records + sections + payloads
     }
 
+    /// The Lines [`Self::take_touched`] would return, left in place.
+    pub fn touched(&self) -> &BTreeSet<LineId> {
+        &self.touched.lines
+    }
+
     /// The Lines added, removed, changed or moved since the last call, or since this copy was made.
     pub fn take_touched(&mut self) -> Touched {
         std::mem::take(&mut self.touched)
@@ -561,6 +566,7 @@ impl<L: LinePayload> Document<L> {
             extradata: self.parts.extradata.clone(),
             next_line_id: self.parts.next_line_id,
             frame_rate: self.parts.frame_rate,
+            native: self.parts.native.clone(),
         })
     }
 

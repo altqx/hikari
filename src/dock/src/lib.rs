@@ -6,10 +6,12 @@ pub mod envelope;
 pub mod error;
 pub mod floating;
 pub mod focus;
+mod freed_space;
 pub mod geometry;
 mod group_header;
 pub mod header;
 pub mod panel;
+pub mod place;
 pub mod separator;
 pub mod sidebars;
 pub mod tabs;
@@ -47,6 +49,7 @@ pub use focus::{
     ESCAPE_KEEPS_FOCUS_PANELS, cycle_panels_in, order_panel_cycle, set_panel_initial_focus,
     set_tab_focus_marker, workspace_for_window,
 };
+pub use freed_space::set_space_sharing;
 pub use geometry::{
     DropZone, ResizeEdges, ScreenRect, drop_keeps_its_group, groups_by_nearness, mostly_on_screens,
     resized_from, whole_on_screen_at, whole_on_screens,
@@ -66,6 +69,7 @@ pub use panel::{
     find_panel_placement, panel_handle, register_catalog_panels, register_panel,
     register_window_catalog, unregister_window_catalog, window_catalog,
 };
+pub use place::PanelPlace;
 pub use separator::{
     DOCK_SEPARATOR_HANDLE_EXTENT, DOCK_SEPARATOR_THICKNESS, SeparatorCursor, SeparatorHit,
     SeparatorOrientation, SeparatorSegment, drag_separator_hit, hit_test_separators,

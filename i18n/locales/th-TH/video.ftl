@@ -269,12 +269,6 @@ video-cannot-create-videosource = ไม่สามารถสร้าง Vid
 
 video-cannot-convert-video-to-rgba = ไม่สามารถแปลงวิดีโอเป็น RGBA ได้
 
-# Play was pressed, but the player cannot open or decode this video; frames still show while paused
-video-this-video-can-t-be = ไม่สามารถเล่นวิดีโอนี้บนคอมพิวเตอร์เครื่องนี้ได้ เฟรมยังคงแสดงเมื่อหยุดชั่วคราว และยังเลื่อนตำแหน่งและก้าวทีละเฟรมได้
-
-# Play was pressed, but the player cannot decode this video's codec; %1 is the codec's name, for example AV1
-video-video-can-t-be-played = ไม่สามารถเล่นวิดีโอ { $arg1 } บนคอมพิวเตอร์เครื่องนี้ได้ เฟรมยังคงแสดงเมื่อหยุดชั่วคราว และยังเลื่อนตำแหน่งและก้าวทีละเฟรมได้
-
 # Title of the notice shown when Play cannot play the video
 video-play-video = เล่นวิดีโอ
 

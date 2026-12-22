@@ -1,23 +1,63 @@
 use gpui::App;
 use hikari_dock::{SideBarFrameState, SideBarSlot};
 use hikari_settings::{WindowId, ids as setting_ids};
-use hikari_shell::SettingsHandle;
+use hikari_shell::{SettingsChanged, SettingsEntity, SettingsHandle};
 use hikari_workspace::side_bars::{
     AiSideBarEdge, SideBar, SideBars, ai_side_bar_edge, ai_side_bar_edge_name, parse_side_bars,
     side_bars_json,
 };
 
 use super::saved::{qt_panel_name, rust_panel_name};
+use super::{Panels, dock, ids, registered};
 
-pub(super) fn read(defaults: SideBarFrameState, cx: &App) -> SideBarFrameState {
+fn ai_on_start(settings: &SettingsEntity) -> bool {
+    ai_side_bar_edge(&settings.text(setting_ids::APPEARANCE_AI_SIDE_BAR, WindowId(0)))
+        == AiSideBarEdge::Start
+}
+
+/// Swaps the side bars when Settings puts the AI side bar on the other edge.
+pub(super) fn follow_setting(cx: &mut App) {
+    let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) else {
+        return;
+    };
+    cx.subscribe(&settings, |settings, event: &SettingsChanged, cx| {
+        if !event.full_reload
+            && !event
+                .changed_ids
+                .contains(&setting_ids::APPEARANCE_AI_SIDE_BAR)
+        {
+            return;
+        }
+        let on_start = ai_on_start(settings.read(cx));
+        let follow = move |state: &mut SideBarFrameState| {
+            if state.ai_on_start != on_start {
+                state.swap();
+            }
+        };
+        if let Some((_, before)) = &mut cx.global_mut::<Panels>().before_node_effects {
+            follow(before);
+        }
+        let Some(dock) = dock(cx) else { return };
+        if dock.read(cx).sidebars().ai_on_start != on_start {
+            dock.update(cx, |dock, cx| {
+                let mut state = dock.sidebars().clone();
+                follow(&mut state);
+                dock.set_sidebars(state, cx);
+            });
+        }
+    })
+    .detach();
+}
+
+/// `by_qt_final`: the side bars were saved by qt-final, which has no Plugins panel.
+pub(super) fn read(defaults: SideBarFrameState, by_qt_final: bool, cx: &App) -> SideBarFrameState {
     let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.read(cx)) else {
         return defaults;
     };
-    let ai_on_start =
-        ai_side_bar_edge(&settings.text(setting_ids::APPEARANCE_AI_SIDE_BAR, WindowId(0)))
-            == AiSideBarEdge::Start;
+    let ai_on_start = ai_on_start(settings);
     let saved = parse_side_bars(&settings.text(setting_ids::WORKSPACE_SIDE_BARS, WindowId(0)));
-    from_qt(saved, ai_on_start, defaults)
+    let known = |panel: &str| ids::side_bar_may_hold(panel) && registered(panel, cx);
+    from_qt(saved, ai_on_start, defaults, by_qt_final, known)
 }
 
 pub(super) fn write(state: &SideBarFrameState, cx: &mut App) {
@@ -51,6 +91,8 @@ fn from_qt(
     saved: Option<SideBars>,
     ai_on_start: bool,
     mut defaults: SideBarFrameState,
+    by_qt_final: bool,
+    known: impl Fn(&str) -> bool,
 ) -> SideBarFrameState {
     let Some(saved) = saved else {
         if !ai_on_start {
@@ -58,35 +100,18 @@ fn from_qt(
         }
         return defaults;
     };
-    let known: Vec<String> = defaults
-        .left
-        .panels
-        .iter()
-        .chain(&defaults.right.panels)
-        .cloned()
-        .collect();
-    let in_saved = |panel: &str| {
-        saved
-            .first
-            .panels
-            .iter()
-            .chain(&saved.second.panels)
-            .any(|qt| rust_panel_name(qt) == panel)
-    };
+    let mut saved_panels = saved.first.panels.iter().chain(&saved.second.panels);
+    let lacks_plugins = by_qt_final && !saved_panels.any(|qt| rust_panel_name(qt) == ids::PLUGINS);
     let slot = |bar: &SideBar, default: &SideBarSlot| {
         let mut panels: Vec<String> = bar
             .panels
             .iter()
             .map(|qt| rust_panel_name(qt).to_owned())
-            .filter(|panel| known.contains(panel))
+            .filter(|panel| known(panel))
             .collect();
-        panels.extend(
-            default
-                .panels
-                .iter()
-                .filter(|panel| !in_saved(panel))
-                .cloned(),
-        );
+        if lacks_plugins && default.panels.iter().any(|panel| panel == ids::PLUGINS) {
+            panels.push(ids::PLUGINS.to_owned());
+        }
         let shown = rust_panel_name(&bar.shown);
         let active = panels
             .iter()
@@ -144,18 +169,18 @@ fn to_qt(state: &SideBarFrameState) -> SideBars {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ids;
     use super::*;
 
     #[test]
-    fn qt_final_side_bars_round_trip_with_new_panels_appended() {
+    fn side_bars_come_back_as_saved_and_qt_finals_gain_the_plugins_panel() {
+        let known = |panel: &str| panel != "Gone";
         let defaults = SideBarFrameState::with_defaults(
             &ids::AI_SIDE_BAR,
-            &[ids::EXPLORER, ids::SEARCH, ids::PLUGINS],
+            &[ids::EXPLORER, ids::SEARCH, ids::HISTORY, ids::PLUGINS],
             1280.0,
         );
-        let qtf = r#"{"first":{"panels":["Agent","Review"],"shown":"Agent","width":320,"hidden":true},"second":{"panels":["Explorer","Search","Gone"],"shown":"Search","width":300}}"#;
-        let state = from_qt(parse_side_bars(qtf), true, defaults.clone());
+        let qtf = r#"{"first":{"panels":["Agent","Review"],"shown":"Agent","width":320,"hidden":true},"second":{"panels":["Explorer","Log","Search","Gone"],"shown":"Search","width":300}}"#;
+        let state = from_qt(parse_side_bars(qtf), true, defaults.clone(), true, known);
         assert!(!state.left.open);
         assert_eq!(state.left.panels, [ids::AGENT, ids::REVIEW]);
         assert!(state.right.open);
@@ -163,12 +188,15 @@ mod tests {
         assert_eq!(state.right.active.as_deref(), Some(ids::SEARCH));
         assert_eq!(
             state.right.panels,
-            [ids::EXPLORER, ids::SEARCH, ids::PLUGINS]
+            [ids::EXPLORER, ids::LOG, ids::SEARCH, ids::PLUGINS]
         );
 
         let written = to_qt(&state);
         assert_eq!(written.first.panels, ["Agent", "Review"]);
-        assert_eq!(written.second.panels, ["Explorer", "Search", "Plugins"]);
+        assert_eq!(
+            written.second.panels,
+            ["Explorer", "Log", "Search", "Plugins"]
+        );
         assert_eq!(written.second.shown, "Search");
         assert!(written.first.hidden);
         assert_eq!(
@@ -176,8 +204,14 @@ mod tests {
             Some(written.clone())
         );
 
-        let ai_at_end = from_qt(Some(written), false, defaults);
+        let ours = r#"{"first":{"panels":["Agent"]},"second":{"panels":["Styles"]}}"#;
+        let restored = from_qt(parse_side_bars(ours), true, defaults.clone(), false, known);
+        assert_eq!(restored.left.panels, [ids::AGENT]);
+        assert_eq!(restored.right.panels, [ids::STYLES]);
+
+        let ai_at_end = from_qt(Some(written), false, defaults, true, known);
         assert_eq!(ai_at_end.right.panels, [ids::AGENT, ids::REVIEW]);
+        assert_eq!(ai_at_end.left.panels, state.right.panels);
         assert!(!ai_at_end.ai_on_start);
     }
 }

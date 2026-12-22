@@ -138,6 +138,21 @@ impl HostCallbacks for IpcCallbacks {
         Ok(())
     }
 
+    fn timer_schedule(&mut self, id: u64, ms: u32, repeating: bool) -> Result<(), String> {
+        let reply = self.roundtrip(&ServiceCall::TimerSchedule { id, ms, repeating })?;
+        if reply.ok {
+            Ok(())
+        } else {
+            Err(reply
+                .error
+                .map_or_else(|| "timer refused".into(), |e| e.message))
+        }
+    }
+
+    fn timer_cancel(&mut self, id: u64) {
+        let _ = self.roundtrip(&ServiceCall::TimerCancel { id });
+    }
+
     fn subscribe(&mut self, event: &str) -> Result<(), String> {
         if !self.bidirectional {
             return Ok(());

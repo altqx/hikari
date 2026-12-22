@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use gpui::{
@@ -8,18 +8,17 @@ use gpui::{
 use hikari_seams::{Point2D, VideoViewport};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    CommandRegistry, HotkeyWindow, Keymap, MediaSessionHandle, SettingsChanged, SettingsEntity,
-    VideoOverlayOutcome, VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind,
-    text_field_owns_key,
+    CommandRegistry, HotkeyWindow, Keymap, SettingsChanged, SettingsEntity, VideoOverlayOutcome,
+    VideoOverlayRegistry, VideoPointerEvent, VideoPointerKind, text_field_owns_key,
 };
 use hikari_subtitle::{Line, LineId, SubtitleFormat};
 use hikari_visual_tools::{
     AllTagsSetting, Family, Key, LastChange, LineWarning, Overlay, PointF, Pointer, PointerButton,
-    PointerKind, PointerShape, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
+    PointerKind, PointerShape, Renamed, Segment, SegmentEdit, ShapePreset, ToolNotice, ToolOption,
     ToolValue, ValueEdit, VideoView, VisualHost as _, VisualTool as LogicVisualTool,
-    default_all_tags, default_shape_presets, family_info, keys, line_warning, make_visual_tool,
-    rail_order,
+    default_all_tags, family_info, keys, line_warning, make_visual_tool, rail_order,
 };
+use hikari_workspace::list_files::ListFile;
 use serde_json::Value;
 
 use crate::host::{
@@ -60,13 +59,50 @@ pub struct VisualToolsHandle(pub Entity<VisualToolsController>);
 
 impl Global for VisualToolsHandle {}
 
+/// Tools that are not active, kept so each still has its options when it is chosen again.
+#[derive(Default)]
+struct ToolShelf(BTreeMap<Family, Box<dyn LogicVisualTool>>);
+
+impl ToolShelf {
+    fn take(&mut self, family: Family) -> Option<Box<dyn LogicVisualTool>> {
+        self.0.remove(&family).or_else(|| make_visual_tool(family))
+    }
+
+    fn find_mut<'a>(
+        &'a mut self,
+        wanted: Family,
+        active: Family,
+        tool: &'a mut Box<dyn LogicVisualTool>,
+    ) -> Option<&'a mut Box<dyn LogicVisualTool>> {
+        if wanted == active {
+            Some(tool)
+        } else {
+            self.0.get_mut(&wanted)
+        }
+    }
+}
+
+fn shape_row(drawing: &dyn LogicVisualTool, bridge: &VisualHostBridge<'_>) -> i32 {
+    drawing
+        .options(bridge)
+        .iter()
+        .find(|o| o.name == "shape")
+        .map_or(0, |o| o.index.max(0))
+}
+
+fn new_name(name: &str, renamed: &[Renamed]) -> String {
+    renamed.iter().fold(name.to_owned(), |name, r| {
+        if name == r.from { r.to.clone() } else { name }
+    })
+}
+
 /// Stateful GPUI controller bridging `hikari-visual-tools` to `hikari-shell` and the video canvas.
 pub struct VisualToolsController {
     family: Family,
     tool: Box<dyn LogicVisualTool>,
+    shelf: ToolShelf,
     host: VisualHostState,
-    viewport_generation: u64,
-    viewport_valid: bool,
+    viewport: VideoViewport,
     viewport_needs_reset: bool,
     left_down: bool,
     right_down: bool,
@@ -90,9 +126,9 @@ impl VisualToolsController {
         Self {
             family,
             tool,
+            shelf: ToolShelf::default(),
             host: VisualHostState::default(),
-            viewport_generation: 0,
-            viewport_valid: false,
+            viewport: VideoViewport::default(),
             viewport_needs_reset: false,
             left_down: false,
             right_down: false,
@@ -112,17 +148,12 @@ impl VisualToolsController {
         self.host.handle_scale
     }
 
-    pub fn hide_original_on_video(&self) -> bool {
-        self.host.hide_original_on_video
-    }
-
     pub fn warnings_off(&self) -> bool {
         self.host.warnings_off
     }
 
     /// Subscribes to `settings` so `video.handleSize`, `video.vectorClipSmoothing`,
-    /// `video.drawingSmoothing`, `video.visualWarningsOff`, and `translation.hideOriginalOnVideo`
-    /// apply live.
+    /// `video.drawingSmoothing` and `video.visualWarningsOff` apply live.
     pub fn attach_settings(&mut self, settings: Entity<SettingsEntity>, cx: &mut Context<Self>) {
         self.sync_from_settings(&settings, cx);
         self.settings_subscription = Some(cx.subscribe(
@@ -138,7 +169,7 @@ impl VisualToolsController {
         settings: &Entity<SettingsEntity>,
         cx: &mut Context<Self>,
     ) {
-        let (next_scale, next_vc, next_dr, next_hide_original, next_warnings_off) = {
+        let (next_scale, next_vc, next_dr, next_warnings_off) = {
             let settings = settings.read(cx);
             let win = WindowId(0);
             (
@@ -149,7 +180,6 @@ impl VisualToolsController {
                 settings
                     .integer(ids::VIDEO_DRAWING_SMOOTHING, win)
                     .clamp(0, 100) as i32,
-                settings.boolean(ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO, win),
                 settings.boolean(ids::VIDEO_VISUAL_WARNINGS_OFF, win),
             )
         };
@@ -163,7 +193,6 @@ impl VisualToolsController {
             != Some(next_vc);
         let dr_changed =
             self.host.freehand_smoothing.get(&Family::Drawing).copied() != Some(next_dr);
-        let hide_original_changed = self.host.hide_original_on_video != next_hide_original;
         let warnings_off_changed = self.host.warnings_off != next_warnings_off;
 
         self.host.handle_scale = next_scale;
@@ -173,14 +202,9 @@ impl VisualToolsController {
         self.host
             .freehand_smoothing
             .insert(Family::Drawing, next_dr);
-        self.host.hide_original_on_video = next_hide_original;
         self.host.warnings_off = next_warnings_off;
 
-        let mut changed = scale_changed
-            || vc_changed
-            || dr_changed
-            || hide_original_changed
-            || warnings_off_changed;
+        let mut changed = scale_changed || vc_changed || dr_changed || warnings_off_changed;
         if scale_changed || warnings_off_changed {
             self.host.dirty_overlay = true;
         }
@@ -204,11 +228,6 @@ impl VisualToolsController {
                 self.host.dirty_overlay = true;
                 changed = true;
             }
-        }
-        if hide_original_changed && self.host.preview_active {
-            self.host.dirty_preview = true;
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            bridge.flush_preview(Some(self.tool.as_ref()));
         }
         if changed {
             cx.emit(VisualToolsChanged {
@@ -308,6 +327,58 @@ impl VisualToolsController {
         cx.notify();
     }
 
+    /// The named handle rows the active tool draws on the frame now, in row order.
+    pub fn handle_rows(&self) -> Vec<i32> {
+        let mut rows: Vec<i32> = self.cached_overlay.named.iter().map(|h| h.name).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    }
+
+    /// The named handle under the pointer and the pointer's logical stage position, for the handle tip.
+    pub fn hovered_handle(&self) -> Option<(i32, f32, f32)> {
+        if self.gesture_active() || !self.pointer_in_picture {
+            return None;
+        }
+        let (x, y) = self.last_pointer?;
+        let row = hikari_visual_tools::named_handle_at(
+            &self.cached_overlay,
+            PointF::new(x as f32, y as f32),
+        )?;
+        let v = &self.host.view;
+        Some((
+            row,
+            v.to_logical(f64::from(x)) as f32,
+            v.to_logical(f64::from(y)) as f32,
+        ))
+    }
+
+    pub fn video_rect_logical(&self) -> Option<(f32, f32, f32, f32)> {
+        if !self.viewport.is_valid() {
+            return None;
+        }
+        let r = self.host.view.frame_rect();
+        let v = &self.host.view;
+        Some((
+            v.to_logical(r.left) as f32,
+            v.to_logical(r.top) as f32,
+            v.to_logical(r.width) as f32,
+            v.to_logical(r.height) as f32,
+        ))
+    }
+
+    pub fn target_count(&mut self, cx: &mut Context<Self>) -> usize {
+        let bridge = VisualHostBridge::new(&mut self.host, cx);
+        let targets = bridge.batch_targets();
+        if !hikari_visual_tools::transform::several_lines(&targets, bridge.active_line()) {
+            return targets.len();
+        }
+        match bridge.shown_lines() {
+            Some(shown) => targets.iter().filter(|&&id| shown(id)).count(),
+            None => targets.len(),
+        }
+    }
+
     pub fn freehand_smoothing(&self, family: Family) -> Option<i32> {
         self.host.freehand_smoothing.get(&family).copied()
     }
@@ -316,18 +387,44 @@ impl VisualToolsController {
         self.host.freehand_smoothing.insert(family, smoothing);
     }
 
-    pub fn shape_presets(&self) -> Vec<ShapePreset> {
-        self.host
-            .shape_presets
-            .clone()
-            .unwrap_or_else(default_shape_presets)
+    /// Every shape preset, including the user's own that a project preset of the same name hides.
+    pub fn shape_presets(&self) -> &[ShapePreset] {
+        self.host.shape_presets.tiered()
     }
 
-    pub fn set_shape_presets(&mut self, presets: Vec<ShapePreset>, cx: &mut Context<Self>) {
-        self.host.shape_presets = Some(presets);
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.reset(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
+    /// Every tag definition, including the user's own that a project tag of the same name hides.
+    pub fn all_tags_settings(&self) -> &[AllTagsSetting] {
+        self.host.all_tags_settings.tiered()
+    }
+
+    pub fn set_shapes_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
+        self.host.shape_presets.set_user_file(file);
+        self.options_changed(cx);
+    }
+
+    pub fn set_all_tags_file(&mut self, file: Arc<ListFile>, cx: &mut Context<Self>) {
+        self.host.all_tags_settings.set_user_file(file);
+        self.options_changed(cx);
+    }
+
+    pub(crate) fn set_project_list_files(
+        &mut self,
+        shapes: Option<Arc<ListFile>>,
+        tags: Option<Arc<ListFile>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.host.shape_presets.set_project_file(shapes);
+        self.host.all_tags_settings.set_project_file(tags);
+        self.options_changed(cx);
+    }
+
+    /// Writes list changes that are still waiting for their file.
+    pub fn flush_list_files(&self) {
+        self.host.shape_presets.flush();
+        self.host.all_tags_settings.flush();
+    }
+
+    fn options_changed(&mut self, cx: &mut Context<Self>) {
         self.host.dirty_overlay = true;
         cx.emit(VisualToolsChanged {
             family: self.family,
@@ -335,23 +432,127 @@ impl VisualToolsController {
         cx.notify();
     }
 
-    pub fn all_tags_settings(&self) -> Vec<AllTagsSetting> {
-        self.host
+    /// The Drawing tool's shape choice: 0 for free drawing, 1..=n a preset.
+    pub fn shape_choice(&mut self, cx: &mut Context<Self>) -> i32 {
+        if self.family != Family::Drawing {
+            return 0;
+        }
+        self.options(cx)
+            .iter()
+            .find(|o| o.name == "shape")
+            .map_or(0, |o| o.index.max(0))
+    }
+
+    /// The row of the Shapes editor that shows the Drawing tool's chosen shape.
+    pub(crate) fn shape_editor_row(&mut self, cx: &mut Context<Self>) -> i32 {
+        match usize::try_from(self.shape_choice(cx) - 1) {
+            Ok(shown) => self.host.shape_presets.tiered_index(shown) as i32,
+            Err(_) => -1,
+        }
+    }
+
+    /// The row of the Tags editor that shows the All tags tool's chosen tag.
+    pub(crate) fn tags_editor_row(&mut self, cx: &mut Context<Self>) -> i32 {
+        let shown = self
+            .options(cx)
+            .iter()
+            .find(|o| o.name == "tag")
+            .and_then(|o| usize::try_from(o.index).ok())
+            .unwrap_or(0);
+        self.host.all_tags_settings.tiered_index(shown) as i32
+    }
+
+    /// Saves a Shapes editor change, keeping the Drawing tool's chosen shape across renames.
+    pub fn apply_shape_edition(
+        &mut self,
+        presets: Vec<ShapePreset>,
+        renamed: &[Renamed],
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.family == Family::Drawing;
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        let drawing = self
+            .shelf
+            .find_mut(Family::Drawing, self.family, &mut self.tool);
+        let mut selection = drawing
+            .as_deref()
+            .map_or(0, |tool| shape_row(tool.as_ref(), &bridge));
+        let chosen = usize::try_from(selection - 1)
+            .ok()
+            .and_then(|at| bridge.state.shape_presets.visible().get(at))
+            .map(|preset| new_name(&preset.name, renamed));
+        bridge.state.shape_presets.replace(presets);
+        let visible = bridge.state.shape_presets.visible();
+        if let Some(at) = chosen.and_then(|name| visible.iter().position(|p| p.name == name)) {
+            selection = at as i32 + 1;
+        }
+        selection = selection.min(visible.len() as i32);
+        if let Some(tool) = drawing {
+            tool.presets_changed(selection, &mut bridge, shown);
+        }
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.options_changed(cx);
+    }
+
+    /// Saves a Tags editor change, keeping the All tags tool's chosen tag across renames.
+    pub fn apply_tags_edition(
+        &mut self,
+        mut tags: Vec<AllTagsSetting>,
+        renamed: &[Renamed],
+        cx: &mut Context<Self>,
+    ) {
+        if tags.is_empty() {
+            tags = default_all_tags();
+        }
+        let old_names: Vec<String> = self
+            .host
             .all_tags_settings
-            .clone()
-            .unwrap_or_else(default_all_tags)
+            .visible()
+            .iter()
+            .map(|tag| new_name(&tag.name, renamed))
+            .collect();
+        self.host.all_tags_settings.replace(tags);
+        let shown = self.family == Family::Hydra;
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        if let Some(tool) = self
+            .shelf
+            .find_mut(Family::Hydra, self.family, &mut self.tool)
+        {
+            tool.definitions_changed(&old_names, &mut bridge, shown);
+        }
+        bridge.flush_preview(Some(self.tool.as_ref()));
+        self.options_changed(cx);
     }
 
-    pub fn set_all_tags_settings(&mut self, settings: Vec<AllTagsSetting>, cx: &mut Context<Self>) {
-        self.host.all_tags_settings = Some(settings);
-        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-        self.tool.reset(&mut bridge);
-        bridge.flush_preview(Some(self.tool.as_ref()));
-        self.host.dirty_overlay = true;
-        cx.emit(VisualToolsChanged {
-            family: self.family,
-        });
-        cx.notify();
+    fn save_placing(&mut self, placing: i32, cx: &mut Context<Self>) {
+        let Some(tag) = self.tool.placing_tag() else {
+            return;
+        };
+        if !(0..=2).contains(&placing) {
+            return;
+        }
+        let Some(name) = self
+            .host
+            .all_tags_settings
+            .visible()
+            .get(tag)
+            .map(|shown| shown.name.clone())
+        else {
+            return;
+        };
+        if let Some(editor) = crate::all_tags_window::open_editor(cx) {
+            cx.defer(move |cx| {
+                editor.update(cx, |editor, cx| editor.set_placing_of(&name, placing, cx));
+            });
+        } else {
+            self.host
+                .all_tags_settings
+                .edit_visible(tag, |shown| shown.mode = placing as u8);
+        }
+    }
+
+    pub(crate) fn hidden_lines(&self) -> Option<&BTreeSet<LineId>> {
+        self.host.hidden_lines_filter.as_ref()
     }
 
     pub fn set_hidden_lines(&mut self, hidden: BTreeSet<LineId>, cx: &mut Context<Self>) {
@@ -408,33 +609,24 @@ impl VisualToolsController {
         self.tool.preview_lines(&bridge)
     }
 
-    pub fn preview_ass_bytes(&self, cx: &App) -> Option<Arc<[u8]>> {
-        let media = cx.try_global::<MediaSessionHandle>()?.0.read(cx);
-        let ov = media.preview_override();
-        ov.active.then(|| ov.ass_bytes.clone())
-    }
-
     pub fn warning(&mut self, cx: &mut Context<Self>) -> LineWarning {
         self.sync_session(cx);
+        if self.host.warnings_off {
+            return LineWarning::None;
+        }
         let bridge = VisualHostBridge::new(&mut self.host, cx);
         compute_warning(self.family, self.tool.as_ref(), &bridge)
     }
 
     /// Synchronizes controller state with active session format, selection, and video time.
     pub fn sync_session(&mut self, cx: &mut Context<Self>) {
-        if !self.rail_enabled(cx) && self.family != Family::Crosshair {
-            {
-                let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-                bridge.cancel_gesture();
-                bridge.flush_preview(None);
-            }
-            if let Some(crosshair) = make_visual_tool(Family::Crosshair) {
-                self.family = Family::Crosshair;
-                self.tool = crosshair;
-                self.host.pointer_shape = PointerShape::Arrow;
-                self.host.dirty_overlay = true;
-                self.cached_overlay = Overlay::default();
-            }
+        if !self.rail_enabled(cx)
+            && self.family != Family::Crosshair
+            && self.switch_tool(Family::Crosshair, cx)
+        {
+            self.host.pointer_shape = PointerShape::Arrow;
+            self.host.dirty_overlay = true;
+            self.cached_overlay = Overlay::default();
         }
 
         let active_line = editable_session_entity(cx).and_then(|e| e.read(cx).selection().active);
@@ -481,14 +673,30 @@ impl VisualToolsController {
     }
 
     pub fn sync_viewport(&mut self, viewport: &VideoViewport) {
-        let valid = viewport.is_valid();
-        if viewport.generation != self.viewport_generation || valid != self.viewport_valid {
-            sync_video_view(&mut self.host.view, viewport);
-            self.viewport_generation = viewport.generation;
-            self.viewport_valid = valid;
-            self.viewport_needs_reset = true;
-            self.host.dirty_overlay = true;
+        let before = std::mem::replace(&mut self.viewport, *viewport);
+        if before == *viewport {
+            return;
         }
+        sync_video_view(&mut self.host.view, viewport);
+        self.viewport_needs_reset |= picture_changed(&before, viewport)
+            || zoom_changed(&before, viewport) && !keeps_its_work_while_zooming(self.family);
+        self.host.dirty_overlay = true;
+    }
+
+    fn switch_tool(&mut self, family: Family, cx: &mut Context<Self>) -> bool {
+        let mut bridge = VisualHostBridge::new(&mut self.host, cx);
+        bridge.cancel_gesture();
+        if self.tool.has_pending() {
+            self.tool.cancel_pending(&mut bridge);
+        }
+        bridge.flush_preview(None);
+        let Some(next) = self.shelf.take(family) else {
+            return false;
+        };
+        let left = std::mem::replace(&mut self.tool, next);
+        self.shelf.0.insert(self.family, left);
+        self.family = family;
+        true
     }
 
     pub fn select_family(&mut self, family: Family, cx: &mut Context<Self>) {
@@ -510,14 +718,7 @@ impl VisualToolsController {
             cx.notify();
             return;
         }
-        {
-            let mut bridge = VisualHostBridge::new(&mut self.host, cx);
-            bridge.cancel_gesture();
-            bridge.flush_preview(None);
-        }
-        if let Some(next) = make_visual_tool(family) {
-            self.family = family;
-            self.tool = next;
+        if self.switch_tool(family, cx) {
             self.host.pointer_shape = PointerShape::Arrow;
             self.was_blocked = false;
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
@@ -607,7 +808,57 @@ impl VisualToolsController {
     }
 
     pub fn set_option(&mut self, name: &str, value: i32, cx: &mut Context<Self>) -> bool {
+        self.set_option_in(name, value, None, cx)
+    }
+
+    pub(crate) fn set_option_in(
+        &mut self,
+        name: &str,
+        value: i32,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.sync_session(cx);
+        if self.family == Family::Drawing
+            && name == "shape"
+            && value > self.host.shape_presets.visible().len() as i32
+        {
+            if let Some(window) = window {
+                window.defer(cx, |window, cx| {
+                    crate::shapes_window::open_shapes_editor(window, cx);
+                });
+            } else if crate::fullscreen_typesetting::is_active(cx) {
+                cx.defer(|cx| {
+                    crate::fullscreen_typesetting::open_tool(
+                        crate::fullscreen_typesetting::FullscreenToolKind::Shapes,
+                        cx,
+                    );
+                });
+            }
+            cx.emit(VisualToolsChanged {
+                family: self.family,
+            });
+            cx.notify();
+            return true;
+        }
+        if self.family == Family::Hydra && name == "edit" {
+            if let Some(window) = window {
+                window.defer(cx, |window, cx| {
+                    crate::all_tags_window::open_all_tags_editor(window, cx);
+                });
+            } else if crate::fullscreen_typesetting::is_active(cx) {
+                cx.defer(|cx| {
+                    crate::fullscreen_typesetting::open_tool(
+                        crate::fullscreen_typesetting::FullscreenToolKind::Tags,
+                        cx,
+                    );
+                });
+            }
+            return true;
+        }
+        if name == "variant" {
+            self.save_placing(value, cx);
+        }
         let changed = {
             let mut bridge = VisualHostBridge::new(&mut self.host, cx);
             let ok = self.tool.set_option(name, value, &mut bridge);
@@ -1085,11 +1336,7 @@ fn compute_warning(
     tool: &dyn LogicVisualTool,
     bridge: &VisualHostBridge<'_>,
 ) -> LineWarning {
-    if bridge.state.warnings_off
-        || family == Family::Crosshair
-        || !tool.warns_outside_line()
-        || !bridge.state.has_video
-    {
+    if family == Family::Crosshair || !tool.warns_outside_line() || !bridge.state.has_video {
         return LineWarning::None;
     }
     if let Some(w) = tool.warning(bridge) {
@@ -1101,10 +1348,36 @@ fn compute_warning(
     let Some(active) = bridge.active_line() else {
         return LineWarning::None;
     };
-    let Some(line) = session.document().line(active) else {
+    let draft = session.draft_record().filter(|draft| draft.id == active);
+    let saved = session.document().line(active).map(|line| &**line);
+    let Some(line) = draft.as_ref().or(saved) else {
         return LineWarning::None;
     };
     line_warning(family, line, bridge.video_time_ms())
+}
+
+fn picture_changed(before: &VideoViewport, now: &VideoViewport) -> bool {
+    let layout = |v: &VideoViewport| {
+        (
+            v.is_valid(),
+            (v.stage_rect.width, v.stage_rect.height, v.scale_factor),
+            (v.video_width, v.video_height, v.sar_num, v.sar_den),
+            (v.script_width, v.script_height),
+        )
+    };
+    layout(before) != layout(now)
+}
+
+fn zoom_changed(before: &VideoViewport, now: &VideoViewport) -> bool {
+    let shown = |v: &VideoViewport| (v.zoom, v.pan, v.image_rect.width, v.image_rect.height);
+    shown(before) != shown(now)
+}
+
+fn keeps_its_work_while_zooming(family: Family) -> bool {
+    matches!(
+        family,
+        Family::RectangleClip | Family::VectorClip | Family::Drawing
+    )
 }
 
 impl Default for VisualToolsController {
@@ -1314,18 +1587,25 @@ pub fn dispatch_visual_key_release(ks: &Keystroke, viewport: &VideoViewport, cx:
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use gpui::AppContext as _;
     use hikari_ass::load_ass;
-    use hikari_document::{Selection, StagedOpen};
+    use hikari_document::{Selection, StagedOpen, SubtitleDocument};
     use hikari_settings::{Defaults, SettingValue, WindowId, ids};
     use hikari_shell::{
         MediaSessionEntity, MediaSessionHandle, SettingsEntity, SettingsHandle,
-        VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, install_shell_globals,
+        VideoOverlayRegistry, WorkspaceEntity, WorkspaceHandle, document_on_video,
+        install_shell_globals,
     };
-    use hikari_visual_tools::{Family, ValueEdit};
+    use hikari_visual_tools::{
+        AllTagsSetting, Family, Renamed, ShapePreset, Tier, TierMark, ValueEdit,
+    };
+    use hikari_workspace::list_files::{
+        ListFile, ListFormat, ListReport, SHAPES_FORMAT, TAGS_FORMAT,
+    };
 
-    use super::{VisualToolsHandle, activate_family};
+    use super::{VisualToolsController, VisualToolsHandle, activate_family};
 
     const TL_SCRIPT: &str = "\
 [Script Info]
@@ -1347,7 +1627,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
 ";
 
     #[test]
-    fn settings_live_apply_handle_size_smoothing_and_hide_original_on_video() {
+    fn settings_live_apply_handle_size_and_smoothing() {
         hikari_test_support::run_headless_no_gpu(|session| async move {
             session.update(|cx| {
                 install_shell_globals(cx);
@@ -1397,7 +1677,6 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     Some(45)
                 );
                 assert_eq!(ctrl.read(cx).freehand_smoothing(Family::Drawing), Some(45));
-                assert!(!ctrl.read(cx).hide_original_on_video());
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(250), cx)
@@ -1466,18 +1745,11 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     64
                 );
 
-                let first_id = cx
-                    .global::<WorkspaceHandle>()
-                    .0
-                    .read(cx)
-                    .active_session_entity()
-                    .expect("session")
-                    .read(cx)
-                    .document()
-                    .lines()
-                    .next()
-                    .expect("first line")
-                    .id;
+                let workspace = cx.global::<WorkspaceHandle>().0.read(cx);
+                let doc_id = workspace.active_document().expect("open document");
+                let session = workspace.active_session_entity().expect("session");
+                let document = session.read(cx).document().clone();
+                let first_id = document.lines().next().expect("first line").id;
                 ctrl.update(cx, |c, cx| {
                     use hikari_visual_tools::VisualHost as _;
                     let mut bridge = crate::host::VisualHostBridge::new(&mut c.host, cx);
@@ -1491,28 +1763,13 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     );
                     bridge.flush_preview(Some(c.tool.as_ref()));
                 });
-                let preview_before = cx
-                    .global::<MediaSessionHandle>()
-                    .0
-                    .read(cx)
-                    .preview_override()
-                    .clone();
-                assert!(preview_before.active);
-                let rendered_before = String::from_utf8_lossy(&preview_before.ass_bytes);
-                assert!(
-                    rendered_before.contains("Dialogue: 0,0:00:00.00,0:00:02.00,O,,0,0,0,,Gate"),
-                    "expected TLMode original as Dialogue when off, got:\n{rendered_before}"
-                );
+                let shown = document_on_video(doc_id, document, cx);
+                let line = shown.lines().next().expect("line on the video");
+                assert_eq!(line.translation, b"{\\pos(100,200)}Brama");
 
                 settings.update(cx, |s, cx| {
                     s.set(ids::VIDEO_HANDLE_SIZE, SettingValue::Int(10), cx)
                         .expect("set low handle size");
-                    s.set(
-                        ids::TRANSLATION_HIDE_ORIGINAL_ON_VIDEO,
-                        SettingValue::Bool(true),
-                        cx,
-                    )
-                    .expect("set hideOriginalOnVideo");
                 });
             });
 
@@ -1520,20 +1777,7 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                 let settings = cx.global::<SettingsHandle>().0.clone();
                 let ctrl = cx.global::<VisualToolsHandle>().0.clone();
                 assert!((ctrl.read(cx).handle_scale() - 0.5).abs() < f32::EPSILON);
-                assert!(ctrl.read(cx).hide_original_on_video());
                 assert!(!ctrl.read(cx).warnings_off());
-                let media = cx.global::<MediaSessionHandle>().0.read(cx);
-                let preview = media.preview_override();
-                assert!(preview.active);
-                let rendered = String::from_utf8_lossy(&preview.ass_bytes);
-                assert!(
-                    !rendered.contains("Gate")
-                        && rendered.contains(
-                            "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}Brama"
-                        ),
-                    "expected TLMode original omitted from renderer script, got:\n{rendered}"
-                );
-
                 let media_handle = cx.global::<MediaSessionHandle>().0.clone();
                 media_handle.update(cx, |m, cx| {
                     m.set_video(
@@ -1570,9 +1814,204 @@ Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Brama
                     ctrl.update(cx, |c, cx| c.warning(cx)),
                     super::LineWarning::None
                 );
+                let press = super::VideoPointerEvent {
+                    kind: super::VideoPointerKind::Down,
+                    position: super::Point2D::new(100.0, 200.0),
+                    button: Some(gpui::MouseButton::Left),
+                    modifiers: gpui::Modifiers::none(),
+                };
+                assert_eq!(
+                    ctrl.update(cx, |c, cx| c.handle_pointer(&press, &shown(), cx)),
+                    super::VideoOverlayOutcome::Ignored
+                );
             });
             Ok(())
         })
         .expect("headless visual overlay settings test");
+    }
+
+    fn shown() -> super::VideoViewport {
+        let picture = hikari_seams::Rect2D::new(0.0, 0.0, 640.0, 480.0);
+        super::VideoViewport {
+            script_width: 640.0,
+            script_height: 480.0,
+            video_width: 640,
+            video_height: 480,
+            stage_rect: picture,
+            image_rect: picture,
+            ..super::VideoViewport::default()
+        }
+    }
+
+    #[test]
+    fn a_new_frame_keeps_the_tools_unapplied_work() {
+        let next_frame = super::VideoViewport {
+            frame: Some(1),
+            pts_ms: 42,
+            generation: 2,
+            ..shown()
+        };
+        let zoomed = super::VideoViewport {
+            zoom: 2.0,
+            image_rect: hikari_seams::Rect2D::new(-320.0, -240.0, 1280.0, 960.0),
+            generation: 2,
+            ..shown()
+        };
+        let hd = super::VideoViewport {
+            script_width: 1920.0,
+            script_height: 1080.0,
+            generation: 2,
+            ..shown()
+        };
+        for (family, now, resets) in [
+            (Family::Position, next_frame, false),
+            (Family::Position, zoomed, true),
+            (Family::Drawing, zoomed, false),
+            (Family::Drawing, hd, true),
+        ] {
+            let mut tools = VisualToolsController::new();
+            tools.sync_viewport(&shown());
+            tools.viewport_needs_reset = false;
+            tools.family = family;
+            tools.sync_viewport(&now);
+            assert_eq!(tools.viewport_needs_reset, resets, "{family:?}");
+        }
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("hikari-preset-lists-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create folder");
+            Self(path)
+        }
+
+        fn file(&self, name: &str, format: &'static ListFormat) -> Arc<ListFile> {
+            ListFile::new(self.0.join(name), None, format, None, ListReport::default())
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn preset_lists_reload_whole_and_keep_user_items_hidden_by_the_project() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                let folder = Folder::new();
+                let open = |cx: &mut gpui::App| {
+                    cx.new(|cx| {
+                        let mut tools = VisualToolsController::new();
+                        tools.set_shapes_file(folder.file("shapes.toml", &SHAPES_FORMAT), cx);
+                        tools.set_all_tags_file(folder.file("tags.toml", &TAGS_FORMAT), cx);
+                        tools.set_project_list_files(
+                            Some(folder.file("project-shapes.toml", &SHAPES_FORMAT)),
+                            Some(folder.file("project-tags.toml", &TAGS_FORMAT)),
+                            cx,
+                        );
+                        tools
+                    })
+                };
+                let shape = |name: &str, shape: &str, tier, hidden| ShapePreset {
+                    name: name.to_owned(),
+                    shape: shape.to_owned(),
+                    mode: ShapePreset::ONLY_SCALE_X,
+                    scaling_mode: ShapePreset::CHANGE_SCALE,
+                    mark: TierMark { tier, hidden },
+                };
+                let shapes = vec![
+                    shape("Star", "m 0 0 l 9 0 9 9", Tier::Project, false),
+                    shape("star", "m 0 0 l 5 0 5 5", Tier::Mine, true),
+                    shape("Kwadrat ąę", "m 0 0 l 1 0 1 1", Tier::Mine, false),
+                ];
+                let tags = vec![AllTagsSetting {
+                    name: "fade".to_owned(),
+                    tag: "fad".to_owned(),
+                    range_min: -0.1,
+                    range_max: 2000.5,
+                    step: 0.05,
+                    values: [1.25, 300.0, 0.0, 0.0],
+                    mode: 2,
+                    digits_after_dot: 3,
+                    num_of_values: 2,
+                    tag_mode: 6,
+                    mark: TierMark::default(),
+                }];
+
+                let tools = open(cx);
+                tools.update(cx, |tools, cx| {
+                    tools.apply_shape_edition(shapes.clone(), &[], cx);
+                    tools.apply_tags_edition(tags.clone(), &[], cx);
+                    tools.flush_list_files();
+                });
+                assert!(!folder.0.join("project-tags.toml").exists());
+
+                let reopened = open(cx);
+                assert_eq!(reopened.read(cx).shape_presets(), shapes);
+                assert_eq!(reopened.read(cx).all_tags_settings(), tags);
+                assert_eq!(
+                    reopened.read(cx).host.shape_presets.visible(),
+                    [shapes[0].clone(), shapes[2].clone()]
+                );
+
+                reopened.update(cx, |tools, cx| {
+                    tools.set_project_list_files(None, None, cx);
+                    tools.apply_shape_edition(tools.shape_presets().to_vec(), &[], cx);
+                });
+                assert_eq!(
+                    reopened.read(cx).shape_presets(),
+                    [
+                        shape("star", "m 0 0 l 5 0 5 5", Tier::Mine, false),
+                        shapes[2].clone()
+                    ]
+                );
+                assert_eq!(open(cx).read(cx).shape_presets(), shapes);
+            });
+            Ok(())
+        })
+        .expect("headless test");
+    }
+
+    #[test]
+    fn drawing_tool_keeps_its_shape_while_another_tool_is_active() {
+        hikari_test_support::run_headless_no_gpu(|session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let workspace = cx.new(|_| WorkspaceEntity::new());
+                cx.set_global(WorkspaceHandle(workspace.clone()));
+                let media = cx.new(|_| MediaSessionEntity::new());
+                cx.set_global(MediaSessionHandle(media));
+                crate::register(cx);
+                let document = SubtitleDocument::new(load_ass(TL_SCRIPT.as_bytes()).document);
+                workspace.update(cx, |ws, cx| ws.create_unsaved(document, cx));
+
+                let tools = cx.global::<VisualToolsHandle>().0.clone();
+                tools.update(cx, |tools, cx| {
+                    tools.select_family(Family::Drawing, cx);
+                    tools.set_option("shape", 2, cx);
+                    tools.select_family(Family::Position, cx);
+
+                    let mut presets = tools.shape_presets().to_vec();
+                    presets.swap(0, 1);
+                    presets[0].name = "ring".to_owned();
+                    let renamed = Renamed {
+                        from: "circle".to_owned(),
+                        to: "ring".to_owned(),
+                    };
+                    tools.apply_shape_edition(presets, &[renamed], cx);
+
+                    tools.select_family(Family::Drawing, cx);
+                    assert_eq!(tools.shape_choice(cx), 1);
+                });
+            });
+            Ok(())
+        })
+        .expect("headless test");
     }
 }

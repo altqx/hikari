@@ -1,8 +1,7 @@
+use hikari_seams::{ProcessHandle, StartedProcess};
 use serde_json::{Map, Value as JsonValue};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
@@ -36,14 +35,6 @@ pub struct LspFailure {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LspProcessSpec {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-    pub cwd: Option<PathBuf>,
-}
-
 pub type LspAnswer = Box<dyn FnOnce(Result<JsonValue, LspFailure>) + Send + 'static>;
 pub type LspHandler =
     Arc<dyn Fn(&str, &JsonValue) -> Result<JsonValue, LspFailure> + Send + Sync + 'static>;
@@ -61,8 +52,8 @@ pub struct LspCallbacks {
 
 struct ConnectionState {
     limits: LspLimits,
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
+    child: Option<Box<dyn ProcessHandle>>,
+    stdin: Option<Box<dyn Write + Send>>,
     callbacks: LspCallbacks,
     pending: BTreeMap<i64, LspAnswer>,
     next_id: i64,
@@ -106,7 +97,7 @@ impl ConnectionInner {
         st.killed = true;
         st.stdin = None;
         if let Some(ref mut child) = st.child {
-            let _ = child.kill();
+            child.kill_tree();
         }
     }
 
@@ -299,7 +290,7 @@ fn read_stdout_loop(
     if stopping || killed {
         inner.finish(false, String::new());
     } else {
-        let why = match exit_status.and_then(|s| s.code()) {
+        let why = match exit_status.filter(|code| *code >= 0) {
             Some(code) => format!("it ended with exit code {code}"),
             None => "it crashed or couldn’t start".to_owned(),
         };
@@ -340,40 +331,19 @@ pub struct LspConnection {
 }
 
 impl LspConnection {
-    pub fn spawn(
-        spec: &LspProcessSpec,
-        limits: LspLimits,
-        callbacks: LspCallbacks,
-    ) -> Result<Self, String> {
-        let mut cmd = Command::new(&spec.program);
-        cmd.args(&spec.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(ref cwd) = spec.cwd {
-            cmd.current_dir(cwd);
-        }
-        for (k, v) in &spec.env {
-            cmd.env(k, v);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("could not start {}: {e}", spec.program.display()))?;
-        let stdin = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "missing stdout pipe".to_owned())?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| "missing stderr pipe".to_owned())?;
-
+    /// Talks to a started language server over its standard streams, and ends it with the connection.
+    pub fn new(process: StartedProcess, limits: LspLimits, callbacks: LspCallbacks) -> Self {
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            stderr,
+        } = process;
         let inner = Arc::new(ConnectionInner {
             state: Mutex::new(ConnectionState {
                 limits,
-                child: Some(child),
-                stdin,
+                child: Some(handle),
+                stdin: Some(stdin),
                 callbacks,
                 pending: BTreeMap::new(),
                 next_id: 1,
@@ -393,7 +363,7 @@ impl LspConnection {
             .name("hk-lsp-stdout".to_owned())
             .spawn(move || read_stdout_loop(weak_out, stdout, stderr_thread));
 
-        Ok(Self { inner })
+        Self { inner }
     }
 
     pub fn running(&self) -> bool {
@@ -524,8 +494,7 @@ impl Drop for LspConnection {
             st.child.take()
         };
         if let Some(ref mut c) = child {
-            let _ = c.kill();
-            let _ = c.wait();
+            c.kill_tree();
         }
     }
 }

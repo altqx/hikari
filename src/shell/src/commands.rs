@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
-use gpui::{App, Global, Keystroke, Window};
+use gpui::{App, Global, Keystroke, SharedString, Window};
 use serde_json::Value;
 
 use crate::keymap::{
@@ -19,7 +19,27 @@ pub type CommandHandler =
     Arc<dyn Fn(&Value, Option<&mut Window>, &mut App) -> Result<Value, CommandError> + Send + Sync>;
 pub type AvailabilityProbe = Arc<dyn Fn(&App) -> CommandAvailability + Send + Sync>;
 pub type CheckedProbe = Arc<dyn Fn(&App) -> bool + Send + Sync>;
+pub type MenuRowProbe = Arc<dyn Fn(&App) -> MenuRowExtras + Send + Sync>;
+type ApiGuard = Arc<dyn Fn(&App) -> Result<(), String> + Send + Sync>;
 pub type CommandObserver = Arc<dyn Fn(&str, &Value, &Result<Value, CommandError>) + Send + Sync>;
+
+/// Who asked for the command that is running now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommandCaller {
+    /// A menu, key or button, or Hikari itself.
+    #[default]
+    User,
+    /// A plugin, an AI agent or a script, through the Hikari API.
+    Api,
+}
+
+impl Global for CommandCaller {}
+
+impl CommandCaller {
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeyDispatchContext {
@@ -134,6 +154,20 @@ struct RegisteredCommand {
     handler: Option<CommandHandler>,
     availability: Option<AvailabilityProbe>,
     checked: Option<CheckedProbe>,
+    row: Option<MenuRowProbe>,
+    api_guard: Option<ApiGuard>,
+}
+
+/// What a command's menu row shows besides its label and shortcut, read while its menu is open.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MenuRowExtras {
+    /// Under the label, such as why the command can't run now.
+    pub under: Option<SharedString>,
+    /// On the right, when the row has no shortcut.
+    pub detail: Option<SharedString>,
+    pub help: Option<SharedString>,
+    /// Makes the row checkable while set.
+    pub checked: Option<bool>,
 }
 
 /// Central command registry with a headless dispatch hook for tests and automation.
@@ -194,6 +228,8 @@ impl CommandRegistry {
                     handler: None,
                     availability: None,
                     checked: None,
+                    row: None,
+                    api_guard: None,
                 },
             );
         }
@@ -220,6 +256,8 @@ impl CommandRegistry {
                     handler: Some(handler),
                     availability: None,
                     checked: None,
+                    row: None,
+                    api_guard: None,
                 },
             );
         }
@@ -240,6 +278,48 @@ impl CommandRegistry {
             entry.descriptor.checkable = true;
             entry.checked = Some(Arc::new(probe));
         }
+    }
+
+    pub fn set_menu_row(
+        &mut self,
+        id: &str,
+        probe: impl Fn(&App) -> MenuRowExtras + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.row = Some(Arc::new(probe));
+        }
+    }
+
+    /// Refuses API callers of `id`, with a reason, whenever `guard` returns an error.
+    pub fn set_api_guard(
+        &mut self,
+        id: &str,
+        guard: impl Fn(&App) -> Result<(), String> + Send + Sync + 'static,
+    ) {
+        if let Some(entry) = self.commands.get_mut(id) {
+            entry.api_guard = Some(Arc::new(guard));
+        }
+    }
+
+    /// Whether an API caller may run `id` now. Dispatching checks this again.
+    pub fn check_api(&self, id: &str, cx: &App) -> Result<(), CommandError> {
+        let guard = self.commands.get(id).and_then(|c| c.api_guard.as_ref());
+        guard.map_or(Ok(()), |guard| guard(cx).map_err(CommandError::Execution))
+    }
+
+    fn check_caller(&self, id: &str, cx: &App) -> Result<(), CommandError> {
+        match CommandCaller::current(cx) {
+            CommandCaller::User => Ok(()),
+            CommandCaller::Api => self.check_api(id, cx),
+        }
+    }
+
+    pub fn menu_row(&self, id: &str, cx: &App) -> MenuRowExtras {
+        self.commands
+            .get(id)
+            .and_then(|entry| entry.row.as_ref())
+            .map(|probe| probe(cx))
+            .unwrap_or_default()
     }
 
     pub fn add_observer(
@@ -323,6 +403,11 @@ impl CommandRegistry {
                 return err;
             }
         }
+        if let Err(refused) = self.check_caller(id, cx) {
+            let err = Err(refused);
+            self.notify_observers(id, args, &err);
+            return err;
+        }
         let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
             let err = Err(CommandError::NoHandler(id.to_owned()));
             self.notify_observers(id, args, &err);
@@ -378,6 +463,11 @@ impl CommandRegistry {
                     return err;
                 }
             }
+            if let Err(refused) = reg.check_caller(id, cx) {
+                let err = Err(refused);
+                reg.notify_observers(id, args, &err);
+                return err;
+            }
             let Some(handler) = entry.handler.as_ref().map(Arc::clone) else {
                 let err = Err(CommandError::NoHandler(id.to_owned()));
                 reg.notify_observers(id, args, &err);
@@ -395,6 +485,20 @@ impl CommandRegistry {
         for obs in &observers {
             obs(id, args, &result);
         }
+        result
+    }
+
+    /// Runs `id` for a Hikari API caller, which can't pass arguments; the handler sees
+    /// [`CommandCaller::Api`].
+    pub fn dispatch_for_api(
+        id: &str,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Result<Value, CommandError> {
+        let before = CommandCaller::current(cx);
+        cx.set_global(CommandCaller::Api);
+        let result = Self::dispatch_global(id, &Value::Null, window, cx);
+        cx.set_global(before);
         result
     }
 
@@ -452,37 +556,4 @@ impl CommandRegistry {
 
 fn observers_clone(observers: &[CommandObserver]) -> Vec<CommandObserver> {
     observers.to_vec()
-}
-
-/// Builds a [`hikari_dock::FloatingKeyHandler`] that routes shortcuts pressed in a floating panel
-/// window through the global [`CommandRegistry`] against the owning main window.
-pub fn floating_panel_key_handler(
-    keymap: Keymap,
-    scope_for_panel: impl Fn(&str) -> HotkeyWindow + Send + Sync + 'static,
-) -> hikari_dock::FloatingKeyHandler {
-    Arc::new(
-        move |panel_name, event, main_window, _floating_window, cx| {
-            let key_ctx = KeyDispatchContext {
-                scope: scope_for_panel(panel_name),
-                in_text_field: false,
-                allow_numpad_hotkeys: false,
-            };
-            let Some(id) = keymap.resolve_keystroke(
-                key_ctx.scope,
-                &event.keystroke,
-                key_ctx.in_text_field,
-                key_ctx.allow_numpad_hotkeys,
-            ) else {
-                return false;
-            };
-            let id = id.to_owned();
-            main_window
-                .update(cx, |_, window, cx| {
-                    CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx).is_ok()
-                })
-                .unwrap_or_else(|_| {
-                    CommandRegistry::dispatch_global(&id, &Value::Null, None, cx).is_ok()
-                })
-        },
-    )
 }

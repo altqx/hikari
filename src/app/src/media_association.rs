@@ -7,20 +7,19 @@ use hikari_i18n::FluentArgs;
 use hikari_panel_video::{
     ANSWER_ASSOCIATION_COMMAND, AspectChoice, AssociationOfferPrompt, active_video_panel,
 };
-use hikari_shell::{
-    CommandError, CommandRegistry, I18nHandle, MediaSessionHandle, WorkspaceChanged,
-    WorkspaceHandle,
-};
+use hikari_shell::{CommandError, CommandRegistry, I18nHandle, WorkspaceChanged, WorkspaceHandle};
 use hikari_workspace::{
-    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, TabMediaPaths,
-    association_load, association_offer, find_same_named_file, resolve_media_associations,
-    saved_view,
+    AssociationAnswer, AssociationLoad, AssociationOffer, MediaKind, association_load,
+    association_offer, find_same_named_file, resolve_media_associations, saved_view,
 };
 use serde_json::{Value, json};
 
-use crate::audio_wiring::{AppAudioHandle, main_dock, open_audio_file_in_background};
-use crate::media_commands::{keyframes_file, timecodes_file};
-use crate::video_wiring::{LiveVideoHandle, ensure_video_panel_visible, open_video_file};
+use crate::audio_wiring::main_dock;
+use crate::media_commands::{open_audio, open_keyframes, open_timecodes_path};
+use crate::media_tabs::{media_document, seek_shown_video};
+use crate::tab_media::{tab_media, tab_media_paths, update_tab_media};
+use crate::video_open::{VideoAudio, open_video_then};
+use crate::video_wiring::ensure_video_panel_visible;
 
 #[derive(Default)]
 struct PendingOffers(HashMap<DocumentId, AssociationOffer>);
@@ -33,7 +32,10 @@ pub fn install_media_association(cx: &mut App) {
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         cx.subscribe(&workspace, |_, event: &WorkspaceChanged, cx| match event {
             WorkspaceChanged::Opened(document) => {
-                offer_associations(*document, cx);
+                let came_with_media = tab_media(*document, cx).is_some();
+                if !came_with_media {
+                    offer_associations(*document, cx);
+                }
                 show_association_offer(cx);
             }
             WorkspaceChanged::Activated(_) => show_association_offer(cx),
@@ -52,15 +54,16 @@ pub fn install_media_association(cx: &mut App) {
     }
 }
 
-fn offer_associations(document: DocumentId, cx: &mut App) {
-    cx.global_mut::<PendingOffers>().0.remove(&document);
+/// Offers the media `document` names, whether it has other media already or not.
+pub(crate) fn offer_associations(document: DocumentId, cx: &mut App) {
+    cx.default_global::<PendingOffers>().0.remove(&document);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
     let workspace = workspace.read(cx);
     let (Some(session), Some(path)) = (
         workspace.session(document, cx),
-        workspace.destination(document),
+        workspace.source_file(document),
     ) else {
         return;
     };
@@ -87,25 +90,13 @@ fn offer_associations(document: DocumentId, cx: &mut App) {
     let directory_video = find_same_named_file(path, true)
         .map(|found| native_separators(&found.to_string_lossy()))
         .unwrap_or_default();
-    let offer = association_offer(&associations, &directory_video, &shown_media(cx));
+    let offer = association_offer(
+        &associations,
+        &directory_video,
+        &tab_media_paths(document, cx),
+    );
     if offer.asks() {
         cx.global_mut::<PendingOffers>().0.insert(document, offer);
-    }
-}
-
-fn shown_media(cx: &App) -> TabMediaPaths {
-    let text = |path: Option<PathBuf>| {
-        path.map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    TabMediaPaths {
-        video: text(cx.try_global::<LiveVideoHandle>().and_then(|h| h.0.path())),
-        audio: text(
-            cx.try_global::<AppAudioHandle>()
-                .and_then(|h| h.path.clone()),
-        ),
-        keyframes: text(keyframes_file(cx)),
-        timecodes: text(timecodes_file(cx)),
     }
 }
 
@@ -125,25 +116,36 @@ fn active_document(cx: &App) -> Option<DocumentId> {
 }
 
 fn show_association_offer(cx: &mut App) {
-    let prompt = active_document(cx)
-        .and_then(|document| cx.global::<PendingOffers>().0.get(&document))
-        .map(|offer| offer_prompt(offer, cx));
+    let asks =
+        active_document(cx).is_some_and(|id| cx.global::<PendingOffers>().0.contains_key(&id));
     let window = cx.active_window().or_else(|| cx.windows().first().copied());
-    if let (true, Some(dock), Some(window)) = (prompt.is_some(), main_dock(cx), window) {
+    if let (true, Some(dock), Some(window)) = (asks, main_dock(cx), window) {
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 ensure_video_panel_visible(&dock, window, cx);
             });
-            set_panel_offer(prompt, cx);
+            show_offer_in_panel(cx);
         });
     } else {
-        set_panel_offer(prompt, cx);
+        show_offer_in_panel(cx);
     }
 }
 
-fn set_panel_offer(prompt: Option<AssociationOfferPrompt>, cx: &mut App) {
+fn show_offer_in_panel(cx: &mut App) {
+    let prompt = active_document(cx)
+        .and_then(|document| cx.global::<PendingOffers>().0.get(&document))
+        .map(|offer| offer_prompt(offer, cx));
     if let Some(panel) = active_video_panel(cx) {
         panel.update(cx, |panel, cx| panel.set_association_offer(prompt, cx));
+    }
+}
+
+/// Drops the shown tab's offer, as the user opens a video another way.
+pub(crate) fn withdraw_offer(cx: &mut App) {
+    let withdrawn = active_document(cx)
+        .and_then(|document| cx.default_global::<PendingOffers>().0.remove(&document));
+    if withdrawn.is_some() {
+        show_association_offer(cx);
     }
 }
 
@@ -221,7 +223,7 @@ fn offer_prompt(offer: &AssociationOffer, cx: &App) -> AssociationOfferPrompt {
 
 fn answer_association(
     args: &Value,
-    window: Option<&mut Window>,
+    _: Option<&mut Window>,
     cx: &mut App,
 ) -> Result<Value, CommandError> {
     let document = active_document(cx)
@@ -235,65 +237,87 @@ fn answer_association(
     let Some(offer) = offers.remove(&document) else {
         return Ok(json!({ "loaded": false }));
     };
-    if args.get("applyToAll").and_then(Value::as_bool) == Some(true) {
-        offers.clear();
-    }
+    let others = if args.get("applyToAll").and_then(Value::as_bool) == Some(true) {
+        std::mem::take(offers)
+    } else {
+        HashMap::new()
+    };
     let load = association_load(&offer, answer);
-    load_associations(document, &load, window, cx);
+    load_associations(document, &load, cx);
+    for (other, offer) in others {
+        load_associations(other, &association_load(&offer, answer), cx);
+    }
     Ok(json!({ "loaded": load.loads_anything() }))
 }
 
-fn load_associations(
-    document: DocumentId,
-    load: &AssociationLoad,
-    window: Option<&mut Window>,
-    cx: &mut App,
-) {
-    if !load.video.is_empty() {
-        let saved = cx.try_global::<WorkspaceHandle>().and_then(|ws| {
-            ws.0.read(cx)
-                .session(document, cx)
-                .map(|s| saved_view(s.document()))
+fn load_associations(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
+    if media_document(cx) == Some(document) {
+        load_into_shown_tab(load, cx);
+    } else {
+        load_into_hidden_tab(document, load, cx);
+    }
+    if load.video.is_empty() {
+        return;
+    }
+    let saved = cx.try_global::<WorkspaceHandle>().and_then(|workspace| {
+        let session = workspace.0.read(cx).session(document, cx)?;
+        Some(saved_view(session.document()))
+    });
+    if let Some(saved) = saved {
+        update_tab_media(document, cx, |media| {
+            media.file_frame = saved.video_position;
+            media.file_aspect = saved.aspect;
         });
-        let dock = main_dock(cx);
-        match open_video_file(Path::new(&load.video), dock.as_ref(), window, cx) {
-            Ok(meta) => {
-                if let (Some(panel), Some(saved)) = (active_video_panel(cx), saved) {
-                    let frame = saved
-                        .video_position
-                        .map(i64::from)
-                        .filter(|frame| *frame > 0 && *frame < meta.frame_count);
-                    panel.update(cx, |panel, cx| {
-                        if let Some(aspect) = saved.aspect {
-                            panel.set_aspect_choice(aspect_choice(aspect), cx);
-                        }
-                        if let Some(frame) = frame {
-                            panel.seek_to_frame(frame, cx);
-                        }
-                    });
-                    if let (Some(frame), Some(media)) = (
-                        frame,
-                        cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()),
-                    ) {
-                        media.update(cx, |media, cx| {
-                            media.set_current_frame(Some(frame), cx);
-                        });
-                    }
-                }
-            }
-            Err(err) => eprintln!("associated video skipped: {err}"),
-        }
+    }
+}
+
+fn load_into_shown_tab(load: &AssociationLoad, cx: &mut App) {
+    if !load.video.is_empty() {
+        let audio = if load.video_audio {
+            VideoAudio::Own
+        } else {
+            VideoAudio::KeepLoaded
+        };
+        open_video_then(PathBuf::from(&load.video), audio, |_, _| {}, cx);
     }
     if !load.audio.is_empty() {
-        open_audio_file_in_background(PathBuf::from(&load.audio), cx);
+        open_audio(PathBuf::from(&load.audio), cx);
     }
     if !load.keyframes.is_empty() {
-        let args = json!({ "file": load.keyframes });
-        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_KEYFRAMES", &args, None, cx);
+        open_keyframes(PathBuf::from(&load.keyframes), cx);
     }
     if !load.timecodes.is_empty() {
-        let args = json!({ "file": load.timecodes });
-        let _ = CommandRegistry::dispatch_global("GLOBAL_OPEN_TIMECODES", &args, None, cx);
+        open_timecodes_path(Path::new(&load.timecodes), cx);
+    }
+}
+
+fn load_into_hidden_tab(document: DocumentId, load: &AssociationLoad, cx: &mut App) {
+    update_tab_media(document, cx, |media| {
+        if !load.video.is_empty() {
+            media.set_video(load.video.clone());
+        }
+        if !load.audio.is_empty() {
+            media.set_audio(load.audio.clone());
+        }
+        if !load.keyframes.is_empty() {
+            media.keyframes = load.keyframes.clone();
+        }
+        if !load.timecodes.is_empty() {
+            media.timecodes = load.timecodes.clone();
+            media.frame_times = None;
+        }
+    });
+}
+
+/// Applies the frame and width / height a subtitle file keeps for its video.
+pub(crate) fn show_saved_view(frame: Option<i64>, aspect: Option<f64>, cx: &mut App) {
+    if let Some((panel, aspect)) = active_video_panel(cx).zip(aspect) {
+        panel.update(cx, |panel, cx| {
+            panel.set_aspect_choice(aspect_choice(aspect), cx);
+        });
+    }
+    if let Some(frame) = frame {
+        seek_shown_video(frame, cx);
     }
 }
 

@@ -2,6 +2,7 @@
 
 pub mod aegisub_frame_times;
 pub mod align_to_video;
+pub mod case_fold;
 pub mod center_times;
 pub mod conversion;
 pub mod export_steps;
@@ -19,6 +20,7 @@ mod retime;
 pub mod script_properties;
 pub mod script_resolution;
 pub mod select_lines;
+pub mod shift_preview;
 pub mod shift_times;
 pub mod shift_times_store;
 pub mod srv3_options;
@@ -75,12 +77,13 @@ pub use select_lines::{
     add_recent_selection, select_lines, select_lines_from_options, select_lines_options,
     styles_pattern,
 };
+pub use shift_preview::{ShiftPreview, ShiftPreviewRow, ShiftRuleCounts};
 pub use shift_times::{
     ShiftContext, ShiftFailure, ShiftOutcome, ShiftPlan, ShiftProblem, ShiftTimesSettings,
     ShiftedLine, apply_shift_profile, change_tag_times, plan_shift, shift_profile_name,
     shift_profile_text, shift_rule, shift_times,
 };
-pub use shift_times_store::ShiftTimesSettingsStore;
+pub use shift_times_store::{ShiftSettingsSource, ShiftTimesState, ShiftTool};
 pub use subtitle_boundary::{LineFrames, next_boundary_in_line, previous_boundary_in_line};
 pub use timebase::LegacyTimebase;
 pub use timecodes_file::{

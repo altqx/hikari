@@ -78,28 +78,6 @@ pub struct ChapterMarker {
     pub title: String,
 }
 
-/// Live ASS script override published by Template Editor (B10) for Video (B3) without mutating `Document`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VideoPreviewOverride {
-    pub ass_bytes: Arc<[u8]>,
-    pub revision: u64,
-    pub active: bool,
-}
-
-impl VideoPreviewOverride {
-    pub fn active(ass_bytes: Arc<[u8]>, revision: u64) -> Self {
-        Self {
-            ass_bytes,
-            revision,
-            active: true,
-        }
-    }
-
-    pub fn inactive() -> Self {
-        Self::default()
-    }
-}
-
 /// Frame-to-millisecond mapping for CFR and VFR video streams.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Timecodes {
@@ -337,12 +315,19 @@ pub struct MediaTimeline {
     keyframes_ms: Arc<[i64]>,
     current_frame: Option<i64>,
     generation: u64,
+    video_openings: u64,
 }
 
 impl Default for MediaTimeline {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Without a video, frames count at 23.976 fps.
+fn ms_without_video(frame: i32) -> i64 {
+    let frame_ms = 1000.0 / (24_000.0_f32 / 1_001.0_f32);
+    (f64::from(frame.max(0)) * f64::from(frame_ms)) as i64
 }
 
 impl MediaTimeline {
@@ -361,6 +346,7 @@ impl MediaTimeline {
             keyframes_ms: Arc::from([]),
             current_frame: None,
             generation: 1,
+            video_openings: 0,
         }
     }
 
@@ -413,6 +399,17 @@ impl MediaTimeline {
         &self.keyframes_ms
     }
 
+    /// The times lines snap to near keyframes.
+    pub fn keyframe_snap_ms(&self) -> Vec<i64> {
+        if self.frame_timeline.is_some() {
+            return self.keyframes_ms.to_vec();
+        }
+        self.keyframes_ms
+            .iter()
+            .map(|ms| (ms - 21) / 10 * 10)
+            .collect()
+    }
+
     pub const fn current_frame(&self) -> Option<i64> {
         self.current_frame
     }
@@ -420,6 +417,11 @@ impl MediaTimeline {
     /// Counts the changes; a new current frame alone is not one.
     pub const fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Counts video opens and unloads, so reopening the same file still changes it.
+    pub const fn video_openings(&self) -> u64 {
+        self.video_openings
     }
 
     #[inline]
@@ -538,6 +540,7 @@ impl MediaTimeline {
         self.frame_timeline = timecodes.to_frame_timeline();
         self.timecodes = timecodes;
         self.set_keyframes_inner(keyframes);
+        self.video_openings = self.video_openings.wrapping_add(1);
         self.bump();
     }
 
@@ -585,6 +588,7 @@ impl MediaTimeline {
         self.keyframes.clear();
         self.keyframes_ms = Arc::from([]);
         self.current_frame = None;
+        self.video_openings = self.video_openings.wrapping_add(1);
         self.bump();
     }
 
@@ -623,11 +627,17 @@ impl MediaTimeline {
     }
 
     fn rebuild_keyframes_ms(&mut self) {
-        let ms: Vec<i64> = self
-            .keyframes
-            .iter()
-            .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
-            .collect();
+        let ms: Vec<i64> = if self.frame_timeline.is_some() {
+            self.keyframes
+                .iter()
+                .filter_map(|&kf| self.ms_at_frame(i64::from(kf)))
+                .collect()
+        } else {
+            self.keyframes
+                .iter()
+                .map(|&kf| ms_without_video(kf))
+                .collect()
+        };
         self.keyframes_ms = Arc::from(ms);
     }
 

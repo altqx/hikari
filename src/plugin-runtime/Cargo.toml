@@ -16,16 +16,18 @@ path = "src/bin/program_test_helper.rs"
 
 [dependencies]
 flate2.workspace = true
+hikari-api = { path = "../api" }
 hikari-base64.workspace = true
 hikari-helper-framing.workspace = true
 hikari-minisign.workspace = true
+hikari-net-sys = { path = "../net-sys" }
 hikari-plugin-protocol = { path = "../plugin-protocol" }
 hikari-seams.workspace = true
 regex.workspace = true
-rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 ring.workspace = true

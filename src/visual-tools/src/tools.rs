@@ -565,6 +565,33 @@ fn replace_line(
     document.replace_line(SharedLine::new(commented))
 }
 
+/// The lines [`Gesture::preview`] last showed, and what it chose them from.
+#[derive(Default)]
+pub struct PreviewLines {
+    sections: Sections<SharedLine>,
+    targets: Vec<LineId>,
+    time_ms: i64,
+    playing: bool,
+    shown: Sections<SharedLine>,
+}
+
+impl PreviewLines {
+    fn fits(
+        &self,
+        gesture: &Gesture,
+        sections: &Sections<SharedLine>,
+        time_ms: i64,
+        playing: bool,
+    ) -> bool {
+        self.time_ms == time_ms
+            && self.playing == playing
+            && self.targets == gesture.targets
+            && self.sections.len() == sections.len()
+            && std::iter::zip(self.sections.iter(), sections.iter())
+                .all(|(kept, now)| Arc::ptr_eq(kept, now))
+    }
+}
+
 /// Stages line edits during an interactive visual-tool drag/key gesture and commits as one undo step.
 #[derive(Clone, Debug)]
 pub struct Gesture {
@@ -740,15 +767,12 @@ impl Gesture {
         }
     }
 
-    /// Builds the time-filtered base document for previewing this gesture without mutating or
-    /// cloning hidden lines.
-    pub fn preview_base(
+    fn lines_shown_at(
         &self,
-        document: &SubtitleDocument,
+        sections: &Sections<SharedLine>,
         time_ms: i64,
         playing: bool,
-    ) -> SubtitleDocument {
-        let parts = document.parts();
+    ) -> Sections<SharedLine> {
         let target_set: Option<BTreeSet<LineId>> =
             (self.targets.len() > 8).then(|| self.targets.iter().copied().collect());
         let is_target = |id: LineId| match &target_set {
@@ -764,8 +788,7 @@ impl Gesture {
                 (playing && time_ms <= start - 5) || (time_ms >= start - 5 && time_ms < end + 5)
             }
         };
-        let sections: Sections<SharedLine> = parts
-            .sections
+        sections
             .iter()
             .map(|section| {
                 if !matches!(
@@ -794,32 +817,38 @@ impl Gesture {
                     records: Chunked::from(kept),
                 })
             })
-            .collect();
-        SubtitleDocument::new(DocumentParts {
-            source: Arc::clone(&parts.source),
-            encoding: parts.encoding,
-            format: parts.format,
-            sections,
-            extradata: parts.extradata.clone(),
-            next_line_id: parts.next_line_id,
-            frame_rate: parts.frame_rate,
-        })
+            .collect()
     }
 
-    /// Applies staged edits on top of a document returned by [`Self::preview_base`].
-    pub fn preview_from_base(&self, base: &SubtitleDocument) -> SubtitleDocument {
-        let mut out = base.clone();
-        self.apply_to(&mut out);
-        out
-    }
-
+    /// The lines shown at `time_ms` with this gesture's edits. `kept` holds the lines between the
+    /// moves of a drag, so that only the first move goes through the whole script.
     pub fn preview(
         &self,
         document: &SubtitleDocument,
         time_ms: i64,
         playing: bool,
+        kept: &mut PreviewLines,
     ) -> SubtitleDocument {
-        let mut out = self.preview_base(document, time_ms, playing);
+        let parts = document.parts();
+        if !kept.fits(self, &parts.sections, time_ms, playing) {
+            *kept = PreviewLines {
+                sections: parts.sections.clone(),
+                targets: self.targets.clone(),
+                time_ms,
+                playing,
+                shown: self.lines_shown_at(&parts.sections, time_ms, playing),
+            };
+        }
+        let mut out = SubtitleDocument::new(DocumentParts {
+            source: Arc::clone(&parts.source),
+            encoding: parts.encoding,
+            format: parts.format,
+            sections: kept.shown.clone(),
+            extradata: parts.extradata.clone(),
+            next_line_id: parts.next_line_id,
+            frame_rate: parts.frame_rate,
+            native: parts.native.clone(),
+        });
         self.apply_to(&mut out);
         out
     }
@@ -1155,6 +1184,21 @@ pub trait VisualTool {
         false
     }
     fn targets_changed(&mut self, _host: &mut dyn VisualHost) {}
+    /// The host's shape presets changed. `selection` is the row to keep; `shown` is false for a
+    /// tool that is not the active one.
+    fn presets_changed(&mut self, _selection: i32, _host: &mut dyn VisualHost, _shown: bool) {}
+    /// The host's tag definitions changed. `old_names` are the names before, with renames applied.
+    fn definitions_changed(
+        &mut self,
+        _old_names: &[String],
+        _host: &mut dyn VisualHost,
+        _shown: bool,
+    ) {
+    }
+    /// The visible tag whose stored placing the `variant` option sets.
+    fn placing_tag(&self) -> Option<usize> {
+        None
+    }
     fn last_change(&self, _host: &dyn VisualHost) -> Option<LastChange> {
         None
     }

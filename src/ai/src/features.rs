@@ -22,7 +22,7 @@ use crate::updater::{AiSidecarUpdater, SidecarDownloadError, SidecarInstall, Sid
 use hikari_settings::{
     Defaults, SettingValue, SettingsStorage, convert, find_setting, ids as setting_ids,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -202,7 +202,6 @@ pub type AgentInstallFn = Arc<dyn Fn(&AgentCli) -> AgentInstall + Send + Sync>;
 pub type AgentLatestFn = Arc<dyn Fn(&AgentInstall) -> Option<String> + Send + Sync>;
 pub type AgentUpdateFn =
     Arc<dyn Fn(&AgentInstall, &Path, &str) -> (AgentUpdateOutcome, String, String) + Send + Sync>;
-pub type ReportRollbackFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 pub type SandboxCoverageFn = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 pub type ToolsChannelCheckFn = Arc<dyn Fn() -> String + Send + Sync>;
 pub type ProjectRootsFn = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
@@ -426,6 +425,26 @@ pub struct ComponentSnapshot {
     pub checked_at: Option<SystemTime>,
 }
 
+impl ComponentSnapshot {
+    /// The `ai_*_version` properties of usage data and crash reports; empty without a component.
+    pub fn version_properties(&self) -> Map<String, Value> {
+        if self.version.is_empty() {
+            return Map::new();
+        }
+        [
+            ("ai_component_version", &self.version),
+            ("ai_runtime_version", &self.runtime),
+            ("ai_anthropic_version", &self.anthropic),
+            ("ai_openai_version", &self.openai),
+            ("ai_google_version", &self.google),
+        ]
+        .into_iter()
+        .filter(|(_, version)| !version.is_empty())
+        .map(|(id, version)| (id.to_owned(), json!(version)))
+        .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct AiFeaturePorts {
     pub key_store: Option<KeyStoreFactory>,
@@ -445,7 +464,6 @@ pub struct AiFeaturePorts {
     pub agent_install: Option<AgentInstallFn>,
     pub agent_latest: Option<AgentLatestFn>,
     pub agent_update: Option<AgentUpdateFn>,
-    pub report_rollback: Option<ReportRollbackFn>,
     pub file_sandbox_missing: Option<SandboxCoverageFn>,
     pub sandbox_launcher: Option<Arc<dyn SandboxLauncher>>,
     pub tools_channel_problem: Option<ToolsChannelCheckFn>,
@@ -619,24 +637,21 @@ pub struct AiFeatures {
 }
 
 impl AiFeatures {
-    /// Settles `ai.off` on first startup for profiles that never explicitly configured it:
-    /// stays on only if a sidecar component or enabled provider already exists; otherwise off.
-    pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) {
+    /// Turns AI on, and returns `true`, for a profile that never chose and has a provider or the AI component.
+    #[must_use]
+    pub fn settle_off_default(settings: &mut AiSettingsStore, ports: &AiFeaturePorts) -> bool {
         if settings.is_set(setting_ids::AI_OFF) {
-            return;
+            return false;
         }
-        let has_component = ports.local_sidecar.is_some()
-            || ports
-                .sidecar_updater
-                .as_ref()
-                .is_some_and(|f| f().current().is_some());
-        let has_provider = ports
-            .config_store
-            .as_ref()
-            .is_some_and(|f| f().load().enabled());
-        if has_component || has_provider {
-            let _ = settings.set(setting_ids::AI_OFF, false);
-        }
+        let has_component = || {
+            let updater = ports.sidecar_updater.as_ref();
+            ports.local_sidecar.is_some() || updater.is_some_and(|f| f().current().is_some())
+        };
+        let has_provider = || {
+            let configs = ports.config_store.as_ref();
+            configs.is_some_and(|f| f().load().enabled())
+        };
+        (has_provider() || has_component()) && settings.set(setting_ids::AI_OFF, false).is_ok()
     }
 
     pub fn new(settings: Arc<Mutex<AiSettingsStore>>, ports: AiFeaturePorts) -> Self {
@@ -1747,12 +1762,6 @@ impl AiFeatures {
             return false;
         }
         self.replace_host();
-        let reported = self
-            .state
-            .ports
-            .report_rollback
-            .as_ref()
-            .is_some_and(|f| f(version, reason));
         updater
             .lock()
             .expect("updater")
@@ -1760,7 +1769,7 @@ impl AiFeatures {
                 version: version.to_owned(),
                 to: to_ver,
                 reason: reason.to_owned(),
-                report_sent: reported,
+                report_sent: false,
             }));
         let cbs = self
             .state
@@ -1774,6 +1783,22 @@ impl AiFeatures {
         }
         self.emit_components_changed();
         true
+    }
+
+    /// Records that a crash report about the last rollback was sent, for its notice.
+    pub fn mark_rollback_reported(&self) {
+        let Some(updater) = self.updater() else {
+            return;
+        };
+        {
+            let mut updater = updater.lock().expect("updater");
+            let Some(mut rollback) = updater.rollback().cloned() else {
+                return;
+            };
+            rollback.report_sent = true;
+            updater.set_rollback(Some(rollback));
+        }
+        self.emit_components_changed();
     }
 
     pub fn agent_sessions(&self, agent: &str) -> usize {
