@@ -218,6 +218,13 @@ fn disk_change_bar(cx: &App) -> Vec<InlineBarSpec> {
                 command: BarCommand::new(RELOAD),
             },
             InlineBarAction {
+                icon_role: Some("compare".into()),
+                label: tr("documents-compare", cx),
+                kind: PushButtonKind::Normal,
+                enabled: true,
+                command: BarCommand::new(crate::comparison::COMPARE_WITH_FILE_ON_DISK),
+            },
+            InlineBarAction {
                 icon_role: None,
                 label: tr("documents-keep-mine", cx),
                 kind: PushButtonKind::Normal,

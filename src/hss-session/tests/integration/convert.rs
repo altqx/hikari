@@ -72,13 +72,13 @@ fn convert_gives_the_expected_hss_and_compiles_back_every_line_and_style() {
     )
     .unwrap();
     let original = load_ass(&ass).document;
-    let tl_original = "どこへ行くの？".as_bytes();
-    let kept = events(
-        original
-            .lines()
-            .filter(|l| l.text != tl_original)
-            .map(|l| (**l).clone()),
-    );
+    let kept = events(original.lines().map(|l| {
+        let mut line: Line = (**l).clone();
+        if !line.translation.is_empty() {
+            line.text = std::mem::take(&mut line.translation);
+        }
+        line
+    }));
     assert_eq!(events(compiled.document.lines().cloned()), kept);
     assert_eq!(style_names(&compiled.document), style_names(&original));
     assert!(expected.contains("source: どこへ行くの？"));

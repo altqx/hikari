@@ -108,7 +108,7 @@ impl PanelCommand {
     }
 }
 
-const PANEL_COMMANDS: [PanelCommand; 12] = [
+const PANEL_COMMANDS: [PanelCommand; 13] = [
     PanelCommand::new("GLOBAL_SHOW_EXPLORER", ids::EXPLORER, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_LOG", ids::LOG, Opens::Toggle),
     PanelCommand::new("GLOBAL_SHOW_GRID", ids::GRID, Opens::Show),
@@ -121,6 +121,11 @@ const PANEL_COMMANDS: [PanelCommand; 12] = [
     )
     .needs_file(),
     PanelCommand::new("GLOBAL_SHOW_SHIFT_TIMES", ids::TIMING, Opens::Show),
+    PanelCommand::new(
+        "GLOBAL_SHOW_TIMING_POSTPROCESSOR",
+        ids::POSTPROCESSOR,
+        Opens::Show,
+    ),
     PanelCommand::new("GLOBAL_OPEN_SPELLCHECKER", ids::SPELLCHECKER, Opens::Show)
         .needs_file()
         .lane_handler_wins(),
