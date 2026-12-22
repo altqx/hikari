@@ -628,7 +628,7 @@ pub(crate) const FULLSCREEN_BAR_POSITION: &str = "video.menu.fullscreenBarPositi
 pub(crate) const FULLSCREEN_BAR_MODE: &str = "video.menu.fullscreenBarMode";
 pub(crate) const FULLSCREEN_SETTINGS: &str = "GLOBAL_SETTINGS";
 
-fn radio_row(
+pub(crate) fn radio_row(
     command: &'static str,
     label: String,
     value: usize,

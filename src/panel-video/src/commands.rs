@@ -75,6 +75,7 @@ pub fn register_video_commands(cx: &mut App) {
     if !cx.has_global::<CommandRegistry>() {
         return;
     }
+    crate::panel_menu::register(cx);
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("VIDEO_PLAY_PAUSE", |_args, window, cx| {
             with_active_video("VIDEO_PLAY_PAUSE", cx, |view, cx| {

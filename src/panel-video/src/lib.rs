@@ -8,6 +8,7 @@ pub mod context_menu;
 pub mod dummy_video_dialog;
 pub mod fit;
 pub mod hud;
+mod panel_menu;
 pub mod source;
 pub mod stage;
 pub mod transport;

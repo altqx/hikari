@@ -137,7 +137,7 @@ impl ZoomPreset {
     }
 }
 
-fn set_integer(id: &'static str, value: i64, cx: &mut App) {
+pub(crate) fn set_integer(id: &'static str, value: i64, cx: &mut App) {
     if let Some(settings) = cx.try_global::<SettingsHandle>().map(|h| h.0.clone()) {
         settings.update(cx, |settings, cx| {
             let _ = settings.set(id, SettingValue::Int(value), cx);
