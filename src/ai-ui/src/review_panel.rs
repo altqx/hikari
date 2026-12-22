@@ -363,19 +363,15 @@ impl ReviewPanelView {
             .gap(px(2.0))
             .flex_shrink_0()
             .child(
-                ToolButton::new(
-                    SharedString::from(format!("reviewUndo-{id}")),
-                    "undo",
-                    tr_cx(cx, "review-undo"),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    undo(this, cx);
-                })),
+                ToolButton::new(format!("reviewUndo-{id}"), "undo", tr_cx(cx, "review-undo"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        undo(this, cx);
+                    })),
             )
             .child(
                 ToolButton::new(
-                    SharedString::from(format!("reviewKeep-{id}")),
+                    format!("reviewKeep-{id}"),
                     "review-keep",
                     tr_cx(cx, "review-keep"),
                 )
@@ -730,7 +726,7 @@ impl ReviewPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = SharedString::from(format!("reveal-{key:?}"));
+        let id = format!("reveal-{key:?}");
         let panel = cx.weak_entity();
         let focus = focus.clone();
         window.use_keyed_state(id, cx, move |window, cx| {
