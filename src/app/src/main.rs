@@ -3,6 +3,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 
+mod agent_host;
 mod ai_channel;
 mod ai_ports;
 mod ai_sandbox;
@@ -29,6 +30,7 @@ mod project_garbage;
 mod projects;
 mod reference_wiring;
 mod sample_frame;
+mod secondary_panels;
 mod tab_media;
 mod tab_menu;
 mod typeset_wiring;
@@ -53,7 +55,7 @@ use gpui::{
     App, AsyncApp, BorrowAppContext, Context, Entity, Global, Subscription, Window, div, prelude::*,
 };
 use hikari_a11y::{AnnouncementHost, AnnouncementHostHandle};
-use hikari_ai::agent_controller::{AgentController, AgentWorkspaceHost};
+use hikari_ai::agent_controller::AgentController;
 use hikari_ai::features::{AiFeaturePorts, AiFeatures, AiMcp, AiMcpServers};
 use hikari_ai::mcp_server::mcp_endpoint_file;
 use hikari_ai::providers::{KeyError, KeyStore};
@@ -406,10 +408,6 @@ impl KeyStore for SeamKeyStore {
     }
 }
 
-struct AppAgentWorkspaceHost;
-
-impl AgentWorkspaceHost for AppAgentWorkspaceHost {}
-
 fn install_ai_runtime(
     cx: &mut App,
     user_folder: Option<&Path>,
@@ -442,12 +440,15 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
-        Arc::new(AppAgentWorkspaceHost),
+        agent_host.clone(),
         user_folder.map(Path::to_path_buf),
     );
+    agent_host::bind_agent_host(agent_host, agent_urls, cx);
+    secondary_panels::register_agent_commands(agent_controller.clone(), cx);
     let bridge = AiSettingsBridge::attach(
         settings_entity,
         Arc::clone(&settings),
@@ -836,6 +837,7 @@ fn install_standard_globals(
         store.register(LogPanelRegistration);
     });
     hikari_panel_workspace::app_log(cx);
+    secondary_panels::install(cx);
     install_ai_runtime(cx, user_folder, credentials);
     hikari_visual_overlay::register(cx);
     let api_bridge = plugin_runtime.registry_bridge();
