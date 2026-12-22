@@ -1027,7 +1027,6 @@ struct ShellWindow {
     sheets: Entity<SheetHost>,
     toasts: Entity<ToastHost>,
     context_menu: Entity<ContextMenuHost>,
-    hotkey_capture: Entity<HotkeyCapturePopup>,
     announcements: Entity<AnnouncementHost>,
     _i18n_sub: Subscription,
     _workspace_sub: Option<Subscription>,
@@ -1050,7 +1049,6 @@ impl ShellWindow {
         let i18n = cx.global::<I18nHandle>().0.clone();
         let status_bar = cx.global::<StatusBarHandle>().0.clone();
         let toasts = cx.global::<ToastHandle>().0.clone();
-        let hotkey_capture = cx.global::<HotkeyCaptureHandle>().0.clone();
         let inline_overlay = cx.global::<InlineOverlayHandle>().0.clone();
         inline_overlay.update(cx, |host, _| host.bind_window(win_id));
 
@@ -1200,7 +1198,6 @@ impl ShellWindow {
             sheets,
             toasts,
             context_menu,
-            hotkey_capture,
             announcements,
             _i18n_sub,
             _workspace_sub,
@@ -1228,7 +1225,6 @@ impl Render for ShellWindow {
             .child(self.dialogs.clone())
             .child(self.toasts.clone())
             .child(self.context_menu.clone())
-            .child(self.hotkey_capture.clone())
             .child(self.announcements.read(cx).render_regions())
     }
 }

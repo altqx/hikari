@@ -202,9 +202,16 @@ fn shortcuts_fire_once_and_open_menus_take_the_keyboard(cx: &mut TestAppContext)
     assert_eq!(bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));
     vcx.simulate_keystrokes("escape");
     assert!(!bar.read_with(vcx, |b, _| b.is_open()));
-    assert!(bar.read_with(vcx, |b, _| b.is_keyboard_active()));
-    vcx.simulate_keystrokes("enter");
-    vcx.simulate_keystrokes("s");
+    assert!(
+        !bar.read_with(vcx, |b, _| b.is_keyboard_active()),
+        "Escape gives the keys back to the panel"
+    );
+    vcx.simulate_keystrokes("alt-f down up");
+    assert!(
+        !bar.read_with(vcx, |b, _| b.is_open() || b.is_keyboard_active()),
+        "Up past the first row leaves the menu"
+    );
+    vcx.simulate_keystrokes("alt-f s");
     assert_eq!(
         saves.load(Ordering::SeqCst),
         4,
@@ -370,9 +377,10 @@ fn keys_scroll_the_highlight_into_view_in_a_menu_taller_than_the_window(cx: &mut
     let (top, bottom) = (6.0, 394.0);
     assert_eq!(row_at(vcx, "down", top).as_deref(), Some("ROW_0"));
     assert_eq!(row_at(vcx, "end", bottom).as_deref(), Some("ROW_40"));
-    assert_eq!(row_at(vcx, "up", bottom).as_deref(), Some("ROW_40"));
+    assert_eq!(row_at(vcx, "up", top).as_deref(), Some("ROW_0"));
     assert_eq!(row_at(vcx, "end home", top).as_deref(), Some("ROW_0"));
-    assert_eq!(row_at(vcx, "end down", top).as_deref(), Some("ROW_0"));
+    assert_eq!(row_at(vcx, "end down", bottom).as_deref(), Some("ROW_40"));
+    assert_eq!(row_at(vcx, "down up", top).as_deref(), Some("ROW_0"));
     let thirty_downs = vec!["down"; 30].join(" ");
     assert_eq!(
         row_at(vcx, &thirty_downs, bottom).as_deref(),

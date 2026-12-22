@@ -1,18 +1,24 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, Keystroke,
-    MouseButton, Pixels, Point, Render, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global,
+    Keystroke, Pixels, Point, Render, SharedString, Size, Subscription, Window, accesskit, div,
+    prelude::*, px,
 };
 use hikari_hotkeys::{HotkeyAnswer, HotkeyConflict};
 use hikari_i18n::FluentArgs;
-use hikari_theme::ThemeMetrics;
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use crate::adapters::I18nEntity;
+use crate::controls::{Button, ComboBox, Popover, control_scope, icon_element};
 use crate::i18n_layout::LocaleDirectionExt as _;
 use crate::keymap::{
     HotkeyCapture, HotkeyWindow, capture_hotkey, capture_refusal_text, display_shortcut,
     hotkey_label, hotkey_name, hotkey_symbol,
+};
+use crate::overlays::{
+    DialogContent, DialogWindowHandle, DialogWindowSpec, Modality, open_dialog_window,
 };
 use crate::theme_bridge::{active_theme, colour_to_rgba};
 
@@ -35,7 +41,7 @@ pub fn split_key_parts(text: &str) -> Vec<&str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyCaptureMode {
     Anchored(Point<Pixels>),
-    Compact,
+    Window,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +89,7 @@ pub enum HotkeyCaptureEvent {
     Cancelled,
 }
 
-/// Interactive shortcut capture popup supporting anchored and compact modes, inline refusals, and conflict prompts.
+/// Interactive shortcut capture form, in a popover or its own dialog window, with inline refusals and conflict prompts.
 pub struct HotkeyCapturePopup {
     opened: bool,
     mode: HotkeyCaptureMode,
@@ -101,17 +107,30 @@ pub struct HotkeyCapturePopup {
     on_clear: Option<HotkeyClearCallback>,
     custom_validator: Option<CustomCaptureValidator>,
     keys_focus: FocusHandle,
-    actions_focus: FocusHandle,
+    dialog: Option<DialogWindowHandle>,
     i18n: Entity<I18nEntity>,
+    _keys: Subscription,
 }
 
 impl EventEmitter<HotkeyCaptureEvent> for HotkeyCapturePopup {}
 
 impl HotkeyCapturePopup {
     pub fn new(i18n: Entity<I18nEntity>, cx: &mut Context<Self>) -> Self {
+        let popup = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let taken = popup
+                .update(cx, |popup, cx| {
+                    popup.keys_focus.is_focused(window)
+                        && popup.handle_keystroke(&event.keystroke, cx)
+                })
+                .unwrap_or(false);
+            if taken {
+                cx.stop_propagation();
+            }
+        });
         Self {
             opened: false,
-            mode: HotkeyCaptureMode::Compact,
+            mode: HotkeyCaptureMode::Window,
             action_name: String::new(),
             default_window: HotkeyWindow::Global,
             selected_window: HotkeyWindow::Global,
@@ -125,9 +144,10 @@ impl HotkeyCapturePopup {
             on_answer: None,
             on_clear: None,
             custom_validator: None,
-            keys_focus: cx.focus_handle(),
-            actions_focus: cx.focus_handle(),
+            keys_focus: cx.focus_handle().tab_stop(true),
+            dialog: None,
             i18n,
+            _keys: keys,
         }
     }
 
@@ -145,10 +165,6 @@ impl HotkeyCapturePopup {
 
     pub fn is_anchored(&self) -> bool {
         matches!(self.mode, HotkeyCaptureMode::Anchored(_))
-    }
-
-    pub fn is_compact(&self) -> bool {
-        matches!(self.mode, HotkeyCaptureMode::Compact)
     }
 
     pub fn offer_windows(&self) -> bool {
@@ -184,10 +200,6 @@ impl HotkeyCapturePopup {
 
     pub fn keys_focus_handle(&self) -> &FocusHandle {
         &self.keys_focus
-    }
-
-    pub fn actions_focus_handle(&self) -> &FocusHandle {
-        &self.actions_focus
     }
 
     pub fn title(&self, cx: &App) -> String {
@@ -247,13 +259,14 @@ impl HotkeyCapturePopup {
         Some(self.i18n.read(cx).get("hotkeys-keep-both").into_owned())
     }
 
-    /// Opens the popup to capture a shortcut for `request`, focusing the capture box when `window` is provided.
+    /// Opens the capture form for `request` over `window` and focuses its key box.
     pub fn open(
         &mut self,
         request: HotkeyCaptureRequest,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
+        self.close_dialog(cx);
         self.opened = true;
         self.mode = request.mode;
         self.action_name = request.action_name;
@@ -268,24 +281,46 @@ impl HotkeyCapturePopup {
         self.on_capture = request.on_capture;
         self.on_answer = None;
         self.on_clear = request.on_clear;
-        if let Some(win) = window {
-            win.focus(&self.keys_focus, cx);
+        if let Some(window) = window {
+            match self.mode {
+                HotkeyCaptureMode::Anchored(_) => window.focus(&self.keys_focus, cx),
+                HotkeyCaptureMode::Window => self.open_dialog(window, cx),
+            }
         }
         cx.emit(HotkeyCaptureEvent::Opened);
         cx.notify();
     }
 
-    /// Opens the capture popup for a built-in command ID, resolving its localized display title automatically.
-    #[allow(clippy::too_many_arguments)]
-    pub fn capture_for_command(
+    fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let popup = cx.weak_entity();
+        let mut spec = DialogWindowSpec::new("hotkeyCapture", self.title(cx));
+        spec.modality = Modality::Window;
+        spec.initial_focus = Some(self.keys_focus.clone());
+        spec.plain_initial_focus = true;
+        spec.on_reject = Some(Rc::new(move |_, cx| {
+            popup.update(cx, |popup, cx| popup.cancel(cx)).ok();
+        }));
+        let form = cx.entity();
+        self.dialog = open_dialog_window(window, cx, form, spec);
+        if self.dialog.is_none() {
+            self.close_internal(cx);
+        }
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.dialog.take() {
+            dialog.accept(cx);
+        }
+    }
+
+    /// Opens the capture window for a built-in command ID, resolving its localized display title automatically.
+    pub(crate) fn capture_for_command(
         &mut self,
         command_id: i32,
         default_window: HotkeyWindow,
         offer_windows: bool,
-        mode: HotkeyCaptureMode,
         on_capture: HotkeyCaptureCallback,
-        on_clear: Option<HotkeyClearCallback>,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let action_name = {
@@ -302,11 +337,11 @@ impl HotkeyCapturePopup {
                 default_window,
                 offer_windows,
                 command_id: Some(command_id),
-                mode,
+                mode: HotkeyCaptureMode::Window,
                 on_capture: Some(on_capture),
-                on_clear,
+                on_clear: None,
             },
-            window,
+            Some(window),
             cx,
         );
     }
@@ -330,7 +365,7 @@ impl HotkeyCapturePopup {
             return false;
         }
         let cb = self.on_answer.take();
-        self.close_internal();
+        self.close_internal(cx);
         cx.emit(HotkeyCaptureEvent::Answered(answer));
         cx.notify();
         if let Some(cb) = cb {
@@ -347,7 +382,7 @@ impl HotkeyCapturePopup {
         let Some(cb) = self.on_clear.take() else {
             return false;
         };
-        self.close_internal();
+        self.close_internal(cx);
         cx.emit(HotkeyCaptureEvent::Cleared);
         cx.notify();
         cb(&mut *cx);
@@ -360,7 +395,7 @@ impl HotkeyCapturePopup {
             return false;
         }
         let cb = self.on_answer.take();
-        self.close_internal();
+        self.close_internal(cx);
         cx.emit(HotkeyCaptureEvent::Cancelled);
         cx.notify();
         if let Some(cb) = cb {
@@ -370,12 +405,7 @@ impl HotkeyCapturePopup {
     }
 
     /// Handles a key press while the capture box is focused.
-    pub fn handle_key_down(
-        &mut self,
-        ks: &Keystroke,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub fn handle_keystroke(&mut self, ks: &Keystroke, cx: &mut Context<Self>) -> bool {
         if !self.opened {
             return false;
         }
@@ -391,11 +421,7 @@ impl HotkeyCapturePopup {
             && !ks.modifiers.alt
             && !ks.modifiers.platform
         {
-            if let Some(win) = window {
-                win.focus(&self.actions_focus, cx);
-            }
-            cx.notify();
-            return true;
+            return false;
         }
 
         if key_lower == "escape" && no_mods {
@@ -448,10 +474,10 @@ impl HotkeyCapturePopup {
                     if self.asking {
                         self.on_capture = Some(cb);
                     } else {
-                        self.close_internal();
+                        self.close_internal(cx);
                     }
                 } else {
-                    self.close_internal();
+                    self.close_internal(cx);
                 }
                 cx.notify();
                 true
@@ -459,7 +485,8 @@ impl HotkeyCapturePopup {
         }
     }
 
-    fn close_internal(&mut self) {
+    fn close_internal(&mut self, cx: &mut Context<Self>) {
+        self.close_dialog(cx);
         self.opened = false;
         self.asking = false;
         self.conflict = None;
@@ -475,299 +502,228 @@ impl Focusable for HotkeyCapturePopup {
     }
 }
 
+impl DialogContent for HotkeyCapturePopup {}
+
+const POPOVER_FORM_WIDTH: f32 = 288.0;
+const WINDOW_FORM_WIDTH: f32 = 340.0;
+
 impl Render for HotkeyCapturePopup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.opened {
             return div();
         }
-        let theme = active_theme(cx);
-        let roles = &theme.roles;
-        let dir = self.i18n.read(cx).direction();
-        let title_text = SharedString::from(self.title(cx));
-        let placeholder_text = SharedString::from(
-            self.i18n
-                .read(cx)
-                .get("hotkeys-press-the-keys-21f193b7")
-                .into_owned(),
-        );
-        let in_label = SharedString::from(self.i18n.read(cx).get("hotkeys-in").into_owned());
-        let clear_label = SharedString::from(self.i18n.read(cx).get("hotkeys-clear").into_owned());
-        let cancel_label =
-            SharedString::from(self.i18n.read(cx).get("hotkeys-cancel").into_owned());
-        let keys_focused = self.keys_focus.is_focused(window);
-
-        let keys_box = {
-            let mut box_el = div()
-                .id("hotkey-capture-keys")
-                .track_focus(&self.keys_focus)
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .h(px(48.0))
-                .w_full()
-                .px(px(10.0))
-                .bg(colour_to_rgba(roles.field()))
-                .border_color(colour_to_rgba(if keys_focused {
-                    roles.focus()
-                } else {
-                    roles.line()
-                }))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if this.handle_key_down(&event.keystroke, Some(window), cx) {
-                        cx.stop_propagation();
-                    }
-                }));
-            box_el = if keys_focused {
-                box_el.border_2()
-            } else {
-                box_el.border_1()
-            };
-            if self.keys.is_empty() {
-                box_el = box_el.child(
-                    div()
-                        .text_sm()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(placeholder_text),
-                );
-            } else {
-                for (index, part) in split_key_parts(&self.keys).into_iter().enumerate() {
-                    if index > 0 {
-                        box_el = box_el.child(
-                            div()
-                                .text_sm()
-                                .text_color(colour_to_rgba(roles.muted()))
-                                .child("+"),
-                        );
-                    }
-                    box_el = box_el.child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(4.0))
-                            .bg(colour_to_rgba(roles.raised()))
-                            .border_1()
-                            .border_color(colour_to_rgba(roles.control()))
-                            .rounded(px(3.0))
-                            .text_sm()
-                            .text_color(colour_to_rgba(roles.text()))
-                            .child(SharedString::from(part.to_owned())),
-                    );
-                }
+        match self.mode {
+            HotkeyCaptureMode::Window => self.form(WINDOW_FORM_WIDTH, window, cx),
+            HotkeyCaptureMode::Anchored(origin) => {
+                let anchor = Bounds::new(origin, Size::default());
+                let popover = Popover::new("hotkey-capture-popover", Some(anchor), self.title(cx))
+                    .show_title(true)
+                    .initial_focus(&self.keys_focus)
+                    .on_keep(cancel_listener(cx))
+                    .on_revert(cancel_listener(cx))
+                    .child(self.form(POPOVER_FORM_WIDTH, window, cx));
+                control_scope(div()).child(popover)
             }
-            box_el
-        };
+        }
+    }
+}
 
-        let mut card = div()
-            .id("hotkey-capture-card")
+fn cancel_listener(
+    cx: &mut Context<HotkeyCapturePopup>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let popup = cx.weak_entity();
+    move |_, cx| {
+        popup.update(cx, |popup, cx| popup.cancel(cx)).ok();
+    }
+}
+
+impl HotkeyCapturePopup {
+    fn text(&self, id: &str, cx: &App) -> SharedString {
+        SharedString::from(self.i18n.read(cx).get(id).into_owned())
+    }
+
+    fn form(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut form = div()
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .p(px(14.0))
-            .w(px(if self.is_anchored() { 288.0 } else { 340.0 }))
-            .bg(colour_to_rgba(roles.panel()))
-            .border_1()
-            .border_color(colour_to_rgba(roles.line()))
-            .rounded(px(ThemeMetrics::POPUP_RADIUS))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().text_sm().child(title_text))
-            .child(keys_box);
-
+            .w(px(width))
+            .type_role(TypeRole::BODY, cx)
+            .text_align_for(self.i18n.read(cx).direction())
+            .child(self.key_box(window, cx));
         if self.offer_windows {
-            let mut scope_row = div()
-                .flex()
-                .flex_row_for(dir)
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.muted()))
-                        .child(in_label),
-                );
-            for win_scope in HotkeyWindow::ALL {
-                let selected = self.selected_window == win_scope;
-                let label =
-                    SharedString::from(self.i18n.read(cx).get(win_scope.fluent_id()).into_owned());
-                scope_row = scope_row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "hotkey-capture-window-{}",
-                            win_scope.toml_table_name()
-                        )))
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(if selected {
-                            roles.accent()
-                        } else {
-                            roles.control()
-                        }))
-                        .text_xs()
-                        .text_color(colour_to_rgba(if selected {
-                            roles.on_accent()
-                        } else {
-                            roles.text()
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.set_selected_window(win_scope, cx);
-                                window.focus(&this.keys_focus, cx);
-                            }),
-                        )
-                        .child(label),
-                );
-            }
-            card = card.child(scope_row);
+            form = form.child(self.window_choice(cx));
         }
-
         if !self.refusal.is_empty() {
-            card = card.child(
-                div()
-                    .id("hotkey-capture-refusal")
-                    .text_xs()
-                    .text_color(colour_to_rgba(roles.warning()))
-                    .child(SharedString::from(self.refusal.clone())),
-            );
+            form = form.child(self.warning(self.refusal.clone(), window, cx));
         }
-
         if let Some(question) = self.question_text(cx) {
-            card = card.child(
-                div()
-                    .id("hotkey-capture-question")
-                    .text_xs()
-                    .text_color(colour_to_rgba(roles.warning()))
-                    .child(SharedString::from(question)),
-            );
-
-            let mut buttons = div()
-                .id("hotkey-capture-conflict-actions")
-                .track_focus(&self.actions_focus)
-                .flex()
-                .flex_row_for(dir)
-                .flex_wrap()
-                .gap(px(6.0));
-            if let Some(label) = self.switch_button_label(cx) {
-                buttons = buttons.child(
-                    div()
-                        .id("hotkey-capture-switch")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.accent()))
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.on_accent()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.answer(HotkeyAnswer::Switch, cx);
-                            }),
-                        )
-                        .child(SharedString::from(label)),
-                );
-            }
-            if let Some(label) = self.delete_button_label(cx) {
-                buttons = buttons.child(
-                    div()
-                        .id("hotkey-capture-delete")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.control()))
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.text()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.answer(HotkeyAnswer::Delete, cx);
-                            }),
-                        )
-                        .child(SharedString::from(label)),
-                );
-            }
-            if let Some(label) = self.set_anyway_button_label(cx) {
-                buttons = buttons.child(
-                    div()
-                        .id("hotkey-capture-set-anyway")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(ThemeMetrics::RADIUS))
-                        .bg(colour_to_rgba(roles.control()))
-                        .text_xs()
-                        .text_color(colour_to_rgba(roles.text()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.answer(HotkeyAnswer::SetAnyway, cx);
-                            }),
-                        )
-                        .child(SharedString::from(label)),
-                );
-            }
-            card = card.child(buttons);
+            form = form
+                .child(self.warning(question, window, cx))
+                .child(self.conflict_answers(cx));
         }
+        form.child(self.footer(cx))
+    }
 
-        let mut footer = div()
-            .flex()
-            .flex_row_for(dir)
-            .items_center()
-            .justify_between()
-            .gap(px(6.0));
-        if self.on_clear.is_some() {
-            footer = footer.child(
-                div()
-                    .id("hotkey-capture-clear")
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(colour_to_rgba(roles.control()))
-                    .text_xs()
-                    .text_color(colour_to_rgba(roles.text()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.clear(cx);
-                        }),
-                    )
-                    .child(clear_label),
-            );
+    fn key_box(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let theme = active_theme(cx);
+        let roles = &theme.roles;
+        let muted = colour_to_rgba(roles.muted());
+        let focused = self.keys_focus.is_focused(window);
+        let value = if self.keys.is_empty() {
+            self.text("hotkeys-press-the-keys-bd563124", cx)
         } else {
-            footer = footer.child(div());
+            SharedString::from(self.keys.clone())
+        };
+        let mut keys = div()
+            .id("hotkey-capture-keys")
+            .track_focus(&self.keys_focus)
+            .role(accesskit::Role::TextInput)
+            .aria_label(self.title(cx))
+            .aria_value(value)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .h(px(48.0))
+            .w_full()
+            .bg(colour_to_rgba(roles.field()))
+            .border_color(colour_to_rgba(if focused {
+                roles.focus()
+            } else {
+                roles.line()
+            }));
+        keys = if focused {
+            keys.border_2()
+        } else {
+            keys.border_1()
+        };
+        if self.keys.is_empty() {
+            return keys.child(
+                div()
+                    .text_color(muted)
+                    .child(self.text("hotkeys-press-the-keys-21f193b7", cx)),
+            );
         }
-        footer = footer.child(
-            div()
-                .id("hotkey-capture-cancel")
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(colour_to_rgba(roles.control()))
-                .text_xs()
-                .text_color(colour_to_rgba(roles.text()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
+        for (index, part) in split_key_parts(&self.keys).into_iter().enumerate() {
+            if index > 0 {
+                keys = keys.child(div().text_color(muted).child("+"));
+            }
+            keys = keys.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .bg(colour_to_rgba(roles.raised()))
+                    .border_1()
+                    .border_color(colour_to_rgba(roles.control()))
+                    .rounded(px(3.0))
+                    .type_role(TypeRole::BODY_STRONG, cx)
+                    .child(SharedString::from(part.to_owned())),
+            );
+        }
+        keys
+    }
+
+    fn window_choice(&self, cx: &mut Context<Self>) -> Div {
+        let names = HotkeyWindow::ALL
+            .iter()
+            .map(|window| self.text(window.fluent_id(), cx))
+            .collect();
+        let current = HotkeyWindow::ALL
+            .iter()
+            .position(|window| *window == self.selected_window);
+        let popup = cx.weak_entity();
+        let choice = ComboBox::new("hotkey-capture-window", names, current)
+            .aria_label(self.text("hotkeys-window", cx))
+            .on_select(move |index, window, cx| {
+                popup
+                    .update(cx, |popup, cx| {
+                        popup.set_selected_window(HotkeyWindow::ALL[index], cx);
+                        window.focus(&popup.keys_focus, cx);
+                    })
+                    .ok();
+            });
+        div()
+            .flex()
+            .flex_row_for(self.i18n.read(cx).direction())
+            .items_center()
+            .gap(px(8.0))
+            .child(self.text("hotkeys-in", cx))
+            .child(div().flex_1().flex().flex_col().child(choice))
+    }
+
+    fn warning(&self, message: String, window: &Window, cx: &App) -> AnyElement {
+        let colour = active_theme(cx).roles.warning();
+        let message = SharedString::from(message);
+        div()
+            .id("hotkey-capture-warning")
+            .role(accesskit::Role::Alert)
+            .aria_label(message.clone())
+            .flex()
+            .flex_row_for(self.i18n.read(cx).direction())
+            .items_start()
+            .gap(px(8.0))
+            .children(icon_element(
+                "notice-warning",
+                16.0,
+                colour,
+                false,
+                window,
+                cx,
+            ))
+            .child(div().flex_1().min_w_0().child(message))
+            .into_any_element()
+    }
+
+    fn conflict_answers(&self, cx: &mut Context<Self>) -> Div {
+        let answer = |answer: HotkeyAnswer, cx: &mut Context<Self>| {
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                this.answer(answer, cx);
+            })
+        };
+        div()
+            .flex()
+            .flex_row_for(self.i18n.read(cx).direction())
+            .flex_wrap()
+            .gap(px(6.0))
+            .children(self.switch_button_label(cx).map(|label| {
+                Button::new("hotkey-capture-switch", label)
+                    .primary()
+                    .on_click(answer(HotkeyAnswer::Switch, cx))
+            }))
+            .children(self.delete_button_label(cx).map(|label| {
+                Button::new("hotkey-capture-delete", label)
+                    .on_click(answer(HotkeyAnswer::Delete, cx))
+            }))
+            .children(self.set_anyway_button_label(cx).map(|label| {
+                Button::new("hotkey-capture-set-anyway", label)
+                    .on_click(answer(HotkeyAnswer::SetAnyway, cx))
+            }))
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_row_for(self.i18n.read(cx).direction())
+            .items_center()
+            .gap(px(6.0))
+            .children(self.on_clear.is_some().then(|| {
+                Button::new("hotkey-capture-clear", self.text("hotkeys-clear", cx))
+                    .icon("clear")
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.clear(cx);
+                    }))
+            }))
+            .child(div().flex_1())
+            .child(
+                Button::new("hotkey-capture-cancel", self.text("hotkeys-cancel", cx)).on_click(
+                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.cancel(cx);
                     }),
-                )
-                .child(cancel_label),
-        );
-        card = card.child(footer);
-
-        match self.mode {
-            HotkeyCaptureMode::Anchored(origin) => {
-                div().absolute().left(origin.x).top(origin.y).child(card)
-            }
-            HotkeyCaptureMode::Compact => div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(card),
-        }
+                ),
+            )
     }
 }
 
