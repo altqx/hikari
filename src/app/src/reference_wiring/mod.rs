@@ -64,6 +64,13 @@ pub(super) fn with_linked_source<R>(cx: &App, f: impl FnOnce(&LinkedSource<'_>) 
     })
 }
 
+/// Ends the reference, as closing its panel does in qt-final.
+pub(crate) fn close_reference(cx: &mut App) {
+    if let Some(workspace) = workspace_entity(cx) {
+        workspace.update(cx, |workspace, cx| workspace.close_reference(cx));
+    }
+}
+
 fn grid_panel_open(cx: &App) -> bool {
     crate::panels::dock(cx).is_some_and(|dock| dock.read(cx).is_panel_shown(PANEL_GRID, cx))
 }
@@ -76,7 +83,18 @@ fn sync_reference_dock(has_reference: bool, cx: &mut App) {
     if has_reference && grid_panel_open(cx) {
         request_panel(PANEL_REFERENCE, PanelAction::Show, cx);
     } else if reference_panel_open(cx) {
-        request_panel(PANEL_REFERENCE, PanelAction::Close, cx);
+        crate::panels::in_main_window(cx, |dock, window, cx| {
+            crate::panels::close_panel(dock, PANEL_REFERENCE, window, cx);
+        });
+    }
+}
+
+/// Shows the Reference panel again, or closes it, after another layout was applied.
+pub(crate) fn follow_layout(cx: &mut App) {
+    let has_reference =
+        workspace_entity(cx).is_some_and(|workspace| workspace.read(cx).reference().is_some());
+    if !has_reference || !reference_panel_open(cx) || !grid_panel_open(cx) {
+        sync_reference_dock(has_reference, cx);
     }
 }
 
