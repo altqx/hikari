@@ -1,11 +1,11 @@
 use gpui::{Hsla, Rgba, canvas, fill, linear_color_stop, linear_gradient, point, rgba, size};
 use hikari_i18n::FluentArgs;
-use hikari_shell::controls::HkTooltip as _;
 use hikari_theme::Colour;
 use hikari_video::fullscreen::{
     fullscreen_keyframe_ticks, fullscreen_line_input, fullscreen_line_text, fullscreen_timecode,
 };
 
+use super::readouts::active_line_number;
 use super::*;
 use crate::context_menu::escape_key_text;
 
@@ -236,7 +236,7 @@ impl VideoPanelView {
 
         let mut trailing = div().flex().flex_row_for(dir).items_center().gap(px(2.0));
         if has_video {
-            trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, cx));
+            trailing = trailing.child(self.render_zoom_readout(pal, STRIP_INK, window, cx));
         }
         trailing = trailing
             .child(self.strip_typeset_button(window, cx))
@@ -404,25 +404,9 @@ impl VideoPanelView {
 
     fn strip_tip(&self, text: &str, action: &str, cx: &App) -> String {
         let i18n = self.i18n.read(cx);
-        let bound = self
-            .local_keymap
-            .as_ref()
-            .map(|km| km.display_shortcut_for(action, Some(HotkeyWindow::Video)))
-            .or_else(|| {
-                cx.try_global::<KeymapHandle>().map(|handle| {
-                    handle
-                        .0
-                        .read(cx)
-                        .display_shortcut_for(action, Some(HotkeyWindow::Video))
-                })
-            })
-            .flatten()
-            .filter(|key| !key.is_empty());
-        let key = match bound {
-            Some(key) => Some(key),
-            None if action == "VIDEO_FULL_SCREEN" => Some(escape_key_text(i18n.runtime())),
-            None => None,
-        };
+        let key = self
+            .shortcut_text(action, cx)
+            .or_else(|| (action == "VIDEO_FULL_SCREEN").then(|| escape_key_text(i18n.runtime())));
         let hint = i18n.get("hotkeys-shift-click-to-set-a");
         match key {
             Some(key) => format!("{text} ({key})\n{hint}"),
@@ -480,10 +464,10 @@ fn strip_button(
 
 fn strip_line(shell: WindowId, cx: &App) -> Option<(usize, String)> {
     let session = shown_session(shell, cx)?.read(cx).session();
-    let id = session.selection().active?;
-    let document = session.document();
-    let line = document.line(id)?;
-    let number = document.row(id)? + 1;
+    let line = session.document().line(session.selection().active?)?;
     let text = String::from_utf8_lossy(&line.text);
-    Some((number, fullscreen_line_text(fullscreen_line_input(&text))))
+    Some((
+        active_line_number(shell, cx)?,
+        fullscreen_line_text(fullscreen_line_input(&text)),
+    ))
 }
