@@ -5,6 +5,7 @@ use crate::sandbox::{
 use crate::{AiApiHost, ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -203,7 +204,16 @@ pub fn sidecar_environment(from: &BTreeMap<String, String>) -> BTreeMap<String, 
 }
 
 pub(crate) fn current_environment() -> BTreeMap<String, String> {
-    std::env::vars().collect()
+    utf8_variables(std::env::vars_os())
+}
+
+fn utf8_variables(
+    variables: impl IntoIterator<Item = (OsString, OsString)>,
+) -> BTreeMap<String, String> {
+    variables
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
 }
 
 fn error_body(code: i32, message: String, data: Value) -> Value {
@@ -1769,5 +1779,25 @@ fn prepare_private_folder(dir: Option<&Path>) {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    #[test]
+    fn a_variable_that_is_not_utf8_is_left_out_instead_of_panicking() {
+        let broken = || OsString::from_vec(vec![b'x', 0xff]);
+        let variables = utf8_variables([
+            ("PATH".into(), "/usr/bin".into()),
+            ("HOME".into(), broken()),
+            (broken(), "value".into()),
+        ]);
+        assert_eq!(
+            variables,
+            BTreeMap::from([("PATH".to_owned(), "/usr/bin".to_owned())])
+        );
     }
 }
