@@ -1230,7 +1230,7 @@ fn undo_items(doc: &mut SubtitleDocument, newest_first: &[Vec<&ReviewItem>]) -> 
                     if let (Some(before), Some(_)) = (&item.before, &item.after) {
                         let mut restored = before.clone();
                         restored.id = id;
-                        if !doc.replace_line(SharedLine::new(restored)) {
+                        if !doc.restore_line(SharedLine::new(restored)) {
                             return false;
                         }
                     }
