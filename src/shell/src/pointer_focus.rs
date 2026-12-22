@@ -8,7 +8,7 @@ use crate::controls::{popover_is_open, tab_focused};
 use crate::key_router::{
     install_menu_key_interceptor, key_dispatch_context, menu_is_open, records_keys,
 };
-use crate::keymap::{HotkeyWindow, KeymapHandle};
+use crate::keymap::{HotkeyWindow, KeymapHandle, command_id_of};
 use crate::menu_hosts::{dialog_host_for, menu_bar_for};
 use crate::seams_adapters::{SettingsHandle, TapTimingOn};
 
@@ -176,6 +176,7 @@ fn key_of_hovered_panel(
     let scope_of = cx.try_global::<PanelScopes>()?.0;
     let command = scope_of(hovered)
         .and_then(|scope| keymap.resolve_in_scope(scope, ks))
+        .map(command_id_of)
         .filter(|command| registry.has_handler(command));
     if let Some(command) = command {
         return Some(HoveredKey::Run(command.to_owned()));
@@ -187,6 +188,6 @@ fn key_of_hovered_panel(
     let numpad = focused.allow_numpad_hotkeys;
     let global = keymap.resolve_keystroke(HotkeyWindow::Global, ks, false, numpad);
     Some(global.map_or(HoveredKey::Swallow, |command| {
-        HoveredKey::Run(command.to_owned())
+        HoveredKey::Run(command_id_of(command).to_owned())
     }))
 }
