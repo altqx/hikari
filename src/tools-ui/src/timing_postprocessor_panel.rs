@@ -15,8 +15,8 @@ use hikari_shell::controls::{
     number_format, rgba,
 };
 use hikari_shell::{
-    I18nEntity, LocaleChanged, MediaSessionHandle, PanelDescriptor, PanelRegistration,
-    ProjectsHandle, UiFont, WorkspaceHandle, active_settings_window,
+    I18nEntity, LocaleChanged, MediaSessionChanged, MediaSessionHandle, PanelDescriptor,
+    PanelRegistration, ProjectsHandle, UiFont, WorkspaceHandle, active_settings_window,
 };
 use hikari_tools::shift_times::{ShiftOutcome, ShiftTimesSettings, shift_rule};
 use hikari_tools::{ShiftPreview, ShiftPreviewRow, ShiftTool};
@@ -243,7 +243,13 @@ impl TimingPostprocessorPanel {
             }));
         }
         if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
-            subs.push(cx.observe(&media, |this, _, cx| this.schedule(cx)));
+            subs.push(
+                cx.subscribe(&media, |this, _, event: &MediaSessionChanged, cx| {
+                    if event.timeline_changed {
+                        this.schedule(cx);
+                    }
+                }),
+            );
         }
         let mut boxes = Vec::with_capacity(MS_FIELDS.len());
         for field in &MS_FIELDS {

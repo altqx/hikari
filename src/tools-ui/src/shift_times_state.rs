@@ -12,7 +12,7 @@ use hikari_tools::shift_times::{
 };
 use hikari_tools::{ShiftPreview, ShiftSettingsSource, ShiftTimesState, ShiftTool};
 
-use crate::shift_times_panel::build_shift_timebase;
+use crate::shift_times_panel::{build_shift_timebase, has_shift_timebase};
 use crate::translation_matching::shown_lines;
 
 struct StoredSettings<'a>(&'a SettingsEntity);
@@ -172,7 +172,7 @@ impl ShiftTimesStateEntity {
 
 pub fn has_exact_timebase(cx: &App) -> bool {
     cx.try_global::<MediaSessionHandle>()
-        .is_some_and(|m| build_shift_timebase(Some(m.0.read(cx))).is_some())
+        .is_some_and(|m| has_shift_timebase(m.0.read(cx)))
 }
 
 pub fn has_keyframes(cx: &App) -> bool {
