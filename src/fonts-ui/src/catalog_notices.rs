@@ -37,6 +37,7 @@ pub(crate) fn post_file_news(news: Vec<FileNews>, cx: &mut App) {
                 let id = "main-window-could-not-be-read-so-fb9e1bb3";
                 post_problem(&title, id, &problem, cx);
             }
+            FileNews::NotSaved(not_saved) => post_not_saved(&not_saved, cx),
         }
     }
 }

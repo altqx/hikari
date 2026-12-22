@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{Catalog, FontCatalogs, RenameClash, same_no_case};
 use hikari_settings::{
@@ -69,18 +70,36 @@ pub(crate) enum FileNews {
     Damaged(FileProblem),
     /// The damaged file was set aside while saving a new one.
     Replaced(FileProblem),
+    /// An edit is still not on disk, for example because another program keeps the folder locked.
+    NotSaved(NotSaved),
 }
 
-type NewsBox = Arc<Mutex<Vec<FileNews>>>;
+/// What happened to the catalogue files, which a background retry may add to at any time.
+struct News {
+    items: Mutex<Vec<FileNews>>,
+    added: UnboundedSender<()>,
+}
+
+impl News {
+    fn items(&self) -> MutexGuard<'_, Vec<FileNews>> {
+        self.items.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, item: FileNews) {
+        self.items().push(item);
+        let _ = self.added.unbounded_send(());
+    }
+}
 
 struct CatalogStore {
     catalogs: FontCatalogs,
     file: Arc<ListFile>,
+    news: Arc<News>,
     dirty: bool,
 }
 
 impl CatalogStore {
-    fn open(file: Arc<ListFile>) -> Self {
+    fn open(file: Arc<ListFile>, news: &Arc<News>) -> Self {
         let mut catalogs = FontCatalogs::with_default_order(default_lower());
         let items = file
             .read()
@@ -90,6 +109,7 @@ impl CatalogStore {
         Self {
             catalogs,
             file,
+            news: news.clone(),
             dirty: false,
         }
     }
@@ -110,7 +130,10 @@ impl CatalogStore {
             })
             .collect();
         if self.file.write(font_catalogs_to_toml(&items)) == ListWrite::Failed {
-            return Err(NotSaved(path));
+            let not_saved = NotSaved(path);
+            let told_by_the_caller = FileNews::NotSaved(not_saved.clone());
+            self.news.items().retain(|item| *item != told_by_the_caller);
+            return Err(not_saved);
         }
         self.dirty = false;
         Ok(())
@@ -157,13 +180,18 @@ pub(crate) struct TieredCatalogs {
     mine: CatalogStore,
     project: Option<ProjectCatalogs>,
     visible: FontCatalogs,
-    news: NewsBox,
+    news: Arc<News>,
+    news_added: Option<UnboundedReceiver<()>>,
 }
 
 impl TieredCatalogs {
     pub fn open(folder: &Path) -> Self {
-        let news = NewsBox::default();
-        let mine = CatalogStore::open(ListFile::new(
+        let (added, news_added) = unbounded();
+        let news = Arc::new(News {
+            items: Mutex::default(),
+            added,
+        });
+        let file = ListFile::new(
             folder.join(FILE_NAME),
             Some(folder.join(LEGACY_FILE_NAME)),
             &FONT_CATALOGS_FORMAT,
@@ -171,19 +199,37 @@ impl TieredCatalogs {
                 read_legacy_font_catalogs(legacy).map(|c| font_catalogs_to_toml(&c))
             })),
             report_to(&news),
-        ));
+        );
+        let mine = CatalogStore::open(file, &news);
         let visible = mine.catalogs.clone();
         Self {
             mine,
             project: None,
             visible,
             news,
+            news_added: Some(news_added),
         }
     }
 
-    /// What happened to the files since the last call.
-    pub fn take_news(&self) -> Vec<FileNews> {
-        std::mem::take(&mut *self.news.lock().unwrap_or_else(PoisonError::into_inner))
+    /// What happened to the files since the last call. A file that isn't saved is written again by
+    /// the next save.
+    pub fn take_news(&mut self) -> Vec<FileNews> {
+        let news = std::mem::take(&mut *self.news.items());
+        for item in &news {
+            let FileNews::NotSaved(NotSaved(path)) = item else {
+                continue;
+            };
+            let project = self.project.as_mut().map(|p| &mut p.store);
+            for store in project.into_iter().chain([&mut self.mine]) {
+                store.dirty |= store.file.path() == *path;
+            }
+        }
+        news
+    }
+
+    /// Wakes when [`Self::take_news`] has something new; `None` after the first call.
+    pub fn news_added(&mut self) -> Option<UnboundedReceiver<()>> {
+        self.news_added.take()
     }
 
     pub fn project_root(&self) -> Option<&Path> {
@@ -201,7 +247,7 @@ impl TieredCatalogs {
             let file =
                 ListFile::in_project(&root, path, &FONT_CATALOGS_FORMAT, report_to(&self.news));
             Some(ProjectCatalogs {
-                store: CatalogStore::open(file),
+                store: CatalogStore::open(file, &self.news),
                 root,
             })
         });
@@ -462,23 +508,21 @@ fn in_name_order(catalogs: &FontCatalogs, keep: impl Fn(&str) -> bool) -> Vec<Ca
         .collect()
 }
 
-fn report_to(news: &NewsBox) -> ListReport {
-    let post = |news: &NewsBox, item: FileNews| {
-        news.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(item);
-    };
-    let (converted, damaged, replaced) = (news.clone(), news.clone(), news.clone());
+fn report_to(news: &Arc<News>) -> ListReport {
+    let [converted, damaged, replaced, unsaved] = std::array::from_fn(|_| news.clone());
     ListReport {
         converted: Some(Arc::new(move |legacy, file| {
             let (legacy, file) = (legacy.to_owned(), file.to_owned());
-            post(&converted, FileNews::Converted { legacy, file });
+            converted.add(FileNews::Converted { legacy, file });
         })),
         problem: Some(Arc::new(move |problem| {
-            post(&damaged, FileNews::Damaged(problem.clone()));
+            damaged.add(FileNews::Damaged(problem.clone()));
         })),
         replaced: Some(Arc::new(move |problem| {
-            post(&replaced, FileNews::Replaced(problem.clone()));
+            replaced.add(FileNews::Replaced(problem.clone()));
+        })),
+        unsaved: Some(Arc::new(move |path| {
+            unsaved.add(FileNews::NotSaved(NotSaved(path.to_owned())));
         })),
     }
 }
@@ -570,6 +614,7 @@ mod tests {
         );
         assert!(catalogs.find(&mine).is_some());
         assert_eq!(catalogs.rows().len(), 1);
+        assert_eq!(catalogs.take_news(), []);
 
         catalogs.open_project(Some(folder.at("two"))).unwrap();
         let moved = catalogs.transfer(&mine, &choice, TierTransfer::Move);

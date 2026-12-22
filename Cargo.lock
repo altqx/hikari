@@ -4128,6 +4128,7 @@ dependencies = [
 name = "hikari-fonts-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-component",
  "hikari-ass",
@@ -4538,6 +4539,7 @@ dependencies = [
  "hikari-text-services",
  "hikari-theme",
  "hikari-tools",
+ "hikari-video",
  "hikari-workspace",
  "serde_json",
 ]

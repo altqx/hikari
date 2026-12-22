@@ -7,6 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{App, Context, Entity, EventEmitter, Subscription};
 use hikari_fonts::catalogs::default_lower;
 use hikari_fonts::{
@@ -596,7 +598,8 @@ impl FontCatalogsEntity {
         media: Option<Entity<MediaSessionEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let tiers = TieredCatalogs::open(&catalog_dir);
+        let mut tiers = TieredCatalogs::open(&catalog_dir);
+        let news_added = tiers.news_added();
         let worker = FontWorker::new(Arc::clone(&service));
         let mut subs = Vec::new();
         if let Some(ref settings_entity) = settings {
@@ -658,7 +661,24 @@ impl FontCatalogsEntity {
         }
         entity.follow_project(cx);
         post_file_news(entity.tiers.take_news(), cx);
+        if let Some(news_added) = news_added {
+            Self::follow_news(news_added, cx);
+        }
         entity
+    }
+
+    fn follow_news(mut added: UnboundedReceiver<()>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while added.next().await.is_some() {
+                let told = this.update(cx, |this, cx| {
+                    post_file_news(this.tiers.take_news(), cx);
+                });
+                if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn follow_project(&mut self, cx: &mut Context<Self>) {
@@ -680,7 +700,7 @@ impl FontCatalogsEntity {
         cx.notify();
     }
 
-    fn report(&self, saved: Result<(), NotSaved>, cx: &mut App) -> bool {
+    fn report(&mut self, saved: Result<(), NotSaved>, cx: &mut App) -> bool {
         post_file_news(self.tiers.take_news(), cx);
         match saved {
             Ok(()) => true,
