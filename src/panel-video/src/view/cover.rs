@@ -1,5 +1,5 @@
 use gpui::{AnyView, WindowId};
-use hikari_shell::{CompareKey, HeldKey, VideoCover, VideoCoverHandle};
+use hikari_shell::{CompareKey, HeldKey, VideoCover, VideoCoverHandle, after_blur};
 
 use super::*;
 
@@ -50,7 +50,7 @@ impl VideoPanelView {
             return ev.is_held;
         }
         let blur = window.focused(cx).map(|focus| {
-            cx.on_blur(&focus, window, |this, _, cx| {
+            after_blur(&focus, window, cx, |this: &mut Self, cx| {
                 if this.cover.held.take().is_some() {
                     this.send_compare_key(CompareKey::Cancelled, cx);
                 }

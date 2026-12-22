@@ -11,7 +11,7 @@ use gpui::{
     size,
 };
 use hikari_dock::{BasePanel, Panel, PanelEvent};
-use hikari_shell::{HeldKey, HotkeyWindow, KeymapHandle};
+use hikari_shell::{HeldKey, HotkeyWindow, KeymapHandle, after_blur};
 use hikari_subtitle::LineId;
 use hikari_theme::ui_font::{TypeRole, UiFont};
 
@@ -147,6 +147,7 @@ pub struct NodeGraphView {
     selection_box: Option<(Pt, Pt)>,
     space_held: bool,
     compare_held: Option<HeldKey>,
+    _held_blur: Option<Subscription>,
     pub minimap_shown: bool,
     renaming: Option<(String, TextInput)>,
     renaming_frame: Option<(usize, TextInput)>,
@@ -209,6 +210,7 @@ impl NodeGraphView {
             selection_box: None,
             space_held: false,
             compare_held: None,
+            _held_blur: None,
             minimap_shown: false,
             renaming: None,
             renaming_frame: None,
@@ -2015,10 +2017,12 @@ impl NodeGraphView {
         let graph_key = symbol.is_some();
         if ks.key == "space" && plain {
             self.space_held = true;
+            self.watch_blur(window, cx);
         } else if symbol.as_deref() == Some("NODE_GRAPH_COMPARE_SOURCE") {
             if self.effects.read(cx).controller().video_preview() {
                 if !ev.is_held {
                     self.compare_held = Some(HeldKey::new(ks, window));
+                    self.watch_blur(window, cx);
                 }
                 let repeat = ev.is_held;
                 self.effects.update(cx, |e, cx| {
@@ -2073,6 +2077,21 @@ impl NodeGraphView {
                 e.request(NodeEffectsEvent::Changed, cx);
             });
         }
+    }
+
+    fn watch_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._held_blur = Some(after_blur(&self.focus, window, cx, Self::keyboard_left));
+    }
+
+    fn keyboard_left(&mut self, cx: &mut Context<Self>) {
+        self.space_held = false;
+        if self.compare_held.take().is_some() {
+            self.effects.update(cx, |e, cx| {
+                e.controller_mut(cx).cancel_compare_hold();
+                e.request(NodeEffectsEvent::Changed, cx);
+            });
+        }
+        cx.notify();
     }
 
     fn run_add_action(&mut self, action: AddPopupAction, cx: &mut Context<Self>) {
