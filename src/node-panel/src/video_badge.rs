@@ -1,7 +1,9 @@
 use gpui::{
-    AnyElement, App, ClickEvent, FontWeight, SharedString, StyledText, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, FontWeight, SharedString, StyledText, Window, accesskit, div,
+    prelude::*, px,
 };
 use hikari_shell::HotkeyWindow;
+use hikari_shell::controls::{ControlColours, over, rgba, with_tooltip};
 
 use crate::state::{NodeEffects, NodeEffectsEvent};
 use crate::text::{shortcut_text, tr, tr_args};
@@ -92,7 +94,7 @@ pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
             k
         }
     };
-    let _tip = if key.is_empty() {
+    let tip = if key.is_empty() {
         tr(cx, "node-effects-compare-with-the-source-d5cd1eb2")
     } else {
         tr_args(cx, "node-effects-compare-with-the-source-e7ec67de", &[&key])
@@ -131,37 +133,41 @@ pub fn video_node_badge(window: &Window, cx: &mut App) -> Option<AnyElement> {
     } else {
         pal.accent
     };
-    let hover = pal.hover;
-    Some(
-        div()
-            .id("video-node-badge")
-            .h(px(CONTROL_HEIGHT))
-            .px(px(10.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(CONTROL_HEIGHT / 2.0))
-            .bg(pal.raised)
-            .border_1()
-            .border_color(pal.line)
-            .when(comparing, |d| d.bg(pal.pressed))
-            .when(can_compare, move |d| {
-                d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
-                    move |_: &ClickEvent, _, cx| {
-                        if let Some(effects) = NodeEffects::try_global(cx) {
-                            effects.update(cx, |e, cx| {
-                                let c = e.controller_mut(cx);
-                                let on = !c.comparing_source();
-                                c.set_comparing_source(on);
-                                e.request(NodeEffectsEvent::Changed, cx);
-                            });
-                        }
-                    },
-                )
-            })
-            .child(div().size(px(8.0)).rounded(px(4.0)).bg(dot))
-            .child(StyledText::new(SharedString::from(text)).with_runs(runs))
-            .into_any_element(),
-    )
+    let colours = ControlColours::active(cx);
+    let hover = rgba(over(colours.hover, Some(colours.raised)));
+    let down = rgba(over(colours.pressed, Some(colours.raised)));
+    let ring = pal.focus;
+    let badge = div()
+        .id("video-node-badge")
+        .role(accesskit::Role::Button)
+        .aria_label(text.clone())
+        .h(px(CONTROL_HEIGHT))
+        .px(px(10.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(CONTROL_HEIGHT / 2.0))
+        .bg(pal.raised)
+        .border_1()
+        .border_color(pal.line)
+        .when(can_compare, move |d| {
+            d.aria_toggled(comparing.into())
+                .tab_index(0)
+                .focus_visible(move |s| s.border_color(ring))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(down))
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    effects.update(cx, |e, cx| {
+                        let c = e.controller_mut(cx);
+                        let on = !c.comparing_source();
+                        c.set_comparing_source(on);
+                        e.request(NodeEffectsEvent::Changed, cx);
+                    });
+                })
+        })
+        .child(div().size(px(8.0)).rounded(px(4.0)).bg(dot))
+        .child(StyledText::new(SharedString::from(text)).with_runs(runs));
+    Some(with_tooltip(badge, can_compare.then(|| tip.into())).into_any_element())
 }

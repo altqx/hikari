@@ -8,13 +8,15 @@ use gpui::{
 };
 use hikari_document::{DocumentId, DocumentSession, SubtitleDocument};
 use hikari_i18n::I18n;
+use hikari_seams::Point2D;
 use hikari_settings::WindowId;
 use hikari_shell::{
     ActiveDocumentChanged, CommandAvailability, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, DraftFlushHook, I18nHandle, LocaleChanged, LuaTrustGlobal,
-    MediaSessionChanged, MediaSessionHandle, PreviewSource, ProjectsHandle, ServiceRegistryGlobal,
-    ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange, WorkspaceHandle,
-    document_project, hide_from_video, lua_trust, lua_trust_given, show_on_video,
+    MediaSessionChanged, MediaSessionHandle, PointPickCallback, PreviewSource, ProjectsHandle,
+    ServiceRegistryGlobal, ToastAction, ToastButton, ToastHandle, ToastLevel, VideoChange,
+    VideoOverlayRegistry, WorkspaceHandle, document_project, hide_from_video, lua_trust,
+    lua_trust_given, show_on_video,
 };
 
 use crate::controller::{Confirmation, NodeEffectsController};
@@ -57,6 +59,16 @@ pub struct NodeEffects {
     _subscriptions: Vec<Subscription>,
     _session_sub: Option<Subscription>,
     flush_hook: Option<u64>,
+    pick: Option<VideoPick>,
+    picks: u64,
+}
+
+struct VideoPick {
+    serial: u64,
+    registry_id: u64,
+    nodes: Vec<String>,
+    document: Option<DocumentId>,
+    _escape: Subscription,
 }
 
 #[derive(Default)]
@@ -107,6 +119,8 @@ impl NodeEffects {
             cx.observe_global::<LuaTrustGlobal>(|this, cx| {
                 this.with_document(cx, NodeEffectsController::trust_changed);
             }),
+            cx.observe_self(Self::drop_stale_pick),
+            cx.on_release(|this, cx| this.end_pick(cx)),
         ];
         let mut this = Self {
             controller,
@@ -122,6 +136,8 @@ impl NodeEffects {
             _subscriptions: subscriptions,
             _session_sub: None,
             flush_hook: None,
+            pick: None,
+            picks: 0,
         };
         this.attach_services(cx);
         this.attach_globals(cx);
@@ -399,6 +415,84 @@ impl NodeEffects {
     pub fn trust_document(&mut self, cx: &mut Context<Self>) {
         self.edit(cx, NodeEffectsController::trust_document);
         lua_trust_given(cx);
+    }
+
+    /// The next click on the video sets the selected nodes' point `field`. Asked again, it stops.
+    pub fn toggle_pick(&mut self, field: &str, cx: &mut Context<Self>) {
+        let stop = self.controller.picking_point() == field;
+        self.end_pick(cx);
+        if !stop {
+            self.controller.pick_point(field);
+            self.pick = self.begin_pick(cx);
+            if self.pick.is_none() {
+                self.controller.cancel_pick();
+            }
+        }
+        self.request(NodeEffectsEvent::Changed, cx);
+        cx.notify();
+    }
+
+    fn begin_pick(&mut self, cx: &mut Context<Self>) -> Option<VideoPick> {
+        if self.controller.picking_point().is_empty() {
+            return None;
+        }
+        self.picks += 1;
+        let serial = self.picks;
+        let this = cx.weak_entity();
+        let ended: PointPickCallback = Box::new(move |point, cx| {
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |this, cx| this.pick_ended(serial, point, cx));
+            });
+        });
+        let registry_id = VideoOverlayRegistry::begin_point_pick_global(None, ended, cx)?;
+        let escape = cx.intercept_keystrokes(|event, _, cx| {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                VideoOverlayRegistry::cancel_point_pick_global(cx);
+                cx.stop_propagation();
+            }
+        });
+        Some(VideoPick {
+            serial,
+            registry_id,
+            nodes: self.controller.selection().to_vec(),
+            document: self.document,
+            _escape: escape,
+        })
+    }
+
+    fn pick_ended(&mut self, serial: u64, point: Option<Point2D>, cx: &mut Context<Self>) {
+        if self.pick.take_if(|pick| pick.serial == serial).is_none() {
+            return;
+        }
+        if let Some(point) = point {
+            self.edit(cx, |c, session| c.point_picked(point.x, point.y, session));
+        }
+        self.controller.cancel_pick();
+        self.request(NodeEffectsEvent::Changed, cx);
+        cx.notify();
+    }
+
+    fn drop_stale_pick(&mut self, cx: &mut Context<Self>) {
+        let stale = self.pick.as_ref().is_some_and(|pick| {
+            pick.document != self.document || pick.nodes != self.controller.selection()
+        });
+        if stale {
+            self.end_pick(cx);
+            self.request(NodeEffectsEvent::Changed, cx);
+        }
+    }
+
+    fn end_pick(&mut self, cx: &mut App) {
+        self.controller.cancel_pick();
+        let Some(pick) = self.pick.take() else {
+            return;
+        };
+        let active = cx
+            .try_global::<VideoOverlayRegistry>()
+            .and_then(VideoOverlayRegistry::active_point_pick_id);
+        if active == Some(pick.registry_id) {
+            VideoOverlayRegistry::cancel_point_pick_global(cx);
+        }
     }
 
     /// Writes a pending graph edit to the document now.
@@ -762,5 +856,64 @@ mod tests {
         assert!(session.update(cx, |s, cx| s.undo(cx)));
         cx.run_until_parked();
         assert_eq!(effects.read_with(cx, |e, _| e.controller().seed()), 42);
+    }
+
+    #[gpui::test]
+    fn a_pick_on_the_video_sets_the_point_until_the_selection_changes(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        let effects = cx.update(|cx| {
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            cx.set_global(VideoOverlayRegistry::new());
+            NodeEffects::global(cx)
+        });
+        workspace.update(cx, |w, cx| w.create_new(cx));
+        cx.run_until_parked();
+        let node = effects.update(cx, |e, cx| {
+            e.edit(cx, |c, doc| c.new_graph(doc));
+            e.with_document(cx, |c, doc| {
+                c.add_node("units.array", 0.0, 0.0, None, None, doc)
+            })
+            .flatten()
+            .expect("added")
+        });
+        let select = |nodes: Vec<String>, cx: &mut TestAppContext| {
+            effects.update(cx, |e, cx| {
+                e.controller_mut(cx).set_selection(nodes);
+            });
+        };
+        select(vec![node.clone()], cx);
+        let picking = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            let asked = cx.update(|cx| cx.global::<VideoOverlayRegistry>().is_point_pick_active());
+            let shown = effects.read_with(cx, |e, _| !e.controller().picking_point().is_empty());
+            assert_eq!(asked, shown);
+            asked
+        };
+
+        for _ in 0..2 {
+            effects.update(cx, |e, cx| e.toggle_pick("spacing", cx));
+        }
+        assert!(!picking(cx));
+
+        effects.update(cx, |e, cx| e.toggle_pick("spacing", cx));
+        select(Vec::new(), cx);
+        assert!(!picking(cx));
+
+        select(vec![node.clone()], cx);
+        effects.update(cx, |e, cx| e.toggle_pick("spacing", cx));
+        assert!(picking(cx));
+        cx.update(|cx| {
+            VideoOverlayRegistry::complete_point_pick_global(Point2D::new(320.0, 180.0), cx)
+        });
+        assert!(!picking(cx));
+        let graph = effects.read_with(cx, |e, cx| {
+            document_graphs(e.document(cx).expect("open"))
+                .remove(0)
+                .graph
+        });
+        let graph = graph.expect("readable");
+        let edited = graph.nodes.iter().find(|n| n.id == node).expect("kept");
+        let axis = |i: usize| edited.fields["spacing"][i].as_f64();
+        assert_eq!((axis(0), axis(1)), (Some(320.0), Some(180.0)));
     }
 }
