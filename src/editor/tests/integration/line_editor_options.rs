@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 use gpui::{
-    App, AppContext as _, Entity, EntityInputHandler as _, Focusable as _, KeyUpEvent, Keystroke,
-    TestAppContext, VisualTestContext,
+    App, AppContext as _, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyUpEvent, Keystroke, ParentElement as _, Render,
+    TestAppContext, VisualTestContext, Window, div,
 };
 use hikari_ass::load_ass;
 use hikari_document::{Selection, SubtitleDocument};
@@ -525,6 +526,58 @@ fn controls_without_a_text_box_answer_their_keys(cx: &mut TestAppContext) {
         assert_eq!(state.style(), "Sign");
         assert!(state.comment());
     });
+}
+
+struct BetweenTabStops {
+    before: FocusHandle,
+    editor: Entity<EditorPanel>,
+    after: FocusHandle,
+}
+
+impl Render for BetweenTabStops {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .child(div().track_focus(&self.before))
+            .child(self.editor.clone())
+            .child(div().track_focus(&self.after))
+    }
+}
+
+#[gpui::test]
+fn tab_enters_and_leaves_the_editor_at_its_ends(cx: &mut TestAppContext) {
+    cx.update(install_editor_globals);
+    let (host, vcx) = cx.add_window_view(|window, cx| {
+        let i18n = cx.global::<I18nHandle>().0.clone();
+        BetweenTabStops {
+            before: cx.focus_handle().tab_stop(true),
+            editor: cx.new(|cx| EditorPanel::new(i18n, window, cx)),
+            after: cx.focus_handle().tab_stop(true),
+        }
+    });
+    open_sample_line(vcx, 0);
+    let (before, editor, after) = host.read_with(vcx, |h, _| {
+        (h.before.clone(), h.editor.clone(), h.after.clone())
+    });
+    let focused_field = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        editor.read_with(vcx, |editor, _| editor.focused_field())
+    };
+
+    vcx.update(|window, cx| {
+        window.focus(&before, cx);
+        window.focus_next(cx);
+    });
+    assert_eq!(focused_field(vcx), EditorFocusField::Alignment);
+    vcx.simulate_keystrokes("shift-tab");
+    assert!(vcx.update(|window, _| before.is_focused(window)));
+
+    vcx.update(|window, cx| {
+        window.focus(&after, cx);
+        window.focus_prev(cx);
+    });
+    assert_eq!(focused_field(vcx), EditorFocusField::MarginVertical);
+    vcx.simulate_keystrokes("tab");
+    assert!(vcx.update(|window, _| after.is_focused(window)));
 }
 
 #[gpui::test]

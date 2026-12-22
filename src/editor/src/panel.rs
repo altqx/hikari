@@ -103,6 +103,7 @@ fn diff_caret_utf16(before: &str, after: &str, is_undo: bool) -> usize {
 pub struct EditorPanel {
     focus_handle: FocusHandle,
     controls_focus: FocusHandle,
+    tab_entry: FocusHandle,
     i18n: Entity<I18nEntity>,
     settings: Entity<SettingsEntity>,
     pub(crate) settings_window: WindowId,
@@ -252,6 +253,7 @@ impl EditorPanel {
         let mut panel = Self {
             focus_handle: cx.focus_handle(),
             controls_focus: cx.focus_handle(),
+            tab_entry: cx.focus_handle().tab_stop(true),
             i18n: i18n.clone(),
             settings: settings.clone(),
             settings_window,
@@ -490,6 +492,13 @@ impl EditorPanel {
                 EditorFocusField::LineText
             };
             this.focus_field(field, Some(window), cx);
+        }));
+        let entry = panel.tab_entry.clone();
+        field_subs.push(cx.on_focus(&entry, window, |this, window, cx| {
+            if let Some(&first) = this.tab_order().first() {
+                this.focus_field(first, Some(window), cx);
+                mark_focused_as_tab(window, cx);
+            }
         }));
         let original_handle = original_input.read(cx).focus_handle_ref().clone();
         field_subs.push(cx.on_focus(&original_handle, window, |this, _, cx| {
@@ -2009,11 +2018,7 @@ impl EditorPanel {
         }
         match (self.focused_field, ks.key.as_str()) {
             (_, "tab") if plain => {
-                if ks.modifiers.shift {
-                    self.tab_prev(Some(window), cx);
-                } else {
-                    self.tab_next(Some(window), cx);
-                }
+                self.move_tab(!ks.modifiers.shift, window, cx);
                 true
             }
             (EditorFocusField::Comment, "space") if plain => {
@@ -2495,11 +2500,7 @@ impl EditorPanel {
             }
             AssTextInputEvent::TabStop { reverse } => {
                 self.focused_field = field;
-                if *reverse {
-                    self.tab_prev(Some(window), cx);
-                } else {
-                    self.tab_next(Some(window), cx);
-                }
+                self.move_tab(!*reverse, window, cx);
             }
             AssTextInputEvent::NavigatePopup { delta } => {
                 let (list, current) = match field {
@@ -3111,40 +3112,65 @@ impl EditorPanel {
         order
     }
 
-    pub fn tab_next(
-        &mut self,
-        mut window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) -> EditorFocusField {
+    fn move_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.focused_field;
         let order = self.tab_order();
-        let next = order
-            .iter()
-            .position(|&f| f == self.focused_field)
-            .map(|idx| order[(idx + 1) % order.len()])
-            .unwrap_or(order[0]);
-        self.focus_field(next, window.as_deref_mut(), cx);
-        if let Some(window) = window {
-            mark_focused_as_tab(window, cx);
+        let at = order.iter().position(|&field| field == current);
+        let within = match (current, at) {
+            (EditorFocusField::LineText, None) if forward => {
+                Some(EditorFocusField::TranslationText)
+            }
+            (EditorFocusField::TranslationText, _) if !forward && self.original_shown() => {
+                Some(EditorFocusField::LineText)
+            }
+            (_, Some(at)) if forward => order.get(at + 1).copied(),
+            (_, Some(at)) => at.checked_sub(1).map(|at| order[at]),
+            (_, None) => None,
+        };
+        if let Some(field) = within {
+            self.focus_field(field, Some(window), cx);
+        } else if !self.tab_out(forward, window, cx) {
+            let far_end = if forward { order.first() } else { order.last() };
+            if let Some(&field) = far_end {
+                self.focus_field(field, Some(window), cx);
+            }
         }
-        next
+        mark_focused_as_tab(window, cx);
     }
 
-    pub fn tab_prev(
-        &mut self,
-        mut window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) -> EditorFocusField {
-        let order = self.tab_order();
-        let prev = order
-            .iter()
-            .position(|&f| f == self.focused_field)
-            .map(|idx| order[(idx + order.len() - 1) % order.len()])
-            .unwrap_or(order[order.len() - 1]);
-        self.focus_field(prev, window.as_deref_mut(), cx);
-        if let Some(window) = window {
-            mark_focused_as_tab(window, cx);
+    fn tab_out(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let own = self.own_tab_stops(cx);
+        for _ in 0..=own.len() {
+            if forward {
+                window.focus_next(cx);
+            } else {
+                window.focus_prev(cx);
+            }
+            if window
+                .focused(cx)
+                .is_some_and(|focused| !own.contains(&focused))
+            {
+                return true;
+            }
         }
-        prev
+        false
+    }
+
+    fn own_tab_stops(&self, cx: &App) -> Vec<FocusHandle> {
+        let texts = [
+            &self.original_input,
+            &self.translation_input,
+            &self.actor_input,
+            &self.effect_input,
+        ];
+        let inputs = texts
+            .into_iter()
+            .chain(&self.time_inputs)
+            .chain(&self.number_inputs);
+        inputs
+            .map(|input| input.read(cx).focus_handle_ref().clone())
+            .chain([self.tab_entry.clone(), self.controls_focus.clone()])
+            .collect()
     }
 
     pub fn set_panel_size(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
@@ -3691,11 +3717,7 @@ impl EditorPanel {
                         EditorTextRole::Original => EditorFocusField::LineText,
                         EditorTextRole::Translation => EditorFocusField::TranslationText,
                     };
-                    if *reverse {
-                        self.tab_prev(Some(window), cx);
-                    } else {
-                        self.tab_next(Some(window), cx);
-                    }
+                    self.move_tab(!*reverse, window, cx);
                 }
             }
             AssTextInputEvent::Escape => {
@@ -4127,6 +4149,7 @@ impl Render for EditorPanel {
                     .right_0()
                     .bottom_0()
                     .overflow_hidden()
+                    .child(div().absolute().track_focus(&self.tab_entry))
                     .child(
                         div()
                             .size_full()
