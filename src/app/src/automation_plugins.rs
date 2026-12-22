@@ -2,54 +2,45 @@ mod plugin_content;
 mod plugin_programs;
 mod project_plugin_settings;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, BorrowAppContext as _, WindowHandle};
+use gpui::{App, BorrowAppContext as _, Global};
 use hikari_automation_ui::{AutomationRuntimeConfig, register_automation_runtime};
 use hikari_os_hooks::OsSandbox;
+use hikari_plugin_protocol::manifest::WebViewPanelSpec;
 use hikari_plugins_ui::{
-    PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration, PluginsUnsandboxed,
-    ProjectPluginSettingsGlobal, register_plugins_wiring,
+    DeclarativePanelState, PluginContentChecks, PluginRuntimeGlobal, PluginWidgetPanelRegistration,
+    PluginsUnsandboxed, ProjectPluginSettingsGlobal, QuestionAnswer, on_plugins_changed,
+    register_plugins_wiring,
 };
 use hikari_seams::SandboxLauncher as _;
 use hikari_shell::{
-    DialogSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle, request_panel,
-    shell_window_of,
+    MessageBoxOutcome, MessageBoxSpec, PanelAction, PanelRegistrationStore, WorkspaceHandle,
+    request_panel,
 };
 use hikari_webview_panel::register_webview_panel;
 
-use crate::ShellWindow;
+use crate::shell_messages;
 
 fn show_panel(panel_name: &str, cx: &mut App) {
     request_panel(panel_name, PanelAction::Show, cx);
 }
 
-fn active_shell(cx: &App) -> Option<WindowHandle<ShellWindow>> {
-    let active = cx
-        .try_global::<WorkspaceHandle>()
-        .map(|workspace| workspace.0.read(cx).active_window());
-    let shells: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| window.downcast::<ShellWindow>())
-        .collect();
-    shells
-        .iter()
-        .find(|shell| shell_window_of(shell.window_id(), cx) == active)
-        .or(shells.first())
-        .copied()
-}
-
-fn ask(spec: DialogSpec, cx: &mut App) {
+fn ask(spec: MessageBoxSpec, answer: QuestionAnswer, cx: &mut App) {
     cx.defer(move |cx| {
-        let Some(shell) = active_shell(cx) else {
+        let Some(window) = cx
+            .try_global::<WorkspaceHandle>()
+            .map(|workspace| workspace.0.read(cx).active_window())
+        else {
             return;
         };
-        let _ = shell.update(cx, |shell, _window, cx| {
-            shell.dialogs.update(cx, |host, cx| host.open(spec, cx));
-        });
+        let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
+            answer(&outcome.choice_id, cx);
+        };
+        shell_messages::ask(window, spec, answered, cx);
     });
 }
 
@@ -71,7 +62,10 @@ pub(crate) fn install(
         plugin_content::content_file_checks,
     )));
     register_plugins_wiring(Arc::new(show_panel), Arc::new(ask), cx);
-    register_plugin_panels(cx);
+    sync_plugin_panels(cx);
+    if let Some(watch) = on_plugins_changed(cx, sync_plugin_panels) {
+        watch.detach();
+    }
     cx.set_global(project_plugin_settings::ProjectPluginSettingsRevision::default());
     cx.set_global(ProjectPluginSettingsGlobal(Arc::new(
         project_plugin_settings::AppProjectPluginSettings,
@@ -79,25 +73,55 @@ pub(crate) fn install(
     plugin_programs::install(user_folder.map(Path::to_path_buf), cx);
 }
 
-/// Places each enabled plugin's web view and widget panels in the panel store.
-fn register_plugin_panels(cx: &mut App) {
+#[derive(Default, PartialEq)]
+struct RegisteredPluginPanels {
+    webviews: Vec<WebViewPanelSpec>,
+    widgets: Vec<DeclarativePanelState>,
+}
+
+impl Global for RegisteredPluginPanels {}
+
+/// Keeps the panel store at the web view and widget panels of the plugins that are on.
+fn sync_plugin_panels(cx: &mut App) {
     let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() else {
         return;
     };
-    let (webviews, widgets) = rt.with_state(|st| {
-        (
-            st.webview_panels.values().cloned().collect::<Vec<_>>(),
-            st.widget_panels.values().cloned().collect::<Vec<_>>(),
-        )
+    if !cx.has_global::<PanelRegistrationStore>() {
+        return;
+    }
+    let wanted = rt.with_state(|st| RegisteredPluginPanels {
+        webviews: st.webview_panels.values().cloned().collect(),
+        widgets: st
+            .widget_panels
+            .values()
+            .cloned()
+            .map(|panel| DeclarativePanelState {
+                tree: None,
+                ..panel
+            })
+            .collect(),
     });
-    for spec in webviews {
-        register_webview_panel(spec, cx);
+    if wanted == *cx.default_global::<RegisteredPluginPanels>() {
+        return;
     }
-    if cx.has_global::<PanelRegistrationStore>() {
-        cx.update_global::<PanelRegistrationStore, _>(|store, _| {
-            for state in widgets {
-                store.register(PluginWidgetPanelRegistration::new(state));
+    let known: BTreeSet<String> = wanted
+        .webviews
+        .iter()
+        .map(|spec| spec.dock_id.clone())
+        .chain(wanted.widgets.iter().map(|state| state.dock_id.clone()))
+        .collect();
+    cx.update_global::<PanelRegistrationStore, _>(|store, _| {
+        for panel in store.list() {
+            if panel.name.starts_with("plugin:") && !known.contains(panel.name.as_ref()) {
+                store.unregister(&panel.name);
             }
-        });
+        }
+        for state in &wanted.widgets {
+            store.register(PluginWidgetPanelRegistration::new(state.clone()));
+        }
+    });
+    for spec in &wanted.webviews {
+        register_webview_panel(spec.clone(), cx);
     }
+    cx.set_global(wanted);
 }

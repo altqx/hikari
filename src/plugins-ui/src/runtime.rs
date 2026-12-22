@@ -392,6 +392,14 @@ impl PluginRuntimeState {
         self.webview_panels.retain(|_, p| p.plugin_id != plugin_id);
     }
 
+    /// Forgets a plugin whose files are about to change or go.
+    pub fn remove_plugin(&mut self, bridge: &PluginRegistryBridge, plugin_id: &str) {
+        self.unregister_plugin_contributions(bridge, plugin_id);
+        self.launches.remove(plugin_id);
+        self.plugins.remove(plugin_id);
+        self.shortcuts.resolve(&self.built_in_hotkeys);
+    }
+
     /// How to start each plugin that is on and has code.
     pub fn wanted_processes(&self) -> BTreeMap<String, HostLaunchConfig> {
         self.launches

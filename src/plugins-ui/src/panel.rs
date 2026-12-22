@@ -7,9 +7,10 @@ use gpui::{
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent};
 use hikari_i18n::{FluentArgs, I18n};
 use hikari_plugin_protocol::DEFAULT_PANEL_ICON;
+use hikari_shell::controls::{Button, ToolButton};
 use hikari_shell::{
-    CommandRegistry, EmptyStateView, I18nEntity, PanelDescriptor, PanelRegistration, active_theme,
-    colour_to_rgba, panel_padding_px,
+    CommandAvailability, CommandRegistry, EmptyStateView, I18nEntity, PanelDescriptor,
+    PanelRegistration, active_theme, colour_to_rgba, panel_padding_px,
 };
 use hikari_theme::{IconBridge, ThemeMetrics};
 use serde_json::Value;
@@ -17,14 +18,22 @@ use serde_json::Value;
 use crate::controller::{
     PluginDetailsViewModel, PluginsPanelController, PluginsTab, SelectedPluginTarget,
 };
+use crate::installing::{ask_uninstall, pick_plugin_package};
 use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::{PluginsPanelRequest, PluginsUnsandboxed};
+use crate::wiring::{
+    COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, PluginsPanelRequest, PluginsUnsandboxed,
+    report_error, set_plugin_enabled,
+};
 
 pub const PANEL_PLUGINS: &str = "Plugins";
 pub const CMD_OPEN_PLUGIN_SETTINGS: &str = "PLUGINS_OPEN_SETTINGS";
 
 thread_local! {
     static BUNDLED_I18N: I18n = I18n::bundled();
+}
+
+fn run_command(command: &str, window: &mut Window, cx: &mut App) {
+    let _ = CommandRegistry::dispatch_global(command, &Value::Null, Some(window), cx);
 }
 
 fn with_i18n<R>(i18n: &Option<Entity<I18nEntity>>, cx: &App, f: impl FnOnce(&I18n) -> R) -> R {
@@ -101,9 +110,6 @@ impl PluginsPanelView {
         let text = colour_to_rgba(roles.text());
         let muted = colour_to_rgba(roles.muted());
         let line = colour_to_rgba(roles.line());
-        let control = colour_to_rgba(roles.control());
-        let accent = colour_to_rgba(roles.accent());
-        let on_accent = colour_to_rgba(roles.on_accent());
         let danger = colour_to_rgba(roles.danger());
 
         let icon_el = IconBridge::try_global(cx).and_then(|b| {
@@ -189,104 +195,73 @@ impl PluginsPanelView {
             pane = pane.child(div().text_xs().text_color(warning).child(note));
         }
 
+        let button = |id: &'static str, label: &str| {
+            Button::new(id, tr(&self.i18n, cx, label)).min_width(0.0)
+        };
         let mut actions = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(ThemeMetrics::SPACING[1]));
-        let plugin_id = details.id.clone();
+        let plugin = details.id.clone();
         let next_enabled = !details.enabled;
-        let toggle_label = tr(
-            &self.i18n,
-            cx,
-            if details.enabled {
-                "plugins-off"
-            } else {
-                "plugins-on"
-            },
-        );
-        actions = actions.child(
-            div()
-                .id("plugins-detail-toggle")
-                .px_2()
-                .py_1()
-                .rounded(px(ThemeMetrics::RADIUS))
-                .bg(if details.enabled { control } else { accent })
-                .text_color(if details.enabled { text } else { on_accent })
-                .text_xs()
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |_this, _: &MouseDownEvent, _window, cx| {
-                        if let Err(err) =
-                            crate::wiring::set_plugin_enabled(&plugin_id, next_enabled, cx)
-                        {
-                            crate::wiring::report_error("plugins-plugin-not-changed", &err, cx);
-                        }
-                        cx.notify();
-                    }),
-                )
-                .child(toggle_label),
-        );
+        let toggle = if details.enabled {
+            button("plugins-detail-toggle", "plugins-off")
+        } else {
+            button("plugins-detail-toggle", "plugins-on").primary()
+        };
+        actions = actions.child(toggle.on_click(move |_, _, cx| {
+            if let Err(err) = set_plugin_enabled(&plugin, next_enabled, cx) {
+                report_error("plugins-plugin-not-changed", &err, cx);
+            }
+            cx.refresh_windows();
+        }));
 
         if details.has_settings_link {
-            let target_section = details.settings_target_section.clone();
-            let settings_label = tr(&self.i18n, cx, "plugins-settings-ellipsis");
-            actions = actions.child(
-                div()
-                    .id("plugins-detail-settings-link")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(control)
-                    .text_color(text)
-                    .text_xs()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
-                            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                                rt.with_state_mut(|st, _| {
-                                    st.pending_settings_open = Some(target_section.clone());
-                                });
-                            }
-                            let _ = CommandRegistry::dispatch_global(
-                                CMD_OPEN_PLUGIN_SETTINGS,
-                                &serde_json::json!({ "section": target_section }),
-                                Some(window),
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(settings_label),
-            );
+            let section = details.settings_target_section.clone();
+            let settings = button("plugins-detail-settings-link", "plugins-settings-ellipsis");
+            actions = actions.child(settings.on_click(move |_, window, cx| {
+                if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
+                    rt.with_state_mut(|st, _| st.pending_settings_open = Some(section.clone()));
+                }
+                let _ = CommandRegistry::dispatch_global(
+                    CMD_OPEN_PLUGIN_SETTINGS,
+                    &serde_json::json!({ "section": section }),
+                    Some(window),
+                    cx,
+                );
+            }));
         }
 
         if details.marked_lines > 0 {
-            let clear_id = details.id.clone();
-            let clear_label = tr(&self.i18n, cx, "plugins-clear-marks");
-            actions = actions.child(
-                div()
-                    .id("plugins-detail-clear-marks")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .bg(control)
-                    .text_color(text)
-                    .text_xs()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_this, _: &MouseDownEvent, _window, cx| {
-                            if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
-                                rt.with_state_mut(|st, _| {
-                                    st.clear_plugin_marks(&clear_id);
-                                });
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .child(clear_label),
-            );
+            let plugin = details.id.clone();
+            let clear = button("plugins-detail-clear-marks", "plugins-clear-marks");
+            actions = actions.child(clear.on_click(move |_, _, cx| {
+                if let Some(rt) = cx.try_global::<PluginRuntimeGlobal>().cloned() {
+                    rt.with_state_mut(|st, _| st.clear_plugin_marks(&plugin));
+                }
+                cx.refresh_windows();
+            }));
+        }
+
+        if self.controller.tab == PluginsTab::Installed {
+            if !details.is_dev {
+                let plugin = details.id.clone();
+                let update = button("pluginUpdateFromFile", "plugins-update-from-file");
+                actions = actions.child(update.icon("plugin-update").on_click(move |_, _, cx| {
+                    if let Err(err) = pick_plugin_package(Some(plugin.clone()), cx) {
+                        report_error("plugins-plugin-not-changed", &err.to_string(), cx);
+                    }
+                }));
+            }
+            let plugin = details.id.clone();
+            let label = if details.is_dev {
+                "plugins-unload-85f14665"
+            } else {
+                "plugins-uninstall-3361dfee"
+            };
+            let uninstall = button("pluginUninstall", label).danger();
+            actions = actions.child(uninstall.on_click(move |_, _, cx| ask_uninstall(&plugin, cx)));
         }
 
         pane.child(actions).into_any_element()
@@ -354,6 +329,12 @@ impl Render for PluginsPanelView {
         let installed_tab_label = tr(&self.i18n, cx, "plugins-installed-4005b21d");
         let marketplace_tab_label = tr(&self.i18n, cx, "plugins-marketplace");
 
+        let can_install = cx.try_global::<CommandRegistry>().is_some_and(|commands| {
+            matches!(
+                commands.availability(COMMAND_INSTALL_FILE, cx),
+                CommandAvailability::Enabled
+            )
+        });
         let tab_bar = div()
             .id("plugins-panel-tabs")
             .flex()
@@ -408,26 +389,22 @@ impl Render for PluginsPanelView {
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .id("pluginInstallDev")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(ThemeMetrics::RADIUS))
-                    .text_xs()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(control))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_this, _: &MouseDownEvent, window, cx| {
-                            let _ = CommandRegistry::dispatch_global(
-                                crate::wiring::COMMAND_INSTALL_DEV,
-                                &Value::Null,
-                                Some(window),
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(tr(&self.i18n, cx, "plugins-install-dev-plugin")),
+                ToolButton::new(
+                    "pluginInstallFromFile",
+                    "plugin-install",
+                    tr(&self.i18n, cx, "plugins-install-from-file"),
+                )
+                .disabled(!can_install)
+                .on_click(|_, window, cx| run_command(COMMAND_INSTALL_FILE, window, cx)),
+            )
+            .child(
+                ToolButton::new(
+                    "pluginInstallDev",
+                    "folder-open",
+                    tr(&self.i18n, cx, "plugins-install-dev-plugin"),
+                )
+                .disabled(!can_install)
+                .on_click(|_, window, cx| run_command(COMMAND_INSTALL_DEV, window, cx)),
             );
 
         let runtime = cx.try_global::<PluginRuntimeGlobal>().cloned();
@@ -451,6 +428,7 @@ impl Render for PluginsPanelView {
         };
 
         let (installed_rows, retired_rows, details) = rt.with_state(|st| {
+            self.controller.choose_a_plugin(st);
             (
                 self.controller.installed_rows(st),
                 self.controller.retired_rows(st),

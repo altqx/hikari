@@ -207,7 +207,7 @@ impl InputBox {
         }
         let ink = match severity {
             None => c.muted,
-            Some(NoticeSeverity::Info) => c.text,
+            Some(NoticeSeverity::Info | NoticeSeverity::Question) => c.text,
             Some(NoticeSeverity::Warning) => c.warning,
             Some(NoticeSeverity::Error) => c.danger,
         };

@@ -1,20 +1,41 @@
+use std::borrow::Cow;
+use std::fs::File;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
-use gpui::{App, Global};
+use gpui::{App, Global, SharedString};
+use hikari_minisign::MAX_SIGNATURE_BYTES;
+use hikari_plugin_protocol::manifest::Manifest;
+use hikari_plugin_protocol::registry::Source;
+use hikari_plugin_protocol::text::{catalog_in_files, localize};
 use hikari_plugin_runtime::installer::{InstallReview, Installer};
-use hikari_plugin_runtime::package::ContentFileChecks;
-use hikari_shell::I18nHandle;
+use hikari_plugin_runtime::package::{
+    ContentFileChecks, MAX_PLATFORM_PACKAGE_BYTES, Package, PackageFile, PackageProblem,
+    PackageProblemKind, unpack_package,
+};
+use hikari_shell::{
+    CommandError, FileDialogOutcome, FileDialogRole, FileDialogService, FileFilter, I18nHandle,
+    MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity, OpenFileRequest,
+    OpenFolderRequest,
+};
 
 use crate::manager::PluginManagerController;
-use crate::runtime::PluginRuntimeGlobal;
-use crate::wiring::{PLUGIN_API_VERSION, load_plugin, plugins_changed, tr};
-
-pub type PluginHook = dyn Fn(&str, &mut App);
+use crate::manifest_text::{package_problem_text, refusal_text, say, unreadable_file_text};
+use crate::processes::sync_processes;
+use crate::question::{
+    INSTALL, InstallQuestion, UNINSTALL, UNINSTALL_KEEP_DATA, uninstall_question, unload_question,
+};
+use crate::runtime::{PluginRuntimeGlobal, PluginRuntimeState};
+use crate::settings_page::plugin_secrets;
+use crate::wiring::{
+    PLUGIN_API_VERSION, PluginsPanelRequest, ask, load_plugin, plugin_name, plugins_changed, tr,
+};
 
 /// Ends everything the app runs from a plugin's folder, before its files change.
 #[derive(Clone)]
-pub struct PluginFilesGuard(pub Rc<PluginHook>);
+pub struct PluginFilesGuard(pub Rc<dyn Fn(&str, &mut App)>);
 
 impl Global for PluginFilesGuard {}
 
@@ -24,142 +45,377 @@ pub struct PluginContentChecks(pub Rc<dyn Fn() -> ContentFileChecks>);
 
 impl Global for PluginContentChecks {}
 
-/// The installer of the user folder with the app's checks, or `None` for a copy without one.
-pub fn plugin_installer(cx: &App) -> Option<Installer> {
+struct PackageOnDisk {
+    package: Vec<u8>,
+    files: Vec<PackageFile>,
+    signature: Option<String>,
+}
+
+enum ReadProblem {
+    Unreadable,
+    Package(PackageProblem),
+}
+
+fn read_at_most(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)?;
+    Ok(data)
+}
+
+fn read_package(path: &Path) -> Result<PackageOnDisk, ReadProblem> {
+    let package =
+        read_at_most(path, MAX_PLATFORM_PACKAGE_BYTES).map_err(|_| ReadProblem::Unreadable)?;
+    if package.len() > MAX_PLATFORM_PACKAGE_BYTES {
+        return Err(ReadProblem::Package(PackageProblem {
+            limit: MAX_PLATFORM_PACKAGE_BYTES,
+            ..PackageProblem::new(PackageProblemKind::TooLarge, "", "")
+        }));
+    }
+    let files = unpack_package(&package).map_err(ReadProblem::Package)?;
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(".minisig");
+    let signature = match read_at_most(Path::new(&beside), MAX_SIGNATURE_BYTES) {
+        Ok(text) => Some(String::from_utf8_lossy(&text).into_owned()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(ReadProblem::Unreadable),
+    };
+    Ok(PackageOnDisk {
+        package,
+        files,
+        signature,
+    })
+}
+
+fn locale(cx: &App) -> String {
+    cx.try_global::<I18nHandle>()
+        .map(|i18n| i18n.0.read(cx).locale().to_owned())
+        .unwrap_or_default()
+}
+
+fn text<R>(cx: &App, read: impl FnOnce(&hikari_i18n::I18n) -> R) -> Option<R> {
+    let i18n = cx.try_global::<I18nHandle>()?;
+    Some(read(i18n.0.read(cx).runtime()))
+}
+
+/// The installer of the user folder, or `None` for a copy without one.
+pub(crate) fn installer(cx: &App) -> Option<Installer> {
     let user_folder = cx
         .try_global::<PluginRuntimeGlobal>()?
         .with_state(|st| st.user_dir.clone());
     let mut installer =
         PluginManagerController::new(user_folder, PLUGIN_API_VERSION).into_installer()?;
     installer.set_app_version(env!("CARGO_PKG_VERSION"));
-    if let Some(i18n) = cx.try_global::<I18nHandle>() {
-        installer.set_locale(i18n.0.read(cx).locale());
-    }
+    installer.set_locale(locale(cx));
     if let Some(checks) = cx.try_global::<PluginContentChecks>() {
         installer.check_content_with((checks.0)());
     }
     Some(installer)
 }
 
-/// Stops the plugin, installs the reviewed package in the background, starts what is there then and calls `done`.
-///
-/// `retrusted` says the user agreed to the changed signing key; without that such a package is refused.
-pub fn install_reviewed(
-    review: Arc<InstallReview>,
-    retrusted: bool,
-    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
-    cx: &mut App,
-) {
-    let (Some(installer), Some(rt)) = (
-        plugin_installer(cx),
-        cx.try_global::<PluginRuntimeGlobal>().cloned(),
-    ) else {
-        let why = tr(cx, "plugins-plugins-need-a-user-folder", &[]);
-        return done(Err(why), cx);
+fn tell(title: &str, message: String, cx: &mut App) {
+    let spec = MessageBoxSpec {
+        title: tr(cx, title, &[]),
+        text: message,
+        severity: NoticeSeverity::Error,
+        choices: vec![MessageChoice::new(
+            "ok",
+            tr(cx, "plugins-ok", &[]),
+            MessageChoiceRole::Accept,
+            true,
+        )],
+        ..Default::default()
     };
-    let plugin = review.package.manifest.id.clone();
-    if !take_out(&rt, &plugin, cx) {
-        let why = "its files are already being changed".to_owned();
-        return done(Err(not_finished(why, cx)), cx);
+    ask(spec, Box::new(|_, _| {}), cx);
+}
+
+fn tell_not_installed(message: Option<String>, cx: &mut App) {
+    tell(
+        "plugins-plugin-not-installed",
+        message.unwrap_or_default(),
+        cx,
+    );
+}
+
+fn no_user_folder(cx: &App) -> String {
+    tr(cx, "plugins-plugins-need-a-user-folder", &[])
+}
+
+fn picked(outcome: FileDialogOutcome) -> Option<PathBuf> {
+    match outcome {
+        FileDialogOutcome::Selected(paths) => paths.into_iter().next(),
+        _ => None,
     }
-    let installing = cx.background_executor().spawn(async move {
-        let installed = installer.install(&review, retrusted);
-        (installer, installed)
+}
+
+fn file_dialogs(cx: &App) -> Result<Arc<dyn hikari_shell::FileDialogBackend>, CommandError> {
+    cx.try_global::<FileDialogService>()
+        .map(|service| Arc::clone(service.backend()))
+        .ok_or_else(|| CommandError::Execution("FileDialogService is not installed".into()))
+}
+
+/// Asks for a `.hikariplugin` file. With `updating`, it must be a version of that plugin.
+pub fn pick_plugin_package(updating: Option<String>, cx: &mut App) -> Result<(), CommandError> {
+    let prompt = SharedString::from(tr(cx, "plugins-choose-a-plugin-package", &[]));
+    file_dialogs(cx)?.open_files(
+        OpenFileRequest {
+            role: FileDialogRole::Custom("pluginPackage"),
+            prompt_ftl: Cow::Borrowed("plugins-choose-a-plugin-package"),
+            filters: vec![FileFilter::new(
+                "plugins-hikarisub-plugins-hikariplugin",
+                ["hikariplugin"],
+            )],
+            multiple: false,
+            initial_dir: None,
+        },
+        PathBuf::new(),
+        prompt,
+        cx,
+        Box::new(|outcome, cx| {
+            if let Some(file) = picked(outcome) {
+                install_package_file(file, updating, cx);
+            }
+        }),
+    );
+    Ok(())
+}
+
+pub(crate) fn pick_dev_folder(cx: &mut App) -> Result<(), CommandError> {
+    let prompt = SharedString::from(tr(cx, "plugins-choose-a-plugin-folder", &[]));
+    file_dialogs(cx)?.open_folders(
+        OpenFolderRequest {
+            role: FileDialogRole::Custom("pluginDev"),
+            prompt_ftl: Cow::Borrowed("plugins-choose-a-plugin-folder"),
+            multiple: false,
+            initial_dir: None,
+        },
+        PathBuf::new(),
+        prompt,
+        cx,
+        Box::new(|outcome, cx| {
+            if let Some(folder) = picked(outcome) {
+                install_dev_folder(&folder, cx);
+            }
+        }),
+    );
+    Ok(())
+}
+
+/// Reviews a `.hikariplugin` file and asks before installing it.
+pub fn install_package_file(file: PathBuf, updating: Option<String>, cx: &mut App) {
+    let read = cx.background_executor().spawn({
+        let file = file.clone();
+        async move { read_package(&file) }
     });
     cx.spawn(async move |cx| {
-        let (installer, installed) = installing.await;
-        cx.update(|cx| {
-            put_back(&rt, &installer, &plugin, cx);
-            done(installed.map_err(|why| not_finished(why, cx)), cx);
-        });
+        let read = read.await;
+        cx.update(|cx| review_package(&file, read, updating.as_deref(), cx));
     })
     .detach();
 }
 
-fn not_finished(why: String, cx: &App) -> String {
-    tr(cx, "plugins-hikarisub-couldn-t-finish", &[("arg1", why)])
+fn review_package(
+    file: &Path,
+    read: Result<PackageOnDisk, ReadProblem>,
+    updating: Option<&str>,
+    cx: &mut App,
+) {
+    let Some(installer) = installer(cx) else {
+        return tell_not_installed(Some(no_user_folder(cx)), cx);
+    };
+    let read = match read {
+        Ok(read) => read,
+        Err(ReadProblem::Unreadable) => {
+            let why = text(cx, |i18n| unreadable_file_text(file, i18n));
+            return tell_not_installed(why, cx);
+        }
+        Err(ReadProblem::Package(problem)) => {
+            let why = text(cx, |i18n| package_problem_text(&problem, i18n));
+            return tell_not_installed(why, cx);
+        }
+    };
+    let review = match installer.review(&read.package, read.files, read.signature.as_deref()) {
+        Ok(review) => review,
+        Err(refusal) => {
+            let why = text(cx, |i18n| refusal_text(&refusal, i18n));
+            return tell_not_installed(why, cx);
+        }
+    };
+    if let Some(wanted) = updating
+        && wanted != review.package.manifest.id
+    {
+        let packed = localized(&review.package, installer.locale()).name;
+        let installed = plugin_name(wanted, cx);
+        let why = text(cx, |i18n| {
+            say(
+                i18n,
+                "plugins-this-package-is-not-an",
+                &[&packed, &installed],
+            )
+        });
+        return tell_not_installed(why, cx);
+    }
+    ask_install(review, None, cx);
 }
 
-fn take_out(rt: &PluginRuntimeGlobal, plugin: &str, cx: &mut App) -> bool {
-    if !rt.with_state_mut(|st, bridge| st.begin_replacing(bridge, plugin)) {
-        return false;
+/// Reviews the plugin in `folder` and asks before loading it as a dev plugin.
+pub fn install_dev_folder(folder: &Path, cx: &mut App) {
+    let Some(installer) = installer(cx) else {
+        return tell_not_installed(Some(no_user_folder(cx)), cx);
+    };
+    match installer.review_dev(folder) {
+        Ok(review) => ask_install(review, Some(folder.to_path_buf()), cx),
+        Err(refusal) => {
+            let why = text(cx, |i18n| refusal_text(&refusal, i18n));
+            tell_not_installed(why, cx);
+        }
     }
-    show_changes(rt, plugin, cx);
+}
+
+fn localized(package: &Package, locale: &str) -> Manifest {
+    let mut manifest = package.manifest.clone();
+    let texts: Vec<(String, Vec<u8>)> = package
+        .files
+        .iter()
+        .filter(|file| file.path.starts_with("i18n/"))
+        .map(|file| (file.path.clone(), file.data.clone()))
+        .collect();
+    if let (Ok(catalog), Ok(english)) = (
+        catalog_in_files(&texts, locale),
+        catalog_in_files(&texts, ""),
+    ) {
+        localize(&mut manifest, &catalog, &english);
+    }
+    manifest
+}
+
+fn ask_install(review: InstallReview, folder: Option<PathBuf>, cx: &mut App) {
+    let Some(installer) = installer(cx) else {
+        return tell_not_installed(Some(no_user_folder(cx)), cx);
+    };
+    let id = review.package.manifest.id.as_str();
+    let current = if review.installed_version.is_empty() {
+        None
+    } else if review.source == Source::Dev {
+        installer.accepted_manifest(id).ok()
+    } else {
+        installer.installed_manifest(id).ok()
+    };
+    let question = InstallQuestion {
+        review: &review,
+        manifest: &localized(&review.package, installer.locale()),
+        current: current.as_ref(),
+        folder: &folder
+            .as_deref()
+            .map(|folder| folder.display().to_string())
+            .unwrap_or_default(),
+    };
+    let Some(spec) = text(cx, |i18n| question.message(i18n)) else {
+        return;
+    };
+    let answered = move |answer: &str, cx: &mut App| {
+        if answer == INSTALL {
+            install(&review, folder.as_deref(), cx);
+        }
+    };
+    ask(spec, Box::new(answered), cx);
+}
+
+fn install(review: &InstallReview, folder: Option<&Path>, cx: &mut App) {
+    let id = review.package.manifest.id.as_str();
+    let done = change_files(id, cx, |installer| match folder {
+        Some(folder) => installer.install_dev(review, folder),
+        None => installer.install(review, review.needs_retrust),
+    });
+    match done {
+        Ok(()) => cx.set_global(PluginsPanelRequest(Some(id.to_owned()))),
+        Err(why) => tell_not_installed(Some(why), cx),
+    }
+}
+
+/// Stops the plugin, runs `change` on its files and starts what is there then.
+fn change_files(
+    plugin: &str,
+    cx: &mut App,
+    change: impl FnOnce(&Installer) -> Result<(), String>,
+) -> Result<(), String> {
+    let (Some(installer), Some(rt)) = (
+        installer(cx),
+        cx.try_global::<PluginRuntimeGlobal>().cloned(),
+    ) else {
+        return Err(no_user_folder(cx));
+    };
+    rt.with_state_mut(|st, bridge| st.remove_plugin(bridge, plugin));
+    sync_processes(&rt.with_state(PluginRuntimeState::wanted_processes), cx);
     if let Some(guard) = cx.try_global::<PluginFilesGuard>().cloned() {
         (guard.0)(plugin, cx);
     }
-    true
-}
-
-fn put_back(rt: &PluginRuntimeGlobal, installer: &Installer, plugin: &str, cx: &mut App) {
-    rt.with_state_mut(|st, _| st.end_replacing(plugin));
-    load_plugin(rt, installer, plugin);
-    show_changes(rt, plugin, cx);
-}
-
-fn show_changes(rt: &PluginRuntimeGlobal, plugin: &str, cx: &mut App) {
+    let done = change(&installer);
+    load_plugin(&rt, &installer, plugin, cx);
     rt.sync_plugin_shortcuts_to_keymap(plugin, cx);
     plugins_changed(cx);
     cx.refresh_windows();
+    done.map_err(|why| tr(cx, "plugins-hikarisub-couldn-t-finish", &[("arg1", why)]))
 }
 
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
+/// Asks whether to uninstall a plugin, or to unload a dev plugin.
+pub fn ask_uninstall(plugin: &str, cx: &mut App) {
+    let Some(installer) = installer(cx) else {
+        return;
+    };
+    let is_dev = installer
+        .registry()
+        .ok()
+        .and_then(|installed| Some(installed.get(plugin)?.source == Source::Dev));
+    let Some(is_dev) = is_dev else {
+        return;
+    };
+    let name = plugin_name(plugin, cx);
+    let has_data = installer.has_data(plugin);
+    let spec = text(cx, |i18n| {
+        if !is_dev {
+            return uninstall_question(&name, has_data, i18n);
+        }
+        let overridden = installer.overridden().unwrap_or_default();
+        let version = overridden.get(plugin).map(|p| p.version.as_str());
+        unload_question(&name, version, has_data, i18n)
+    });
+    let Some(spec) = spec else {
+        return;
+    };
+    let plugin = plugin.to_owned();
+    let answered = move |answer: &str, cx: &mut App| match answer {
+        UNINSTALL => uninstall(&plugin, true, is_dev, cx),
+        UNINSTALL_KEEP_DATA => uninstall(&plugin, false, is_dev, cx),
+        _ => {}
+    };
+    ask(spec, Box::new(answered), cx);
+}
 
-    use gpui::TestAppContext;
-    use hikari_plugin_runtime::package::PackageFile;
-
-    use super::*;
-    use crate::wiring::load_installed_plugins;
-
-    const ID: &str = "org.example.hello";
-
-    fn review(version: &str, cx: &mut TestAppContext) -> Arc<InstallReview> {
-        let manifest = format!(
-            r#"{{"id": "{ID}", "name": "Hello", "version": "{version}", "api": 1, "wasm": "plugin.wasm", "authors": ["Ana"]}}"#
-        );
-        let file = |path: &str, data: &str| PackageFile {
-            path: path.to_owned(),
-            data: data.as_bytes().to_vec(),
-        };
-        let files = vec![
-            file("hikari-plugin.json", &manifest),
-            file("plugin.wasm", ""),
-        ];
-        let installer = cx.update(|cx| plugin_installer(cx)).unwrap();
-        Arc::new(installer.review(b"", files, None).unwrap())
+fn uninstall(plugin: &str, remove_data: bool, is_dev: bool, cx: &mut App) {
+    let mut kept_secrets = None;
+    let done = change_files(plugin, cx, |installer| {
+        let manifest = installer.installed_manifest(plugin).ok();
+        let prefix = installer.secret_prefix(plugin);
+        installer.uninstall(plugin, remove_data)?;
+        kept_secrets = manifest.map(|manifest| (manifest, prefix));
+        Ok(())
+    });
+    if let Some((manifest, prefix)) = kept_secrets
+        && let Some(secrets) = plugin_secrets(cx)
+    {
+        secrets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget_with_prefix(&manifest, &prefix);
     }
-
-    #[gpui::test]
-    fn a_plugin_stays_out_while_its_files_are_replaced(cx: &mut TestAppContext) {
-        let root = std::env::temp_dir().join(format!("hikari-installing-{}", std::process::id()));
-        let rt = PluginRuntimeGlobal::new(Some(root.clone()));
-        cx.update(|cx| cx.set_global(rt.clone()));
-        let loaded = || rt.with_state(|st| st.plugins.get(ID).map(|p| p.version.clone()));
-        let answers = Rc::new(RefCell::new(Vec::new()));
-        let install = |review, cx: &mut TestAppContext| {
-            let heard = answers.clone();
-            let done = move |answer: Result<(), String>, _: &mut App| {
-                heard.borrow_mut().push(answer.is_ok());
-            };
-            cx.update(|cx| install_reviewed(review, false, done, cx));
+    if let Err(why) = done {
+        let title = if is_dev {
+            "plugins-plugin-not-unloaded"
+        } else {
+            "plugins-plugin-not-uninstalled"
         };
-
-        install(review("1.0.0", cx), cx);
-        cx.run_until_parked();
-        assert_eq!(loaded().as_deref(), Some("1.0.0"));
-
-        let update = review("2.0.0", cx);
-        install(update.clone(), cx);
-        load_installed_plugins(&rt);
-        assert_eq!(loaded(), None);
-        install(update, cx);
-        assert_eq!(*answers.borrow(), [true, false]);
-
-        cx.run_until_parked();
-        assert_eq!(loaded().as_deref(), Some("2.0.0"));
-        assert_eq!(*answers.borrow(), [true, false, true]);
-        std::fs::remove_dir_all(&root).unwrap();
+        tell(title, why, cx);
     }
 }

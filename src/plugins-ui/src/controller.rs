@@ -108,6 +108,21 @@ impl PluginsPanelController {
         self.selected = target;
     }
 
+    /// Selects the first installed plugin when the selected one is gone.
+    pub fn choose_a_plugin(&mut self, state: &PluginRuntimeState) {
+        let gone = match &self.selected {
+            None => true,
+            Some(SelectedPluginTarget::Installed(id)) => !state.plugins.contains_key(id),
+            Some(_) => false,
+        };
+        if gone && self.tab == PluginsTab::Installed {
+            self.selected = self
+                .installed_rows(state)
+                .first()
+                .map(|row| SelectedPluginTarget::Installed(row.id.clone()));
+        }
+    }
+
     pub fn installed_rows(&self, state: &PluginRuntimeState) -> Vec<InstalledRow> {
         let q = self.filter_query.trim().to_ascii_lowercase();
         state

@@ -92,9 +92,9 @@ struct Shared {
     problems: LanguageProblemsStore,
     problems_dirty: AtomicBool,
     downloads_done: Mutex<Vec<(String, Option<String>)>>,
-    replaced: Mutex<BTreeSet<String>>,
     network_allowed: AtomicBool,
     sandbox_refusals: Mutex<Vec<(String, String)>>,
+    replaced: Mutex<BTreeSet<String>>,
     revision: AtomicU64,
     problem_sets: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -586,6 +586,7 @@ fn sync_plugins(
         return Vec::new();
     }
     for id in &replaced {
+        tracked.started.remove(id);
         tracked.fetching.remove(id);
     }
     tracked.plugins.retain(|(id, _)| !replaced.contains(id));

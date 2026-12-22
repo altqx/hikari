@@ -9,6 +9,7 @@ mod manifest_text;
 pub mod marketplace;
 pub mod panel;
 pub mod processes;
+mod question;
 pub mod runtime;
 pub mod settings_page;
 pub mod status_items;
@@ -23,7 +24,10 @@ pub use controller::{
     SelectedPluginTarget,
 };
 pub use events::{PluginEvents, emit_plugin_event, emit_program_event};
-pub use installing::{PluginContentChecks, PluginFilesGuard, install_reviewed, plugin_installer};
+pub use installing::{
+    PluginContentChecks, PluginFilesGuard, ask_uninstall, install_dev_folder, install_package_file,
+    install_reviewed, pick_plugin_package, plugin_installer,
+};
 pub use manifest_text::{package_read_text, refusal_text};
 pub use panel::{
     CMD_OPEN_PLUGIN_SETTINGS, PANEL_PLUGINS, PluginsPanelRegistration, PluginsPanelView,
@@ -48,10 +52,10 @@ pub use status_items::{
 };
 pub use widget_panel::{PluginWidgetPanelRegistration, PluginWidgetPanelView};
 pub use wiring::{
-    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_PLUGINS, PluginApi, PluginApiFallback, PluginMarks,
-    PluginsUnsandboxed, ShowPanel, clear_plugin_marks, install_dev_folder, load_installed_plugins,
-    plugin_marks, plugins_changed, register_plugins_wiring, report_program_refusal,
-    report_sandbox_refusal, run_plugin_command, set_plugin_enabled,
+    AskQuestion, COMMAND_INSTALL_DEV, COMMAND_INSTALL_FILE, COMMAND_PLUGINS, PluginApi,
+    PluginApiFallback, PluginMarks, PluginsUnsandboxed, QuestionAnswer, ShowPanel,
+    clear_plugin_marks, plugin_marks, plugins_changed, register_plugins_wiring,
+    report_program_refusal, report_sandbox_refusal, run_plugin_command, set_plugin_enabled,
 };
 
 /// Installs [`PluginRuntimeGlobal`] and registers the right-side-bar Plugins panel (#1657)
