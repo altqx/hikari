@@ -54,6 +54,11 @@ pub fn shell_window_of(window: GpuiWindowId, cx: &App) -> Option<WindowId> {
     })
 }
 
+pub(crate) fn main_window_of(shell: WindowId, cx: &App) -> Option<GpuiWindowId> {
+    let mut shells = cx.try_global::<ShellWindows>()?.shells.iter();
+    shells.find_map(|(main, id)| (*id == shell).then_some(*main))
+}
+
 /// The shell window a command acts on: `window`'s own, or the active one for a command that came
 /// from no window. A window that belongs to no shell window gives `None`, never the active one.
 pub fn command_window(window: Option<&Window>, cx: &mut App) -> Option<WindowId> {

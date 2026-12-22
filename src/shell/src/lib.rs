@@ -241,7 +241,7 @@ pub use projects::{
     document_settings_window, load_project_tier, project_overrides, project_values,
     put_project_setting, set_project_trusted, window_project,
 };
-pub use questions::{ask_hidable, question_layer, withdraw_question};
+pub use questions::{ask_hidable, ask_question, question_layer, withdraw_question};
 pub use seams_adapters::{
     EditorFocusEntity, EditorFocusHandle, I18nHandle, InlineOverlayHandle, MediaSessionChanged,
     MediaSessionEntity, MediaSessionHandle, OverlayOcclusionHandle, ProblemsChanged,

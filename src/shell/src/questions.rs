@@ -3,14 +3,31 @@ use std::collections::{HashMap, VecDeque};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window};
 use hikari_settings::{SettingValue, WindowId, ids};
 
-use crate::popup_kit::{MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageHost};
+use crate::popup_kit::{
+    MessageBoxEvent, MessageBoxOutcome, MessageBoxSpec, MessageBoxView, MessageChoiceRole,
+};
 use crate::seams_adapters::{I18nHandle, SettingsHandle};
+use crate::shell_windows::{command_window, main_window_of, shell_window_of};
 
 const PROFILE: WindowId = WindowId(0);
 
+type Answered = Box<dyn FnOnce(MessageBoxOutcome, &mut App)>;
+
+struct Question {
+    id: Option<&'static str>,
+    spec: MessageBoxSpec,
+    answered: Answered,
+}
+
+struct Shown {
+    id: Option<&'static str>,
+    answered: Answered,
+}
+
 struct WindowQuestions {
-    host: Entity<MessageHost>,
-    asked: VecDeque<&'static str>,
+    layer: Entity<MessageBoxView>,
+    shown: Option<Shown>,
+    waiting: VecDeque<Question>,
 }
 
 #[derive(Default)]
@@ -18,20 +35,25 @@ struct Questions(HashMap<gpui::WindowId, WindowQuestions>);
 
 impl Global for Questions {}
 
-/// The message boxes [`ask_hidable`] opens over `window`; its root view must draw them.
+/// The message boxes [`ask_question`] opens over `window`; its root view must draw them.
 pub fn question_layer(window: &Window, cx: &mut App) -> Option<Entity<MessageBoxView>> {
     let id = window.window_handle().window_id();
     if let Some(questions) = cx.try_global::<Questions>().and_then(|q| q.0.get(&id)) {
-        return Some(questions.host.read(cx).box_view().clone());
+        return Some(questions.layer.clone());
     }
     let i18n = cx.try_global::<I18nHandle>()?.0.clone();
-    let host = cx.new(|cx| MessageHost::new(i18n, cx));
-    let layer = host.read(cx).box_view().clone();
+    let layer = cx.new(|cx| MessageBoxView::new(i18n, cx));
+    cx.subscribe(&layer, move |_, event: &MessageBoxEvent, cx| {
+        let MessageBoxEvent::Finished(outcome) = event;
+        finish_shown(id, outcome.clone(), cx);
+    })
+    .detach();
     cx.default_global::<Questions>().0.insert(
         id,
         WindowQuestions {
-            host,
-            asked: VecDeque::new(),
+            layer: layer.clone(),
+            shown: None,
+            waiting: VecDeque::new(),
         },
     );
     cx.on_window_closed(move |cx, closed| {
@@ -43,9 +65,20 @@ pub fn question_layer(window: &Window, cx: &mut App) -> Option<Entity<MessageBox
     Some(layer)
 }
 
-/// Asks a question that can be turned off with "Don't ask again", over `window` or, if that window
-/// has no [`question_layer`], over another one. A question that was turned off is answered with
-/// its default choice at once. `false` when no window can show it.
+/// Asks over `window` or, if that window has no [`question_layer`], over its shell window; `None`
+/// asks over the active shell window. One question shows at a time, in the order they were asked.
+/// `false` when no window can show it.
+pub fn ask_question(
+    window: Option<AnyWindowHandle>,
+    spec: MessageBoxSpec,
+    cx: &mut App,
+    answered: impl FnOnce(MessageBoxOutcome, &mut App) + 'static,
+) -> bool {
+    ask(None, window, spec, Box::new(answered), cx)
+}
+
+/// Asks a question that "Don't ask again" turns off for good, as [`ask_question`] does. A question
+/// that was turned off is answered with its default choice at once.
 pub fn ask_hidable(
     id: &'static str,
     window: Option<AnyWindowHandle>,
@@ -65,55 +98,104 @@ pub fn ask_hidable(
         return true;
     }
     spec.dont_ask = default.is_some();
-    let layers = &mut cx.default_global::<Questions>().0;
-    let Some(over) = window
-        .map(|window| window.window_id())
-        .filter(|window| layers.contains_key(window))
-        .or_else(|| layers.keys().next().copied())
-    else {
-        return false;
+    let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
+        if outcome.dont_ask_again && default.as_ref() == Some(&outcome.choice_id) {
+            hide_question(id, cx);
+        }
+        answer(&outcome.choice_id, cx);
     };
-    let Some(questions) = layers.get_mut(&over) else {
-        return false;
-    };
-    questions.asked.push_back(id);
-    let host = questions.host.clone();
-    host.update(cx, |host, cx| {
-        let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
-            if let Some(questions) = cx.default_global::<Questions>().0.get_mut(&over) {
-                questions.asked.pop_front();
-            }
-            if outcome.dont_ask_again && default.as_ref() == Some(&outcome.choice_id) {
-                hide_question(id, cx);
-            }
-            answer(&outcome.choice_id, cx);
+    ask(Some(id), window, spec, Box::new(answered), cx)
+}
+
+/// Answers the question `id` with its reject choice, whether it is shown or still waiting.
+pub fn withdraw_question(id: &str, cx: &mut App) {
+    if !cx.has_global::<Questions>() {
+        return;
+    }
+    let mut shown = Vec::new();
+    let mut waiting = Vec::new();
+    for questions in cx.global_mut::<Questions>().0.values_mut() {
+        if questions.shown.as_ref().is_some_and(|q| q.id == Some(id)) {
+            shown.push(questions.layer.clone());
+        }
+        let (withdrawn, kept): (VecDeque<_>, _) = std::mem::take(&mut questions.waiting)
+            .into_iter()
+            .partition(|question| question.id == Some(id));
+        questions.waiting = kept;
+        waiting.extend(withdrawn);
+    }
+    for question in waiting {
+        let reject = question
+            .spec
+            .choices
+            .iter()
+            .find(|choice| choice.role == MessageChoiceRole::Reject);
+        let outcome = MessageBoxOutcome {
+            choice_id: reject.map(|choice| choice.id.clone()).unwrap_or_default(),
+            dont_ask_again: false,
         };
-        host.ask(
-            spec,
-            Some(Box::new(move |outcome, _, cx| {
-                cx.defer(move |cx| answered(outcome, cx));
-            })),
-            cx,
-        );
-    });
+        (question.answered)(outcome, cx);
+    }
+    for layer in shown {
+        layer.update(cx, MessageBoxView::press_escape);
+    }
+}
+
+fn ask(
+    id: Option<&'static str>,
+    window: Option<AnyWindowHandle>,
+    spec: MessageBoxSpec,
+    answered: Answered,
+    cx: &mut App,
+) -> bool {
+    let Some(over) = window_to_ask_over(window, cx) else {
+        return false;
+    };
+    if let Some(questions) = cx.default_global::<Questions>().0.get_mut(&over) {
+        questions.waiting.push_back(Question { id, spec, answered });
+    }
+    show_next(over, cx);
     true
 }
 
-/// Closes the question `id` where it is shown, as its reject button does.
-pub fn withdraw_question(id: &str, cx: &mut App) {
-    let Some(questions) = cx.try_global::<Questions>() else {
+fn window_to_ask_over(window: Option<AnyWindowHandle>, cx: &mut App) -> Option<gpui::WindowId> {
+    let has_layer = |window: &gpui::WindowId, cx: &App| {
+        cx.try_global::<Questions>()
+            .is_some_and(|questions| questions.0.contains_key(window))
+    };
+    let asked_over = window.map(|window| window.window_id());
+    if let Some(window) = asked_over.filter(|window| has_layer(window, cx)) {
+        return Some(window);
+    }
+    let shell = match asked_over.and_then(|window| shell_window_of(window, cx)) {
+        Some(shell) => shell,
+        None => command_window(None, cx)?,
+    };
+    main_window_of(shell, cx).filter(|window| has_layer(window, cx))
+}
+
+fn show_next(over: gpui::WindowId, cx: &mut App) {
+    let Some(questions) = cx.default_global::<Questions>().0.get_mut(&over) else {
         return;
     };
-    let shown: Vec<_> = questions
-        .0
-        .values()
-        .filter(|questions| questions.asked.front().is_some_and(|asked| *asked == id))
-        .map(|questions| questions.host.clone())
-        .collect();
-    for host in shown {
-        let layer = host.read(cx).box_view().clone();
-        layer.update(cx, MessageBoxView::press_escape);
+    if questions.shown.is_some() {
+        return;
     }
+    let Some(Question { id, spec, answered }) = questions.waiting.pop_front() else {
+        return;
+    };
+    questions.shown = Some(Shown { id, answered });
+    let layer = questions.layer.clone();
+    layer.update(cx, |layer, cx| layer.ask(spec, None, cx));
+}
+
+fn finish_shown(over: gpui::WindowId, outcome: MessageBoxOutcome, cx: &mut App) {
+    let questions = cx.default_global::<Questions>().0.get_mut(&over);
+    let Some(shown) = questions.and_then(|questions| questions.shown.take()) else {
+        return;
+    };
+    (shown.answered)(outcome, cx);
+    show_next(over, cx);
 }
 
 fn hidden_questions(cx: &App) -> Vec<String> {
@@ -198,5 +280,44 @@ mod tests {
         assert!(ask(cx));
         assert!(!layer.read_with(cx, |layer, _| layer.is_visible()));
         assert_eq!(*answers.borrow(), ["cancel", "open", "open"]);
+    }
+
+    #[gpui::test]
+    fn a_withdrawn_question_is_not_shown_after_the_one_before_it(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+        });
+        let cx = cx.add_empty_window();
+        let layer = cx
+            .update(|window, cx| question_layer(window, cx))
+            .expect("layer");
+        let answers: Rc<RefCell<Vec<String>>> = Rc::default();
+        let spec = || MessageBoxSpec {
+            choices: vec![
+                MessageChoice::new("yes", "Yes", MessageChoiceRole::Accept, true),
+                MessageChoice::new("no", "No", MessageChoiceRole::Reject, false),
+            ],
+            ..Default::default()
+        };
+        cx.update(|window, cx| {
+            let over = Some(window.window_handle());
+            let first = Rc::clone(&answers);
+            ask_question(over, spec(), cx, move |outcome, _| {
+                first
+                    .borrow_mut()
+                    .push(format!("first {}", outcome.choice_id));
+            });
+            let second = Rc::clone(&answers);
+            ask_hidable("second", over, spec(), cx, move |choice, _| {
+                second.borrow_mut().push(format!("second {choice}"));
+            });
+            withdraw_question("second", cx);
+        });
+        assert!(layer.read_with(cx, |layer, _| layer.is_visible()));
+        layer.update(cx, |layer, cx| layer.choose("yes", cx));
+        cx.run_until_parked();
+        assert!(!layer.read_with(cx, |layer, _| layer.is_visible()));
+        assert_eq!(*answers.borrow(), ["second no", "first yes"]);
     }
 }

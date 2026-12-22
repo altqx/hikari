@@ -27,8 +27,7 @@ pub(super) fn ask_to_walk(
 ) -> Result<Value, CommandError> {
     let over = active_video_panel(cx)
         .and_then(|panel| panel.read(cx).fullscreen_window())
-        .or_else(|| window.map(|window| window.window_handle()))
-        .or_else(|| cx.active_window());
+        .or_else(|| window.map(|window| window.window_handle()));
     let (title, text) = if next {
         ("video-next-file", "video-open-the-next-video-in")
     } else {
