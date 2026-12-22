@@ -21,7 +21,6 @@ mod release_notes;
 mod report_issue;
 mod saving;
 pub(crate) mod session;
-mod update_transport;
 mod updates_ui;
 
 pub(crate) use file_menu::admit_window_close;
