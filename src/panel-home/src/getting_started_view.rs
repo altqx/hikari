@@ -343,7 +343,7 @@ impl GettingStartedView {
         };
 
         let live = live_copy(cx);
-        let user_folder = UserFolder::locate(&UserFolderEnv::current(false, None))
+        let user_folder = UserFolder::locate(&UserFolderEnv::current())
             .root()
             .to_path_buf();
         let imported = BringOver::discover(&user_folder, &setup.renderers, cx);

@@ -181,7 +181,7 @@ fn show_getting_started(due: bool, window: &mut Window, cx: &mut App) {
         open_anything_keys,
         sample_frames,
         sample_spelling: crate::sample_frame::sample_spelling(crate::dictionary_folders(Some(
-            UserFolder::locate(&UserFolderEnv::current(false, None)).root(),
+            UserFolder::locate(&UserFolderEnv::current()).root(),
         ))),
     };
     open_getting_started(setup, after_getting_started, window, cx);

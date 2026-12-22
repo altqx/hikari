@@ -19,6 +19,7 @@ mod chrome;
 mod comparison;
 mod crash_monitor_log;
 mod document_commands;
+mod earlier_folders;
 mod file_bars;
 mod file_io;
 mod launch_handover;
@@ -102,7 +103,7 @@ use hikari_perf::command::{
 };
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
-use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
+use hikari_settings::{Defaults, UserFolder, WindowId};
 use hikari_shell::{
     ActiveDocumentChanged, CommandRegistry, ContextMenuHost, DialogHost, EditorFocusEntity,
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
@@ -762,7 +763,7 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     let index_file = user_folder.map(|_| {
-        let folders = UserFolder::locate(&UserFolderEnv::current(false, None));
+        let folders = UserFolder::current();
         audio_wiring::index_files_in(folders.cache())
     });
     let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
@@ -1378,7 +1379,7 @@ fn main() -> ExitCode {
     {
         return ExitCode::SUCCESS;
     }
-    let located_folder = UserFolder::locate(&UserFolderEnv::current(false, None));
+    let located_folder = UserFolder::current();
     let user_folder = located_folder.root().to_path_buf();
     let user_folder_for_app = Some(user_folder.clone());
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
@@ -1430,6 +1431,7 @@ fn main() -> ExitCode {
         }
     }
 
+    let moved_in = (interactive && settings_folder.is_some()).then(earlier_folders::move_in);
     let handover = single_instance.as_ref().map(|(h, _)| h.clone());
     let (monitor_failed, monitor_failure) = oneshot::channel();
     let _crash_guard = if interactive {
@@ -1458,6 +1460,9 @@ fn main() -> ExitCode {
                 services,
                 plugin_runtime,
             );
+            if let Some(moved) = &moved_in {
+                earlier_folders::report(moved, cx);
+            }
             crash_monitor_log::log_failure(monitor_failure, cx);
             comparison::install(cx);
             projects::install(user_folder_for_app.as_deref(), Some(windows::open_for), cx);

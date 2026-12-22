@@ -280,11 +280,37 @@ fn a_user_folder_with_settings_is_recorded_as_moved_into() {
     let old = OldAppFolders {
         config: Some(config.clone()),
         data: None,
+        ..Default::default()
     };
     assert!(folder.move_in(&old, false).from.is_empty());
     fs::remove_file(folder.settings_file()).unwrap();
     assert!(folder.move_in(&old, false).from.is_empty());
     assert_eq!(fs::read(config.join("hikari.ini")).unwrap(), b"older");
+}
+
+#[test]
+fn a_new_portable_copy_names_the_normal_profile_once_and_changes_neither() {
+    let home = TempDir::new("portable-other-profile");
+    let program = home.join("program");
+    let env = UserFolderEnv {
+        portable: true,
+        program_folder: Some(program.clone()),
+        xdg_config_home: Some(home.join("config").to_string_lossy().into_owned()),
+        xdg_data_home: Some(home.join("data").to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    let profile = home.join("config").join("hikarisub");
+    write_file(&profile.join("settings.toml"), b"theirs");
+    let folder = UserFolder::locate(&env);
+    let old = OldAppFolders::of(&env);
+
+    let first = folder.move_in(&old, true);
+    assert_eq!(first.normal_profile, Some(profile.clone()));
+    assert!(first.from.is_empty());
+    assert_eq!(entries(folder.root()), vec![".old-folders"]);
+    assert_eq!(entries(&profile), vec!["settings.toml"]);
+    assert_eq!(fs::read(profile.join("settings.toml")).unwrap(), b"theirs");
+    assert_eq!(folder.move_in(&old, true).normal_profile, None);
 }
 
 #[test]
@@ -434,6 +460,7 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
             &OldAppFolders {
                 config: Some(config.clone()),
                 data: Some(data.clone()),
+                ..Default::default()
             },
             false,
         );
@@ -470,6 +497,7 @@ fn move_in_refuses_symlinks_pointing_outside_and_caps_depth() {
         &OldAppFolders {
             config: Some(deep_root),
             data: None,
+            ..Default::default()
         },
         false,
     );
