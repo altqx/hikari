@@ -15,7 +15,7 @@ mod save_as;
 mod styles;
 mod tool_info;
 
-pub use attachments::{AddedFile, MissingFile};
+pub use attachments::{AddedFile, MissingFile, NameOnDisk};
 pub use binding::{
     HssBinding, HssSave, HssSaveRefusal, IncludeProblem, IncludeSource, UnsupportedEdit, open_hss,
     open_hss_file,

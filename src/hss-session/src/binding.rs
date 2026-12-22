@@ -1,4 +1,4 @@
-use crate::attachments::{AddedFile, Attachments, MissingFile, lost_files};
+use crate::attachments::{AddedFile, Attachments, MissingFile, NameOnDisk, lost_files};
 use crate::draft::{Draft, DraftBlock};
 use crate::fs_includes::FsIncludeResolver;
 use crate::info::{InfoPair, reconcile_info};
@@ -386,14 +386,15 @@ impl HssBinding {
 
     /// Lays out again only the blocks `document` changed; an unchanged Document gives the bytes that were read.
     pub fn encode(&self, document: &SubtitleDocument) -> Result<HssSave, HssSaveRefusal> {
-        self.encode_beside(document, &|_| None)
+        self.encode_beside(document, &|_, _| NameOnDisk::Free)
     }
 
-    /// As [`encode`](Self::encode), with added files named apart from the different ones `on_disk` finds by path.
+    /// As [`encode`](Self::encode), with added files named apart from what `on_disk` finds at a path. The last name
+    /// tried is given even when it is taken too, so check again before writing.
     pub fn encode_beside(
         &self,
         document: &SubtitleDocument,
-        on_disk: &dyn Fn(&str) -> Option<Vec<u8>>,
+        on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Result<HssSave, HssSaveRefusal> {
         if self.hss.is_read_only() {
             return Err(HssSaveRefusal::ReadOnly(self.hss.read_only.clone()));

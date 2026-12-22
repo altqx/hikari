@@ -18,6 +18,15 @@ pub struct AddedFile {
     pub bytes: Vec<u8>,
 }
 
+/// What is on disk where an added file would go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameOnDisk {
+    Free,
+    SameBytes,
+    /// Something else, or something that can't be read.
+    Taken,
+}
+
 /// Why a `font-file:` or `graphic-file:` isn't in the Document. The entry stays in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingFile {
@@ -119,7 +128,7 @@ impl Attachments {
         &self,
         hss: &mut Draft,
         document: &SubtitleDocument,
-        on_disk: &dyn Fn(&str) -> Option<Vec<u8>>,
+        on_disk: &dyn Fn(&str, &[u8]) -> NameOnDisk,
     ) -> Vec<AddedFile> {
         if self.unchanged(document) {
             return Vec::new();
@@ -147,24 +156,32 @@ impl Attachments {
                 entries.remove(at);
             }
         }
-        let mut files = Vec::new();
+        let mut files: Vec<AddedFile> = Vec::new();
         for (kind, mut file, bytes) in added {
             let entries = entries_mut(&mut header, kind);
-            if entries.contains(&file) {
-                continue;
-            }
-            let path = file.path.to_lowercase();
-            let named = entries
-                .iter()
-                .any(|entry| entry.path.to_lowercase() == path);
-            if named || on_disk(&file.path).is_some_and(|held| held != bytes) {
-                file.path = with_suffix(&file.path, &file.sha256[..8]);
-            }
-            entries.push(file.clone());
-            files.push(AddedFile {
-                path: file.path,
-                bytes,
+            let names = [
+                file.path.clone(),
+                with_suffix(&file.path, &file.sha256[..8]),
+                with_suffix(&file.path, &file.sha256),
+            ];
+            let usable = names.iter().find(|name| {
+                let lower = name.to_lowercase();
+                let named_for_another = entries.iter().any(|entry| {
+                    entry.path.to_lowercase() == lower
+                        && (entry.path != **name || entry.sha256 != file.sha256)
+                });
+                !named_for_another && on_disk(name, &bytes) != NameOnDisk::Taken
             });
+            file.path = usable.unwrap_or(&names[2]).clone();
+            if !entries.contains(&file) {
+                entries.push(file.clone());
+            }
+            if !files.iter().any(|added| added.path == file.path) {
+                files.push(AddedFile {
+                    path: file.path,
+                    bytes,
+                });
+            }
         }
         if header != hss.header {
             header.meta.edited = true;

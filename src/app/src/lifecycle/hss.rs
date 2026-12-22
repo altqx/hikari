@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Global, SharedString};
@@ -10,7 +11,7 @@ use hikari_document::{DocumentId, RecoveryContent, SubtitleDocument, atomic_writ
 use hikari_hss::{IncludeError, IncludeResolver};
 use hikari_hss_session::{
     FsIncludeResolver, HSS_EXTENSION, HssBinding, HssSave, HssSaveRefusal, IncludeSource,
-    LocalPath, LockReason, UnsupportedEdit, open_hss, open_hss_file,
+    LocalPath, LockReason, NameOnDisk, UnsupportedEdit, open_hss, open_hss_file,
 };
 use hikari_shell::{LogNoticeRequest, LogSeverity, WorkspaceHandle, post_notice};
 use hikari_subtitle::LineId;
@@ -95,19 +96,32 @@ fn encode_and_write_files(
         return Err(NotSaved::OtherFormat);
     }
     let folder = target.parent().unwrap_or(Path::new(""));
-    let on_disk = |path: &str| fs::read(folder.join(path)).ok();
+    let on_disk = |path: &str, bytes: &[u8]| name_on_disk(&folder.join(path), bytes);
     let save = binding
         .encode_beside(document, &on_disk)
         .map_err(NotSaved::Refused)?;
     for file in &save.added_files {
         let path = folder.join(&file.path);
-        if on_disk(&file.path).as_ref() != Some(&file.bytes)
-            && atomic_write(&path, &file.bytes, None).is_err()
-        {
+        let written = match name_on_disk(&path, &file.bytes) {
+            NameOnDisk::SameBytes => true,
+            NameOnDisk::Free => atomic_write(&path, &file.bytes, None).is_ok(),
+            NameOnDisk::Taken => false,
+        };
+        if !written {
             return Err(NotSaved::File(path));
         }
     }
     Ok(save)
+}
+
+fn name_on_disk(path: &Path, bytes: &[u8]) -> NameOnDisk {
+    match fs::read(path) {
+        Ok(held) if held == bytes => NameOnDisk::SameBytes,
+        Err(_) if fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) => {
+            NameOnDisk::Free
+        }
+        _ => NameOnDisk::Taken,
+    }
 }
 
 fn problem_text(
@@ -244,6 +258,7 @@ mod tests {
     use gpui::{AppContext as _, Entity, TestAppContext};
     use hikari_document::{AutosaveRequest, AutosaveStatus};
     use hikari_document::{RecoveryStore, load_subtitle_file_sync, start_background_autosave};
+    use hikari_hss::attachment_file;
     use hikari_settings::Defaults;
     use hikari_shell::{SettingsEntity, SettingsHandle, WorkspaceEntity, install_shell_globals};
     use hikari_subtitle::{AttachmentKind, Line, SharedLine, attached_files};
@@ -373,6 +388,30 @@ status: checked
             );
             assert_eq!(attached_files(reopened.parts())[0].bytes, b"mine");
             assert_eq!(fs::read_dir(&fonts).unwrap().count(), 2);
+
+            let saved = opened.file();
+            let sha256 = attachment_file(AttachmentKind::Font, "", b"more").sha256;
+            let names = [
+                "More.ttf".to_owned(),
+                format!("More-{}.ttf", &sha256[..8]),
+                format!("More-{sha256}.ttf"),
+            ];
+            fs::create_dir(fonts.join(&names[0])).unwrap();
+            for name in &names[1..] {
+                fs::write(fonts.join(name), b"taken").unwrap();
+            }
+            opened.edit(cx, |doc| {
+                doc.add_attachment(AttachmentKind::Font, b"More.ttf", b"more")
+            });
+            assert!(save_document(opened.id, None, cx).is_err());
+            assert_eq!(opened.file(), saved);
+            assert!(opened.dirty(cx));
+            for name in &names[1..] {
+                assert_eq!(fs::read(fonts.join(name)).unwrap(), b"taken");
+            }
+            fs::remove_file(fonts.join(&names[2])).unwrap();
+            save_document(opened.id, None, cx).unwrap();
+            assert_eq!(fs::read(fonts.join(&names[2])).unwrap(), b"more");
         });
     }
 
