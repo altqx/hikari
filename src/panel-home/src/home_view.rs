@@ -53,7 +53,10 @@ pub enum HomeEvent {
     ShowSetting(String),
     TurnOnAi,
     AllNews,
-    Plugins,
+    /// The installed plugins, with this one chosen unless it is empty.
+    InstalledPlugins(String),
+    UpdatePlugins,
+    PluginMarketplace,
 }
 
 /// Plugins the Home card reports, as Qt's `HomePluginsCard` reads the plugin manager.
@@ -63,7 +66,9 @@ pub struct HomePluginsSummary {
     pub turned_on: Vec<String>,
     pub installed: usize,
     pub updates: usize,
+    /// How many updates ask for more permissions, and the first plugin with one.
     pub asking: usize,
+    pub asking_plugin: Option<String>,
 }
 
 /// Qt's `HomePage`: brand and version, the Quick-open field, the New / Open… / Open folder… /
@@ -258,8 +263,10 @@ impl HomePageView {
     }
 
     pub fn set_plugins(&mut self, plugins: HomePluginsSummary, cx: &mut Context<Self>) {
-        self.plugins = plugins;
-        cx.notify();
+        if self.plugins != plugins {
+            self.plugins = plugins;
+            cx.notify();
+        }
     }
 
     fn whats_new_shown(&self, cx: &App) -> bool {
@@ -786,7 +793,7 @@ impl HomePageView {
                     .text_color(colour_to_rgba(roles.muted()))
                     .child(parts.join(" ")),
             )
-            .when(!checks_updates && summary.installed > 0, |d| {
+            .when(!checks_updates, |d| {
                 d.child(
                     div()
                         .flex()
@@ -803,20 +810,47 @@ impl HomePageView {
                         ),
                 )
             })
-            .when(summary.marketplace, |d| {
-                let market = Button::new("home-plugins-marketplace", tr("home-marketplace", cx))
-                    .icon("marketplace")
-                    .min_width(0.0)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::Plugins)));
-                d.child(if summary.installed == 0 {
-                    flat_link(market, cx)
-                } else {
-                    div()
-                        .flex()
-                        .flex_row_for(direction(cx))
-                        .child(market.flat())
-                })
-            })
+            .child(self.render_plugin_buttons(updates, cx))
+    }
+
+    fn render_plugin_buttons(&self, updates: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let summary = &self.plugins;
+        let mut buttons = div()
+            .flex()
+            .flex_row_for(direction(cx))
+            .items_center()
+            .gap(px(8.0));
+        if let Some(plugin) = summary.asking_plugin.clone() {
+            buttons = buttons.child(
+                Button::new("home-plugins-review", tr("home-review", cx)).on_click(cx.listener(
+                    move |_, _, _, cx| cx.emit(HomeEvent::InstalledPlugins(plugin.clone())),
+                )),
+            );
+        } else if updates > 0 {
+            buttons = buttons.child(
+                Button::new("home-plugins-update-all", tr("home-update-all", cx))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::UpdatePlugins))),
+            );
+        } else if summary.installed > 0 {
+            let manage = Button::new("home-plugins-manage", tr("home-manage", cx))
+                .min_width(0.0)
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(HomeEvent::InstalledPlugins(String::new()));
+                }));
+            buttons = buttons.child(flat_link(manage, cx));
+        }
+        if !summary.marketplace {
+            return buttons;
+        }
+        let market = Button::new("home-plugins-marketplace", tr("home-marketplace", cx))
+            .icon("marketplace")
+            .min_width(0.0)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::PluginMarketplace)));
+        if summary.installed == 0 {
+            buttons.child(flat_link(market, cx))
+        } else {
+            buttons.child(market.flat())
+        }
     }
 
     fn render_ai(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
