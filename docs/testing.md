@@ -126,3 +126,19 @@ No test may open a real browser, file manager or editor. Every hand-off from the
 - a URL of any other scheme is refused before the desktop's handler, and the executable then exits with code 70, so the run fails (`hikari_ui_desktop_handoff_tests` checks it in a child run).
 
 Tests that exercise a hand-off assert what would have been opened (`hikari::test::desktop::opened()`, `revealed()`, `started()`). `modules.desktop-handoffs` fails when a source under `src/` opens a URL or starts a program past `backends::desktop`; its control (`modules.desktop-handoffs-violation-rejected`) must be rejected.
+
+## UI sweep
+
+Two scripts check a built `hikarisub` on a private Xvfb display. `tools/rewrite/ui_xvfb` starts that display with a D-Bus session of its own, which starts no services such as portals; `UI_XVFB` names another helper. Both scripts use a fresh profile, leave the user's settings and cache alone, and stop if the display has no bus of its own.
+
+They need Xvfb, xdpyinfo, dbus-daemon, ImageMagick, xdotool, Pillow and a build with video (`--features vcpkg`).
+
+```sh
+python3 tools/rewrite/ui_command_sweep.py --binary <hikarisub> --out out/ui-sweep --display 114
+QT_APPIMAGE=<qt-final AppImage> tools/rewrite/ui_menu_clickthrough.sh --rust <hikarisub> --display 114 --out out/ui-menus
+```
+
+- **Command sweep:** opens a sample file with a video, selects a line, runs every command and writes `results.md` and `results.jsonl`. Commands that answer `Disabled` or `error` run a second time in a fresh app, because an earlier command may have closed the video. A crash or hang is recorded and the run goes on without that command. Each command that should open something also gets a screenshot in a fresh app; `ok-no-visible-change` means the picture stayed the same. Links go to `opened-links.txt`, not to a browser.
+- **Useful options:** `--no-shots` for the answers alone, `--ids <ID>…` for a few commands, `--menu-only` for the menu bar, and larger `--timeout` and `--stall` values on a busy machine.
+- **Menu click-through:** opens the eight menus in qt-final and in the app, and puts them side by side in `side-by-side-<menu>.png`. `--no-qt` opens only the app, without `QT_APPIMAGE`.
+- **What still needs a look:** `Disabled` can be right (Close keyframes without keyframes) or mean that the command isn't connected. File pickers don't appear without a desktop portal. The scripts don't open right-click and ⋯ menus.

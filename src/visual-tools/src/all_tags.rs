@@ -1945,6 +1945,21 @@ impl VisualTool for AllTagsTool {
         Family::Hydra
     }
 
+    fn definitions_changed(
+        &mut self,
+        old_names: &[String],
+        host: &mut dyn VisualHost,
+        shown: bool,
+    ) {
+        Self::definitions_changed(self, old_names, host, shown);
+    }
+
+    fn placing_tag(&self) -> Option<usize> {
+        (self.mode == PASTE_INSERT)
+            .then(|| usize::try_from(self.current_tag).ok())
+            .flatten()
+    }
+
     fn keeps_state_after_commit(&self) -> bool {
         true
     }
