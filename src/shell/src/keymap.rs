@@ -351,9 +351,9 @@ impl PressDetails {
 /// The key press as stored shortcuts name it. Use it before [`capture_hotkey`] and
 /// [`format_accel`]; [`Keymap::resolve_keystroke`] does it itself.
 pub(crate) fn pressed_keystroke(ks: &Keystroke, details: PressDetails) -> Cow<'_, Keystroke> {
-    if details.on_numpad && ks.key == "enter" {
+    if details.on_numpad && (ks.key == "enter" || is_navigation_key(ks)) {
         return Cow::Owned(Keystroke {
-            key: "numpadenter".to_owned(),
+            key: format!("numpad{}", ks.key),
             ..ks.clone()
         });
     }
@@ -367,7 +367,27 @@ fn numpad_character(ks: &Keystroke) -> Option<&str> {
         .filter(|character| character.len() == 1)
 }
 
-fn main_row_keystroke(ks: &Keystroke) -> Option<Keystroke> {
+fn is_navigation_key(ks: &Keystroke) -> bool {
+    matches!(
+        ks.key.as_str(),
+        "left"
+            | "right"
+            | "up"
+            | "down"
+            | "home"
+            | "end"
+            | "pageup"
+            | "pagedown"
+            | "insert"
+            | "delete"
+    )
+}
+
+/// The key outside the number pad that a number pad key stands for.
+fn main_row_keystroke(ks: &Keystroke, details: PressDetails) -> Option<Keystroke> {
+    if details.on_numpad && is_navigation_key(ks) {
+        return Some(ks.clone());
+    }
     Some(Keystroke {
         key: numpad_character(ks)?.to_owned(),
         ..ks.clone()
@@ -630,7 +650,12 @@ impl Keymap {
         }
         let global = |key| self.dispatch.get(&(HotkeyWindow::Global, key));
         global(key)
-            .or_else(|| global(NormalizedKey::from_keystroke(&main_row_keystroke(ks)?)?))
+            .or_else(|| {
+                global(NormalizedKey::from_keystroke(&main_row_keystroke(
+                    ks,
+                    self.last_press,
+                )?)?)
+            })
             .map(String::as_str)
     }
 

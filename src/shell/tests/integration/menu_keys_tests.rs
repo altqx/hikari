@@ -865,6 +865,25 @@ fn a_recorded_key_press_is_stored_by_its_key_and_runs(cx: &mut TestAppContext) {
             assert_eq!(runs.load(Ordering::SeqCst), before + 1, "main Enter");
         }
     }
+
+    for (keystroke, window, on_numpad, expected) in [
+        ("alt-up", HotkeyWindow::Grid, false, true),
+        ("alt-up", HotkeyWindow::Grid, true, false),
+        ("ctrl-up", HotkeyWindow::Grid, true, true),
+    ] {
+        press(vcx, keystroke, on_numpad);
+        let found = vcx.update(|_, cx| {
+            let keymap = cx.global::<KeymapHandle>().0.read(cx).keymap();
+            let keystroke = Keystroke::parse(keystroke).unwrap();
+            keymap
+                .resolve_keystroke(window, &keystroke, false, false)
+                .is_some()
+        });
+        assert_eq!(
+            found, expected,
+            "{keystroke} on the number pad: {on_numpad}"
+        );
+    }
 }
 
 struct FieldRoot {
