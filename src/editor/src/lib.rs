@@ -45,7 +45,6 @@ pub use tag_popup::{
 };
 pub use text_menu::{
     EditorContextMenuState, FixSuggestionsState, GRID_ALIGN_DISTRIBUTE_ICON_ROLE,
-    PHANTOM_KEEP_END_ICON_ROLE, PHANTOM_KEEP_START_ICON_ROLE, TextMenuAction, TextMenuCapabilities,
-    TextMenuRow, add_tag_button_label, build_text_menu_rows, check_spelling_label,
-    folded_alignment_label, tag_strip_more_label,
+    PHANTOM_KEEP_END_ICON_ROLE, PHANTOM_KEEP_START_ICON_ROLE, add_tag_button_label,
+    check_spelling_label, folded_alignment_label, tag_strip_more_label,
 };

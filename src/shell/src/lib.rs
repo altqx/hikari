@@ -54,6 +54,7 @@ pub mod settings_file_sync;
 pub mod settings_page;
 pub mod shell_windows;
 pub mod status_bar;
+pub mod text_menu;
 pub mod theme_bridge;
 pub mod title_bar;
 pub mod unapplied_work;
@@ -253,6 +254,10 @@ pub use status_bar::{
     StatusBarInputs, StatusBarProgress, StatusSegment, format_plugins_busy,
     format_selection_status, set_status_text, show_status_message, source_aspect,
     toggle_status_bar_item_visibility,
+};
+pub use text_menu::{
+    TEXT_MENU_ROW, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,
+    build_text_menu_rows, clipboard_has_text, text_menu_action, text_menu_items,
 };
 pub use theme_bridge::{active_theme, colour_to_rgba, ensure_theme_initialized, set_active_theme};
 pub use title_bar::{

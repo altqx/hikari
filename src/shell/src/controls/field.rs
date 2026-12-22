@@ -12,6 +12,8 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use hikari_a11y::ControlA11yExt;
 use hikari_theme::Colour;
 
+use crate::text_menu::TextMenu;
+
 use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
     BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
@@ -230,8 +232,9 @@ impl TextField {
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = ControlColours::active(cx);
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = !self.disabled && focus.is_focused(window);
+        let editing = !self.disabled && focus.is_focused(window) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: self.disabled,
             editing,
@@ -272,6 +275,9 @@ impl RenderOnce for TextField {
             input = input.aria_label(label);
         }
         let mut frame = field_frame(look, &c);
+        if !self.disabled {
+            frame = menu.attach(frame, cx);
+        }
         if let Some(height) = self.height {
             frame = frame.h(px(height));
         }
@@ -748,12 +754,13 @@ impl RenderOnce for EditableComboBox {
             .items
             .iter()
             .position(|item| item.trim() == text.trim());
+        let menu = TextMenu::new(&self.state, window, cx);
         let focus = self.state.read(cx).focus_handle(cx);
-        let editing = enabled && (open || focus.is_focused(window));
+        let editing = enabled && (open || focus.is_focused(window)) && !menu.is_open(cx);
         let look = FieldLook {
             disabled: !enabled,
             editing,
-            keyboard_focus: enabled && focus.is_focused(window) && tab_focused(&focus, window, cx),
+            keyboard_focus: editing && focus.is_focused(window) && tab_focused(&focus, window, cx),
             error: false,
             hover_fill: None,
         };
@@ -824,7 +831,11 @@ impl RenderOnce for EditableComboBox {
                 window.refresh();
             });
         }
-        let face = field_frame(look, &c)
+        let mut face = field_frame(look, &c);
+        if enabled {
+            face = menu.attach(face, cx);
+        }
+        let face = face
             .when_some(self.height, |face, height| face.h(px(height)))
             .id(self.id.clone())
             .pl(px(COMBO_TEXT_LEFT))
@@ -1139,7 +1150,7 @@ impl SpinBox {
     ) -> Self {
         let value = value.clamp(min, max);
         let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
+            let mut input = InputState::new(window, cx).context_menu(false);
             input.set_value(value_text(value, 0), window, cx);
             input
         });
