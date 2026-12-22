@@ -1,7 +1,7 @@
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    FontWeight, KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Window, accesskit,
+    div, prelude::*, px,
 };
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_document::HistoryStep;
@@ -218,6 +218,29 @@ impl HistoryPanelView {
         }
     }
 
+    fn spoken_step(
+        &self,
+        name: &str,
+        touched: Option<&str>,
+        current: bool,
+        cx: &App,
+    ) -> SharedString {
+        let label = match touched {
+            Some(touched) => format!("{name}, {touched}"),
+            None => name.to_owned(),
+        };
+        if !current {
+            return label.into();
+        }
+        let mut args = FluentArgs::new();
+        args.set("arg1", label);
+        self.i18n
+            .read(cx)
+            .runtime()
+            .format("main-window-current-d91717a9", &args)
+            .into()
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "up" => self.select_previous(cx),
@@ -259,6 +282,10 @@ impl HistoryPanelView {
 
         let mut row = div()
             .id(("history-step", index))
+            .role(accesskit::Role::ListItem)
+            .aria_label(self.spoken_step(&name, touched.as_deref(), current, cx))
+            .aria_selected(highlighted)
+            .when(highlighted, |row| row.aria_active_descendant())
             .relative()
             .flex()
             .flex_row_for(dir)
@@ -398,6 +425,13 @@ impl Render for HistoryPanelView {
                     .child(
                         div()
                             .id("hikari-history-list")
+                            .role(accesskit::Role::List)
+                            .aria_label(
+                                self.i18n
+                                    .read(cx)
+                                    .get("main-window-history-ad218f7e")
+                                    .into_owned(),
+                            )
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)

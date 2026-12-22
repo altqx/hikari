@@ -1,13 +1,17 @@
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::channel::mpsc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, Global, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Point, Render, SharedString, Subscription, Window, canvas, div, prelude::*, px, size,
+    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, Window, accesskit,
+    canvas, div, prelude::*, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_dock::{BasePanel, DockPanelEntry, DockPlacement, DockToolbarRoom, Panel, PanelEvent};
@@ -30,11 +34,14 @@ use hikari_workspace::explorer_model::{
 use hikari_workspace::{PROJECT_FOLDER, Workspace};
 use serde_json::json;
 
+use crate::folder_watch::{FolderChange, FolderWatch};
+
 pub const EXPLORER_PANEL_NAME: &str = "Explorer";
 pub const EXPLORER_TOGGLE_COMMAND: &str = "GLOBAL_SHOW_EXPLORER";
 pub const EXPLORER_MIN_WIDTH_PX: f32 = 180.0;
 pub const EXPLORER_DEFAULT_WIDTH_PX: f32 = 240.0;
 
+const RESCAN_DELAY: Duration = Duration::from_millis(100);
 const MAIN_WINDOW: SettingsWindowId = SettingsWindowId(0);
 const PANEL_ACTION_COMMAND: &str = "explorer.panel_action";
 const GROUP_BY_NAME_COMMAND: &str = "explorer.group_by_name";
@@ -669,32 +676,36 @@ impl ExplorerPanelController {
         let Some(entry) = self.model.row_at(row) else {
             return Vec::new();
         };
-        let is_file = !matches!(
+        let subtitles = entry.kind == ExplorerRowKind::Subtitles;
+        let media = matches!(
             entry.kind,
-            ExplorerRowKind::Folder | ExplorerRowKind::ProjectSettings
+            ExplorerRowKind::Video
+                | ExplorerRowKind::Audio
+                | ExplorerRowKind::Keyframes
+                | ExplorerRowKind::Timecodes
         );
-        let is_project_settings = entry.kind == ExplorerRowKind::ProjectSettings;
+        let editable = entry.kind != ExplorerRowKind::ProjectSettings;
         vec![
             ExplorerMenuItem::action(
                 "explorerMenuOpenNewTab",
                 self.i18n.get("explorer-open-in-a-new-tab").into_owned(),
-                entry.kind == ExplorerRowKind::Subtitles,
+                subtitles,
             ),
             ExplorerMenuItem::action(
                 "explorerMenuOpenHere",
                 self.i18n.get("explorer-open-in-this-tab").into_owned(),
-                is_file,
+                subtitles || media,
             ),
             ExplorerMenuItem::separator(),
             ExplorerMenuItem::action(
                 "explorerMenuShowInFolder",
                 self.i18n.get("explorer-show-in-folder").into_owned(),
-                !is_project_settings,
+                true,
             ),
             ExplorerMenuItem::action(
                 "explorerMenuCopyPath",
                 self.i18n.get("explorer-copy-path").into_owned(),
-                !is_project_settings,
+                true,
             ),
             ExplorerMenuItem::separator(),
             ExplorerMenuItem::action(
@@ -702,12 +713,12 @@ impl ExplorerPanelController {
                 self.i18n
                     .get("explorer-new-subtitle-file-here")
                     .into_owned(),
-                !is_project_settings,
+                true,
             ),
             ExplorerMenuItem::action(
                 "explorerMenuRename",
                 self.i18n.get("explorer-rename").into_owned(),
-                !is_project_settings,
+                editable,
             ),
             ExplorerMenuItem::separator(),
             ExplorerMenuItem::action(
@@ -715,7 +726,7 @@ impl ExplorerPanelController {
                 self.i18n
                     .get("explorer-move-to-the-trash-fc3ba86b")
                     .into_owned(),
-                !is_project_settings,
+                editable,
             ),
         ]
     }
@@ -1106,6 +1117,11 @@ pub struct ExplorerPanelView {
     focus_handle: FocusHandle,
     current_row_bounds: Rc<Cell<Bounds<Pixels>>>,
     name_field: Option<NameField>,
+    scroll: ScrollHandle,
+    shown_row: Option<usize>,
+    watch: Option<FolderWatch>,
+    _rescan: Option<Task<()>>,
+    _self_sub: Subscription,
     _i18n_sub: Option<Subscription>,
     _settings_sub: Option<Subscription>,
     _project_sub: Option<Subscription>,
@@ -1160,6 +1176,14 @@ impl ExplorerPanelView {
             focus_handle: cx.focus_handle(),
             current_row_bounds: Rc::default(),
             name_field: None,
+            scroll: ScrollHandle::new(),
+            shown_row: None,
+            watch: None,
+            _rescan: None,
+            _self_sub: cx.observe_self(|this, _| {
+                this.show_current_row();
+                this.follow_folders();
+            }),
             _i18n_sub,
             _settings_sub,
             _project_sub,
@@ -1189,6 +1213,89 @@ impl ExplorerPanelView {
                 self.controller.open_project(&root);
             }
             None => self.controller.close_project(),
+        }
+        cx.notify();
+    }
+
+    fn show_current_row(&mut self) {
+        let current = self.controller.model().current_row();
+        if current != self.shown_row
+            && let Some(row) = current
+        {
+            self.scroll.scroll_to_item(row);
+        }
+        self.shown_row = current;
+    }
+
+    /// Keeps the tree up to date with changes made outside the app.
+    pub fn watch_folders(&mut self, cx: &mut Context<Self>) {
+        let Some((watch, changes)) = FolderWatch::new() else {
+            return;
+        };
+        self.watch = Some(watch);
+        self._rescan = Some(Self::rescan_on_change(changes, cx));
+        self.follow_folders();
+    }
+
+    fn rescan_on_change(
+        mut changes: mpsc::UnboundedReceiver<FolderChange>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Some(first) = changes.next().await {
+                cx.background_executor().timer(RESCAN_DELAY).await;
+                let mut batch = vec![first];
+                while let Ok(change) = changes.try_recv() {
+                    batch.push(change);
+                }
+                if this.update(cx, |this, cx| this.rescan(&batch, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn follow_folders(&mut self) {
+        let Some(watch) = &mut self.watch else {
+            return;
+        };
+        let model = self.controller.model_mut();
+        for path in watch.follow(model.watched_paths()) {
+            model.unwatch_path(&path);
+        }
+    }
+
+    fn rescan(&mut self, changes: &[FolderChange], cx: &mut Context<Self>) {
+        let model = self.controller.model_mut();
+        let watched = model.watched_paths().clone();
+        let mut changed: BTreeSet<&PathBuf> = BTreeSet::new();
+        for change in changes {
+            match change {
+                FolderChange::Anywhere => changed.extend(&watched),
+                FolderChange::At(path) => {
+                    if let Some(folder) = watched.get(path) {
+                        changed.insert(folder);
+                        if let Some(watch) = &mut self.watch {
+                            watch.renew(folder);
+                        }
+                    }
+                    changed.extend(path.parent().and_then(|parent| watched.get(parent)));
+                }
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        for folder in changed {
+            model.notify_folder_changed(folder);
+        }
+        model.rescan_pending();
+        let renamed_row_gone = self.controller.inline_edit().is_some_and(|edit| {
+            matches!(&edit.kind, ExplorerInlineEditKind::Rename { target }
+                if self.controller.model().row_of(target).is_none())
+        });
+        if renamed_row_gone {
+            self.close_name_field();
         }
         cx.notify();
     }
@@ -1242,12 +1349,16 @@ impl ExplorerPanelView {
 
     fn row_menu_action(
         &mut self,
-        row: usize,
+        path: &Path,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.controller.row_at(row).cloned() else {
+        let model = self.controller.model();
+        let Some((row, entry)) = model
+            .row_of(path)
+            .and_then(|row| Some((row, model.row_at(row)?.clone())))
+        else {
             return;
         };
         match id {
@@ -1517,12 +1628,24 @@ impl ExplorerPanelView {
                 .whitespace_nowrap()
                 .text_ellipsis_middle()
                 .text_color(colour_to_rgba(ink))
-                .child(label)
+                .child(label.clone())
                 .into_any_element(),
         };
         let indent = px(4.0 + row.depth as f32 * ROW_INDENT);
         div()
             .id(("explorer-row", idx))
+            .role(accesskit::Role::TreeItem)
+            .aria_label(label)
+            .aria_level(row.depth + 1)
+            .aria_selected(current)
+            .when(current, |d| d.aria_active_descendant())
+            .when(row.expandable, |d| {
+                d.aria_description(self.tr(if row.expanded {
+                    "explorer-expanded"
+                } else {
+                    "explorer-collapsed"
+                }))
+            })
             .flex()
             .flex_row_for(dir)
             .items_center()
@@ -1581,12 +1704,15 @@ impl ExplorerPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(path) = self.controller.row_at(row).map(|entry| entry.path.clone()) else {
+            return;
+        };
         let items = self.controller.row_menu_for(row);
         let explorer = cx.entity().downgrade();
         let spec = ContextMenuSpec::new(anchor, items.into_iter().map(row_menu_row).collect())
             .on_activate(move |id, _, window, cx| {
                 explorer
-                    .update(cx, |view, cx| view.row_menu_action(row, id, window, cx))
+                    .update(cx, |view, cx| view.row_menu_action(&path, id, window, cx))
                     .is_ok()
             });
         let spec = match below {
@@ -1812,11 +1938,14 @@ impl Render for ExplorerPanelView {
             root = root.child(
                 div()
                     .id("explorer-list")
+                    .role(accesskit::Role::Tree)
+                    .aria_label(self.tr("explorer-explorer"))
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .children(elements),
             );
         }
@@ -1937,7 +2066,11 @@ impl PanelRegistration for ExplorerPanelRegistration {
             }
         }
         let controller = ExplorerPanelController::new(settings, runtime);
-        let entity = cx.new(|cx| ExplorerPanelView::new(controller, cx));
+        let entity = cx.new(|cx| {
+            let mut view = ExplorerPanelView::new(controller, cx);
+            view.watch_folders(cx);
+            view
+        });
         cx.set_global(ExplorerPanelHandle(entity.clone()));
         DockPanelEntry::new(meta, entity)
     }
@@ -1955,7 +2088,7 @@ mod tests {
         I18nEntity, I18nHandle, SettingsEntity, SettingsHandle, install_shell_globals,
     };
 
-    use super::{ExplorerPanelController, ExplorerPanelView};
+    use super::{ExplorerPanelController, ExplorerPanelView, FolderChange};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -2034,5 +2167,55 @@ mod tests {
         });
         let _ = fs::remove_dir_all(&dir);
         res.expect("headless explorer live exclude sync");
+    }
+
+    #[test]
+    fn a_change_outside_the_app_updates_the_rows_and_ends_a_rename_of_a_lost_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "hikari-panel-explorer-rescan-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ep02.ass"), b"").unwrap();
+
+        let folder = dir.clone();
+        let res = hikari_test_support::run_headless(move |session| async move {
+            session.update(|cx| {
+                install_shell_globals(cx);
+                let mut controller = ExplorerPanelController::new(
+                    Settings::with_defaults(MemoryStorage::default(), Defaults::default()),
+                    I18n::bundled(),
+                );
+                assert!(controller.open_project(&folder));
+                assert!(controller.begin_rename(0));
+                let view = cx.new(|cx| ExplorerPanelView::new(controller, cx));
+
+                fs::write(folder.join("ep01.ass"), b"").unwrap();
+                view.update(cx, |view, cx| {
+                    view.rescan(&[FolderChange::At(folder.join("ep01.ass"))], cx);
+                    let names: Vec<_> = view
+                        .controller()
+                        .model()
+                        .rows()
+                        .iter()
+                        .map(|row| row.name.as_str())
+                        .collect();
+                    assert_eq!(names, ["ep01.ass", "ep02.ass"]);
+                    assert!(view.controller().inline_edit().is_some());
+                });
+
+                fs::remove_file(folder.join("ep02.ass")).unwrap();
+                view.update(cx, |view, cx| {
+                    view.rescan(&[FolderChange::Anywhere], cx);
+                    assert_eq!(view.controller().model().count(), 1);
+                    assert!(view.controller().inline_edit().is_none());
+                });
+            });
+            Ok(())
+        });
+        let _ = fs::remove_dir_all(&dir);
+        res.expect("headless explorer rescan");
     }
 }
