@@ -5129,7 +5129,9 @@ dependencies = [
  "hikari-a11y",
  "hikari-ass",
  "hikari-document",
+ "hikari-editor-core",
  "hikari-i18n",
+ "hikari-motion-data",
  "hikari-seams",
  "hikari-settings",
  "hikari-shape",
@@ -5137,7 +5139,11 @@ dependencies = [
  "hikari-subtitle",
  "hikari-test-support",
  "hikari-theme",
+ "hikari-tools",
+ "hikari-video",
  "hikari-visual-tools",
+ "hikari-workspace",
+ "image",
  "serde_json",
 ]
 

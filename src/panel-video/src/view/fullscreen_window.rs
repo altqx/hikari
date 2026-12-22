@@ -478,8 +478,36 @@ impl VideoPanelView {
                 }
             }
             FullscreenMode::Typesetting => {
-                // MUST KILL: typesetting panel lands in chunk 4b
-                root.child(stage_wrap)
+                let Some(chrome) = self.tool_chrome(cx).map(|chrome| chrome.typesetting) else {
+                    return root.child(stage_wrap);
+                };
+                let split = || div().flex_shrink_0().bg(pal.line);
+                let picture = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(stage_wrap.min_h_0())
+                    .child(split().h(px(1.0)).w_full())
+                    .child(chrome.line_box);
+                let body = div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(chrome.rail)
+                    .child(split().w(px(1.0)).h_full())
+                    .child(picture)
+                    .child(split().w(px(1.0)).h_full())
+                    .child(chrome.inspector);
+                root.bg(pal.panel)
+                    .child(chrome.top)
+                    .child(split().h(px(1.0)).w_full())
+                    .child(body)
+                    .child(split().h(px(1.0)).w_full())
+                    .child(chrome.status)
             }
             FullscreenMode::Simple => root.child(stage_wrap),
         }

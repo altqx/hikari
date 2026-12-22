@@ -3,7 +3,6 @@
 //! L3 GPUI Video panel hosting GPU YUV video + subtitle overlay surfaces, `VideoOverlayRegistry`
 //! visual tools, `#1672` wheel resize & bar-less snap, and transport chrome.
 
-pub mod accessories;
 pub mod commands;
 pub mod context_menu;
 pub mod dummy_video_dialog;
@@ -14,7 +13,6 @@ pub mod stage;
 pub mod transport;
 pub mod view;
 
-pub use accessories::{VideoPanelAccessories, install_video_panel_accessories};
 pub use commands::{
     ActiveVideoPanelHandle, active_video_panel, register_video_commands, set_active_video_panel,
     video_loaded,

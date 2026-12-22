@@ -193,19 +193,6 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
 
-        reg.register_handler("GLOBAL_FULL_SCREEN_TYPESETTING", |_args, window, cx| {
-            with_active_video("GLOBAL_FULL_SCREEN_TYPESETTING", cx, |view, cx| {
-                let fullscreen = view.update(cx, |v, cx| {
-                    v.toggle_typesetting_fullscreen(window, cx);
-                    v.is_typesetting_fullscreen()
-                });
-                Ok(json!({ "fullscreen": fullscreen }))
-            })
-        });
-        reg.set_checked("GLOBAL_FULL_SCREEN_TYPESETTING", |cx| {
-            active_video_panel(cx).is_some_and(|v| v.read(cx).is_typesetting_fullscreen())
-        });
-
         reg.register_handler("VIDEO_ASPECT_RATIO", |args, _window, cx| {
             with_active_video("VIDEO_ASPECT_RATIO", cx, |view, cx| {
                 let choice = view.update(cx, |v, cx| {
@@ -349,20 +336,18 @@ pub fn register_video_commands(cx: &mut App) {
             })
         });
         for id in NEEDS_VIDEO {
-            let reason = (id == "GLOBAL_FULL_SCREEN_TYPESETTING")
-                .then_some("main-window-open-a-video-first");
-            reg.set_availability(id, move |cx| {
+            reg.set_availability(id, |cx| {
                 if video_loaded(cx) {
                     CommandAvailability::Enabled
                 } else {
-                    CommandAvailability::Disabled(reason)
+                    CommandAvailability::Disabled(None)
                 }
             });
         }
     });
 }
 
-const NEEDS_VIDEO: [&str; 17] = [
+const NEEDS_VIDEO: [&str; 16] = [
     "GLOBAL_PLAY_PAUSE",
     "GLOBAL_PREVIOUS_FRAME",
     "GLOBAL_NEXT_FRAME",
@@ -370,7 +355,6 @@ const NEEDS_VIDEO: [&str; 17] = [
     "VIDEO_FULL_SCREEN",
     "VIDEO_HIDE_PROGRESS_BAR",
     "VIDEO_ASPECT_RATIO",
-    "GLOBAL_FULL_SCREEN_TYPESETTING",
     "GLOBAL_VIDEO_ZOOM",
     "GLOBAL_VIDEO_ZOOM_FIT",
     "GLOBAL_VIDEO_ZOOM_50",

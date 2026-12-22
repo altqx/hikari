@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, BorrowAppContext as _, Bounds, Global, Pixels, SharedString, WindowBounds, point, px, size,
+    App, BorrowAppContext as _, Bounds, Global, SharedString, WindowBounds, point, px, size,
 };
 use hikari_ass::load_subtitle;
 use hikari_audio_core::audio_box::AudioBox;
@@ -1392,13 +1392,7 @@ pub(crate) fn install(
     }
 }
 
-fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
-    let i = a.intersect(&b);
-    (f32::from(i.size.width).max(0.0)) * (f32::from(i.size.height).max(0.0))
-}
-
-/// The main window's saved place; like Qt's `clientMostlyOnScreens`, a window mostly off
-/// every screen is centred on the primary one at its saved size.
+/// The main window's saved place. `windows::open` brings it back onto a screen.
 pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
     let record = cx.try_global::<SessionState>()?.windows.first()?;
     let num = |key: &str| record.get(key).and_then(Value::as_f64).map(|v| v as f32);
@@ -1406,20 +1400,10 @@ pub(crate) fn main_window_bounds(cx: &App) -> Option<WindowBounds> {
     if width < 1.0 || height < 1.0 {
         return None;
     }
-    let saved = Bounds::new(
+    let normal = Bounds::new(
         point(px(num("x").unwrap_or(0.0)), px(num("y").unwrap_or(0.0))),
         size(px(width), px(height)),
     );
-    let on_screens: f32 = cx
-        .displays()
-        .iter()
-        .map(|d| overlap(saved, d.bounds()))
-        .sum();
-    let normal = if on_screens * 2.0 >= width * height {
-        saved
-    } else {
-        Bounds::centered(None, saved.size, cx)
-    };
     Some(
         if record.get("maximized").and_then(Value::as_bool) == Some(true) {
             WindowBounds::Maximized(normal)

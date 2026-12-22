@@ -22,8 +22,8 @@ use hikari_seams::SubtitleRendererFactory;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
     ActiveDocumentChanged, CommandError, CommandRegistry, DocumentSessionChanged,
-    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, MediaSessionHandle,
-    SettingsChanged, SettingsHandle, WorkspaceHandle,
+    DocumentSessionEntity, ForwardedLaunchQueue, ForwardedRequest, MediaSessionChanged,
+    MediaSessionHandle, SettingsChanged, SettingsHandle, WorkspaceHandle,
 };
 use hikari_subtitle::{
     AttachedFontsKey, DocumentParts, LineFields, attached_fonts, attached_fonts_key,
@@ -178,6 +178,17 @@ pub(crate) fn session_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
     renderer_script(document.parts(), cx)
 }
 
+fn shown_script(session: &DocumentSession, cx: &App) -> Vec<u8> {
+    let preview = cx
+        .try_global::<MediaSessionHandle>()
+        .map(|media| media.0.read(cx).preview_override())
+        .filter(|preview| preview.active);
+    match preview {
+        Some(preview) => preview.ass_bytes.to_vec(),
+        None => session_script(session, cx),
+    }
+}
+
 fn sync_active_subtitles(
     dedupe: &Arc<Mutex<SyncDedupe>>,
     source: &Arc<LiveVideoFrameSource>,
@@ -214,7 +225,7 @@ fn sync_active_subtitles(
     }
     source.set_document_matrix(&session_video_matrix(session));
     sync_fonts(dedupe, source, Some((doc_id, session.document())), cx);
-    let _ = source.set_subtitles(session_script(session, cx));
+    let _ = source.set_subtitles(shown_script(session, cx));
 }
 
 fn sync_edits(dedupe: &Arc<Mutex<SyncDedupe>>, source: &Arc<LiveVideoFrameSource>, cx: &mut App) {
@@ -307,6 +318,17 @@ pub fn install_video_wiring(
                     ids::VIDEO_DISABLE_LIVE_EDITING,
                 ];
                 if event.full_reload || shown_by.iter().any(|id| event.changed_ids.contains(id)) {
+                    sync_edits(&dedupe, &source, cx);
+                }
+            }),
+        );
+    }
+
+    if let Some(media) = cx.try_global::<MediaSessionHandle>().map(|h| h.0.clone()) {
+        let (dedupe, source) = (Arc::clone(&dedupe), Arc::clone(&source));
+        subscriptions.push(
+            cx.subscribe(&media, move |_, event: &MediaSessionChanged, cx| {
+                if event.preview_changed {
                     sync_edits(&dedupe, &source, cx);
                 }
             }),
