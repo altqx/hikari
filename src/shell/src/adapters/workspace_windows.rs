@@ -104,11 +104,12 @@ impl WorkspaceEntity {
         true
     }
 
-    /// Closes `window`'s documents, unless some have unsaved edits: then nothing closes and those
-    /// come back as the error.
+    /// Closes `window`'s documents and activates `heir` if `window` was active, unless some have
+    /// unsaved edits: then nothing closes and those come back as the error.
     pub fn remove_window(
         &mut self,
         window: WindowId,
+        heir: WindowId,
         cx: &mut Context<Self>,
     ) -> Result<Vec<DocumentId>, Vec<DocumentId>> {
         let unsaved: Vec<DocumentId> = self
@@ -117,14 +118,19 @@ impl WorkspaceEntity {
             .filter(|&id| self.session(id, cx).is_some_and(|s| s.is_dirty()))
             .collect();
         if unsaved.is_empty() {
-            Ok(self.discard_window(window, cx))
+            Ok(self.discard_window(window, heir, cx))
         } else {
             Err(unsaved)
         }
     }
 
-    /// Closes `window`'s documents and drops their unsaved edits.
-    pub fn discard_window(&mut self, window: WindowId, cx: &mut Context<Self>) -> Vec<DocumentId> {
+    /// [`remove_window`](Self::remove_window), dropping unsaved edits.
+    pub fn discard_window(
+        &mut self,
+        window: WindowId,
+        heir: WindowId,
+        cx: &mut Context<Self>,
+    ) -> Vec<DocumentId> {
         let removed = self.all_documents_in(window);
         let had_shown = self.active_in(window).is_some();
         for id in &removed {
@@ -138,7 +144,7 @@ impl WorkspaceEntity {
             cx.emit(WorkspaceChanged::Reference(None));
         }
         if window == self.active_window {
-            self.activate_window(WindowId(0), cx);
+            self.activate_window(heir, cx);
         }
         if had_shown {
             self.show_in(window, None, cx);
@@ -214,6 +220,7 @@ impl WorkspaceEntity {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
+    use hikari_document::{ReloadTarget, StagedOpen, text_import_file};
 
     use super::*;
 
@@ -268,10 +275,10 @@ mod tests {
             let unsaved = w.create_unsaved_in(SECOND, document, cx);
             w.activate_window(SECOND, cx);
 
-            assert_eq!(w.remove_window(SECOND, cx), Err(vec![unsaved]));
+            assert_eq!(w.remove_window(SECOND, FIRST, cx), Err(vec![unsaved]));
             assert_eq!(w.documents(), vec![kept, clean, unsaved]);
 
-            assert_eq!(w.discard_window(SECOND, cx), vec![clean, unsaved]);
+            assert_eq!(w.discard_window(SECOND, FIRST, cx), vec![clean, unsaved]);
             assert_eq!(w.documents(), vec![kept]);
             assert_eq!(
                 (w.active_window(), w.active_document()),
@@ -297,13 +304,35 @@ mod tests {
             assert!(!w.move_document(reference, FIRST, cx));
             assert!(w.activate_window(SECOND, cx));
             assert!(!w.set_active(reference, cx));
+
+            let session = w.session(reference, cx).expect("open");
+            assert_ne!(session.document().lines().count(), 0);
+            let reload = StagedOpen {
+                path: "reference.ass".into(),
+                loaded: text_import_file(&[]),
+                file_bytes: Vec::new(),
+                replaces: Some(ReloadTarget {
+                    document: reference,
+                    expected_generation: w.generation(reference),
+                    expected_revision: session.revision(),
+                }),
+            };
+            assert_eq!(w.activate_staged(reload, cx), Ok(reference));
+            let session = w.session(reference, cx).expect("open");
+            assert_eq!(session.document().lines().count(), 0);
+            assert_eq!(
+                (w.active_document(), w.reference()),
+                (Some(tab), Some(reference))
+            );
+            assert_eq!(w.documents_in(SECOND).collect::<Vec<_>>(), vec![tab]);
+
             assert!(w.close(tab, cx));
             assert_eq!(
                 (w.active_in(SECOND), w.reference()),
                 (None, Some(reference))
             );
 
-            assert_eq!(w.remove_window(SECOND, cx), Ok(vec![reference]));
+            assert_eq!(w.remove_window(SECOND, FIRST, cx), Ok(vec![reference]));
             assert_eq!((w.reference(), w.documents()), (None, vec![kept]));
             assert_eq!(
                 (w.active_window(), w.active_document()),

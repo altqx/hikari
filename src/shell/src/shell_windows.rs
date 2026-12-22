@@ -101,6 +101,13 @@ pub fn shared_session(window: WindowId, cx: &mut App) -> Option<Entity<SharedSes
     Some(shared)
 }
 
+/// The open shell window that takes over when `closing` closes; `closing` itself if it is the last.
+pub fn next_shell_window(closing: WindowId, cx: &App) -> WindowId {
+    cx.try_global::<ShellWindows>()
+        .and_then(|windows| windows.open.iter().copied().find(|&open| open != closing))
+        .unwrap_or(closing)
+}
+
 fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     let windows = cx.default_global::<ShellWindows>();
     windows.owners.remove(&closed);
@@ -110,22 +117,19 @@ fn forget_window(cx: &mut App, closed: GpuiWindowId) {
     };
     windows.open.remove(&shell);
     windows.shared_sessions.remove(&shell);
-    let heir = windows.open.first().copied();
-    if let Some(heir) = heir
-        && let Some(workspace) = cx.try_global::<WorkspaceHandle>()
-    {
-        let workspace = workspace.0.clone();
-        workspace.update(cx, |workspace, cx| {
-            if workspace.active_window() == shell {
-                workspace.activate_window(heir, cx);
-            }
-        });
+    if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) {
+        let active = workspace.read(cx).active_window();
+        if !is_shell_window_open(active, cx) {
+            let heir = next_shell_window(active, cx);
+            workspace.update(cx, |workspace, cx| workspace.activate_window(heir, cx));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use gpui::{Empty, TestAppContext, WindowHandle};
+    use hikari_document::{StagedOpen, text_import_file};
 
     use super::*;
     use crate::WorkspaceEntity;
@@ -172,6 +176,49 @@ mod tests {
         cx.update(|cx| {
             assert!(!is_shell_window_open(WindowId(1), cx));
             assert_eq!(command_window(None, cx), Some(WindowId(0)));
+        });
+    }
+
+    #[gpui::test]
+    fn closing_windows_never_leaves_a_closed_one_active(cx: &mut TestAppContext) {
+        let workspace = cx.new(|_| WorkspaceEntity::new());
+        cx.update(|cx| cx.set_global(WorkspaceHandle(workspace.clone())));
+        let windows: [_; 3] = std::array::from_fn(|_| cx.add_window(|_, _| Empty));
+        for window in windows {
+            window
+                .update(cx, |_, window, cx| register_shell_window(window, cx))
+                .expect("open");
+        }
+        let close = |n: usize, cx: &mut TestAppContext| {
+            windows[n]
+                .update(cx, |_, window, _| window.remove_window())
+                .expect("open");
+            cx.run_until_parked();
+        };
+        close(0, cx);
+        workspace.update(cx, |w, cx| {
+            w.create_new_in(WindowId(2), cx);
+            w.activate_window(WindowId(2), cx);
+        });
+        let heir = cx.update(|cx| next_shell_window(WindowId(2), cx));
+        workspace.update(cx, |w, cx| w.discard_window(WindowId(2), heir, cx));
+        assert_eq!(
+            workspace.read_with(cx, |w, _| w.active_window()),
+            WindowId(1)
+        );
+        workspace.update(cx, |w, cx| w.activate_window(WindowId(2), cx));
+        close(2, cx);
+
+        let staged = StagedOpen {
+            path: "late.ass".into(),
+            loaded: text_import_file(&[]),
+            file_bytes: Vec::new(),
+            replaces: None,
+        };
+        workspace.update(cx, |w, cx| {
+            let id = w.activate_staged(staged, cx).expect("opens");
+            assert_eq!(w.window_of(id), Some(WindowId(1)));
+            assert_eq!(w.active_in(WindowId(1)), Some(id));
         });
     }
 }

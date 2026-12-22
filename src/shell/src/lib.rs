@@ -186,8 +186,8 @@ pub use settings_page::{
     SettingsPageState, SettingsSectionMeta, SettingsTab,
 };
 pub use shell_windows::{
-    adopt_window, command_window, is_shell_window_open, register_shell_window, shared_session,
-    shell_window_of,
+    adopt_window, command_window, is_shell_window_open, next_shell_window, register_shell_window,
+    shared_session, shell_window_of,
 };
 pub use status_bar::{
     AspectPair, CancelCallback, ProgressClock, ProgressSlot, STATUS_BAR_FIELD_COUNT,
