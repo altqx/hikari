@@ -22,6 +22,7 @@ mod lifecycle;
 mod mcp_switch;
 mod media_association;
 mod media_commands;
+mod motion_wiring;
 mod mux;
 mod node_mode;
 mod panels;
@@ -31,7 +32,9 @@ mod reference_wiring;
 mod sample_frame;
 mod tab_media;
 mod tab_menu;
+mod typeset_wiring;
 mod update_transport;
+mod video_dialogs;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -735,6 +738,9 @@ fn install_standard_globals(
         cx.set_global(MediaSessionHandle(media));
     }
     video_wiring::install_video_wiring(cx, Arc::new(Ffms2DecoderFactory::new(0)), subtitle_factory);
+    video_dialogs::install(cx);
+    motion_wiring::install(cx);
+    typeset_wiring::install(cx);
     video_wiring::register_app_video_commands(cx);
     video_wiring::install_subtitle_providers(cx);
     chapters_wiring::install_chapters_wiring(cx);

@@ -170,7 +170,10 @@ impl ShellVisualTool for VisualToolAdapter {
         window: &mut Window,
         cx: &mut App,
     ) -> VideoOverlayOutcome {
-        let keymap = Keymap::with_defaults();
+        let keymap = cx
+            .try_global::<hikari_shell::KeymapHandle>()
+            .map(|h| h.0.read(cx).keymap().clone())
+            .unwrap_or_else(Keymap::with_defaults);
         match dispatch_visual_key_press(
             &keymap,
             &event.keystroke,

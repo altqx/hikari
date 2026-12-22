@@ -3,18 +3,18 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px, size,
+    SharedString, Subscription, Window, px, size,
 };
 use hikari_dock::{
     BasePanel, DockPanelEntry, DockPlacement, Panel, PanelEvent, PanelInfo, PanelState,
 };
+use hikari_document::DocumentId;
 use hikari_i18n::{FluentArgs, FluentValue, I18n};
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
-    DocumentSessionEntity, EmptyStateView, I18nEntity, LocaleChanged, LocaleDirectionExt as _,
-    PanelDescriptor, PanelRegistration, ServiceRegistryGlobal, SettingsChanged, SettingsEntity,
-    SettingsHandle, WorkspaceEntity, WorkspaceHandle, active_theme, colour_to_rgba,
-    panel_padding_px,
+    DocumentSessionEntity, I18nEntity, LocaleChanged, PanelDescriptor, PanelRegistration,
+    ServiceRegistryGlobal, SettingsChanged, SettingsEntity, SettingsHandle, WorkspaceEntity,
+    WorkspaceHandle,
 };
 use hikari_subtitle::{Colour, StyleValues};
 use hikari_tools::style_manager::{
@@ -360,16 +360,18 @@ impl StyleEditorState {
 /// and `hikari_tools::style_manager`.
 pub struct StyleManagerView {
     focus_handle: FocusHandle,
-    workspace: Entity<WorkspaceEntity>,
+    pub(crate) workspace: Entity<WorkspaceEntity>,
+    pub(crate) document: Option<DocumentId>,
     settings: Entity<SettingsEntity>,
-    i18n: Entity<I18nEntity>,
-    catalogs: StyleCatalogs,
-    doc_selected: Vec<usize>,
-    store_selected: Vec<usize>,
-    editor: StyleEditorState,
+    pub(crate) i18n: Entity<I18nEntity>,
+    pub(crate) catalogs: StyleCatalogs,
+    pub(crate) doc_selected: Vec<usize>,
+    pub(crate) store_selected: Vec<usize>,
+    pub(crate) editor: StyleEditorState,
     missing_style_prompt: Option<MissingStylePrompt>,
-    preview_text: String,
+    pub(crate) preview_text: String,
     visible: bool,
+    pub(crate) ui: crate::style_manager_window::WindowUi,
     _i18n_sub: Subscription,
     _settings_sub: Subscription,
 }
@@ -443,6 +445,7 @@ impl StyleManagerView {
         let mut view = Self {
             focus_handle: cx.focus_handle(),
             workspace,
+            document: None,
             settings,
             i18n,
             catalogs,
@@ -452,6 +455,7 @@ impl StyleManagerView {
             missing_style_prompt: None,
             preview_text,
             visible: false,
+            ui: Default::default(),
             _i18n_sub,
             _settings_sub,
         };
@@ -559,8 +563,13 @@ impl StyleManagerView {
             .collect()
     }
 
-    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
-        self.workspace.read(cx).active_session_entity()
+    /// The document whose styles are listed and edited: the active one until an edit binds it.
+    pub(crate) fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        let workspace = self.workspace.read(cx);
+        match self.document {
+            Some(id) => workspace.session_entity(id),
+            None => workspace.active_session_entity(),
+        }
     }
 
     fn persist_last_catalog(&self, cx: &mut Context<Self>) {
@@ -733,6 +742,7 @@ impl StyleManagerView {
             let styles = document_styles(session_entity.read(cx).session())?;
             styles.get(row)?.clone()
         };
+        self.bind_document(cx);
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = Some(row);
@@ -740,10 +750,12 @@ impl StyleManagerView {
         self.editor.draft = style.clone();
         self.editor.name_focused = true;
         self.editor.colour_popover.opened = false;
-        if !in_store {
-            self.doc_selected = vec![row];
+        self.doc_selected.clear();
+        self.store_selected.clear();
+        if in_store {
+            self.store_selected.push(row);
         } else {
-            self.store_selected = vec![row];
+            self.doc_selected.push(row);
         }
         self.visible = true;
         cx.notify();
@@ -760,6 +772,7 @@ impl StyleManagerView {
         };
         let name = new_style_name(&existing, b"New Style");
         let style = default_style(name);
+        self.bind_document(cx);
         self.editor.active = true;
         self.editor.in_store = in_store;
         self.editor.row = None;
@@ -769,6 +782,12 @@ impl StyleManagerView {
         self.editor.colour_popover.opened = false;
         cx.notify();
         style
+    }
+
+    fn bind_document(&mut self, cx: &App) {
+        if self.document.is_none() {
+            self.document = self.workspace.read(cx).active_document();
+        }
     }
 
     pub fn end_edit(&mut self, cx: &mut Context<Self>) {
@@ -1283,51 +1302,7 @@ impl StyleManagerView {
     }
 }
 
-impl Render for StyleManagerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let roles = active_theme(cx).roles;
-        let has_styles = !self.document_styles_list(cx).is_empty();
-        let i18n = self.i18n.read(cx);
-        let dir = i18n.direction();
-        let catalog_heading = i18n.get("styles-style-catalogue").into_owned();
-        let edit_heading = i18n.get("styles-edit-style-c247fa55").into_owned();
-        let empty_styles = i18n.get("styles-no-styles-the-file-has").into_owned();
-        let border_label = i18n.get(self.editor.border_style_ftl_id()).into_owned();
-        let mut root = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .p(panel_padding_px())
-            .gap(px(6.0))
-            .bg(colour_to_rgba(roles.background()))
-            .text_color(colour_to_rgba(roles.text()))
-            .text_align_for(dir)
-            .child(div().child(format!(
-                "{catalog_heading}: {} ({})",
-                self.catalog_name(),
-                self.catalog_tier()
-            )));
-        if self.editor.active {
-            root = root.child(div().child(format!(
-                "{edit_heading}: {} ({border_label})",
-                String::from_utf8_lossy(&self.editor.draft.name),
-            )));
-        } else if !has_styles {
-            root = root.child(EmptyStateView::new(empty_styles).with_icon("styles"));
-        }
-        root
-    }
-}
-
-pub struct StyleManagerPanelRegistration {
-    catalog_dir: PathBuf,
-}
-
-impl StyleManagerPanelRegistration {
-    pub fn new(catalog_dir: PathBuf) -> Self {
-        Self { catalog_dir }
-    }
-}
+pub struct StyleManagerPanelRegistration;
 
 impl PanelRegistration for StyleManagerPanelRegistration {
     fn descriptor(&self) -> PanelDescriptor {
@@ -1342,14 +1317,15 @@ impl PanelRegistration for StyleManagerPanelRegistration {
     fn build_entry(
         &self,
         i18n: &Entity<I18nEntity>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> DockPanelEntry {
         let workspace = cx.global::<WorkspaceHandle>().0.clone();
         let settings = cx.global::<SettingsHandle>().0.clone();
-        let dir = self.catalog_dir.clone();
         let meta = self.descriptor().to_dock_meta(i18n.read(cx).runtime());
-        let entity = cx.new(|cx| StyleManagerView::new(dir, workspace, settings, i18n.clone(), cx));
+        let entity = cx.new(|cx| {
+            crate::styles_panel::StylesPanelView::new(workspace, settings, i18n.clone(), window, cx)
+        });
         DockPanelEntry::new(meta, entity)
     }
 }
