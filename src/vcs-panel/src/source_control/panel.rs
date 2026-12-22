@@ -1095,8 +1095,8 @@ fn age(time: i64, cx: &App) -> SharedString {
     let seconds = (now - time).max(0);
     let (id, count) = match seconds {
         ..MINUTE => return tr(cx, "source-control-just-now"),
-        ..HOUR => ("source-control-minutes-ago", seconds / MINUTE),
-        ..DAY => ("source-control-hours-ago", seconds / HOUR),
+        MINUTE..HOUR => ("source-control-minutes-ago", seconds / MINUTE),
+        HOUR..DAY => ("source-control-hours-ago", seconds / HOUR),
         _ => ("source-control-days-ago", seconds / DAY),
     };
     tr_args(cx, id, [("count", count.into())])
