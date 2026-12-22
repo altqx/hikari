@@ -375,21 +375,19 @@ fn includes_stay_inside_the_project() {
     let alone = FsIncludeResolver::new(&episode, None);
     let elsewhere = FsIncludeResolver::new(&episode, Some(&project.join("shared")));
     assert_eq!(inside.load("../shared/styles.hss").unwrap(), b"shared");
-    let mut outside = vec![
-        (&alone, "../shared/styles.hss"),
-        (&elsewhere, "../shared/styles.hss"),
-        (&inside, "../../secret.hss"),
-    ];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(base.join("secret.hss"), project.join("ep04/link.hss")).unwrap();
-        outside.push((&inside, "link.hss"));
-    }
-    for (resolver, path) in outside {
+    let assert_outside = |resolver: &FsIncludeResolver, path: &str| {
         assert_eq!(
             resolver.load(path),
             Err(IncludeError::OutsideProject(path.to_owned()))
         );
+    };
+    assert_outside(&alone, "../shared/styles.hss");
+    assert_outside(&elsewhere, "../shared/styles.hss");
+    assert_outside(&inside, "../../secret.hss");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base.join("secret.hss"), project.join("ep04/link.hss")).unwrap();
+        assert_outside(&inside, "link.hss");
     }
     assert_eq!(
         inside.load("../shared"),
