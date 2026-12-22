@@ -231,6 +231,8 @@ fn a_name_that_looks_like_a_pattern_touches_only_its_own_file() {
         commits.unwrap().len()
     };
     assert_eq!((commits("[v2].ass"), commits("v.ass")), (1, 2));
+    let as_option = engine.file_commits(repo, "--output=log.txt", "v.ass", 9);
+    assert_eq!(as_option.unwrap_err().problem, VcsProblem::NoRef);
 }
 
 #[test]

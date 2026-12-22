@@ -7,7 +7,7 @@ use hikari_hss::{HssBlock, HssChangeKind, HssFieldChange, HssId, diff_hss, parse
 use crate::ass_diff::{
     AssLineSnapshot, LineDiffKind, LineField, diff_lines_q875, parse_ass_for_diff,
 };
-use crate::engine::{GitEngine, check_output, split_lines, svec};
+use crate::engine::{GitEngine, check_output, split_lines, svec, validate_ref_syntax};
 use crate::error::{VcsFailure, VcsProblem};
 use crate::types::VcsCommit;
 
@@ -216,6 +216,7 @@ impl GitEngine {
         path: &str,
         most: usize,
     ) -> Result<Vec<FileCommit>, VcsFailure> {
+        validate_ref_syntax(rev)?;
         let args = svec(&[
             "--literal-pathspecs",
             "log",
