@@ -10,7 +10,7 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use hikari_a11y::ControlA11yExt;
-use hikari_automation::{AutomationRun, AutomationRuns, RunLineLevel, script_file_name};
+use hikari_automation::{AutomationRun, AutomationRunLine, script_file_name};
 use hikari_dock::{BasePanel, DockPanelEntry, Panel, PanelEvent};
 use hikari_i18n::FluentArgs;
 use hikari_settings::WindowId;
@@ -23,6 +23,7 @@ use hikari_theme::ThemeMetrics;
 
 use crate::macro_keys;
 use crate::panel::{AutomationPanelController, PANEL_AUTOMATION, ScriptRow, ScriptRowState};
+use crate::run_log::run_log_line;
 use crate::runtime::{AutomationRuntime, AutomationRuntimeEvent, AutomationRuntimeHandle};
 use crate::widgets::{
     TextField, TextFieldEvent, checkbox, chevron, icon, icon_tool_button, segmented, small_px,
@@ -1088,13 +1089,13 @@ impl AutomationPanelView {
 
         let filter = self.log_filter.read(cx).text().trim().to_lowercase();
         let run = runs.run(shown).cloned();
-        let lines: Vec<(RunLineLevel, String)> = run
+        let lines: Vec<AutomationRunLine> = run
             .as_ref()
             .map(|r| {
                 r.lines
                     .iter()
                     .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
-                    .map(|l| (l.level, l.text.clone()))
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default();
@@ -1123,7 +1124,6 @@ impl AutomationPanelView {
                     }),
             );
         let mono_size = small_px(window, 1.0);
-        let mono = move || div().font_family("monospace").text_size(mono_size);
         let mut log = div()
             .id("runLog")
             .flex_1()
@@ -1145,24 +1145,8 @@ impl AutomationPanelView {
                     self.tr("automation-nothing-logged-fd0c978b", cx)
                 }));
         } else {
-            for (level, text) in lines {
-                let colour = match level {
-                    RunLineLevel::Debug(0) | RunLineLevel::Debug(1) | RunLineLevel::HostError => {
-                        roles.danger()
-                    }
-                    RunLineLevel::Debug(2) => roles.warning(),
-                    RunLineLevel::HostInfo => roles.muted(),
-                    _ => roles.text(),
-                };
-                let prefix = match level {
-                    RunLineLevel::Debug(_) => format!("[{}] ", AutomationRuns::level_name(level)),
-                    _ => String::new(),
-                };
-                log = log.child(
-                    mono()
-                        .text_color(colour_to_rgba(colour))
-                        .child(format!("{prefix}{text}")),
-                );
+            for line in &lines {
+                log = log.child(run_log_line(line, mono_size, true, window, cx));
             }
         }
         div()
@@ -1315,6 +1299,10 @@ impl Render for AutomationPanelView {
             cx.defer_in(window, move |this, window, cx| {
                 this.record(&path, ordinal, window, cx);
             });
+        }
+        if let Some(run) = self.runtime.update(cx, |rt, _| rt.take_wanted_run()) {
+            self.view = ManagerView::Runs;
+            self.chosen_run = run;
         }
         self.shell_window = Self::shell_window(window, cx);
         let roles = active_theme(cx).roles;

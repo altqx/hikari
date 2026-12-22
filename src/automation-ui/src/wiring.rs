@@ -1,7 +1,5 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +27,7 @@ use crate::manager_view::{
 };
 use crate::panel::build_macro_menu_tree;
 use crate::panel::{AutomationPanelController, MacroMenuNode, PANEL_AUTOMATION};
-use crate::progress::ProgressCardState;
+use crate::progress_card::ProgressCard;
 use crate::runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
     AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, show_unapproved,
@@ -62,17 +60,13 @@ pub fn register_automation_runtime(
             store.register(AutomationPanelRegistration);
         });
     }
-    register_commands(show_panel, cx);
+    register_commands(Arc::clone(&show_panel), cx);
 
-    let notice = Rc::new(RefCell::new(ProgressToast::default()));
-    let finished = Rc::clone(&notice);
+    pin_progress_card(&runtime, show_panel, cx);
     cx.subscribe(
         &runtime,
         move |runtime, event: &AutomationRuntimeEvent, cx| {
             match event {
-                AutomationRuntimeEvent::RunFinished { .. } => {
-                    finished.borrow_mut().finish(&runtime, cx);
-                }
                 AutomationRuntimeEvent::Notice { error, message } => {
                     if let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) {
                         let level = if *error {
@@ -90,16 +84,12 @@ pub fn register_automation_runtime(
                     let runtime = runtime.clone();
                     move |cx| show_question(&runtime, cx)
                 }),
-                AutomationRuntimeEvent::Changed => {}
+                AutomationRuntimeEvent::Changed | AutomationRuntimeEvent::RunFinished { .. } => {}
             }
             sync_macro_menu(&runtime, cx);
             cx.refresh_windows();
         },
     )
-    .detach();
-    cx.observe(&runtime, move |runtime, cx| {
-        notice.borrow_mut().sync(&runtime, cx);
-    })
     .detach();
     if let Some(keymap) = cx.try_global::<KeymapHandle>().map(|h| h.0.clone()) {
         let runtime = runtime.clone();
@@ -108,7 +98,6 @@ pub fn register_automation_runtime(
         })
         .detach();
     }
-
     let checks = runtime.clone();
     MenuOpenHooks::add(cx, AUTOMATION_MENU, move |cx| {
         checks.update(cx, |rt, cx| rt.menu_opened(cx));
@@ -116,7 +105,7 @@ pub fn register_automation_runtime(
 
     let shutdown = runtime.clone();
     cx.on_app_quit(move |cx| {
-        shutdown.update(cx, |rt, _| rt.shutdown());
+        shutdown.update(cx, |rt, cx| rt.shutdown(cx));
         async {}
     })
     .detach();
@@ -239,6 +228,16 @@ fn show_question(runtime: &Entity<AutomationRuntime>, cx: &mut App) {
     if let Some(window) = shell_window(asked_in, cx) {
         let _ = window.update(cx, |_, window, cx| ask_message(spec, window, cx, answer));
     }
+}
+
+fn pin_progress_card(runtime: &Entity<AutomationRuntime>, show_panel: ShowPanelHook, cx: &mut App) {
+    let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
+        return;
+    };
+    let card = cx.new(|cx| ProgressCard::new(runtime.clone(), show_panel, cx));
+    toasts.update(cx, |toasts, cx| {
+        toasts.pin(0, card, ProgressCard::is_shown, cx);
+    });
 }
 
 fn when(on: bool) -> CommandAvailability {
@@ -535,12 +534,6 @@ fn sync_macro_menu(handle: &Entity<AutomationRuntime>, cx: &mut App) {
     MenuContributions::set(cx, AUTOMATION_MENU, "20-macros", items);
 }
 
-#[derive(Default)]
-struct ProgressToast {
-    id: u64,
-    shown_state: Option<ProgressCardState>,
-}
-
 fn tr(cx: &App, id: &str, args: &[(&str, String)]) -> String {
     let Some(i18n) = cx.try_global::<I18nHandle>() else {
         return id.to_owned();
@@ -559,127 +552,6 @@ fn tr_count(cx: &App, id: &str, count: usize) -> String {
     let mut args = FluentArgs::new();
     args.set("count", count as i64);
     i18n.0.read(cx).runtime().format(id, &args)
-}
-
-impl ProgressToast {
-    fn sync(&mut self, runtime: &Entity<AutomationRuntime>, cx: &mut App) {
-        let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
-            return;
-        };
-        let rt = runtime.read(cx);
-        let state = rt.progress().card_state();
-        if state != ProgressCardState::Running {
-            return;
-        }
-        let title = rt.running_title().unwrap_or_default().to_owned();
-        let task = rt.progress().task().to_owned();
-        let known = rt.progress().progress_known();
-        let percent = rt.progress().progress_percent();
-        let message = match (task.is_empty(), known) {
-            (true, true) => format!("{title} · {} %", percent.round()),
-            (false, true) => format!("{title} · {task} · {} %", percent.round()),
-            (false, false) => format!("{title} · {task}"),
-            (true, false) => title,
-        };
-        let fraction = known.then_some((percent / 100.0) as f32);
-        if self.shown_state == Some(ProgressCardState::Running) && self.id != 0 {
-            let id = self.id;
-            toasts.update(cx, |host, cx| {
-                host.update_progress(id, message, fraction, cx)
-            });
-            return;
-        }
-        let cancel: ToastAction = Arc::new(|cx: &mut App| {
-            if let Some(rt) = cx
-                .try_global::<AutomationRuntimeHandle>()
-                .map(|h| h.0.clone())
-            {
-                rt.update(cx, |rt, cx| rt.cancel_run(cx));
-            }
-        });
-        self.id = toasts.update(cx, |host, cx| {
-            host.push_progress(
-                ToastLevel::Info,
-                message,
-                fraction,
-                Some(Cow::Borrowed("automation-cancel")),
-                Some(cancel),
-                cx,
-            )
-        });
-        self.shown_state = Some(ProgressCardState::Running);
-    }
-
-    fn finish(&mut self, runtime: &Entity<AutomationRuntime>, cx: &mut App) {
-        let Some(toasts) = cx.try_global::<ToastHandle>().map(|t| t.0.clone()) else {
-            return;
-        };
-        let rt = runtime.read(cx);
-        let state = rt.progress().card_state();
-        let card_text = rt.progress().card_text().to_owned();
-        let title = rt
-            .progress()
-            .runs()
-            .run_at(0)
-            .map(|r| r.macro_name.clone())
-            .unwrap_or_default();
-        let lines = rt.progress().runs().run_at(0).map_or(0, |r| r.lines.len());
-        if self.id != 0 {
-            let id = self.id;
-            toasts.update(cx, |host, cx| host.dismiss(id, cx));
-            self.id = 0;
-        }
-        self.shown_state = None;
-        let (level, text) = match state {
-            ProgressCardState::Hidden | ProgressCardState::Notice | ProgressCardState::Running => {
-                return;
-            }
-            ProgressCardState::Applied => {
-                let text = if lines == 1 {
-                    tr(cx, "automation-applied-the-script-wrote-1", &[])
-                } else {
-                    let mut fluent = FluentArgs::new();
-                    fluent.set("count", lines);
-                    cx.try_global::<I18nHandle>()
-                        .map(|i| {
-                            i.0.read(cx)
-                                .runtime()
-                                .format("automation-applied-the-script-wrote-lines", &fluent)
-                        })
-                        .unwrap_or_default()
-                };
-                (ToastLevel::Success, format!("{title}\n{text}"))
-            }
-            ProgressCardState::Cancelled => (
-                ToastLevel::Warning,
-                format!(
-                    "{}\n{card_text}",
-                    tr(cx, "automation-cancelled-4114730f", &[("arg1", title)])
-                ),
-            ),
-            ProgressCardState::Failed => (
-                ToastLevel::Error,
-                format!(
-                    "{}\n{}",
-                    tr(cx, "automation-failed-2b236e66", &[("arg1", title)]),
-                    first_meaningful_line(&card_text)
-                ),
-            ),
-        };
-        toasts.update(cx, |host, cx| {
-            host.push(level, text, Some(Duration::from_secs(8)), cx);
-        });
-    }
-}
-
-fn first_meaningful_line(text: &str) -> String {
-    let parts: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    parts
-        .iter()
-        .find(|l| !(l.starts_with("File \"") && l.contains("\", line ")))
-        .or(parts.first())
-        .map(|l| (*l).to_owned())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

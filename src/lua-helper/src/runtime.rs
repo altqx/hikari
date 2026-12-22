@@ -1875,7 +1875,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                 ] {
                     tbl.set(key, info_val(key))?;
                 }
-                tbl.set("video_zoom", reply.numbers.first().copied().unwrap_or(1.0))?;
+                tbl.set("video_zoom", reply.numbers.first().copied())?;
                 for key in ["ar_value", "scroll_position", "active_row", "ar_mode"] {
                     tbl.set(key, info_val(key))?;
                 }
@@ -1883,7 +1883,7 @@ fn install_aegisub(lua: &Lua, shared: &SharedState) -> Result<()> {
                     "video_position",
                     reply.integers.first().copied().unwrap_or(0) as f64,
                 )?;
-                let str_at = |idx: usize| reply.strings.get(idx).map(String::as_str).unwrap_or("");
+                let str_at = |idx: usize| reply.strings.get(idx).map(String::as_str);
                 tbl.set("audio_file", str_at(0))?;
                 tbl.set("video_file", str_at(1))?;
                 tbl.set("keyframes_file", str_at(2))?;

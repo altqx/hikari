@@ -9,11 +9,12 @@ pub mod manager_view;
 pub mod packages;
 pub mod panel;
 pub mod progress;
+mod progress_card;
 pub mod repeat;
-pub mod resolution_ui;
+mod resolution_ui;
+mod run_log;
 pub mod runtime;
 pub mod script_dialog;
-pub mod services_ui;
 pub mod template_editor;
 pub mod template_presets;
 pub mod template_state;
@@ -59,12 +60,9 @@ pub use repeat::{
     PluginRunRefusal, RecordedDialogAnswer, ValueBearingControlSummary, dialog_values_as_map,
     same_dialog_shape, shown_button_label, value_bearing_controls,
 };
-pub use resolution_ui::{
-    ResolutionCommitOutcome, ResolutionReply, ScriptResolutionPromptController,
-};
 pub use runtime::{
     AskedAbout, AutomationRuntime, AutomationRuntimeConfig, AutomationRuntimeEvent,
-    AutomationRuntimeHandle, ScriptAnswer, ScriptQuestion, edit_script,
+    AutomationRuntimeHandle, MediaAnswers, ScriptAnswer, ScriptQuestion, edit_script,
 };
 pub use script_dialog::{
     AegisubButtonReturn, AegisubDialogAnswer, ControlRowSpec, ControlState, DialogReply,
@@ -73,10 +71,6 @@ pub use script_dialog::{
     aegisub_dialog_answer, apply_button_id_map, format_float_shortest, is_button_id,
     is_colour_kind, is_growing_kind, is_numeric_kind, open_script_dialog, parse_mnemonic_label,
     validate_button_ids,
-};
-pub use services_ui::{
-    AutomationClipboardPort, AutomationFilePickerController, FilePickerReply, FontFaceMetrics,
-    ScaledTextMeasurePort, name_filters_of,
 };
 pub use template_editor::{
     PANEL_TEMPLATE_EDITOR, PreviewLineRow, SharedTemplater, TEMPLATE_EDITOR_FOLD_WIDTH,

@@ -21,6 +21,7 @@ pub enum ProgressCardState {
     Notice,
     Running,
     Applied,
+    Problems,
     Cancelled,
     Failed,
 }
@@ -32,6 +33,7 @@ impl ProgressCardState {
             Self::Notice => "notice",
             Self::Running => "running",
             Self::Applied => "applied",
+            Self::Problems => "problems",
             Self::Cancelled => "cancelled",
             Self::Failed => "failed",
         }
@@ -41,11 +43,15 @@ impl ProgressCardState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MacroFinishKind {
     Applied,
-    AppliedWithProblems,
+    /// Applied, and the karaoke templates have this many problems.
+    AppliedWithProblems(usize),
     Cancelled,
+    /// The user closed a question the macro needs answered; nothing is said about it.
+    Declined,
     Failed,
     ValidationRefused,
     DocumentClosed,
+    DocumentReloaded,
 }
 
 /// Manages the Automation progress notice/card lifecycle, macro-own-time delay budget, and run logs.
@@ -62,8 +68,10 @@ pub struct AutomationProgressController {
     cancelling: bool,
     macro_elapsed_ms: u64,
     in_dialog: bool,
-    in_validation: bool,
+    macro_started: bool,
     had_output: bool,
+    title: String,
+    problems: usize,
 }
 
 impl Default for AutomationProgressController {
@@ -87,8 +95,10 @@ impl AutomationProgressController {
             cancelling: false,
             macro_elapsed_ms: 0,
             in_dialog: false,
-            in_validation: false,
+            macro_started: false,
             had_output: false,
+            title: String::new(),
+            problems: 0,
         }
     }
 
@@ -156,17 +166,35 @@ impl AutomationProgressController {
         self.cancelling = false;
         self.macro_elapsed_ms = 0;
         self.in_dialog = false;
-        self.in_validation = false;
+        self.macro_started = false;
         self.had_output = false;
+        self.title = macro_name.to_owned();
+        self.problems = 0;
         id
     }
 
-    pub fn enter_validation(&mut self) {
-        self.in_validation = true;
+    /// The macro itself runs now, after loading its document and the validations before it.
+    pub fn macro_started(&mut self) {
+        self.macro_started = self.running();
     }
 
-    pub fn leave_validation(&mut self) {
-        self.in_validation = false;
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn set_title(&mut self, title: &str) {
+        self.title = title.chars().take(MAX_TASK_CHARS).collect();
+    }
+
+    pub fn problems(&self) -> usize {
+        self.problems
+    }
+
+    /// Adds the app's own line to the run's log.
+    pub fn note(&mut self, text: &str, level: RunLineLevel) {
+        if let Some(id) = self.active_run_id {
+            self.runs.note(id, text, level);
+        }
     }
 
     pub fn enter_dialog(&mut self) {
@@ -177,9 +205,9 @@ impl AutomationProgressController {
         self.in_dialog = false;
     }
 
-    /// Advances the macro's own elapsed clock; time spent in dialogs or validation is excluded.
+    /// Advances the macro's own elapsed clock; time spent in dialogs or before the macro starts is excluded.
     pub fn advance_ms(&mut self, delta_ms: u64) {
-        if self.active_run_id.is_none() || self.in_dialog || self.in_validation {
+        if self.active_run_id.is_none() || self.in_dialog || !self.macro_started {
             return;
         }
         self.macro_elapsed_ms = self.macro_elapsed_ms.saturating_add(delta_ms);
@@ -226,77 +254,63 @@ impl AutomationProgressController {
         }
     }
 
-    /// Requests cancellation; cancels during validation open the running card immediately.
+    /// Requests cancellation and opens the running card.
     pub fn cancel_run(&mut self) {
         if self.active_run_id.is_none() {
             return;
         }
         self.cancelling = true;
-        if self.in_validation && self.card_state == ProgressCardState::Notice {
+        if self.card_state == ProgressCardState::Notice {
             self.card_state = ProgressCardState::Running;
         }
     }
 
     pub fn finish_run(&mut self, kind: MacroFinishKind, message: &str) {
+        use MacroFinishKind as Kind;
         let Some(id) = self.active_run_id.take() else {
             return;
         };
         self.cancelling = false;
         self.in_dialog = false;
-        self.in_validation = false;
+        self.macro_started = false;
 
-        let card_was_open = self.card_state == ProgressCardState::Running;
-        let has_lines = self.runs.run(id).is_some_and(|r| !r.lines.is_empty());
-
-        match kind {
-            MacroFinishKind::Applied => {
-                self.runs.finish(id, "applied", message);
-                if card_was_open || self.had_output || has_lines {
-                    self.card_state = ProgressCardState::Applied;
-                    self.card_text = message.to_owned();
-                } else {
-                    self.card_state = ProgressCardState::Hidden;
-                    self.card_text.clear();
-                }
+        let state = match kind {
+            Kind::Applied => ProgressCardState::Applied,
+            Kind::AppliedWithProblems(problems) => {
+                self.problems = problems;
+                ProgressCardState::Problems
             }
-            MacroFinishKind::AppliedWithProblems => {
-                self.runs.finish(id, "applied", message);
-                self.card_state = ProgressCardState::Applied;
-                self.card_text = message.to_owned();
+            Kind::Cancelled | Kind::Declined => ProgressCardState::Cancelled,
+            Kind::Failed
+            | Kind::ValidationRefused
+            | Kind::DocumentClosed
+            | Kind::DocumentReloaded => ProgressCardState::Failed,
+        };
+        let said = match kind {
+            Kind::Cancelled => tr("automation-the-macro-was-cancelled-nothing"),
+            Kind::ValidationRefused => {
+                self.runs.note(id, message, RunLineLevel::HostError);
+                tr("automation-its-validation-did-not-let")
             }
-            MacroFinishKind::Cancelled => {
-                let note = tr("automation-the-macro-was-cancelled-nothing");
-                self.runs.note(id, &note, RunLineLevel::HostInfo);
-                self.runs.finish(id, "cancelled", &note);
-                self.card_state = ProgressCardState::Cancelled;
-                self.card_text = note;
-            }
-            MacroFinishKind::Failed => {
-                let text = if message.is_empty() {
-                    tr("automation-the-macro-s-changes-could")
-                } else {
-                    message.to_owned()
-                };
-                self.runs.note(id, &text, RunLineLevel::HostError);
-                self.runs.finish(id, "failed", &text);
-                self.card_state = ProgressCardState::Failed;
-                self.card_text = text;
-            }
-            MacroFinishKind::ValidationRefused => {
-                let text = tr("automation-its-validation-did-not-let");
-                self.runs.note(id, &text, RunLineLevel::HostError);
-                self.runs.finish(id, "failed", &text);
-                self.card_state = ProgressCardState::Failed;
-                self.card_text = text;
-            }
-            MacroFinishKind::DocumentClosed => {
-                let text = tr("automation-its-document-was-closed-while");
-                self.runs.note(id, &text, RunLineLevel::HostError);
-                self.runs.finish(id, "failed", &text);
-                self.card_state = ProgressCardState::Failed;
-                self.card_text = text;
-            }
-        }
+            Kind::DocumentClosed => tr("automation-its-document-was-closed-while"),
+            Kind::DocumentReloaded => tr("automation-the-subtitles-were-reloaded-while"),
+            Kind::Failed if message.is_empty() => tr("automation-the-macro-s-changes-could"),
+            _ => message.to_owned(),
+        };
+        let level = if state == ProgressCardState::Failed {
+            RunLineLevel::HostError
+        } else {
+            RunLineLevel::HostInfo
+        };
+        self.runs.note(id, &said, level);
+        self.runs.finish(id, state.as_str(), &said);
+        let silent = kind == Kind::Declined || (kind == Kind::Applied && !self.had_output);
+        self.card_state = if silent {
+            ProgressCardState::Hidden
+        } else {
+            state
+        };
+        self.card_text = said;
     }
 
     pub fn dismiss_card(&mut self) {
