@@ -2,19 +2,19 @@ use std::collections::VecDeque;
 
 use gpui::{
     AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render,
-    ScrollHandle, SharedString, Size, Subscription, Window, div, prelude::*, px,
+    KeyDownEvent, Pixels, Point, PromptButton, PromptLevel, PromptResponse, Render, ScrollHandle,
+    SharedString, Size, Subscription, Window, div, prelude::*, px,
 };
 use hikari_i18n::FluentArgs;
 use hikari_settings::{WindowId as SettingsWindowId, ids};
-use hikari_theme::UiFontStyled as _;
+use hikari_theme::{TypeRole, UiFontStyled as _};
 
 use hikari_a11y::ControlA11yExt;
 
 use crate::adapters::{I18nEntity, SettingsChanged, SettingsEntity};
 use crate::controls::{
-    BODY_TEXT, Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard,
-    FooterRole, ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
+    Button, ButtonKind, CONTROL_HEIGHT, CheckBox, ControlColours, DialogCard, FooterRole,
+    ScrollBar, ToolButton, control_scope, focus_as_tab, footer_order, rgba,
 };
 use crate::i18n_layout::{LayoutDirection, LocaleDirectionExt as _};
 use crate::menu_placement::fit_menu_origin;
@@ -481,8 +481,7 @@ impl MessageBoxView {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .type_role(TypeRole::DIALOG_TITLE, cx)
                     .child(spec.text.clone()),
             );
         if let Some(detail) = spec.detail.clone().filter(|d| !d.is_empty()) {
@@ -1644,8 +1643,7 @@ impl Render for ListChooser {
                 card = card.body(
                     div()
                         .mt(px(4.0))
-                        .text_size(px(BODY_TEXT * 14.0 / 13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .type_role(TypeRole::DIALOG_TITLE, cx)
                         .child(text.clone()),
                 );
             }

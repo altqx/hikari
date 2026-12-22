@@ -30,7 +30,7 @@ use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_settings::write_file_atomically;
 use hikari_shell::{
     CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow,
-    I18nHandle, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
+    I18nHandle, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, needs_met,
 };
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
@@ -599,13 +599,10 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
 }
 
 fn require_open_document(cx: &App) -> CommandAvailability {
-    if cx
-        .try_global::<WorkspaceHandle>()
-        .is_some_and(|ws| ws.0.read(cx).active_document().is_some())
-    {
+    if needs_met(&[Need::Document], cx) {
         CommandAvailability::Enabled
     } else {
-        CommandAvailability::Disabled(Some("no-open-document"))
+        CommandAvailability::Disabled(None)
     }
 }
 

@@ -184,3 +184,25 @@ fn the_real_fetch_follows_only_allowed_hosts() {
     let _ = target_thread.join();
     let _ = redirect_thread.join();
 }
+
+#[test]
+fn the_app_and_the_installer_use_the_same_kernel_object_names() {
+    let script = include_str!("../../../../packaging/windows/hikarisub.nsi");
+    let defined = |name: &str| {
+        script
+            .lines()
+            .filter_map(|line| line.strip_prefix("!define "))
+            .find_map(|line| line.strip_prefix(name)?.trim().strip_prefix('"'))
+            .and_then(|value| value.strip_suffix('"'))
+            .expect("the installer script defines the name")
+    };
+    assert_eq!(defined("HS_MUTEX "), hikari_os_hooks::RUNNING_MUTEX_NAME);
+    assert_eq!(
+        defined("HS_SETUP_MUTEX "),
+        hikari_os_hooks::SETUP_MUTEX_NAME
+    );
+    assert_eq!(
+        defined("HS_START_EVENT "),
+        hikari_os_hooks::START_AFTER_SETUP_EVENT
+    );
+}

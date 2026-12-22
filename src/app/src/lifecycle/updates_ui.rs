@@ -29,7 +29,7 @@ use super::dialog_window::{
     open_dialog, palette, plain_button, primary_button, tr, tr_args,
 };
 use super::release_notes::{OpenLink, release_notes};
-use super::update_transport::{HttpsUpdateTransport, ProgressSink};
+use crate::update_transport::{HttpsUpdateTransport, ProgressSink};
 
 const MIRRORED: [&str; 5] = [
     "updater.autoCheck",
@@ -366,7 +366,7 @@ impl UpdatesUi {
         let worker_values = Arc::clone(&values);
         let worker_events = events_tx.clone();
         let worker_version = version.clone();
-        let allow_local = test_feed().is_some();
+        let test_files = test_feed().map(|_| "file://".to_owned());
         let _ = std::thread::Builder::new()
             .name("hikari-updates".to_owned())
             .spawn(move || {
@@ -380,7 +380,7 @@ impl UpdatesUi {
                 let transport = Arc::new(HttpsUpdateTransport::new(
                     &worker_version,
                     Some(progress),
-                    allow_local,
+                    test_files,
                 ));
                 let storage = BoxedStorage::new(MirrorStorage {
                     values: worker_values,

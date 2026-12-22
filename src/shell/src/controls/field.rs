@@ -12,9 +12,9 @@ use hikari_i18n::FluentArgs;
 use hikari_settings::Tier;
 use hikari_theme::Colour;
 
-use super::focus::{control_focus, tab_focused, tab_key_focused, visual_focus};
+use super::focus::{control_focus, tab_focused, tab_key_focused};
 use super::style::{
-    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_ring, label_height,
+    BODY_TEXT, CONTROL_HEIGHT, ControlColours, POPUP_RADIUS, RADIUS, focus_outline, label_height,
     offset_shadow, over, paint_chevron, rgba,
 };
 use super::tier_chip::TierChip;
@@ -67,7 +67,7 @@ pub fn field_frame(look: FieldLook, colours: &ControlColours) -> Div {
         });
     }
     if look.keyboard_focus {
-        frame = frame.shadow(focus_ring(colours));
+        frame = frame.child(focus_outline(RADIUS, 1.0, colours));
     }
     frame
 }
@@ -252,6 +252,7 @@ impl RenderOnce for TextField {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -524,7 +525,7 @@ impl RenderOnce for ComboBox {
                 }
             });
         let focus = enabled.then(|| control_focus(&self.id, self.focus.clone(), true, window, cx));
-        let ring = focus.as_ref().is_some_and(|f| visual_focus(f, window, cx));
+        let ring = focus.as_ref().is_some_and(|f| tab_focused(f, window, cx));
         let open = enabled && popup.read(cx).open;
         let current_text = self
             .display_text
@@ -752,6 +753,7 @@ impl RenderOnce for EditableComboBox {
         let mut input = Input::new(&self.state)
             .appearance(false)
             .disabled(!enabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()
@@ -1295,6 +1297,7 @@ impl Render for SpinBox {
         let input = Input::new(&self.input)
             .appearance(false)
             .disabled(self.disabled)
+            .dims_disabled(false)
             .px(px(0.0))
             .py(px(0.0))
             .h_full()

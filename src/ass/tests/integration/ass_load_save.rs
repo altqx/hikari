@@ -450,6 +450,179 @@ fn edit_lines_marks_only_the_lines_it_changed() {
     assert_eq!(lines[1].text, b"B");
 }
 
+type FieldChange = fn(&mut Line);
+
+fn assert_field_changes_are_saved(
+    extension: &str,
+    script: impl Fn(&str) -> String,
+    loaded: &str,
+    changes: &[(&str, FieldChange, &str)],
+) {
+    let input = script(loaded);
+    let fresh = || Document::new(load_subtitle(input.as_bytes(), extension).unwrap().document);
+    let save = |doc: &Document<SharedLine>| {
+        String::from_utf8(encode_subtitle(doc.parts(), SaveOptions::default())).unwrap()
+    };
+    for (field, change, saved) in changes {
+        let changed = |line: &Line| {
+            let mut next = line.clone();
+            change(&mut next);
+            SharedLine::new(next)
+        };
+        let mut replaced = fresh();
+        let target = replaced.lines().next().unwrap().clone();
+        assert!(replaced.replace_line(changed(&target)));
+        assert_eq!(save(&replaced), script(saved), "replace_line: {field}");
+
+        let mut updated = fresh();
+        updated.update_lines(|line| (line.id == target.id).then(|| changed(line)));
+        assert_eq!(save(&updated), script(saved), "update_lines: {field}");
+
+        assert!(replaced.restore_line(target));
+        assert_eq!(save(&replaced), input, "restore_line: {field}");
+    }
+}
+
+const fn at(milliseconds: i64) -> DocumentTime {
+    DocumentTime::from_microseconds(milliseconds * 1_000)
+}
+
+#[test]
+fn a_change_to_any_saved_field_is_saved_without_the_caller_marking_it() {
+    assert_field_changes_are_saved(
+        "ass",
+        |line| {
+            format!(
+                "[Events]\n\
+                 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 {line}\n\
+                 Dialogue:  0, 0:00:03.00,0:00:04.0 ,Default,,0000,0000,0000,, spaced \n"
+            )
+        },
+        "Dialogue: 00,0:00:01.00,0:00:02.00,Default,Ann,0000,0000,0000,,a",
+        &[
+            (
+                "change mark only",
+                |l| l.change_version = 7,
+                "Dialogue: 00,0:00:01.00,0:00:02.00,Default,Ann,0000,0000,0000,,a",
+            ),
+            (
+                "comment",
+                |l| l.comment = true,
+                "Comment: 0,0:00:01.00,0:00:02.00,Default,Ann,0,0,0,,a",
+            ),
+            (
+                "layer",
+                |l| l.layer.value = 3,
+                "Dialogue: 3,0:00:01.00,0:00:02.00,Default,Ann,0,0,0,,a",
+            ),
+            (
+                "start",
+                |l| l.start.value = at(500),
+                "Dialogue: 0,0:00:00.50,0:00:02.00,Default,Ann,0,0,0,,a",
+            ),
+            (
+                "end",
+                |l| l.end.value = at(2_500),
+                "Dialogue: 0,0:00:01.00,0:00:02.50,Default,Ann,0,0,0,,a",
+            ),
+            (
+                "style",
+                |l| l.style = b"Sign".to_vec(),
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Sign,Ann,0,0,0,,a",
+            ),
+            (
+                "actor",
+                |l| l.actor = b"Bob".to_vec(),
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Bob,0,0,0,,a",
+            ),
+            (
+                "hidden",
+                |l| l.visibility = LineVisibility::Hidden,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,[hidden]Ann,0,0,0,,a",
+            ),
+            (
+                "bookmark",
+                |l| l.bookmark = true,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,[bookmark]Ann,0,0,0,,a",
+            ),
+            (
+                "left margin",
+                |l| l.margin_left.value = 5,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Ann,5,0,0,,a",
+            ),
+            (
+                "right margin",
+                |l| l.margin_right.value = 5,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Ann,0,5,0,,a",
+            ),
+            (
+                "vertical margin",
+                |l| l.margin_vertical.value = 5,
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Ann,0,0,5,,a",
+            ),
+            (
+                "effect",
+                |l| l.effect = b"fx".to_vec(),
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Ann,0,0,0,fx,a",
+            ),
+            (
+                "text",
+                |l| l.text = b"b".to_vec(),
+                "Dialogue: 0,0:00:01.00,0:00:02.00,Default,Ann,0,0,0,,b",
+            ),
+        ],
+    );
+    assert_field_changes_are_saved(
+        "ass",
+        |translation| {
+            format!(
+                "[Script Info]\nTLMode: Yes\nTLMode Style: O\n\n[Events]\n\
+                 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,O,,0,0,0,,Gate\n\
+                 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{translation}\n"
+            )
+        },
+        "Brama",
+        &[(
+            "translation",
+            |l| l.translation = b"Drzwi".to_vec(),
+            "Drzwi",
+        )],
+    );
+    assert_field_changes_are_saved(
+        "srt",
+        |cue| format!("7\n{cue}\n\n9\n0:00:03,0 --> 00:00:04,000\nSecond\n"),
+        "00:00:01,000 --> 00:00:02,000\na",
+        &[
+            (
+                "start",
+                |l| l.start.value = at(500),
+                "00:00:00,500 --> 00:00:02,000\na",
+            ),
+            (
+                "end",
+                |l| l.end.value = at(2_500),
+                "00:00:01,000 --> 00:00:02,500\na",
+            ),
+            (
+                "text",
+                |l| l.text = b"b".to_vec(),
+                "00:00:01,000 --> 00:00:02,000\nb",
+            ),
+        ],
+    );
+    assert_field_changes_are_saved(
+        "sub",
+        |cue| format!("{cue}\n{{030}}{{40}}Second\n"),
+        "{010}{20}a",
+        &[
+            ("start frame", |l| l.start_frame = Some(11), "{11}{20}a"),
+            ("end frame", |l| l.end_frame = Some(21), "{10}{21}a"),
+        ],
+    );
+}
+
 #[test]
 fn ass_save_unchanged_documents_encode_to_their_exact_input() {
     for name in [

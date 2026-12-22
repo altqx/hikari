@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod api;
 pub mod client;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -41,7 +42,7 @@ impl HostInstance {
             host: "github.com".to_owned(),
             kind: HostKind::GitHub,
             api_url: "https://api.github.com".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("github.com"),
         }
     }
 
@@ -50,7 +51,7 @@ impl HostInstance {
             host: "gitlab.com".to_owned(),
             kind: HostKind::GitLab,
             api_url: "https://gitlab.com/api/v4".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("gitlab.com"),
         }
     }
 
@@ -59,9 +60,16 @@ impl HostInstance {
             host: "codeberg.org".to_owned(),
             kind: HostKind::Forgejo,
             api_url: "https://codeberg.org/api/v1".to_owned(),
-            client_id: None,
+            client_id: registered_client_id("codeberg.org"),
         }
     }
+}
+
+/// The public ID the owner registered with `tools/human/oauth-apps/register.py`, if any.
+fn registered_client_id(host: &str) -> Option<String> {
+    let ids: BTreeMap<String, Option<String>> =
+        serde_json::from_str(include_str!("client_ids.json")).expect("client_ids.json is valid");
+    ids.get(host).cloned().flatten()
 }
 
 /// Public Account metadata exposed to UI and plugins (deliberately holds no secret token).
