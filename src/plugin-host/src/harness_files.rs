@@ -135,7 +135,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|e| e["name"].as_str().unwrap())
+            .map(|e| e["path"].as_str().unwrap())
             .collect();
         names.sort_unstable();
         assert_eq!(names, [".vale.ini", "styles"]);
