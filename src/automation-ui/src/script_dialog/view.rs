@@ -136,6 +136,12 @@ pub struct ScriptDialogHandle {
 }
 
 impl ScriptDialogHandle {
+    /// Closes the dialog with the answer of a closed one, which isn't remembered.
+    pub fn cancel(&self, cx: &mut App) {
+        self.view.update(cx, |view, _| view.controller.finish(-1));
+        self.window.reject(cx);
+    }
+
     /// Closes the dialog without answering its script.
     pub fn withdraw(&self, cx: &mut App) {
         self.view.update(cx, |view, _| view.controller.withdraw());

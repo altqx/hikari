@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AlignItems, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Size, Style, Window, point, px, size,
+    InspectorElementId, LayoutId, Pixels, Size, Style, Window, point, px, size,
 };
 
 use super::model::{ControlRowSpec, is_growing_kind};
@@ -201,14 +201,6 @@ pub struct Measured {
     sizes: Vec<Size<f32>>,
     columns: Axis,
     rows: Axis,
-}
-
-impl IntoElement for FormGrid {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for FormGrid {

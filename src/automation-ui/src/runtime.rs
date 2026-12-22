@@ -544,13 +544,7 @@ impl AutomationRuntime {
         }
         self.progress.cancel_run();
         if let Some(dialog) = self.dialog.take() {
-            let _ = dialog.window.update(cx, |_, window, cx| {
-                dialog.view.update(cx, |view, cx| {
-                    view.close_active_popups(cx);
-                    view.controller_mut().close_without_button();
-                });
-                window.remove_window();
-            });
+            dialog.cancel(cx);
         }
         self.manager.cancel();
         cx.emit(AutomationRuntimeEvent::Changed);

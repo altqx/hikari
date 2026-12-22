@@ -290,10 +290,7 @@ fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
         &[("arg1", folder.display().to_string())],
     );
     let spec = DialogSpec {
-        id: "pluginInstallQuestion".to_owned(),
-        title_ftl: Cow::Borrowed("plugins-load-dev-plugin"),
         message: Some(SharedString::from(format!("{question}\n\n{detail}"))),
-        body: None,
         buttons: vec![
             DialogButton {
                 id: Cow::Borrowed("install"),
@@ -306,7 +303,6 @@ fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
                 role: DialogButtonRole::Cancel,
             },
         ],
-        dismissible_with_escape: true,
         on_close: Some(Box::new(move |choice, cx| {
             if choice != Some("install") {
                 return;
@@ -327,6 +323,7 @@ fn ask_install(review: InstallReview, folder: PathBuf, cx: &mut App) {
                 ),
             }
         })),
+        ..DialogSpec::new("pluginInstallQuestion", "plugins-load-dev-plugin")
     };
     (hooks.ask)(spec, cx);
 }
