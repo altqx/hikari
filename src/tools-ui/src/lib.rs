@@ -33,15 +33,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use gpui::{App, BorrowAppContext as _};
-use hikari_ass::{SaveOptions, encode_ass};
 use hikari_document::{DocumentId, DocumentSession, LineId};
-use hikari_export::{ExportOptions, export_document};
+use hikari_export::{ExportFormat, ExportOptions, export_document};
 use hikari_i18n::I18n;
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 use hikari_shell::{
     CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, I18nHandle, Need,
     PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
 };
+use hikari_subtitle::SubtitleFormat;
 use hikari_tools::export_steps::{
     ExportStepState, ExportStepsContext, available_steps, new_step_list, run_export_steps,
 };
@@ -496,13 +496,8 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
     }
 
     let format_id = map.get("format").and_then(Value::as_str).unwrap_or("ass");
-    let export_target = if format_id.eq_ignore_ascii_case("ass") {
-        None
-    } else {
-        Some(format_meta_by_id(format_id).ok_or_else(|| {
-            CommandError::Execution(format!("unknown export format `{format_id}`"))
-        })?)
-    };
+    let target = format_meta_by_id(&format_id.to_ascii_lowercase())
+        .ok_or_else(|| CommandError::Execution(format!("unknown export format `{format_id}`")))?;
 
     let scope = match map.get("lines") {
         None => ExportLineScope::All,
@@ -513,11 +508,6 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
                 CommandError::Execution("`lines` must be `all`, `selected` or `shown`".into())
             })?,
     };
-    if export_target.is_none() && scope != ExportLineScope::All {
-        return Err(CommandError::Execution(
-            "`lines` needs an export `format` other than ass".into(),
-        ));
-    }
 
     let mut requested_filters = Vec::new();
     if let Some(filters_val) = map.get("filters") {
@@ -547,6 +537,18 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         let Some(session_entity) = ws.active_session_entity() else {
             return Err(CommandError::Execution("no open document".into()));
         };
+        if target.format == ExportFormat::Ass {
+            if session_entity.read(cx).document().parts().format != SubtitleFormat::Ass {
+                let reason =
+                    with_app_i18n(cx, |i| i.get("export-only-an-ass-file-can").into_owned());
+                return Err(CommandError::Execution(reason));
+            }
+            if (ws.active_document()).is_some_and(|id| export_dialog::is_own_file(ws, id, &dest)) {
+                return Err(CommandError::Execution(export_dialog::own_file_text(
+                    &dest, cx,
+                )));
+            }
+        }
         (
             export_dialog::document_with_draft(session_entity.read(cx)),
             scope.lines(&session_entity, cx),
@@ -594,30 +596,22 @@ fn run_export_command(args: &Value, cx: &mut App) -> Result<Value, CommandError>
         working_doc = steps_result.document;
     }
 
-    let (bytes, resolved_format) = match export_target {
-        None => (
-            encode_ass(working_doc.parts(), SaveOptions::default()),
-            "ass",
-        ),
-        Some(meta) => {
-            let options = ExportOptions {
-                lines,
-                ..Default::default()
-            };
-            let exported = export_document(&working_doc, meta.format, &options);
-            if !exported.refusal.is_empty() {
-                let reason = export_dialog::refusal_text(&exported.refusal, cx);
-                return Err(CommandError::Execution(reason));
-            }
-            (exported.bytes, meta.id)
-        }
+    let options = ExportOptions {
+        lines,
+        ..Default::default()
     };
+    let exported = export_document(&working_doc, target.format, &options);
+    if !exported.refusal.is_empty() {
+        let reason = export_dialog::refusal_text(&exported.refusal, cx);
+        return Err(CommandError::Execution(reason));
+    }
+    let bytes = exported.bytes;
     export_dialog::write_export(&dest, &bytes)
         .map_err(|err| CommandError::Execution(err.text(&dest, cx)))?;
 
     Ok(json!({
         "path": path_str,
-        "format": resolved_format,
+        "format": target.id,
         "bytes": bytes.len(),
         "steps": ran_steps,
     }))

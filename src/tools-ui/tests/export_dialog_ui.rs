@@ -8,8 +8,8 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use common::{open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, Entity, TestAppContext, VisualTestContext, px};
@@ -461,4 +461,100 @@ fn an_export_goes_on_without_its_window_and_a_stopped_one_writes_nothing(cx: &mu
     assert!(!stopped.exists() && next.exists());
     let destination = window.update(cx, |d, _, _| d.destination().to_owned());
     assert_eq!(destination.expect("window"), next.to_string_lossy());
+}
+
+#[gpui::test]
+fn an_ass_export_opens_as_the_same_file_and_never_replaces_the_open_one(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-ass");
+    let script = format!("{K_SUBTITLES}\n[Fonts]\nfontname: a_0.ttf\n!!!!\n");
+    let own = dir.join("episode.ass");
+    let (dialog, session, revision) = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &script, cx);
+        let session = env.workspace.read(cx).active_session_entity().unwrap();
+        let line = session.read(cx).document().lines().next().unwrap().id;
+        session.update(cx, |s, cx| {
+            s.edit_draft_text(line, b"still typing".to_vec(), cx)
+        });
+        let revision = session.read(cx).session().revision();
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("ass", own.to_string_lossy(), cx);
+        });
+        (dialog, session, revision)
+    });
+    run(&dialog, cx);
+    dialog.read_with(cx, |d, _| {
+        assert_eq!(d.question(), None);
+        assert!(d.problem().contains("File › Save"), "{}", d.problem());
+    });
+    cx.update(|cx| {
+        let args = json!({ "path": own.to_string_lossy(), "format": "ass" });
+        assert!(CommandRegistry::dispatch_global(EXPORT_COMMAND_ID, &args, None, cx).is_err());
+    });
+    assert_eq!(fs::read_to_string(&own).expect("the open file"), script);
+
+    let exported = dir.join("copy.ass");
+    dialog.update(cx, |d, cx| d.choose("ass", exported.to_string_lossy(), cx));
+    run(&dialog, cx);
+    assert!(dialog.read_with(cx, |d, _| d.report().nothing_lost));
+    assert_eq!(
+        fs::read_to_string(&exported).expect("the export"),
+        script.replace("{\\i1}first{\\i0}", "still typing")
+    );
+    session.read_with(cx, |session, _| {
+        assert_eq!(session.session().revision(), revision);
+        assert_eq!(session.draft_text(), Some(b"still typing".as_slice()));
+    });
+}
+
+#[gpui::test]
+fn only_an_ass_export_goes_on_to_the_mux_window(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-mux");
+    let muxed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&muxed);
+    let env = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        open_ass_in_workspace(&env.workspace, &dir, "episode.ass", K_SUBTITLES, cx);
+        cx.default_global::<CommandRegistry>().register_handler(
+            "GLOBAL_MUX_TO_MKV",
+            move |args, _, _| {
+                let file = args["subtitles"].as_str().expect("a file").to_owned();
+                assert!(
+                    Path::new(&file).exists(),
+                    "opened before the file was written"
+                );
+                seen.lock().unwrap().push(file);
+                Ok(json!({}))
+            },
+        );
+        env
+    });
+    for (format, name) in [("srt", "out.srt"), ("ass", "out.ass")] {
+        let dialog = cx.new(|cx| {
+            ExportDialogView::new(
+                env.workspace.clone(),
+                env.settings.clone(),
+                env.editor_focus.clone(),
+                cx,
+            )
+        });
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.set_mux(true, cx);
+            d.choose(format, dir.join(name).to_string_lossy(), cx);
+        });
+        run(&dialog, cx);
+        assert_eq!(dialog.read_with(cx, |d, _| d.is_visible()), format == "srt");
+    }
+    let expected = dir.join("out.ass").to_string_lossy().into_owned();
+    assert_eq!(*muxed.lock().unwrap(), [expected]);
 }

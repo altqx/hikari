@@ -54,8 +54,9 @@ fn note_height(cx: &App) -> f32 {
     (f32::from(font.line_height) * NOTE_TEXT / f32::from(font.size)).ceil()
 }
 
-pub(crate) const EXPORT_FORMATS: [(&str, &str); 11] = [
+pub(crate) const EXPORT_FORMATS: [(&str, &str); 12] = [
     ("", "project-not-set"),
+    ("ass", "Advanced SubStation Alpha (ASS)"),
     ("srt", "SubRip (SRT)"),
     ("vtt", "WebVTT"),
     ("sbv", "YouTube SBV"),

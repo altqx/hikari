@@ -5,7 +5,7 @@ use std::thread;
 
 use futures::channel::oneshot;
 use gpui::{App, BorrowAppContext as _, Window};
-use hikari_ass::{SaveOptions, encode_ass};
+use hikari_ass::{SaveOptions, encode_ass, load_ass};
 use hikari_fonts::FontAttachment;
 use hikari_matroska::mux::presets::stays_inside;
 use hikari_matroska::mux::recipes::{AddedSubtitle, MuxInputs, build_plan_from_preset};
@@ -18,7 +18,7 @@ use hikari_shell::{
     CommandError, CommandRegistry, Need, SettingsHandle, WorkspaceHandle, command_window,
 };
 use hikari_subtitle::{AttachmentKind, Document, SharedLine, attachment_bytes, attachments};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::video_wiring::LiveVideoHandle;
 
@@ -39,8 +39,11 @@ pub(crate) fn register(cx: &mut App) {
         return;
     }
     cx.update_global::<CommandRegistry, _>(|reg, _| {
-        reg.register_handler(COMMAND, |_, window, cx| {
-            let script = Script::of_active_document(window.as_deref(), cx)?;
+        reg.register_handler(COMMAND, |args, window, cx| {
+            let script = match args.get("subtitles").and_then(Value::as_str) {
+                Some(exported) => Script::of_file(Path::new(exported))?,
+                None => Script::of_active_document(window.as_deref(), cx)?,
+            };
             let video = cx
                 .try_global::<LiveVideoHandle>()
                 .and_then(|live| live.0.path());
@@ -53,8 +56,8 @@ pub(crate) fn register(cx: &mut App) {
     });
 }
 
-/// The Document as it was when the window opened, unsaved edits included, written as ASS. The
-/// fonts attached to it are apart, because an MKV holds each font once for all its tracks.
+/// A copy of the Document as it was when the window opened, unsaved edits included, or of an
+/// exported file. Its attached fonts are apart: an MKV holds each font once for all its tracks.
 struct Script {
     folder: PathBuf,
     ass: PathBuf,
@@ -87,8 +90,18 @@ impl Script {
             .map(|name| name.to_string_lossy().into_owned())
             .or_else(|| workspace.title(id).map(str::to_owned))
             .unwrap_or_default();
-        Self::write(subtitles, title, document)
-            .map_err(|e| CommandError::Execution(format!("could not write the subtitles: {e}")))
+        Self::write(subtitles, title, document).map_err(not_copied)
+    }
+
+    fn of_file(file: &Path) -> Result<Self, CommandError> {
+        let bytes = fs::read(file).map_err(not_copied)?;
+        let title = file.file_name().unwrap_or_default().to_string_lossy();
+        Self::write(
+            Document::new(load_ass(&bytes).document),
+            title.into_owned(),
+            Some(file.to_path_buf()),
+        )
+        .map_err(not_copied)
     }
 
     fn write(
@@ -130,6 +143,10 @@ impl Drop for Script {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+fn not_copied(error: std::io::Error) -> CommandError {
+    CommandError::Execution(format!("could not copy the subtitles: {error}"))
 }
 
 fn attached_fonts(subtitles: &Document<SharedLine>) -> Vec<FontAttachment> {
@@ -247,7 +264,6 @@ fn plan_with(
 
 #[cfg(test)]
 mod tests {
-    use hikari_ass::load_ass;
     use hikari_matroska::mux::identify::parse_mkvmerge_identify_json;
     use hikari_matroska::mux::recipes::MuxPreset;
 
@@ -271,6 +287,15 @@ mod tests {
         assert_eq!(*saved.fonts[0].bytes, [0, 0, 0]);
         drop(saved);
         assert!(!written.exists());
+
+        let exported = unsaved.folder.join("exported.ass");
+        fs::write(&exported, [b"\xef\xbb\xbf", &text[..]].concat()).unwrap();
+        let of_file = Script::of_file(&exported).unwrap();
+        assert_eq!(of_file.title, "exported.ass");
+        assert_eq!(of_file.output_folder(video), unsaved.folder);
+        assert_eq!(of_file.fonts[0].name, "a_0.ttf");
+        drop(of_file);
+        assert!(exported.exists());
     }
 
     #[test]
