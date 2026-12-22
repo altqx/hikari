@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use hikari_document::DocumentSession;
 
 use crate::audio_box::AudioBox;
-use crate::display_audio::{DisplayAudio, is_cache_part_of};
+use crate::display_audio::{DisplayAudio, is_being_written, is_cache_part_of};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -61,6 +61,7 @@ pub fn delete_old_audio_cache(folder: &Path, in_use: Option<&Path>, limit: i32) 
         if used
             .as_deref()
             .is_some_and(|used| used == path || is_cache_part_of(&path, used))
+            || is_being_written(&path)
         {
             continue;
         }
