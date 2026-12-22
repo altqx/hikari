@@ -65,6 +65,7 @@ hikari-panel-explorer = { path = "../panel-explorer" }
 hikari-panel-grid.workspace = true
 hikari-onboarding = { path = "../onboarding" }
 hikari-panel-home = { path = "../panel-home" }
+hikari-panel-reference.workspace = true
 hikari-panel-tabs = { path = "../panel-tabs" }
 hikari-panel-video.workspace = true
 hikari-panel-workspace.workspace = true
@@ -95,7 +96,6 @@ hikari-webview-panel.workspace = true
 hikari-webview-wry = { workspace = true, optional = true }
 hikari-workspace = { path = "../workspace" }
 hikari-settings-import = { path = "../settings-import" }
-raw-window-handle.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

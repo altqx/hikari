@@ -2,7 +2,7 @@ use crate::file_write_queue::FileWriteQueue;
 use crate::toml_file::{format_toml_file, parse_toml_file};
 use hikari_settings::{
     Conversion, FileProblem, FileState, FolderLock, ParseFailure, convert_once, load_owned_file,
-    read_owned_file, write_file_atomically,
+    read_owned_file, resolve_in_project, write_file_atomically,
 };
 use std::collections::BTreeMap;
 use std::io;
@@ -714,9 +714,22 @@ struct Disk {
     format: &'static ListFormat,
     convert: Option<ConvertFn>,
     lock_timeout: Duration,
+    project: Option<PathBuf>,
 }
 
 impl Disk {
+    /// This file where it really is; `None` for a project's file that a link takes out of the project.
+    fn resolved(&self) -> Option<Self> {
+        let path = match &self.project {
+            Some(root) => resolve_in_project(root, &self.path).ok()?,
+            None => self.path.clone(),
+        };
+        Some(Self {
+            path,
+            ..self.clone()
+        })
+    }
+
     fn parse(&self, text: &str) -> Result<toml::Table, ParseFailure> {
         let table = parse_toml_file(text, ListFile::VERSION)?;
         if let Some(node) = table.get(self.format.array) {
@@ -919,15 +932,43 @@ impl ListFile {
         convert: Option<ConvertFn>,
         report: ListReport,
     ) -> Arc<Self> {
+        Self::over(
+            Disk {
+                path: path.into(),
+                legacy,
+                format,
+                convert,
+                lock_timeout: Duration::from_millis(100),
+                project: None,
+            },
+            report,
+        )
+    }
+
+    /// A list the project at `root` keeps at `path`, never read or written outside that project.
+    pub fn in_project(
+        root: impl Into<PathBuf>,
+        path: impl Into<PathBuf>,
+        format: &'static ListFormat,
+        report: ListReport,
+    ) -> Arc<Self> {
+        Self::over(
+            Disk {
+                path: path.into(),
+                legacy: None,
+                format,
+                convert: None,
+                lock_timeout: Duration::from_millis(100),
+                project: Some(root.into()),
+            },
+            report,
+        )
+    }
+
+    fn over(disk: Disk, report: ListReport) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(ListState {
-                disk: Disk {
-                    path: path.into(),
-                    legacy,
-                    format,
-                    convert,
-                    lock_timeout: Duration::from_millis(100),
-                },
+                disk,
                 meta: FileMetaState::default(),
                 pending: None,
                 bg_in_flight: false,
@@ -1041,7 +1082,7 @@ impl ListFile {
                 let legacy = st.disk.legacy.as_ref()?;
                 return st.disk.convert.as_ref().and_then(|c| c(legacy));
             }
-            st.disk.clone()
+            st.disk.resolved()?
         };
         let mut parsed_table = None;
         let load = load_owned_file(&disk.path, |text| {
@@ -1408,6 +1449,10 @@ fn convert_locked(disk: &Disk, state: &mut FileMetaState, events: &mut Vec<Event
 }
 
 fn run_attempt(disk: &Disk, attempt: &mut Attempt) {
+    let Some(disk) = &disk.resolved() else {
+        attempt.result = ListWrite::Failed;
+        return;
+    };
     let _lock = if attempt.state.writable {
         let lock = match disk.lock_folder() {
             Ok(Some(lock)) => lock,
