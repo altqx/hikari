@@ -37,7 +37,7 @@ const PICK_WIDTH: f32 = 320.0;
 const LABEL_LINE: f32 = 16.0;
 const NOTE_LINE: f32 = 15.0;
 
-const SCRIPT_FIELDS: [(&str, &str); 6] = [
+pub(crate) const SCRIPT_FIELDS: [(&str, &str); 6] = [
     ("title", "script-properties-title"),
     ("script", "script-properties-author"),
     ("translation", "script-properties-translator"),
@@ -146,7 +146,7 @@ fn text_of(value: Option<&SettingValue>) -> String {
 }
 
 impl SettingsPanelView {
-    fn tr(&self, id: &str, cx: &App) -> SharedString {
+    pub(crate) fn tr(&self, id: &str, cx: &App) -> SharedString {
         self.i18n.read(cx).get(id).into_owned().into()
     }
 

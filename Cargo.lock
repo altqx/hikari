@@ -4800,9 +4800,12 @@ dependencies = [
  "gpui-component",
  "hikari-dock",
  "hikari-i18n",
+ "hikari-package-info",
  "hikari-settings",
  "hikari-shell",
+ "hikari-telemetry",
  "hikari-theme",
+ "hikari-tools",
  "hikari-video",
  "serde_json",
 ]
