@@ -23,8 +23,8 @@ use hikari_shell::{
     CommandRegistry, CurrentMisspell, EmptyStateView, I18nEntity, I18nHandle, LocaleChanged,
     LocaleDirectionExt as _, PanelDescriptor, PanelRegistration, PanelRegistrationStore,
     SettingsChanged, SettingsHandle, SharedSessionHandle, ToastButton, ToastHandle, ToastLevel,
-    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, remember_dictionary_tier,
-    set_current_misspell, shell_window_of,
+    WorkspaceHandle, active_theme, dictionary_tier, panel_padding_px, register_panel_menu,
+    remember_dictionary_tier, set_current_misspell, shell_window_of,
 };
 use hikari_spelling::WordTier;
 use hikari_theme::Colour;
@@ -38,7 +38,7 @@ use crate::grammar::{
     GrammarProblem, GrammarServiceEntity, GrammarServiceHandle, GrammarUiEvent,
     GrammarWalkViewState,
 };
-use crate::panel_menu::register_menu_commands;
+use crate::panel_menu::{register_menu_commands, spellchecker_menu_rows};
 use crate::windows::window_spelling_service;
 
 pub const SPELLCHECKER_PANEL_NAME: &str = "spellchecker";
@@ -852,6 +852,7 @@ impl SpellCheckerPanel {
                     .child(
                         div()
                             .text_size(px(20.0))
+                            .line_height(relative(1.4))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
                             .child(found.text.clone()),
@@ -1275,6 +1276,7 @@ pub fn register_spellchecker_panel(
     cx.update_global::<PanelRegistrationStore, _>(|store, _| {
         store.register(SpellCheckerPanelRegistration::new(spelling, grammar));
     });
+    register_panel_menu(cx, SPELLCHECKER_PANEL_NAME, spellchecker_menu_rows);
     if cx.has_global::<CommandRegistry>() {
         cx.update_global::<CommandRegistry, _>(|registry, _| {
             registry.register_handler(SPELL_CHECK_COMMAND_ID, |_, _, cx| {

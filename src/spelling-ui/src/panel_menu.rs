@@ -18,7 +18,7 @@ fn active_service(cx: &mut App) -> Entity<SpellingServiceEntity> {
 }
 
 /// The Spellchecker's own rows in its ⋯ menu.
-pub fn spellchecker_menu_rows(cx: &mut App) -> Vec<MenuItem> {
+pub(crate) fn spellchecker_menu_rows(cx: &mut App) -> Vec<MenuItem> {
     let options = active_service(cx).read(cx).walk_options();
     let i18n = cx.global::<I18nHandle>().0.read(cx).runtime();
     let row = |command, text| MenuItem::literal(command, i18n.get(text).into_owned());
