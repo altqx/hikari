@@ -1,15 +1,17 @@
+use crate::sandbox::{
+    ProcessHandle, ProcessStart, Sandbox, SandboxCoverage, StartedProcess, start_unconfined,
+    warn_incomplete,
+};
 use crate::{AiApiHost, ApiCaller, ApiError, api_errors};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
-use wait_timeout::ChildExt;
 
 pub const SIDECAR_PROTOCOL_VERSION: i64 = 1;
 
@@ -139,7 +141,8 @@ pub struct SidecarOptions {
     pub arguments: Vec<String>,
     pub working_directory: Option<PathBuf>,
     pub environment: Option<BTreeMap<String, String>>,
-    pub sandbox: bool,
+    /// Without one the sidecar runs with the user's full rights.
+    pub sandbox: Option<Sandbox>,
     pub build_id: String,
     pub hikari_api_version: i32,
     pub hikari_api: Option<Value>,
@@ -161,7 +164,7 @@ impl Default for SidecarOptions {
             arguments: Vec::new(),
             working_directory: None,
             environment: None,
-            sandbox: false,
+            sandbox: None,
             build_id: String::new(),
             hikari_api_version: 1,
             hikari_api: None,
@@ -199,7 +202,7 @@ pub fn sidecar_environment(from: &BTreeMap<String, String>) -> BTreeMap<String, 
     clean
 }
 
-fn current_environment() -> BTreeMap<String, String> {
+pub(crate) fn current_environment() -> BTreeMap<String, String> {
     std::env::vars().collect()
 }
 
@@ -326,10 +329,18 @@ struct PendingRequest {
     sent: bool,
 }
 
+type ChildSlot = Arc<Mutex<Option<Box<dyn ProcessHandle>>>>;
+
+fn end_process(child: &ChildSlot) {
+    if let Some(mut child) = child.lock().expect("child mutex").take() {
+        child.kill_tree();
+    }
+}
+
 struct ActiveProcess {
     pid: u32,
-    stdin: Option<ChildStdin>,
-    child: Arc<Mutex<Option<Child>>>,
+    stdin: Option<Box<dyn Write + Send>>,
+    child: ChildSlot,
     stderr_reader: Option<thread::JoinHandle<()>>,
 }
 
@@ -359,6 +370,7 @@ struct HostState {
 }
 
 struct HostCore {
+    sandbox_coverage: Option<SandboxCoverage>,
     options: SidecarOptions,
     hikari: Option<Arc<dyn AiApiHost>>,
     state: Mutex<HostState>,
@@ -492,7 +504,14 @@ impl AiSidecarHost {
         }
         prepare_private_folder(options.working_directory.as_deref());
 
+        prepare_private_folder(options.working_directory.as_deref());
+        let sandbox_coverage = options.sandbox.as_ref().map(|sandbox| {
+            let coverage = sandbox.launcher.coverage(&sandbox.profile);
+            warn_incomplete("the AI sidecar", &coverage);
+            coverage
+        });
         let core = Arc::new(HostCore {
+            sandbox_coverage,
             options,
             hikari,
             state: Mutex::new(HostState {
@@ -571,6 +590,11 @@ impl AiSidecarHost {
             .process
             .as_ref()
             .map(|p| p.pid)
+    }
+
+    /// What this machine enforces of the sidecar's sandbox; `None` when it has none.
+    pub fn sandbox_coverage(&self) -> Option<&SandboxCoverage> {
+        self.core.sandbox_coverage.as_ref()
     }
 
     pub fn last_shutdown_killed(&self) -> bool {
@@ -866,7 +890,7 @@ impl HostCore {
             .clone()
             .unwrap_or_else(current_environment);
         let mut clean_env = sidecar_environment(&base_env);
-        if self.options.sandbox
+        if self.options.sandbox.is_some()
             && let Some(work_dir) = &self.options.working_directory
         {
             let tmp_dir = work_dir.join("tmp");
@@ -877,37 +901,34 @@ impl HostCore {
             }
         }
 
-        let mut cmd = Command::new(&self.options.program);
-        cmd.args(&self.options.arguments)
-            .env_clear()
-            .envs(&clean_env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(work_dir) = &self.options.working_directory {
-            cmd.current_dir(work_dir);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
+        let start = ProcessStart {
+            program: self.options.program.clone(),
+            arguments: self.options.arguments.clone(),
+            environment: clean_env,
+            working_directory: self.options.working_directory.clone(),
+        };
+        let started = match &self.options.sandbox {
+            Some(sandbox) => sandbox.launcher.start(&sandbox.profile, &start),
+            None => start_unconfined(&start),
+        };
+        let StartedProcess {
+            handle,
+            stdin,
+            stdout,
+            stderr,
+        } = match started {
+            Ok(started) => started,
             Err(err) => {
                 self.lose(generation, format!("the sidecar failed to start: {err}"));
                 return;
             }
         };
 
-        let pid = child.id();
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let child_arc = Arc::new(Mutex::new(Some(child)));
+        let pid = handle.id();
+        let child_arc: ChildSlot = Arc::new(Mutex::new(Some(handle)));
 
-        let stderr_reader = stderr.map(|mut stderr_pipe| {
+        let stderr_reader = {
+            let mut stderr_pipe = stderr;
             let weak_err = Arc::downgrade(self);
             let max_diag = self.options.max_diagnostic_bytes;
             thread::spawn(move || {
@@ -932,23 +953,21 @@ impl HostCore {
                     }
                 }
             })
-        });
+        };
 
         let init_msg = {
             let mut st = self.state.lock().expect("host mutex");
             if st.dropped || st.generation != generation || st.state != SidecarState::Starting {
                 drop(st);
-                kill_process_tree(pid, &child_arc);
-                if let Some(handle) = stderr_reader {
-                    let _ = handle.join();
-                }
+                end_process(&child_arc);
+                let _ = stderr_reader.join();
                 return;
             }
             st.process = Some(ActiveProcess {
                 pid,
-                stdin,
+                stdin: Some(stdin),
                 child: Arc::clone(&child_arc),
-                stderr_reader,
+                stderr_reader: Some(stderr_reader),
             });
             let init_id = st.next_id;
             st.next_id += 1;
@@ -966,12 +985,8 @@ impl HostCore {
             })
         };
 
-        if let Some(stdout_pipe) = stdout {
-            let core_out = Arc::clone(self);
-            thread::spawn(move || {
-                core_out.read_stdout_loop(generation, stdout_pipe);
-            });
-        }
+        let core_out = Arc::clone(self);
+        thread::spawn(move || core_out.read_stdout_loop(generation, stdout));
 
         let core_timer = Arc::clone(self);
         let handshake_ms = self.options.handshake_ms;
@@ -999,7 +1014,7 @@ impl HostCore {
         self.send_message(init_msg);
     }
 
-    fn read_stdout_loop(self: &Arc<Self>, generation: u64, stdout: std::process::ChildStdout) {
+    fn read_stdout_loop(self: &Arc<Self>, generation: u64, stdout: Box<dyn Read + Send>) {
         let mut reader = BufReader::new(stdout);
         let mut buf = Vec::new();
         loop {
@@ -1131,7 +1146,7 @@ impl HostCore {
                     st.generation += 1;
                     if let Some(mut proc) = st.process.take() {
                         proc.stdin.take();
-                        kill_proc = Some((proc.pid, proc.child, proc.stderr_reader));
+                        kill_proc = Some((proc.child, proc.stderr_reader));
                     }
                     st.queue.clear();
                     st.queued_messages.clear();
@@ -1198,8 +1213,8 @@ impl HostCore {
             }
         }
 
-        if let Some((pid, child, stderr_reader)) = kill_proc {
-            kill_process_tree(pid, &child);
+        if let Some((child, stderr_reader)) = kill_proc {
+            end_process(&child);
             if let Some(handle) = stderr_reader {
                 let _ = handle.join();
             }
@@ -1545,7 +1560,7 @@ impl HostCore {
             let next_gen = st.generation;
             let proc = st.process.take().map(|mut p| {
                 p.stdin.take();
-                (p.pid, p.child, p.stderr_reader)
+                (p.child, p.stderr_reader)
             });
             let incoming = std::mem::take(&mut st.incoming);
             st.queue.clear();
@@ -1559,8 +1574,8 @@ impl HostCore {
         for req in incoming.into_values() {
             req.cancel();
         }
-        if let Some((pid, child, stderr_reader)) = kill_proc {
-            kill_process_tree(pid, &child);
+        if let Some((child, stderr_reader)) = kill_proc {
+            end_process(&child);
             if let Some(handle) = stderr_reader {
                 let _ = handle.join();
             }
@@ -1675,12 +1690,8 @@ impl HostCore {
                     true
                 }
             };
-            if !exited_cleanly {
-                was_killed = true;
-                kill_process_tree(proc.pid, &proc.child);
-            } else {
-                kill_descendants_only(proc.pid);
-            }
+            was_killed = !exited_cleanly;
+            end_process(&proc.child);
             if let Some(handle) = proc.stderr_reader {
                 let _ = handle.join();
             }
@@ -1704,86 +1715,5 @@ fn prepare_private_folder(dir: Option<&Path>) {
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn collect_descendants(root_pid: u32) -> Vec<u32> {
-    let mut children_by_ppid: HashMap<u32, Vec<u32>> = HashMap::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
-            continue;
-        };
-        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        let Some(rparen) = stat.rfind(')') else {
-            continue;
-        };
-        let after = stat[rparen + 1..].trim();
-        let mut fields = after.split_whitespace();
-        let _state = fields.next();
-        if let Some(ppid) = fields.next().and_then(|s| s.parse::<u32>().ok()) {
-            children_by_ppid.entry(ppid).or_default().push(pid);
-        }
-    }
-    let mut descendants = Vec::new();
-    let mut queue = VecDeque::new();
-    queue.push_back(root_pid);
-    while let Some(p) = queue.pop_front() {
-        if let Some(kids) = children_by_ppid.get(&p) {
-            for &kid in kids {
-                descendants.push(kid);
-                queue.push_back(kid);
-            }
-        }
-    }
-    descendants
-}
-
-#[cfg(target_os = "linux")]
-fn kill_descendants_only(root_pid: u32) {
-    let descendants = collect_descendants(root_pid);
-    if !descendants.is_empty() {
-        let mut cmd = Command::new("kill");
-        cmd.arg("-9");
-        for pid in descendants {
-            cmd.arg(pid.to_string());
-        }
-        let _ = cmd
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn kill_descendants_only(_root_pid: u32) {}
-
-fn kill_process_tree(pid: u32, child_arc: &Arc<Mutex<Option<Child>>>) {
-    #[cfg(target_os = "linux")]
-    {
-        kill_descendants_only(pid);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .creation_flags(0x0800_0000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    let mut guard = child_arc.lock().expect("child mutex");
-    if let Some(mut child) = guard.take() {
-        let _ = child.kill();
-        let _ = child.wait();
     }
 }

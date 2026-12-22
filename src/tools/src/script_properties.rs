@@ -320,6 +320,15 @@ pub fn script_info_on_save<S: SettingsStorage>(
     document: &SubtitleDocument,
     settings: &Settings<S>,
 ) -> Vec<ScriptInfoChange> {
+    script_info_changes(document, |id| settings.boolean(id), |id| settings.text(id))
+}
+
+/// [`script_info_on_save`] over any settings source, read by setting id.
+pub fn script_info_changes(
+    document: &SubtitleDocument,
+    boolean: impl Fn(&str) -> bool,
+    text: impl Fn(&str) -> String,
+) -> Vec<ScriptInfoChange> {
     const FIELDS: [(&[u8], &str, &str); 6] = [
         (
             b"Title",
@@ -357,10 +366,10 @@ pub fn script_info_on_save<S: SettingsStorage>(
         return changes;
     }
     for (key, value_id, on_id) in FIELDS {
-        if !settings.boolean(on_id) {
+        if !boolean(on_id) {
             continue;
         }
-        let to = settings.text(value_id).into_bytes();
+        let to = text(value_id).into_bytes();
         let from = document.script_info(key).map(Vec::from).unwrap_or_default();
         if from != to {
             changes.push(ScriptInfoChange {

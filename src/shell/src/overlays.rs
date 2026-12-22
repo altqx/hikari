@@ -1680,7 +1680,9 @@ fn open_dialog_window_for(
         return;
     }
     let view_host = host.clone();
+    let owner = host.read(cx).window_id;
     let opened = cx.open_window(options, move |window, cx| {
+        crate::shell_windows::adopt_window(window, owner, cx);
         let closer = view_host.clone();
         window.on_window_should_close(cx, move |_, cx| {
             closer.update(cx, |host, cx| {
