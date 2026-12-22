@@ -620,6 +620,7 @@ impl EditorPanel {
                     .border_color(colour_to_rgba(roles.line()))
                     .shadow_md()
                     .occlude()
+                    .child(hikari_shell::covers_web_views())
                     .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                         this.alignment_grid_hovered = *hovered;
                         this.schedule_alignment_hover(window, cx);
