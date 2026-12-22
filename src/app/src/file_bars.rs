@@ -32,16 +32,11 @@ const DISMISS_ENCODING: &str = "app.file_bars.dismiss_encoding";
 const CHANGED_ON_DISK: &str = "documents.changed_on_disk";
 const ACCEPT_FILE_ON_DISK: &str = "documents.accept_file_on_disk";
 
-struct Baseline {
-    bytes: Vec<u8>,
-    mtime: Option<SystemTime>,
-}
-
 /// qt-final's disk-change and encoding bars over the real workspace: the file each tab was
 /// read from, whether another program changed it since, and a non-UTF-8 encoding it looks like.
 #[derive(Default)]
 struct FileBars {
-    baselines: HashMap<DocumentId, Baseline>,
+    read_at: HashMap<DocumentId, Option<SystemTime>>,
     changed: BTreeSet<DocumentId>,
     removed: BTreeSet<DocumentId>,
     encodings: HashMap<DocumentId, String>,
@@ -110,10 +105,10 @@ fn update_bars<R>(cx: &mut App, change: impl FnOnce(&mut FileBars) -> R) -> R {
     result
 }
 
-fn set_baseline(id: DocumentId, path: &Path, bytes: Vec<u8>, cx: &mut App) {
+fn record_file_time(id: DocumentId, path: &Path, cx: &mut App) {
     let mtime = mtime(path);
     update_bars(cx, |bars| {
-        bars.baselines.insert(id, Baseline { bytes, mtime });
+        bars.read_at.insert(id, mtime);
         bars.changed.remove(&id);
         bars.removed.remove(&id);
     });
@@ -123,26 +118,22 @@ fn remember(id: DocumentId, keep_encoding: bool, cx: &mut App) {
     let Some(ws) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) else {
         return;
     };
-    let (bytes, path, always_utf8) = {
-        let ws = ws.read(cx);
-        (
-            ws.known_bytes(id).map(<[u8]>::to_vec),
-            ws.destination(id).map(Path::to_path_buf),
-            ws.session(id, cx)
-                .is_some_and(|session| session.document().parts().native.is_some()),
-        )
-    };
-    let (Some(bytes), Some(path)) = (bytes, path) else {
+    let ws = ws.read(cx);
+    let (Some(bytes), Some(path)) = (ws.known_bytes(id), ws.destination(id)) else {
         return;
     };
+    let path = path.to_path_buf();
     if !keep_encoding {
-        let suggestion = suggested_encoding(&bytes).filter(|_| !always_utf8);
+        let always_utf8 = ws
+            .session(id, cx)
+            .is_some_and(|session| session.document().parts().native.is_some());
+        let suggestion = suggested_encoding(bytes).filter(|_| !always_utf8);
         update_bars(cx, |bars| match suggestion {
             Some(name) => bars.encodings.insert(id, name),
             None => bars.encodings.remove(&id),
         });
     }
-    set_baseline(id, &path, bytes, cx);
+    record_file_time(id, &path, cx);
 }
 
 fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
@@ -150,13 +141,13 @@ fn on_workspace(change: &WorkspaceChanged, cx: &mut App) {
         WorkspaceChanged::Opened(id) => remember(*id, false, cx),
         WorkspaceChanged::Saved(id) => remember(*id, true, cx),
         WorkspaceChanged::Closed(id) => update_bars(cx, |bars| {
-            bars.baselines.remove(id);
+            bars.read_at.remove(id);
             bars.changed.remove(id);
             bars.removed.remove(id);
             bars.encodings.remove(id);
         }),
         WorkspaceChanged::Reference(Some(id)) => {
-            if !cx.global::<FileBars>().baselines.contains_key(id) {
+            if !cx.global::<FileBars>().read_at.contains_key(id) {
                 remember(*id, false, cx);
             }
         }
@@ -179,28 +170,28 @@ pub fn check_external_change(cx: &mut App) {
     let Some((id, path)) = active(cx) else {
         return;
     };
-    if !cx.global::<FileBars>().baselines.contains_key(&id) {
+    let Some(&known) = cx.global::<FileBars>().read_at.get(&id) else {
         return;
-    }
+    };
     if !path.exists() {
         if update_bars(cx, |bars| bars.removed.insert(id)) {
             mark_unsaved(id, cx);
         }
         return;
     }
+    update_bars(cx, |bars| bars.removed.remove(&id));
+    if mtime(&path) == known {
+        return;
+    }
     let Ok(bytes) = fs::read(&path) else {
         return;
     };
-    update_bars(cx, |bars| {
-        bars.removed.remove(&id);
-        let unchanged = bars
-            .baselines
-            .get(&id)
-            .is_some_and(|known| known.bytes == bytes && known.mtime == mtime(&path));
-        if !unchanged {
-            bars.changed.insert(id);
-        }
-    });
+    let ws = cx.global::<WorkspaceHandle>().0.read(cx);
+    if ws.known_bytes(id) == Some(bytes.as_slice()) {
+        record_file_time(id, &path, cx);
+    } else {
+        update_bars(cx, |bars| bars.changed.insert(id));
+    }
 }
 
 fn severity(dirty: bool) -> InlineBarSeverity {
@@ -395,8 +386,8 @@ pub fn accept_file_on_disk(id: DocumentId, cx: &mut App) -> bool {
     let Ok(bytes) = fs::read(&path) else {
         return false;
     };
-    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes.clone()));
-    set_baseline(id, &path, bytes, cx);
+    ws.update(cx, |ws, _| ws.set_known_bytes(id, bytes));
+    record_file_time(id, &path, cx);
     true
 }
 
@@ -441,7 +432,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
     let staged = StagedOpen {
         path: path.clone(),
         loaded,
-        file_bytes: raw.clone(),
+        file_bytes: raw,
         replaces: Some(target),
     };
     if activate(staged, cx).is_err() {
@@ -449,7 +440,7 @@ fn reopen_with_encoding(encoding: &str, cx: &mut App) -> Result<Value, CommandEr
         return Ok(Value::Null);
     }
     mark_unsaved(id, cx);
-    set_baseline(id, &path, raw, cx);
+    record_file_time(id, &path, cx);
     update_bars(cx, |bars| bars.encodings.remove(&id));
     Ok(Value::Null)
 }
@@ -608,22 +599,43 @@ mod tests {
         let (format, before, _) = shown(cx);
         assert_eq!((format, before.len()), (SubtitleFormat::Srt, 1));
 
+        let set_time = |seconds| {
+            let file = fs::File::options().write(true).open(&path).expect("file");
+            let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            file.set_modified(time).expect("time");
+        };
+        let noticed = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                check_external_change(cx);
+                changed_on_disk(id, cx)
+            })
+        };
+        set_time(1);
+        assert!(!noticed(cx));
         write("second");
+        set_time(2);
+        assert!(noticed(cx));
+        assert!(cx.update(|cx| accept_file_on_disk(id, cx)));
+        set_time(3);
+        assert!(!noticed(cx));
+        write("third");
+        set_time(4);
+        assert!(noticed(cx));
         run(RELOAD, Value::Null, cx);
         let (format, lines, dirty) = shown(cx);
         assert_eq!((format, dirty), (SubtitleFormat::Srt, false));
-        let expected = vec![(before[0].0, before[0].1, b"second".to_vec())];
+        let expected = vec![(before[0].0, before[0].1, b"third".to_vec())];
         assert_eq!(lines, expected);
 
         fs::remove_file(&path).expect("deletes");
         cx.update(check_external_change);
         assert_eq!(shown(cx), (SubtitleFormat::Srt, expected, true));
 
-        write("third");
+        write("fourth");
         run(REOPEN_ENCODING, json!({ "encoding": "windows-1252" }), cx);
         let (format, lines, _) = shown(cx);
         assert_eq!(format, SubtitleFormat::Srt);
-        assert_eq!(lines, [(before[0].0, before[0].1, b"third".to_vec())]);
+        assert_eq!(lines, [(before[0].0, before[0].1, b"fourth".to_vec())]);
 
         let imports: [(&str, &[u8], &str); 2] = [
             (

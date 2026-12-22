@@ -15,7 +15,7 @@ use hikari_panel_video::VideoFrameSource as _;
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, I18nHandle, LogNoticeRequest, LogSeverity,
-    Need, WorkspaceEntity, WorkspaceHandle, command_window, post_notice,
+    Need, TypingStep, WorkspaceEntity, WorkspaceHandle, command_window, post_notice, step_typing,
 };
 use hikari_text_encoding::is_wide_text;
 use serde_json::{Value, json};
@@ -358,14 +358,23 @@ fn close_tab(
     }))
 }
 
-fn undo_or_redo(is_undo: bool, cx: &mut App) -> Result<Value, CommandError> {
+fn undo_or_redo(
+    step: TypingStep,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) -> Result<Value, CommandError> {
     let ws = workspace_entity(cx)?;
     let session = ws
         .read(cx)
         .active_session_entity()
         .ok_or_else(|| CommandError::Execution("no active document session".into()))?;
+    let typed = window.is_some_and(|window| step_typing(&session, step, window, cx));
     let (applied, can_undo, can_redo) = session.update(cx, |s, cx| {
-        let applied = if is_undo { s.undo(cx) } else { s.redo(cx) };
+        let applied = typed
+            || match step {
+                TypingStep::Undo => s.undo(cx),
+                TypingStep::Redo => s.redo(cx),
+            };
         (applied, s.can_undo(), s.can_redo())
     });
     Ok(json!({
@@ -584,8 +593,12 @@ pub fn register_document_commands(cx: &mut App) {
         reg.register_handler("GLOBAL_CLOSE_TAB", |args, window, cx| {
             close_active_tab(args, window.as_deref(), cx)
         });
-        reg.register_handler("GLOBAL_UNDO", |_args, _window, cx| undo_or_redo(true, cx));
-        reg.register_handler("GLOBAL_REDO", |_args, _window, cx| undo_or_redo(false, cx));
+        reg.register_handler("GLOBAL_UNDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Undo, window, cx)
+        });
+        reg.register_handler("GLOBAL_REDO", |_args, window, cx| {
+            undo_or_redo(TypingStep::Redo, window, cx)
+        });
         reg.register_handler("GLOBAL_UNDO_TO_LAST_SAVE", |_args, _window, cx| {
             undo_to_last_save(cx)
         });
