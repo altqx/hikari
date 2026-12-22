@@ -278,10 +278,10 @@ pub use widgets::{
     link_button, push_button, segmented_buttons, text_tooltip, tool_button_frame, type_role_size,
 };
 pub use window_frame::{
-    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, ScreenBoundsHook,
-    TitleBarHit, TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent,
-    WindowFrameHints, bounds_on_screen, classify_desktop, current_desktop, frame_mode,
-    granted_frame, resize_edges, system_title_bar_by_default, uses_system_title_bar,
+    AltTapTracker, Desktop, DesktopEnvironment, FrameMode, FrameVisibility, TitleBarHit,
+    TitleBarLayout, TitleBarRegion, WindowFrameController, WindowFrameEvent, WindowFrameHints,
+    classify_desktop, current_desktop, frame_mode, granted_frame, resize_edges,
+    system_title_bar_by_default, uses_system_title_bar,
 };
 pub use window_spelling::{
     WindowSpelling, add_spelling_word, spelling_changed, window_spell_checker,
