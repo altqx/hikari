@@ -1304,7 +1304,6 @@ impl GettingStartedView {
     }
 
     fn render_segments(&self, cx: &mut Context<Self>) -> AnyElement {
-        let roles = active_theme(cx).roles;
         let setting = self.text("appearance.titleBar");
         let system = uses_system_title_bar(
             if setting.is_empty() { "auto" } else { &setting },
