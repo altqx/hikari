@@ -749,7 +749,7 @@ fn install_standard_globals(
         cache: folders.audio_cache(),
         indices: folders.indices(),
     });
-    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file.clone()));
+    let decoders = Arc::new(Ffms2DecoderFactory::new(0, index_file));
     video_wiring::install_video_wiring(cx, decoders.clone(), subtitle_factory);
     video_dialogs::install(cx);
     motion_wiring::install(decoders, cx);
