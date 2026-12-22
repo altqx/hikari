@@ -4,6 +4,7 @@ mod catalogue_text;
 mod control_specs;
 pub mod dialog;
 mod file_notices;
+mod open_notices;
 pub mod panel;
 mod project_ai_keys;
 mod project_pages;

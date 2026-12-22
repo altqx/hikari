@@ -29,8 +29,8 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     CalendarDate, CommandError, CommandRegistry, DialogContent, DialogWindowSpec, I18nHandle,
-    SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    show_status_message,
+    LogNoticeRequest, LogSeverity, SettingsHandle, TaskPoolGlobal, ToastHandle, ToastLevel,
+    WorkspaceChanged, WorkspaceHandle, post_notice, show_status_message,
 };
 use hikari_subtitle::{FrameRate, LineFields as _, Provenance};
 use hikari_task_pool::TaskPool;
@@ -544,9 +544,16 @@ fn notify_open_autosave(notice: Option<SharedString>, cx: &mut App) {
 
 /// Qt's `openLegacyAutosave`: the file opens as a new unsaved "name (recovered)" tab.
 fn open_legacy(file: &Path, cx: &mut App) -> bool {
-    let Ok(bytes) = std::fs::read(file) else {
-        return false;
-    };
+    let opened = std::fs::read(file).is_ok_and(|bytes| open_legacy_bytes(file, bytes, cx));
+    if !opened {
+        let title = tr(cx, "session-open-autosave");
+        let text = tr(cx, "session-failed-to-load-autosave");
+        post_notice(cx, LogNoticeRequest::new(LogSeverity::Error, title, text));
+    }
+    opened
+}
+
+fn open_legacy_bytes(file: &Path, bytes: Vec<u8>, cx: &mut App) -> bool {
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

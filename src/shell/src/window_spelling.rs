@@ -2,9 +2,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, BorrowAppContext as _, Global};
+use hikari_i18n::FluentArgs;
 use hikari_seams::{SpellChecker, SpellWordTier};
 use hikari_settings::WindowId;
 
+use crate::app_log::{LogNoticeRequest, LogSeverity, post_notice};
+use crate::file_dialog::translated;
 use crate::seams_adapters::ServiceRegistryGlobal;
 
 pub type WindowSpellCheckerFn = Rc<dyn Fn(WindowId, &mut App) -> Arc<dyn SpellChecker>>;
@@ -34,14 +37,24 @@ pub fn window_spell_checker(window: WindowId, cx: &mut App) -> Arc<dyn SpellChec
 }
 
 /// Adds `word` to the user's dictionary or to that of `window`'s project, for every window using it.
+/// Tells the user when it can't be added.
 pub fn add_spelling_word(window: WindowId, word: &str, tier: SpellWordTier, cx: &mut App) -> bool {
-    match cx
+    let add_word = cx
         .try_global::<WindowSpelling>()
-        .map(|s| s.add_word.clone())
-    {
+        .map(|s| s.add_word.clone());
+    let added = match add_word {
         Some(add_word) => add_word(window, word, tier, cx),
         None => window_spell_checker(window, cx).add_word(word, tier),
+    };
+    if !added {
+        let mut args = FluentArgs::new();
+        args.set("arg1", word);
+        let title = translated("editor-add-word-to-dictionary", &FluentArgs::new(), cx);
+        let text = translated("editor-was-not-added-to-the", &args, cx);
+        let notice = LogNoticeRequest::new(LogSeverity::Error, title, text);
+        post_notice(cx, notice.window(window));
     }
+    added
 }
 
 /// Tells the observers of [`WindowSpelling`] to check again.

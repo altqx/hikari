@@ -4882,6 +4882,7 @@ dependencies = [
  "hikari-settings",
  "hikari-shell",
  "hikari-theme",
+ "hikari-tools",
  "hikari-video",
  "hikari-workspace",
  "serde_json",

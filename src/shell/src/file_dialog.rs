@@ -638,7 +638,7 @@ pub fn tell_dialog_failed(reason: &str, cx: &mut App) {
     post_notice(cx, notice.details(reason));
 }
 
-fn translated(id: &str, args: &FluentArgs, cx: &App) -> String {
+pub(crate) fn translated(id: &str, args: &FluentArgs, cx: &App) -> String {
     match cx.try_global::<I18nHandle>() {
         Some(i18n) => i18n.0.read(cx).format(id, args),
         None => I18n::bundled().format(id, args),

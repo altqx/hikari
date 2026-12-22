@@ -23,8 +23,9 @@ use hikari_override_tags::{TokenKind, tokenize};
 use hikari_settings::{ClashChoice, Tier, WindowId, ids};
 use hikari_shell::controls::TierTransfer;
 use hikari_shell::{
-    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, MediaSessionEntity, ProjectChanged,
-    ProjectsHandle, SettingsChanged, SettingsEntity, WorkspaceEntity, window_project,
+    ActiveDocumentChanged, DocumentSessionEntity, I18nEntity, LogNoticeRequest, LogSeverity,
+    MediaSessionEntity, ProjectChanged, ProjectsHandle, SettingsChanged, SettingsEntity,
+    WorkspaceEntity, window_project,
 };
 use hikari_subtitle::{DocumentParts, SharedLine};
 use hikari_workspace::list_files::font_catalogs_from_text;
@@ -87,7 +88,7 @@ pub struct FontsFromSubtitlesOutcome {
     pub catalog_name: String,
     pub added_count: usize,
     pub saved: bool,
-    pub notice: String,
+    pub notice: LogNoticeRequest,
 }
 
 /// Snapshot of font-related settings observed by [`FontCatalogsEntity`].
@@ -1202,13 +1203,14 @@ impl FontCatalogsEntity {
             args.set("count", added_count as i64);
             args.set("arg1", target_name.as_str());
             let body = self.tr_fmt("fonts-added-fonts-to", &args, cx);
-            format!("{title}|{body}|")
+            LogNoticeRequest::new(LogSeverity::Info, title, body)
+                .details(self.fonts_came_from(all_open_files, cx))
         } else {
             let mut args = FluentArgs::new();
             args.set("arg1", target_name.as_str());
             let body = self.tr_fmt("fonts-the-fonts-were-added-to", &args, cx);
             let detail = self.tr("fonts-fonts-toml-in-the-catalogs", cx);
-            format!("{title}|{body}|{detail}")
+            LogNoticeRequest::new(LogSeverity::Warning, title, body).details(detail)
         };
         cx.emit(FontCatalogsEvent::CatalogsChanged);
         cx.notify();
@@ -1548,6 +1550,20 @@ impl FontCatalogsEntity {
         media.update(cx, |m, cx| {
             m.set_font_environment(snapshot, cx);
         });
+    }
+
+    fn fonts_came_from(&self, all_open_files: bool, cx: &App) -> String {
+        let mut args = FluentArgs::new();
+        args.set("arg1", "\\fn");
+        if all_open_files {
+            return self.tr_fmt("fonts-from-the-styles-and-tags-54c14d91", &args, cx);
+        }
+        let file = self.workspace.as_ref().and_then(|workspace| {
+            let workspace = workspace.read(cx);
+            workspace.name(workspace.active_document()?)
+        });
+        args.set("arg2", file.unwrap_or_default());
+        self.tr_fmt("fonts-from-the-styles-and-tags-9aafa76e", &args, cx)
     }
 
     fn collect_target_documents(

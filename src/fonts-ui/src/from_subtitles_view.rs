@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
@@ -10,13 +9,13 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality, ToastHandle,
-    ToastLevel, WorkspaceHandle,
+    AppDialog, DialogContent, DialogWindowSpec, I18nHandle, LocaleChanged, Modality,
+    WorkspaceHandle,
     controls::{
         Button, CONTROL_HEIGHT, CheckBox, ComboPopupList, ControlColours, FieldLook, field_frame,
         paint_chevron, rgba,
     },
-    dialog_body, dialog_window_handle, show_dialog_window,
+    dialog_body, dialog_window_handle, post_notice, show_dialog_window,
 };
 
 use crate::catalog_window::FontsFromSubtitlesState;
@@ -87,19 +86,7 @@ impl FontsFromSubtitlesView {
         let Some(outcome) = self.state.update(cx, |st, cx| st.accept(cx)) else {
             return;
         };
-        let mut parts = outcome.notice.splitn(3, '|');
-        let _title = parts.next();
-        let body = parts.next().unwrap_or_default().to_owned();
-        if let Some(toasts) = cx.try_global::<ToastHandle>().map(|h| h.0.clone()) {
-            let level = if outcome.saved {
-                ToastLevel::Info
-            } else {
-                ToastLevel::Warning
-            };
-            toasts.update(cx, |host, cx| {
-                host.push(level, body, Some(Duration::from_secs(5)), cx);
-            });
-        }
+        post_notice(cx, outcome.notice);
         if let Some(on_added) = self.on_added.take() {
             on_added(outcome.catalog_name, cx);
         }

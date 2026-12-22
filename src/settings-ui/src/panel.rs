@@ -799,6 +799,7 @@ pub fn register_settings_ui(cx: &mut App) -> Subscription {
         hikari_shell::install_settings_file_sync(settings, cx);
     }
     crate::file_notices::post_settings_file_problems(cx);
+    crate::open_notices::note_removed_rules(cx);
 
     if cx.has_global::<AppLinkRouter>() {
         cx.update_global::<AppLinkRouter, _>(|router, _| {

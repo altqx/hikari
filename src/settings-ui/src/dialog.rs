@@ -14,6 +14,7 @@ use hikari_shell::{
     SettingsTab, dialog_body, dialog_window_handle, show_dialog_window,
 };
 
+use crate::open_notices::warn_of_missing_conversion_style;
 use crate::panel::SettingsPanelView;
 
 pub const SETTINGS_DIALOG_ID: &str = "settings";
@@ -206,6 +207,7 @@ pub fn open_settings_page(page_id: &str, project: bool, cx: &mut App) {
 }
 
 fn open_settings_with(step: Option<PanelStep>, cx: &mut App) {
+    warn_of_missing_conversion_style(cx);
     let open = dialog_window_handle(SETTINGS_DIALOG_ID, cx).zip(
         cx.try_global::<OpenSettingsDialog>()
             .and_then(|open| open.0.upgrade()),
