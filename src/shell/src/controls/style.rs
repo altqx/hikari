@@ -1,4 +1,7 @@
-use gpui::{App, Bounds, BoxShadow, Hsla, PathBuilder, Pixels, Point, Rgba, Window, point, px};
+use gpui::{
+    App, Bounds, BoxShadow, Div, Hsla, PathBuilder, Pixels, Point, Rgba, Window, div, point,
+    prelude::*, px,
+};
 use hikari_theme::{Colour, ResolvedTheme, UiFont};
 
 use crate::theme_bridge::{active_theme, colour_to_rgba};
@@ -145,15 +148,19 @@ pub fn darker(colour: Colour, factor: f32) -> Colour {
     Colour::from_rgba(to(r), to(g), to(b), colour.a())
 }
 
-/// Qt's 1 px focus ring drawn just outside the control, following its corner radius.
-pub fn focus_ring(colours: &ControlColours) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: Hsla::from(rgba(colours.focus)),
-        offset: point(px(0.0), px(0.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(1.0),
-        inset: false,
-    }]
+/// qt-final's `FocusFrame`: a 1 px outline just outside a control whose own border is `border` wide.
+/// Add it as the control's child.
+pub fn focus_outline(radius: f32, border: f32, colours: &ControlColours) -> Div {
+    let outside = px(-(border + 1.0));
+    div()
+        .absolute()
+        .top(outside)
+        .bottom(outside)
+        .left(outside)
+        .right(outside)
+        .rounded(px(if radius > 0.0 { radius + 1.0 } else { 0.0 }))
+        .border_1()
+        .border_color(rgba(colours.focus))
 }
 
 /// The 8-ring soft shadow of qt-final's `PopoverBackground`.

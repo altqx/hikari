@@ -11,7 +11,7 @@ publish.workspace = true
 layer = "L1"
 
 [features]
-vcpkg = ["dep:hikari-media-helper", "dep:hikari-media-protocol", "dep:hikari-seams"]
+vcpkg = ["dep:hikari-helper-framing", "dep:hikari-media-helper", "dep:hikari-media-protocol", "dep:hikari-seams"]
 
 [lib]
 test = false
@@ -20,6 +20,11 @@ doctest = false
 [[bin]]
 name = "hikari-media-helper"
 path = "src/bin/hikari-media-helper.rs"
+required-features = ["vcpkg"]
+
+[[bin]]
+name = "hikari-media-helper-held"
+path = "src/bin/hikari-media-helper-held.rs"
 required-features = ["vcpkg"]
 
 [[test]]
@@ -48,6 +53,7 @@ path = "tests/indexed_source_tests.rs"
 required-features = ["vcpkg"]
 
 [dependencies]
+hikari-helper-framing = { workspace = true, optional = true }
 hikari-media-helper = { workspace = true, optional = true }
 hikari-media-protocol = { workspace = true, optional = true }
 hikari-seams = { workspace = true, optional = true }

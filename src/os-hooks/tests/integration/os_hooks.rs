@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -7,8 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hikari_os_hooks::{
     AcquireOutcome, CrashGuard, InstanceEndpoint, SingleInstancePayload, acquire_or_forward,
-    discover_pending_dumps, run_crash_monitor_server_with_poll_timeout, session_scope_key,
-    write_panic_record,
+    discover_pending_dumps, run_crash_monitor_server, session_scope_key, write_panic_record,
 };
 
 fn unique_temp_dir(tag: &str) -> PathBuf {
@@ -87,47 +86,65 @@ fn single_instance_primary_receives_forwarded_launches_and_wakes() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn attach_to_monitor(socket: &Path) -> CrashGuard {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match CrashGuard::attach_to_server(socket, None) {
+            Ok(guard) => return guard,
+            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
+            Err(err) => panic!("failed to attach to crash monitor: {err}"),
+        }
+    }
+}
+
+#[test]
+fn crash_monitor_ends_when_the_app_does_even_with_a_client_attached() {
+    let dir = unique_temp_dir("crash-app-ends");
+    let socket = dir.join("crash.sock");
+    let (app_input, app) = std::io::pipe().expect("app pipe");
+    let stop = Arc::new(AtomicBool::new(false));
+    let (socket_srv, dumps, stop_srv) = (socket.clone(), dir.join("dumps"), Arc::clone(&stop));
+    let server_thread =
+        thread::spawn(move || run_crash_monitor_server(&socket_srv, &dumps, &stop_srv, app_input));
+    let guard = attach_to_monitor(&socket);
+    assert!(!stop.load(Ordering::Acquire));
+
+    drop(app);
+    server_thread
+        .join()
+        .expect("join monitor thread")
+        .expect("monitor exits cleanly");
+    assert!(stop.load(Ordering::Acquire));
+    drop(guard);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn crash_monitor_round_trip_and_pending_dump_discovery() {
     let dir = unique_temp_dir("crash");
     let socket = dir.join("crash.sock");
     let dumps = dir.join("dumps");
 
-    let poll_timeout = Duration::from_secs(5);
+    let (app_input, app) = std::io::pipe().expect("app pipe");
     let stop = Arc::new(AtomicBool::new(false));
     let stop_srv = Arc::clone(&stop);
     let socket_srv = socket.clone();
     let dumps_srv = dumps.clone();
     let server_thread = thread::spawn(move || {
-        run_crash_monitor_server_with_poll_timeout(&socket_srv, &dumps_srv, &stop_srv, poll_timeout)
+        run_crash_monitor_server(&socket_srv, &dumps_srv, &stop_srv, app_input)
     });
+    let guard = attach_to_monitor(&socket);
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let guard = loop {
-        match CrashGuard::attach_to_server(&socket, None) {
-            Ok(g) => break g,
-            Err(_) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
-            Err(err) => panic!("failed to attach to crash monitor: {err}"),
-        }
-    };
-    guard.ping().expect("ping crash monitor");
-
-    let drop_start = Instant::now();
     drop(guard);
     server_thread
         .join()
         .expect("join monitor thread")
         .expect("monitor exits cleanly");
-    let elapsed = drop_start.elapsed();
     assert!(
         stop.load(Ordering::Acquire),
         "MSG_SHUTDOWN must set the server stop flag"
     );
-    let max_shutdown = poll_timeout / 2;
-    assert!(
-        elapsed < max_shutdown,
-        "clean monitor shutdown took {elapsed:?}, expected < {max_shutdown:?} (poll timeout {poll_timeout:?})"
-    );
+    drop(app);
     #[cfg(unix)]
     assert!(
         !socket.exists(),
