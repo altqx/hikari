@@ -3822,6 +3822,7 @@ dependencies = [
  "hikari-editor-core",
  "hikari-ffms2",
  "hikari-font-sys",
+ "hikari-fonts",
  "hikari-fonts-ui",
  "hikari-hotkeys",
  "hikari-hunspell",

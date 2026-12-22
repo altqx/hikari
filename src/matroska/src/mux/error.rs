@@ -118,14 +118,38 @@ pub enum TrackFlag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MuxMismatch {
     CouldNotCheck(MuxError),
-    Title { expected: String, found: String },
-    TrackCount { expected: usize, found: usize },
-    Track { number: usize, what: TrackMismatch },
-    AttachmentMissing { name: String },
-    AttachmentDiffers { name: String },
-    AttachmentNotLeftOut { name: String },
-    EditionCount { expected: usize, found: usize },
-    Edition { number: usize },
+    Title {
+        expected: String,
+        found: String,
+    },
+    TrackCount {
+        expected: usize,
+        found: usize,
+    },
+    Track {
+        number: usize,
+        what: TrackMismatch,
+    },
+    AttachmentMissing {
+        name: String,
+    },
+    AttachmentDiffers {
+        name: String,
+    },
+    AttachmentNotLeftOut {
+        name: String,
+    },
+    EditionCount {
+        expected: usize,
+        found: usize,
+    },
+    Edition {
+        number: usize,
+    },
+    /// The track looks different with only the file's own fonts.
+    Fonts {
+        number: usize,
+    },
     InputHash,
 }
 

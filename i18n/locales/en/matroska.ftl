@@ -156,7 +156,22 @@ matroska-mux-done = { $file } is ready
 matroska-mux-done-with-warnings = { $file } is ready, with warnings from MKVToolNix
 matroska-mux-failed = { $file } was not made
 matroska-mux-partial-kept = The unfinished file was kept, and nothing was replaced.
+matroska-mux-fonts-checking = Checking the fonts…
 matroska-mux-fonts-not-checked = Fonts weren’t checked. The MKV keeps the fonts the video already has.
+matroska-mux-fonts-none-used = no fonts used
+matroska-mux-fonts-left-out = A font the subtitles use is left out
+matroska-mux-fonts-look-different = The subtitles look different with only these fonts
+matroska-mux-fonts-show = Show
+matroska-mux-fonts-hide = Hide
+matroska-mux-font-not-on-this-computer = Not on this computer
+matroska-mux-font-drawn-with-another = Drawn with another font
+matroska-mux-font-has-no-characters = Has no { $characters }
+matroska-mux-font-unused = Unused
+matroska-mux-font-restricted = Its licence doesn’t allow embedding
+matroska-mux-font-in-the-video = In the video
+matroska-mux-font-for-subtitles = For subtitles
+matroska-mux-error-no-renderer = The subtitle renderer isn’t available.
+matroska-mux-check-fonts = Track { $number } looks different with only the fonts in the file.
 matroska-mux-from-this-file = This file
 matroska-mux-from-an-earlier-mux = From an earlier mux · replaced
 matroska-mux-chapters-need-hss = Convert to .hss to keep chapters with the subtitles
@@ -234,3 +249,9 @@ matroska-mux-language-uk = Ukrainian
 matroska-mux-language-vi = Vietnamese
 matroska-mux-language-zh-hans = Chinese (Simplified)
 matroska-mux-language-zh-hant = Chinese (Traditional)
+
+matroska-mux-fonts-without-characters =
+    { $count ->
+        [one] { $count } font lacks characters
+       *[other] { $count } fonts lack characters
+    }

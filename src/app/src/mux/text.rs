@@ -1,8 +1,10 @@
 use std::path::Path;
 
 use gpui::{App, SharedString};
+use hikari_fonts::FontError;
 use hikari_matroska::mux::{MuxError, MuxMismatch, TrackFlag, TrackMismatch, TrackType};
 
+use super::fonts::FontCheckError;
 use crate::lifecycle::dialog_window::{tr, tr_args};
 
 fn name(file: &Path) -> String {
@@ -74,6 +76,16 @@ pub(super) fn error(error: &MuxError, cx: &App) -> SharedString {
     }
 }
 
+pub(super) fn font_error(why: &FontCheckError, cx: &App) -> SharedString {
+    match why {
+        FontCheckError::Mux(why) => error(why, cx),
+        FontCheckError::Renderer(FontError::RendererUnavailable) => {
+            tr(cx, "matroska-mux-error-no-renderer")
+        }
+        FontCheckError::Renderer(why) => SharedString::from(why.to_string()),
+    }
+}
+
 pub(super) fn track_type(kind: TrackType) -> &'static str {
     match kind {
         TrackType::Video => "matroska-mux-type-video",
@@ -138,6 +150,11 @@ pub(super) fn mismatch(mismatch: &MuxMismatch, cx: &App) -> SharedString {
         MuxMismatch::Edition { number } => tr_args(
             cx,
             "matroska-mux-check-edition",
+            &[("number", number.to_string())],
+        ),
+        MuxMismatch::Fonts { number } => tr_args(
+            cx,
+            "matroska-mux-check-fonts",
             &[("number", number.to_string())],
         ),
         MuxMismatch::InputHash => tr(cx, "matroska-mux-check-input-hash"),
