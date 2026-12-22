@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -21,7 +22,9 @@ use super::dialog_window::{
     BODY_TEXT_PX, body_text, danger_button, default_button, field_box, footer, icon, open_hosted,
     palette, plain_button, scroll_list, tr, tr_args, tr_count,
 };
-use super::saving::{confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as};
+use super::saving::{
+    confirm_over_disk, confirm_script_info, pick_save_path, save_all, save_as, tab_title,
+};
 use crate::document_commands::{SaveFailure, close_document, document_to_save, try_save_document};
 use crate::tab_media::carry_tab_media;
 
@@ -41,17 +44,82 @@ enum CloseKind {
 
 /// The `UnsavedChanges.qml` wording for a review another command asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Wording {
+pub(crate) enum Wording {
     All,
     Files,
     Open,
     Tab,
 }
 
-/// The command `documents.review_close` runs once its review lets the close through.
-struct PendingCommand(String);
+type Step = Box<dyn FnOnce(&mut App)>;
 
-impl Global for PendingCommand {}
+/// What a review for something other than closing runs once it lets that through.
+struct PendingStep(Step);
+
+impl Global for PendingStep {}
+
+#[derive(Default)]
+struct WaitingSteps(VecDeque<Step>);
+
+impl Global for WaitingSteps {}
+
+fn is_reviewing(cx: &App) -> bool {
+    cx.has_global::<PendingStep>()
+        || super::dialog_window::is_open(QUESTION, cx)
+        || super::dialog_window::is_open(REVIEW, cx)
+}
+
+/// Runs `step` now, or once the open question about unsaved files is answered.
+pub(crate) fn after_review(step: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    if is_reviewing(cx) {
+        let waiting = &mut cx.default_global::<WaitingSteps>().0;
+        waiting.push_back(Box::new(step));
+    } else {
+        step(cx);
+    }
+}
+
+fn run_waiting(cx: &mut App) {
+    cx.defer(|cx| {
+        while !is_reviewing(cx) {
+            let Some(step) = cx.default_global::<WaitingSteps>().0.pop_front() else {
+                return;
+            };
+            step(cx);
+        }
+    });
+}
+
+/// Asks about the listed documents with unsaved changes, then runs `then`; Cancel drops it.
+/// Gives how many it asks about.
+pub(crate) fn review_then(
+    listed: &[DocumentId],
+    wording: Wording,
+    then: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) -> usize {
+    let docs: Vec<Unsaved> = unsaved_documents(cx)
+        .into_iter()
+        .filter(|doc| listed.contains(&doc.id))
+        .collect();
+    let count = docs.len();
+    if count == 0 {
+        then(cx);
+    } else {
+        cx.set_global(PendingStep(Box::new(then)));
+        review(CloseKind::Command(wording), docs, cx);
+    }
+    count
+}
+
+#[cfg(test)]
+pub(crate) fn answer_review(lets_through: bool, cx: &mut App) {
+    if lets_through {
+        finish_close(CloseKind::Command(Wording::Open), cx);
+    } else {
+        cancel_close(cx);
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Unsaved {
@@ -164,13 +232,6 @@ fn words(kind: CloseKind, n: usize, name: &str, cx: &App) -> Words {
     }
 }
 
-pub(super) fn document_title(destination: Option<&std::path::Path>, cx: &App) -> String {
-    destination
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
-}
-
 /// The open documents Save all writes.
 pub(super) fn edited_documents(cx: &mut App) -> Vec<Unsaved> {
     commit_pending_edits(cx);
@@ -212,7 +273,7 @@ fn describe(documents: &[DocumentId], cx: &App) -> Vec<Unsaved> {
             let destination = ws.destination(id);
             Unsaved {
                 id,
-                title: document_title(destination, cx),
+                title: tab_title(id, cx),
                 folder: destination
                     .and_then(|p| p.parent())
                     .map(|p| p.display().to_string())
@@ -288,9 +349,10 @@ fn finish_close(kind: CloseKind, cx: &mut App) {
             CloseKind::New(id) => replace_with_new(id, cx),
             CloseKind::Session => super::session::apply_pending(cx),
             CloseKind::Window(shell) => discard_window(shell, cx),
-            CloseKind::Command(_) => run_pending_command(cx),
+            CloseKind::Command(_) => run_pending_step(cx),
             CloseKind::Quit => super::updates_ui::quit(cx),
         }
+        run_waiting(cx);
     });
 }
 
@@ -302,13 +364,10 @@ fn discard_window(shell: WindowId, cx: &mut App) {
     crate::windows::remove(shell, cx);
 }
 
-fn run_pending_command(cx: &mut App) {
-    if !cx.has_global::<PendingCommand>() {
-        return;
-    }
-    let then = cx.remove_global::<PendingCommand>().0;
-    if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
-        save_failed(&err, cx);
+fn run_pending_step(cx: &mut App) {
+    if cx.has_global::<PendingStep>() {
+        let PendingStep(step) = cx.remove_global::<PendingStep>();
+        step(cx);
     }
 }
 
@@ -320,10 +379,15 @@ fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         .filter(|t| !t.is_empty())
         .ok_or_else(|| CommandError::Execution("review_close needs a \"then\" command".into()))?
         .to_owned();
-    let listed: Vec<u64> = args
+    let listed: Vec<DocumentId> = args
         .get("documents")
         .and_then(Value::as_array)
-        .map(|ids| ids.iter().filter_map(Value::as_u64).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_u64)
+                .map(DocumentId)
+                .collect()
+        })
         .unwrap_or_default();
     let wording = match args.get("kind").and_then(Value::as_str) {
         Some("all") => Wording::All,
@@ -331,24 +395,36 @@ fn review_close(args: &Value, cx: &mut App) -> Result<Value, CommandError> {
         Some("tab" | "close") => Wording::Tab,
         _ => Wording::Open,
     };
-    let docs: Vec<Unsaved> = unsaved_documents(cx)
-        .into_iter()
-        .filter(|doc| listed.contains(&doc.id.0))
-        .collect();
-    let count = docs.len();
-    cx.set_global(PendingCommand(then));
-    if count == 0 {
-        run_pending_command(cx);
-    } else {
-        review(CloseKind::Command(wording), docs, cx);
+    let run = move |cx: &mut App| {
+        if let Err(err) = CommandRegistry::dispatch_global(&then, &json!({}), None, cx) {
+            save_failed(&err, cx);
+        }
+    };
+    if is_reviewing(cx) {
+        after_review(
+            move |cx| {
+                review_then(&listed, wording, run, cx);
+            },
+            cx,
+        );
+        return Ok(json!({ "waiting": true }));
     }
-    Ok(json!({ "unsaved": count }))
+    Ok(json!({ "unsaved": review_then(&listed, wording, run, cx) }))
+}
+
+/// Whether the question about unsaved files before a quit is open.
+pub(crate) fn is_quit_review_open(cx: &App) -> bool {
+    use super::dialog_window::hosted_view;
+    hosted_view::<CloseQuestion>(QUESTION, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
+        || hosted_view::<CloseReview>(REVIEW, cx).map(|v| v.read(cx).kind) == Some(CloseKind::Quit)
 }
 
 fn cancel_close(cx: &mut App) {
-    if cx.has_global::<PendingCommand>() {
-        cx.remove_global::<PendingCommand>();
+    crate::launch_handover::quit_cancelled(cx);
+    if cx.has_global::<PendingStep>() {
+        cx.remove_global::<PendingStep>();
     }
+    run_waiting(cx);
     if let Some(ui) = super::updates_ui::updates(cx) {
         ui.update(cx, |ui, cx| ui.cancel_restart(cx));
     }

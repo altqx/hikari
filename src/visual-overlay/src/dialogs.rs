@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::App;
 use hikari_seams::Timecodes;
 use hikari_shell::{
-    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, UserGuideRouter, guide_url,
+    GuideSurface, MediaSessionHandle, ServiceRegistryGlobal, guide_url, open_guide,
 };
 use hikari_visual_tools::{
     AllTagsEdition, Family, LegacyTimebase, OrgMode, PerspectiveTextMeasure, PowerPinProblem,
@@ -518,13 +518,8 @@ impl VisualToolGuideState {
         }
     }
 
-    /// Opens the tool's online guide URL via [`UserGuideRouter`] if installed.
     pub fn open_online_guide(&self, cx: &App) -> String {
-        if let Some(router) = cx.try_global::<UserGuideRouter>() {
-            router.open_surface(GuideSurface::Panel, family_guide_id(self.family))
-        } else {
-            self.guide_url.clone()
-        }
+        open_guide(GuideSurface::Panel, family_guide_id(self.family), cx)
     }
 }
 

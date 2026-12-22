@@ -21,7 +21,6 @@ use hikari_shell::{SettingsPageId, SettingsTab, active_theme};
 
 use crate::control_specs::{ChoiceLabel, NumberSpec, choice_labels, number_spec};
 use crate::panel::{SettingsPanelView, VisibleSettingRow};
-use crate::project_pages::PROJECT_PAGE_IDS;
 use crate::renderers::{renderer_label, subtitle_renderers};
 use crate::shortcuts_page::ShortcutsPageView;
 use crate::sidebar::{SidebarEntryKind, parent_page_of};
@@ -71,17 +70,32 @@ fn label_text(
     }
 }
 
+pub(crate) type SaveTyped =
+    Rc<dyn Fn(&mut SettingsPanelView, &str, &mut Context<SettingsPanelView>)>;
+
 pub(crate) struct RowInput {
     field: Entity<InputState>,
     shown: Option<String>,
+    save: SaveTyped,
 }
 
 impl RowInput {
-    pub(crate) fn new(field: &Entity<InputState>, shown: &str) -> Self {
+    pub(crate) fn typed(&self, cx: &App) -> SharedString {
+        self.field.read(cx).value()
+    }
+
+    pub(crate) fn new(field: &Entity<InputState>, shown: &str, save: SaveTyped) -> Self {
         Self {
             field: field.clone(),
             shown: Some(shown.to_owned()),
+            save,
         }
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<(SaveTyped, SharedString)> {
+        let typed = self.typed(cx);
+        let shown = self.shown.as_deref()?;
+        (typed.as_ref() != shown).then(|| (Rc::clone(&self.save), typed))
     }
 }
 
@@ -198,6 +212,13 @@ impl SettingsPanelView {
         Some(field)
     }
 
+    pub(crate) fn save_typed_fields(&mut self, cx: &mut Context<Self>) {
+        let unsaved: Vec<_> = self.inputs.values().filter_map(|i| i.unsaved(cx)).collect();
+        for (save, typed) in unsaved {
+            save(self, &typed, cx);
+        }
+    }
+
     pub(crate) fn show_stored_value(&mut self, key: &str) {
         if let Some(input) = self.inputs.get_mut(key) {
             input.shown = None;
@@ -224,19 +245,21 @@ impl SettingsPanelView {
             state
         });
         let id = setting.to_owned();
+        let save: SaveTyped = Rc::new(move |this, text, cx| this.commit_input(&id, kind, text, cx));
+        let on_leave = Rc::clone(&save);
         let sub = cx.subscribe_in(
             &state,
             window,
             move |this, state, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    let text = state.read(cx).value().to_string();
-                    this.commit_input(&id, kind, &text, cx);
+                    let text = state.read(cx).value();
+                    on_leave(this, &text, cx);
                 }
             },
         );
         self.input_subscriptions.push(sub);
         self.inputs
-            .insert(setting.to_owned(), RowInput::new(&state, current));
+            .insert(setting.to_owned(), RowInput::new(&state, current, save));
         state
     }
 
@@ -902,19 +925,18 @@ impl SettingsPanelView {
     }
 
     pub(crate) fn scroll_to_active_section(&self, cx: &App) {
-        if self.page_state.read(cx).tab == SettingsTab::Project
-            && let Some(index) = PROJECT_PAGE_IDS
-                .iter()
-                .map(|p| (*p).to_owned())
-                .chain(
-                    crate::project_pages::extra_project_pages(cx)
-                        .into_iter()
-                        .map(|id| id.as_str().to_owned()),
-                )
-                .position(|p| p == self.active_page)
-        {
-            self.content_scroll.scroll_to_top_of_item(index);
-            return;
+        if self.page_state.read(cx).tab == SettingsTab::Project {
+            let column = self.project_column_ids(cx);
+            let position = |id: &str| column.iter().position(|shown| shown == id);
+            if let Some(index) = self
+                .active_section
+                .as_deref()
+                .and_then(position)
+                .or_else(|| position(&self.active_page))
+            {
+                self.content_scroll.scroll_to_top_of_item(index);
+                return;
+            }
         }
         let Some(section) = self.active_section.as_deref() else {
             self.content_scroll
@@ -1036,7 +1058,9 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves(cx: &mut TestAppContext) {
+    fn number_rows_keep_what_was_typed_or_stepped_when_focus_leaves_or_the_window_closes(
+        cx: &mut TestAppContext,
+    ) {
         cx.update(|cx| {
             hikari_dock::init(cx);
             ensure_theme_initialized(cx);
@@ -1087,5 +1111,13 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(stored(every, cx), before + 1));
+
+        cx.update(|window, cx| {
+            let kept = field(&panel, kept, cx);
+            kept.update(cx, |input, cx| input.set_value("12", window, cx));
+            assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 9);
+            panel.update(cx, |panel, cx| panel.save_typed_fields(cx));
+            assert_eq!(stored(ids::AUTOSAVE_MAX_FILES, cx), 12);
+        });
     }
 }

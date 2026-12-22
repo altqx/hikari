@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext, KeyDownEvent,
-    Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
+    AnyWindowHandle, App, Context, FocusHandle, Global, InteractiveElement, KeyBinding, KeyContext,
+    KeyDownEvent, Keystroke, ModifiersChangedEvent, Subscription, Window, WindowId,
 };
 use serde_json::Value;
 
@@ -83,6 +83,8 @@ pub(crate) fn install_menu_key_interceptor(cx: &mut App) {
     ]);
 }
 
+const USER_GUIDE_COMMAND: &str = "GLOBAL_HELP";
+
 fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<String> {
     let resolve_in = |keymap: &Keymap| {
         keymap
@@ -98,6 +100,12 @@ fn resolve(ks: &Keystroke, key_ctx: KeyDispatchContext, cx: &App) -> Option<Stri
         Some(handle) => resolve_in(handle.0.read(cx).keymap()),
         None => resolve_in(&Keymap::with_defaults()),
     }
+}
+
+/// Whether `keystroke` is the user's shortcut for Help > User guide, in any window.
+pub fn is_user_guide_key(keystroke: &Keystroke, window: &Window, cx: &App) -> bool {
+    let key_ctx = key_dispatch_context(&window.context_stack(), cx);
+    resolve(keystroke, key_ctx, cx).as_deref() == Some(USER_GUIDE_COMMAND)
 }
 
 /// Whether a menu of `window` is open and takes the keys.
@@ -149,24 +157,42 @@ fn menu_intercept(ks: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
     false
 }
 
-fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+fn shortcut_command(event: &KeyDownEvent, window: &Window, cx: &App) -> Option<String> {
     if records_keys(window) {
-        return false;
+        return None;
     }
     let key_ctx = key_dispatch_context(&window.context_stack(), cx);
-    let Some(id) = resolve(&event.keystroke, key_ctx, cx) else {
+    let id = resolve(&event.keystroke, key_ctx, cx)?;
+    cx.try_global::<CommandRegistry>()?
+        .has_handler(&id)
+        .then_some(id)
+}
+
+fn dispatch_shortcut(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let Some(id) = shortcut_command(event, window, cx) else {
         return false;
     };
-    if !cx
-        .try_global::<CommandRegistry>()
-        .is_some_and(|reg| reg.has_handler(&id))
-    {
-        return false;
-    }
     if CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx).is_ok() {
         note_command_use(&id, CommandVia::Key, cx);
     }
     true
+}
+
+/// Runs a shortcut pressed in a floated panel's window in the main window it belongs to.
+pub fn dispatch_floating_shortcut(
+    event: &KeyDownEvent,
+    main_window: AnyWindowHandle,
+    floating_window: &Window,
+    cx: &mut App,
+) -> bool {
+    let Some(id) = shortcut_command(event, floating_window, cx) else {
+        return false;
+    };
+    main_window
+        .update(cx, |_, window, cx| {
+            let _ = CommandRegistry::dispatch_global(&id, &Value::Null, Some(window), cx);
+        })
+        .is_ok()
 }
 
 fn show_mnemonics(event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App) {

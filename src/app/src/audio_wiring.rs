@@ -493,7 +493,7 @@ pub(crate) fn open_audio_of_video(video: &Path, cx: &mut App) {
     decode_in_background(PathBuf::from(audio), close_audio, cx);
 }
 
-fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
+pub(crate) fn decode_in_background(path: PathBuf, on_failure: fn(&mut App), cx: &mut App) {
     let (request, index_file) = begin_open(cx);
     cx.spawn(async move |cx| {
         let decode_path = path.clone();

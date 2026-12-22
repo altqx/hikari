@@ -12,7 +12,7 @@ use hikari_shell::controls::{
 };
 use hikari_shell::{
     DialogContent, DialogWindowHandle, DialogWindowSpec, I18nHandle, active_theme,
-    open_dialog_window,
+    is_user_guide_key, open_dialog_window,
 };
 use hikari_theme::{Colour, IconBridge, UiFont};
 
@@ -520,6 +520,11 @@ pub(crate) fn dialog_chrome(
         .track_focus(focus)
         .key_context("HikariDialog")
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if is_user_guide_key(&event.keystroke, window, cx) {
+                super::open_user_guide(Some(&*window), cx);
+                cx.stop_propagation();
+                return;
+            }
             match event.keystroke.key.as_str() {
                 "escape" => on_escape(window, cx),
                 "enter" if root_focus.is_focused(window) => on_enter(window, cx),

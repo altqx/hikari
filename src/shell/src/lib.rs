@@ -20,6 +20,7 @@ pub mod dynamic_menu;
 pub mod editbox_selection;
 pub mod edited_caret;
 pub mod file_dialog;
+pub mod file_drop;
 pub mod focus;
 pub mod font_catalog_bar;
 pub mod font_family_box;
@@ -87,7 +88,7 @@ pub use command_needs::{Need, needs_met};
 pub use commands::{
     AvailabilityProbe, CheckedProbe, CommandAvailability, CommandDescriptor, CommandError,
     CommandHandler, CommandId, CommandObserver, CommandRegistry, CommandVia, KeyDispatchContext,
-    floating_panel_key_handler, note_command_use, on_command_use,
+    note_command_use, on_command_use,
 };
 pub use crash_scrub::{CrashScrubber, NamesProvider, TextsKey, TextsKeyProvider, TextsProvider};
 pub use current_misspell::{CurrentMisspell, CurrentMisspellGlobal, set_current_misspell};
@@ -112,9 +113,11 @@ pub use file_dialog::{
     OpenFolderRequest, SaveFileRequest, SaveTargetCallback, VIDEO_EXTENSIONS, all_files_filter,
     audio_filters, confirm_completed_name, ensure_default_extension, filter_matching_paths,
     is_video_extension, keyframes_filters, lyrics_filters, path_to_file_url, picker_folder,
-    session_load_filters, session_save_filters, subtitles_filters, text_filters, timecodes_filters,
-    video_file_patterns, video_filters, with_picker_folder,
+    picker_start_folder, remember_picker_folder, session_load_filters, session_save_filters,
+    subtitles_filters, text_filters, timecodes_filters, video_file_patterns, video_filters,
+    with_picker_folder,
 };
+pub use file_drop::{accept_file_drops, file_drop_area};
 pub use font_catalog_bar::{
     FontCatalogBarFonts, FontCatalogBarFontsChanged, FontCatalogBarHandle, FontCatalogBarProvider,
     FontCatalogBarRegistry, build_font_catalog_bar, register_font_catalog_bar_provider,
@@ -125,9 +128,8 @@ pub use fonts::{
     is_supported_font_path,
 };
 pub use guide::{
-    GUIDE_HOME_PATH, GUIDE_HOME_URL, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface,
-    GuideUrlOpener, UserGuideRouter, guide_links, guide_page, guide_surface_name, guide_url,
-    has_guide_page,
+    GUIDE_HOME_PATH, GUIDE_LINKS, GUIDE_SITE_URL, GuideLink, GuideSurface, guide_links, guide_page,
+    guide_surface_name, guide_url, has_guide_page, open_guide,
 };
 pub use hikari_editor_core::TagColour;
 pub use hikari_theme::{
@@ -153,8 +155,9 @@ pub use inline_overlay::{
 };
 pub use key_router::{
     AUDIO_KEY_CONTEXT, EDITOR_KEY_CONTEXT, GRID_KEY_CONTEXT, NODE_GRAPH_KEY_CONTEXT,
-    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, keep_shell_keys_reachable,
-    key_dispatch_context, menu_is_open, route_shell_keys,
+    RECORDS_KEYS_CONTEXT, TEXT_INPUT_KEY_CONTEXT, VIDEO_KEY_CONTEXT, dispatch_floating_shortcut,
+    is_user_guide_key, keep_shell_keys_reachable, key_dispatch_context, menu_is_open,
+    route_shell_keys,
 };
 pub use keymap::{
     CaptureRefusal, CommandsByKind, CustomShortcutKind, HotkeyBinding, HotkeyCapture, HotkeyKey,
@@ -180,7 +183,7 @@ pub use menu_bar::{
     ParsedLabel, RenderedMenuRow, TopMenu, menu_row_colours, parse_mnemonic,
 };
 pub use menu_data::{LAYOUT_PRESETS, default_menu_bar, layout_menu_items};
-pub use menu_help::{MenuHelp, menu_help, menu_help_text};
+pub use menu_help::menu_help_text;
 pub use menu_hosts::{
     MenuHosts, ShowFocusedContextMenu, context_menu_for, dialog_host_for, dismiss_menus,
     menu_bar_for, show_context_menu, show_dialog, update_context_menu,
@@ -200,8 +203,9 @@ pub use overlays::{
     LastDialogAnswer, MAX_DIALOG_MEMORY, MAX_TOASTS, Modality, NamedDialogValues, SheetHost,
     SheetHostEvent, SheetSide, SheetSpec, ToastAction, ToastButton, ToastHost, ToastHostEvent,
     ToastItem, ToastLevel, accepted_dialog_value, cancel_answer, clamp_popup_origin,
-    dialog_value_type, filled_by_name, initial_dialog_result, is_question, last_dialog_answer,
-    named_dialog_values, open_dialog_window, replayed_answer, safe_prefill, same_dialog,
+    dialog_value_type, filled_by_name, initial_dialog_result, is_modal_dialog_open, is_question,
+    last_dialog_answer, named_dialog_values, open_dialog_window, replayed_answer, safe_prefill,
+    same_dialog,
 };
 pub use panel::{
     DockPanelEntry, DockPanelMeta, DockPlacement, PanelAction, PanelActionHandler, PanelApi,
@@ -340,9 +344,6 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     if !cx.has_global::<AppLinkRouter>() {
         cx.set_global(AppLinkRouter::new());
     }
-    if !cx.has_global::<UserGuideRouter>() {
-        cx.set_global(UserGuideRouter::new());
-    }
     if !cx.has_global::<ShellPreferences>() {
         cx.set_global(ShellPreferences::default());
     }
@@ -355,6 +356,7 @@ pub fn install_shell_globals(cx: &mut gpui::App) {
     }
     if !cx.has_global::<controls::ControlKeysBound>() {
         controls::bind_control_keys(cx);
+        hikari_dock::set_tab_focus_marker(controls::mark_focused_as_tab, cx);
         cx.set_global(controls::ControlKeysBound);
         popup_kit::install_prompt_builder(cx);
         if cfg!(debug_assertions) && std::env::var_os(controls::CONTROL_GALLERY_ENV).is_some() {

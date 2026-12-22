@@ -85,6 +85,7 @@ hikari-task-pool.workspace = true
 hikari-text-encoding = { path = "../text-encoding" }
 hikari-telemetry = { path = "../telemetry" }
 image = { workspace = true, features = ["png"] }
+hikari-text-services.workspace = true
 hikari-theme.workspace = true
 hikari-tools = { path = "../tools" }
 hikari-tools-ui = { path = "../tools-ui" }

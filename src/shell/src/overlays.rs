@@ -27,11 +27,12 @@ use crate::dialog_frame::{
     replace_dialog_geometry, restored_dialog_rect,
 };
 use crate::dynamic_menu::fill_open_submenus;
-use crate::guide::{GuideSurface, UserGuideRouter, has_guide_page};
+use crate::guide::{GuideSurface, has_guide_page, open_guide};
 use crate::i18n_layout::LocaleDirectionExt as _;
+use crate::key_router::is_user_guide_key;
 use crate::keymap::{Keymap, KeymapHandle, open_shortcut_gesture};
 use crate::menu_bar::{MenuItem, RenderedMenuRow};
-use crate::menu_help::set_menu_help;
+use crate::menu_help::clear_menu_help;
 use crate::menu_hosts::register_context_menu;
 use crate::menu_popup::{
     MENU_ROW_HEIGHT, MenuAnchor, MenuKeyOutcome, MenuNav, MenuPopupHost, MenuPopupProps, RowAction,
@@ -885,6 +886,14 @@ pub(crate) fn any_dialog_host(cx: &gpui::App) -> Option<Entity<DialogHost>> {
     hosts.values().find_map(WeakEntity::upgrade)
 }
 
+/// Whether any window has a modal dialog over it.
+pub fn is_modal_dialog_open(cx: &gpui::App) -> bool {
+    cx.try_global::<DialogHosts>().is_some_and(|hosts| {
+        let mut open = hosts.0.values().filter_map(WeakEntity::upgrade);
+        open.any(|host| host.read(cx).is_modal_open())
+    })
+}
+
 /// Opens `view` as a dialog window over `window`, placed, framed and keyed as qt-final's
 /// `DialogWindow`. `window` must render a [`DialogHost`], or be a dialog window of one; the host
 /// measures the dialog before its window opens. `None` when there is no host.
@@ -1235,9 +1244,7 @@ impl DialogHost {
                 "help",
                 word("main-window-help-6d7d018d"),
                 move |_, _, cx| {
-                    if let Some(guide) = cx.try_global::<UserGuideRouter>() {
-                        guide.open_surface(GuideSurface::Window, &guide_id);
-                    }
+                    open_guide(GuideSurface::Window, &guide_id, cx);
                 },
             );
         }
@@ -1367,6 +1374,7 @@ impl DialogHost {
         };
         let facts = dialog.facts();
         let id = dialog.id().to_owned();
+        let guide_id = dialog.guide_id().to_owned();
         let title = self.title(index, cx);
         let card = self.card(index, granted_frame(window, cx), window, cx);
         let keys = cx.entity();
@@ -1378,6 +1386,11 @@ impl DialogHost {
                 .when(facts.resizable, |root| root.h_full())
                 .a11y_dialog(title.clone(), facts.modality != Modality::None, is_alert)
                 .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if is_user_guide_key(&event.keystroke, window, cx) {
+                        open_guide(GuideSurface::Window, &guide_id, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if event.keystroke.modifiers.modified() {
                         return;
                     }
@@ -2823,9 +2836,7 @@ impl ContextMenuHost {
         if self.active.take().is_some() {
             self.nav = MenuNav::default();
             release_global_occlusion(&mut self.occlusion_id, cx);
-            if let Some(window) = self.window_id {
-                set_menu_help(window, None, cx);
-            }
+            clear_menu_help(cx);
             cx.emit(ContextMenuEvent::Closed);
             cx.notify();
             true

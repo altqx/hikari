@@ -1,10 +1,7 @@
-use std::sync::Arc;
-
-use gpui::Global;
+use gpui::App;
 
 pub const GUIDE_SITE_URL: &str = "https://hikarisub.org";
 pub const GUIDE_HOME_PATH: &str = "/en/docs";
-pub const GUIDE_HOME_URL: &str = "https://hikarisub.org/en/docs";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GuideSurface {
@@ -349,79 +346,9 @@ pub fn guide_url(kind: GuideSurface, id: &str) -> String {
     format!("{GUIDE_SITE_URL}{page}")
 }
 
-pub type GuideUrlOpener = Arc<dyn Fn(&str) + Send + Sync>;
-
-/// Routes `F1` and Help -> User guide triggers to the matching documentation URL.
-#[derive(Default)]
-pub struct UserGuideRouter {
-    focused_panel: Option<String>,
-    focused_panel_submode: Option<String>,
-    opener: Option<GuideUrlOpener>,
-}
-
-impl Global for UserGuideRouter {}
-
-impl UserGuideRouter {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn set_opener(&mut self, opener: GuideUrlOpener) {
-        self.opener = Some(opener);
-    }
-
-    pub fn set_focused_panel(&mut self, panel: Option<String>) {
-        self.focused_panel = panel;
-        self.focused_panel_submode = None;
-    }
-
-    pub fn set_focused_panel_with_submode(
-        &mut self,
-        panel: impl Into<String>,
-        submode: Option<String>,
-    ) {
-        self.focused_panel = Some(panel.into());
-        self.focused_panel_submode = submode;
-    }
-
-    pub fn focused_panel(&self) -> Option<&str> {
-        self.focused_panel.as_deref()
-    }
-
-    pub fn resolved_panel_url(&self) -> String {
-        let Some(panel) = self.focused_panel.as_deref() else {
-            return GUIDE_HOME_URL.to_owned();
-        };
-        if let Some(sub) = self.focused_panel_submode.as_deref() {
-            let qualified = format!("{panel}.{sub}");
-            if has_guide_page(GuideSurface::Panel, &qualified) {
-                return guide_url(GuideSurface::Panel, &qualified);
-            }
-        }
-        guide_url(GuideSurface::Panel, panel)
-    }
-
-    pub fn open_home(&self) -> String {
-        let url = GUIDE_HOME_URL.to_owned();
-        self.dispatch(&url);
-        url
-    }
-
-    pub fn open_surface(&self, kind: GuideSurface, id: &str) -> String {
-        let url = guide_url(kind, id);
-        self.dispatch(&url);
-        url
-    }
-
-    pub fn open_focused_panel(&self) -> String {
-        let url = self.resolved_panel_url();
-        self.dispatch(&url);
-        url
-    }
-
-    fn dispatch(&self, url: &str) {
-        if let Some(opener) = &self.opener {
-            opener(url);
-        }
-    }
+/// Opens the page for a panel or window, or the guide's first page, in the browser.
+pub fn open_guide(kind: GuideSurface, id: &str, cx: &App) -> String {
+    let url = guide_url(kind, id);
+    cx.open_url(&url);
+    url
 }

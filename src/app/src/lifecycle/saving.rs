@@ -14,8 +14,8 @@ use hikari_settings::ids;
 use hikari_shell::controls::FooterRole;
 use hikari_shell::{
     CommandError, CommandRegistry, DialogContent, DialogWindowSpec, FileDialogOutcome,
-    FileDialogRole, FileDialogService, LastDirMemory, MediaSessionHandle, Modality,
-    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle,
+    FileDialogRole, FileDialogService, FileFilter, LastDirMemory, MediaSessionHandle, Modality,
+    SaveFileRequest, SettingsHandle, ToastHandle, ToastLevel, WorkspaceHandle, all_files_filter,
     document_settings_window,
 };
 use hikari_tools::script_properties::{ScriptInfoChange, script_info_changes};
@@ -27,7 +27,7 @@ use super::dialog_window::{
     accept, body_text, check_box, close, danger_button, default_button, footer, icon, open_hosted,
     palette, plain_button, tr, tr_args,
 };
-use super::file_menu::{Unsaved, document_title, edited_documents, save_failed};
+use super::file_menu::{Unsaved, edited_documents, save_failed};
 use super::message_box::{DefaultButton, Message, Severity, ask};
 use crate::document_commands::{SaveFailure, document_to_save, save_document, try_save_document};
 
@@ -101,14 +101,9 @@ pub(super) fn confirm_over_disk(ids: &[DocumentId], then: Then, cancelled: Then,
 }
 
 pub(super) fn tab_title(id: DocumentId, cx: &App) -> String {
-    let ws = cx.try_global::<WorkspaceHandle>().map(|h| h.0.read(cx));
-    ws.and_then(|ws| {
-        ws.destination(id)
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .or_else(|| ws.title(id).map(str::to_owned))
-    })
-    .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
+    cx.try_global::<WorkspaceHandle>()
+        .and_then(|h| h.0.read(cx).name(id))
+        .unwrap_or_else(|| tr(cx, "documents-untitled").to_string())
 }
 
 struct DiskQuestion {
@@ -359,7 +354,7 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
     let request = SaveFileRequest {
         role: FileDialogRole::Subtitles,
         prompt_ftl: Cow::Borrowed("documents-save-as-15999272"),
-        filters: Vec::new(),
+        filters: save_filters(extension),
         suggested_name: Some(format!("{suggested}.{extension}")),
         default_extension: None,
         initial_dir: None,
@@ -392,6 +387,23 @@ pub(super) fn pick_save_path(id: DocumentId, done: Picked, cx: &mut App) {
             );
         }),
     );
+}
+
+fn save_filters(own: &'static str) -> Vec<FileFilter> {
+    let own_patterns: &[&str] = if own == "txt" {
+        &["txt", "sub"]
+    } else {
+        &[own]
+    };
+    let mut filters = vec![FileFilter::new(
+        "documents-subtitle-file",
+        own_patterns.iter().copied(),
+    )];
+    if own != "ass" {
+        filters.push(FileFilter::new("documents-ass-subtitles-ass", ["ass"]));
+    }
+    filters.push(all_files_filter());
+    filters
 }
 
 /// The chooser asked about the name it saw, so a file under the completed name needs its own question.
@@ -463,7 +475,11 @@ pub(super) fn save_as(id: DocumentId, then: Then, cx: &mut App) {
                 return;
             };
             if read_only(&path) {
-                let name = document_title(Some(&path), cx);
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 warn_read_only(name, again_or(id, then), cx);
                 return;
             }

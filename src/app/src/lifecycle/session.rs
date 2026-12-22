@@ -1265,8 +1265,14 @@ pub(crate) fn startup_offer(cx: &App) -> Value {
 fn register(cx: &mut App) {
     cx.update_global::<CommandRegistry, _>(|reg, _| {
         reg.register_handler("GLOBAL_LOAD_LAST_SESSION", |_, _, cx| load_last_session(cx));
-        reg.register_handler("GLOBAL_LOAD_EXTERNAL_SESSION", |_, _, cx| {
-            load_session_from_file(cx)
+        reg.register_handler("GLOBAL_LOAD_EXTERNAL_SESSION", |args, _, cx| {
+            match args.get("file").and_then(Value::as_str) {
+                Some(file) if !file.is_empty() => {
+                    load_session_file(Path::new(file), cx);
+                    Ok(json!({ "file": file }))
+                }
+                _ => load_session_from_file(cx),
+            }
         });
         reg.register_handler("GLOBAL_SAVE_EXTERNAL_SESSION", |_, _, cx| {
             save_session_to_file(cx)
