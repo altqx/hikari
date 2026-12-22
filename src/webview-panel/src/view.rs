@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity, EventEmitter,
+    App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     Pixels, Render, RenderImage, SharedString, Styled as _, Subscription, Task, Window, WindowId,
     canvas, div, img, px, size,
@@ -53,6 +53,9 @@ async fn engine_started(
     Ok(Some(start))
 }
 
+/// gpui drops this with the first frame that doesn't draw the panel.
+struct DrawnMark;
+
 struct SnapshotReady {
     image: Option<Arc<RenderImage>>,
     capture_us: u64,
@@ -68,7 +71,7 @@ pub struct WebViewPanelView {
     ipc_tx: Sender<(u64, String)>,
     ipc_rx: Receiver<(u64, String)>,
     creating: Option<Task<()>>,
-    displayed: bool,
+    drawn: Option<(EntityId, Subscription)>,
     snap_tx: Sender<SnapshotReady>,
     snap_rx: Receiver<SnapshotReady>,
     last_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -215,7 +218,7 @@ impl WebViewPanelView {
             ipc_tx,
             ipc_rx,
             creating: None,
-            displayed: true,
+            drawn: None,
             snap_tx,
             snap_rx,
             last_bounds: Rc::new(RefCell::new(None)),
@@ -521,14 +524,19 @@ impl WebViewPanelView {
         PrepareOutcome::Pending
     }
 
-    fn set_displayed(&mut self, displayed: bool, cx: &mut Context<Self>) {
-        if self.displayed == displayed {
+    fn note_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mark = window.use_keyed_state("drawn", cx, |_, _| DrawnMark);
+        let known = self.drawn.as_ref().map(|(mark, _)| *mark);
+        if known == Some(mark.entity_id()) {
             return;
         }
-        self.displayed = displayed;
-        if !displayed && self.session.is_open() {
-            let _ = self.session.park_for_overlay();
-        }
+        let no_longer_drawn = cx.observe_release(&mark, |this, _, _| {
+            this.drawn = None;
+            if this.session.is_open() {
+                let _ = this.session.park_for_overlay();
+            }
+        });
+        self.drawn = Some((mark.entity_id(), no_longer_drawn));
         self.sync_occlusion_state(cx);
     }
 
@@ -569,7 +577,7 @@ impl WebViewPanelView {
         }
 
         if self.waiting_park_after_paint {
-            if self.snapshot_painted_frames >= 2 {
+            if self.snapshot_painted_frames >= 2 || self.drawn.is_none() {
                 self.waiting_park_after_paint = false;
                 let _ = self.session.park_for_overlay();
                 self.complete_pending_prepares(cx);
@@ -653,7 +661,7 @@ impl WebViewPanelView {
     }
 
     fn is_hidden(&self, cx: &App) -> bool {
-        !self.displayed || self.is_covered(cx)
+        self.drawn.is_none() || self.is_covered(cx)
     }
 
     fn is_covered(&self, cx: &App) -> bool {
@@ -907,14 +915,6 @@ impl BasePanel for WebViewPanelView {
         "plugin-webview"
     }
 
-    fn set_active(&mut self, active: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        self.set_displayed(active, cx);
-    }
-
-    fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.set_displayed(false, cx);
-    }
-
     fn dump(&self, _cx: &App) -> PanelState {
         let mut state = PanelState::new(self.session.spec().dock_id.clone());
         state.info = PanelInfo::panel(json!({
@@ -951,7 +951,7 @@ impl Panel for WebViewPanelView {
 impl Render for WebViewPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale_factor = window.scale_factor();
-        self.set_displayed(true, cx);
+        self.note_drawn(window, cx);
         let resolved_theme = active_theme(cx);
         self.session
             .push_theme(theme_tokens_from_resolved(&resolved_theme));
@@ -1127,6 +1127,18 @@ mod tests {
         }
     }
 
+    struct Workspace {
+        panel: Entity<WebViewPanelView>,
+        shows_home: bool,
+    }
+
+    impl Render for Workspace {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let docked = (!self.shows_home).then(|| self.panel.clone());
+            div().size_full().children(docked)
+        }
+    }
+
     fn next_tick(cx: &mut VisualTestContext) {
         cx.executor().advance_clock(Duration::from_millis(9));
         cx.run_until_parked();
@@ -1161,8 +1173,11 @@ mod tests {
             trust: TrustTier::Unrestricted,
         };
         let i18n = cx.new(|_| I18nEntity::bundled());
-        let (panel, cx) =
-            cx.add_window_view(|window, cx| WebViewPanelView::new(spec, i18n, window, cx));
+        let (workspace, cx) = cx.add_window_view(|window, cx| Workspace {
+            panel: cx.new(|cx| WebViewPanelView::new(spec, i18n, window, cx)),
+            shows_home: false,
+        });
+        let panel = workspace.read_with(cx, |workspace, _| workspace.panel.clone());
         let tell = |cx: &mut VisualTestContext, message: &str| {
             backend.0.emit_ipc(0, message);
             next_tick(cx);
@@ -1177,14 +1192,17 @@ mod tests {
         assert!(panel.read_with(cx, |panel, _| panel.session.is_open()));
         assert_eq!(backend.0.records().len(), 1);
 
-        let parked = |cx: &mut VisualTestContext| {
+        let is_parked_with_home = |cx: &mut VisualTestContext, shows_home: bool| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.shows_home = shows_home;
+                cx.notify();
+            });
             next_tick(cx);
             panel.read_with(cx, |panel, _| panel.is_parked())
         };
-        panel.update_in(cx, |panel, window, cx| panel.on_removed(window, cx));
-        assert!(parked(cx));
-        panel.update(cx, |_, cx| cx.notify());
-        assert!(!parked(cx));
+        assert!(!is_parked_with_home(cx, false));
+        assert!(is_parked_with_home(cx, true));
+        assert!(!is_parked_with_home(cx, false));
 
         tell(cx, hikari_webview_core::VIEW_FAILED_MESSAGE);
         assert!(panel.read_with(cx, |panel, _| panel.load_error().is_some()));
