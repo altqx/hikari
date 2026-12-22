@@ -8,7 +8,39 @@ use hikari_shell::{
 };
 
 use super::dock;
-use super::saved::{QT_PANEL_NAMES, qt_panel_name, rust_panel_name};
+use super::saved::{qt_panel_name, rust_panel_name};
+
+/// The panels the API names, in its order.
+const API_PANELS: [&str; 23] = [
+    "Video",
+    "Audio",
+    "Original",
+    "Editor",
+    "Grid",
+    "Reference",
+    "Timing",
+    "Postprocessor",
+    "History",
+    "Search",
+    "Automation",
+    "Spellchecker",
+    "Log",
+    "Styles",
+    "Template",
+    "QcNotes",
+    "Review",
+    "Agent",
+    "NodeGraph",
+    "NodeInspector",
+    "NodeSources",
+    "Explorer",
+    "SourceControl",
+];
+
+fn api_place(rust_name: &str) -> Option<usize> {
+    let name = qt_panel_name(rust_name);
+    API_PANELS.iter().position(|panel| *panel == name)
+}
 
 pub(super) fn install(workspace: &Entity<DockWorkspace>, cx: &mut App) {
     cx.set_global(PanelApi {
@@ -58,7 +90,7 @@ pub(super) fn install(workspace: &Entity<DockWorkspace>, cx: &mut App) {
 
 fn resolve(name: &str) -> Option<String> {
     let panel = rust_panel_name(name);
-    (qt_panel_name(panel) == name).then(|| panel.to_owned())
+    (qt_panel_name(panel) == name && api_place(panel).is_some()).then(|| panel.to_owned())
 }
 
 fn statuses(cx: &mut App) -> Vec<PanelStatus> {
@@ -66,10 +98,8 @@ fn statuses(cx: &mut App) -> Vec<PanelStatus> {
         return Vec::new();
     };
     let mut names = workspace.read(cx).known_panel_names();
-    names.sort_by_key(|name| {
-        let order = QT_PANEL_NAMES.iter().position(|(_, rust)| rust == name);
-        (order.unwrap_or(usize::MAX), name.clone())
-    });
+    names.retain(|name| api_place(name).is_some());
+    names.sort_by_key(|name| api_place(name));
     let focused = focused_panel(&workspace, &names, cx);
     let ws = workspace.read(cx);
     let floating = ws.floating_host().read(cx);
@@ -80,11 +110,12 @@ fn statuses(cx: &mut App) -> Vec<PanelStatus> {
                 Some(entry) => entry.title(),
                 None => ws.panel_meta(name)?.title,
             };
+            let open = ws.is_panel_shown(name, cx);
             Some(PanelStatus {
                 panel: qt_panel_name(name).to_owned(),
                 title,
-                open: ws.is_panel_shown(name, cx),
-                floating: floating.is_floating(name),
+                open,
+                floating: !open || floating.is_floating(name),
                 focused: focused.as_deref() == Some(name.as_str()),
             })
         })

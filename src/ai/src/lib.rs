@@ -103,38 +103,21 @@ impl ApiError {
     }
 }
 
+/// Receives the result of a submitted operation.
+pub type ApiReply = Box<dyn FnOnce(Result<Value, ApiError>) + Send>;
+
 /// Host bridge for invoking HikariSub API operations from the AI sidecar or MCP server.
 pub trait AiApiHost: Send + Sync {
+    /// Waits for the result, so the thread that runs the operations must use [`Self::submit`].
     fn call(&self, caller: &ApiCaller, method: &str, params: Value) -> Result<Value, ApiError>;
 
+    /// Hands the result to `done` and never waits for the calling thread itself.
+    fn submit(&self, caller: &ApiCaller, method: &str, params: Value, done: ApiReply) {
+        done(self.call(caller, method, params));
+    }
+
     fn is_write_operation(&self, method: &str) -> bool {
-        matches!(
-            method,
-            "document.apply"
-                | "commands.run"
-                | "settings.set"
-                | "workspace.open"
-                | "workspace.close"
-                | "workspace.save"
-                | "project.write"
-                | "files.write"
-                | "automation.run"
-                | "plugins.install"
-                | "plugins.scaffold"
-                | "plugins.run"
-                | "typeset.apply"
-                | "effects.apply"
-                | "keyframes.set"
-                | "discord.set"
-                | "selection.set"
-                | "panels.open"
-                | "panels.close"
-                | "panels.focus"
-                | "settings.open"
-                | "marks.set"
-                | "marks.clear"
-                | "status_items.set"
-        )
+        policy::is_change(method)
     }
 
     fn write_target(&self, _caller: &ApiCaller, _params: &Value) -> Option<String> {

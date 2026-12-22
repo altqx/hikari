@@ -7,11 +7,14 @@ compile_error!("hikarisub must be built with panic = \"unwind\" (#1884)");
 mod agent_host;
 mod ai_channel;
 mod ai_ports;
+#[cfg(all(test, target_os = "linux"))]
 mod ai_sandbox;
 mod ai_updates;
+mod api_host;
 mod assistant_wiring;
 mod audio_player;
 mod audio_wiring;
+mod automation_plugins;
 mod background_open;
 mod banners;
 mod chapters_wiring;
@@ -37,6 +40,7 @@ mod reference_wiring;
 mod sample_frame;
 mod secondary_panels;
 mod settings_start;
+mod shell_messages;
 mod source_control;
 #[cfg(windows)]
 mod system_appearance;
@@ -47,6 +51,7 @@ mod update_transport;
 mod video_dialogs;
 mod video_follow;
 mod video_open;
+mod video_questions;
 mod video_source;
 mod video_wiring;
 mod windows;
@@ -87,7 +92,7 @@ use hikari_libass::LibassRendererFactory;
 use hikari_mecab::LazyMecabAnalyzer;
 use hikari_os_hooks::{
     APP_KEY_SERVICE, AcquireOutcome, CRASH_MONITOR_FLAG, CrashError, CrashGuard, InstanceEndpoint,
-    NativeScreenSampler, SingleInstancePayload, acquire_or_forward, app_key_store,
+    NativeScreenSampler, OsSandbox, SingleInstancePayload, acquire_or_forward, app_key_store,
     install_panic_record_hook, print_to_callers_terminal, run_crash_monitor_server,
     session_scope_key,
 };
@@ -102,6 +107,7 @@ use hikari_perf::command::{
     CommandRequest, CommandResponse, PERF_COMMAND_OUT_ENV, PERF_COMMANDS_ENV, format_trace_event,
     read_requests, write_responses,
 };
+use hikari_plugin_runtime::supervisor::ConfinedHostProcessFactory;
 use hikari_plugins_ui::{PluginRuntimeGlobal, register_plugins_ui};
 use hikari_seams::{CredentialStore, ServiceError, ServiceRegistry};
 use hikari_settings::{Defaults, UserFolder, UserFolderEnv, WindowId};
@@ -110,11 +116,11 @@ use hikari_shell::{
     EditorFocusHandle, ForwardedLaunchQueue, ForwardedRequest, HotkeyCaptureHandle,
     HotkeyCapturePopup, I18nEntity, I18nHandle, InlineOverlayHandle, InlineOverlayHost, Keymap,
     KeymapHandle, LocaleChanged, MediaSessionEntity, MediaSessionHandle, MenuBarHost,
-    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, ServiceRegistryGlobal, SettingsEntity,
-    SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle, SheetHost,
-    StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost, WindowRequest,
-    WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts, colour_to_rgba,
-    default_menu_bar, install_shell_globals, launch_files, register_shell_window,
+    PanelRegistrationStore, ProblemsEntity, ProblemsHandle, QuickInputHost, ServiceRegistryGlobal,
+    SettingsEntity, SettingsHandle, SettingsPageRegistry, SharedSessionEntity, SharedSessionHandle,
+    SheetHost, StatusBarHandle, StatusBarHost, TaskPoolGlobal, ToastHandle, ToastHost,
+    WindowRequest, WorkspaceEntity, WorkspaceHandle, active_theme, check_stored_shortcuts,
+    colour_to_rgba, default_menu_bar, install_shell_globals, launch_files, register_shell_window,
 };
 use hikari_spelling::{
     SharedSpellChecker, SpellChecker, legacy_spelling_text, merge_dictionary_folder,
@@ -441,8 +447,18 @@ fn install_ai_runtime(
         key_store: Some(key_store),
         ..AiFeaturePorts::default()
     };
-    ai_ports::sidecar_ports(user_folder, &mut ports);
+    let api_host = api_host::install_api_host(user_folder, cx);
+    ai_ports::sidecar_ports(user_folder, Some(Arc::clone(&api_host)), &mut ports);
     let has_ai_updater = ai_updates::updater_ports(user_folder, &mut ports);
+    let turned_on = AiFeatures::settle_off_default(
+        &mut settings.lock().unwrap_or_else(|e| e.into_inner()),
+        &ports,
+    );
+    if turned_on {
+        settings_entity.update(cx, |settings, cx| {
+            let _ = settings.set(hikari_settings::ids::AI_OFF, false, cx);
+        });
+    }
     let features = AiFeatures::new(Arc::clone(&settings), ports);
     if has_ai_updater {
         ai_updates::install(features.clone(), cx);
@@ -456,7 +472,7 @@ fn install_ai_runtime(
         false,
     ));
     let mcp_servers = Arc::new(AiMcpServers::new(Arc::clone(&settings), features.clone()));
-    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new();
+    let (agent_host, agent_urls) = agent_host::AppAgentWorkspaceHost::new(api_host);
     let agent_controller = AgentController::new(
         features.clone(),
         Arc::clone(&settings),
@@ -807,21 +823,13 @@ fn install_standard_globals(
         existing.0.clone()
     } else {
         let settings = cx.global::<SettingsHandle>().0.clone();
-        let problems = cx.global::<ProblemsHandle>().0.clone();
         let grammar_dir = grammar_working_dir(user_folder);
         let backend = Arc::new(HarperGrammarBackend::new(
             harper_program_path(),
             grammar_dir.clone(),
         ));
         let entity = cx.new(|cx| {
-            GrammarServiceEntity::new(
-                settings,
-                Some(spelling.clone()),
-                Some(problems),
-                grammar_dir,
-                backend,
-                cx,
-            )
+            GrammarServiceEntity::new(settings, Some(spelling.clone()), grammar_dir, backend, cx)
         });
         cx.set_global(GrammarServiceHandle(entity.clone()));
         entity
@@ -879,6 +887,12 @@ fn install_standard_globals(
             lua_helper_path(),
             automation_include_dir(),
             default_karaoke_templater(),
+            cx,
+        );
+        automation_plugins::install(
+            lua_helper_path(),
+            &automation_include_dir(),
+            user_folder,
             cx,
         );
     }
@@ -1112,6 +1126,7 @@ pub(crate) fn process_memory() -> MemorySample {
 
 struct ShellWindow {
     chrome: Entity<chrome::WindowChrome>,
+    quick_input: Entity<QuickInputHost>,
     dock: Entity<DockWorkspace>,
     status_bar: Entity<StatusBarHost>,
     inline_overlay: Entity<InlineOverlayHost>,
@@ -1193,6 +1208,9 @@ impl ShellWindow {
         cx.set_global(hikari_tools_ui::ShownLines(
             hikari_panel_grid::grid_action_lines,
         ));
+        cx.set_global(hikari_tools_ui::ExportFrameTimes(
+            media_commands::active_frame_times,
+        ));
         video_wiring::bind_fullscreen_leave(&dock, cx);
         hikari_editor::bind_editor_dock(&dock, window, cx);
         let node_mode = node_mode::NodeModeHost::new(dock.clone(), window, cx);
@@ -1237,8 +1255,11 @@ impl ShellWindow {
                 cx,
             )
         });
+        let quick_input =
+            cx.new(|cx| QuickInputHost::new(shell_window, chrome::title_height, window, cx));
         Self {
             chrome,
+            quick_input,
             dock,
             status_bar,
             inline_overlay,
@@ -1280,7 +1301,9 @@ impl Render for ShellWindow {
         .child(self.dialogs.clone())
         .child(self.toasts.clone())
         .child(self.chrome.read(cx).quick_open())
+        .child(self.quick_input.clone())
         .child(self.context_menu.clone())
+        .children(shell_messages::message_layer(window, cx))
         .child(self.announcements.read(cx).render_regions())
         .children(chrome::window_edges(window, cx))
     }
@@ -1375,7 +1398,10 @@ fn main() -> ExitCode {
     // MUST KILL: an updater health run of an unconfirmed version must not touch the user's settings.
     let settings_folder = config.health_file.is_none().then(|| user_folder.clone());
 
-    let plugin_runtime = PluginRuntimeGlobal::new(user_folder_for_app.clone());
+    let plugin_runtime = PluginRuntimeGlobal::with_factory(
+        user_folder_for_app.clone(),
+        Some(Arc::new(ConfinedHostProcessFactory(Arc::new(OsSandbox)))),
+    );
     let (mut services, audio_peaks) =
         build_service_registry_with_audio(&plugin_runtime, Some(&user_folder));
     if settings_folder.is_none() {

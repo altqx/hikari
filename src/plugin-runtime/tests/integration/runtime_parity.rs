@@ -10,7 +10,7 @@ use hikari_plugin_runtime::popups::PopupController;
 use hikari_plugin_runtime::secrets::PluginSecrets;
 use hikari_plugin_runtime::supervisor::{
     HostError, HostLaunchConfig, HostProcess, HostProcessFactory, PluginRegistryBridge,
-    PluginRunState, PluginSupervisor,
+    PluginRunState, PluginSupervisor, ServiceFn, refuse_services,
 };
 use hikari_seams::{
     CredentialStore, EditorCompletionProvider, EditorField, NodePluginProvider,
@@ -293,7 +293,11 @@ impl HostProcess for FakeHost {
         Ok(())
     }
 
-    fn recv_reply(&mut self, _timeout: Duration) -> Result<HostReply, HostError> {
+    fn recv_reply(
+        &mut self,
+        _timeout: Duration,
+        _services: &mut ServiceFn<'_>,
+    ) -> Result<HostReply, HostError> {
         match self.mode {
             FakeMode::Echo => Ok(HostReply::ok(json!({"ran": true}))),
             FakeMode::Crash => Err(HostError::Crashed("boom".to_owned())),
@@ -337,7 +341,7 @@ fn launch_cfg(id: &str) -> HostLaunchConfig {
         plugin_id: id.to_owned(),
         plugin_root: PathBuf::from("/tmp/p"),
         wasm_path: PathBuf::from("/tmp/p/main.wasm"),
-        cache_dir: PathBuf::from("/tmp/cache"),
+        compiled_dir: PathBuf::from("/tmp/compiled"),
         data_dir: PathBuf::from("/tmp/data"),
         cancel_grace: Duration::from_millis(10),
     }
@@ -383,20 +387,32 @@ fn supervisor_lazy_start_crash_isolation_and_cancel_escalation() {
         Some(PluginRunState::LazyPending)
     );
     assert_eq!(
-        sup.ensure_started("com.example.ok"),
+        sup.ensure_started("com.example.ok", &mut refuse_services),
         Err(HostError::NotStarted)
     );
 
     sup.mark_first_frame_rendered();
     let res = sup
-        .invoke_command("com.example.ok", "go", json!({}), Duration::from_secs(1))
+        .invoke_command(
+            "com.example.ok",
+            "go",
+            json!({}),
+            Duration::from_secs(1),
+            &mut refuse_services,
+        )
         .expect("ok plugin runs");
     assert_eq!(res["ran"], json!(true));
     assert_eq!(sup.state("com.example.ok"), Some(PluginRunState::Running));
 
     assert!(
-        sup.invoke_command("com.example.crash", "go", json!({}), Duration::from_secs(1))
-            .is_err()
+        sup.invoke_command(
+            "com.example.crash",
+            "go",
+            json!({}),
+            Duration::from_secs(1),
+            &mut refuse_services,
+        )
+        .is_err()
     );
     assert_eq!(sup.state("com.example.ok"), Some(PluginRunState::Running));
 
@@ -405,7 +421,8 @@ fn supervisor_lazy_start_crash_isolation_and_cancel_escalation() {
             "com.example.hang",
             "go",
             json!({}),
-            Duration::from_millis(10)
+            Duration::from_millis(10),
+            &mut refuse_services,
         ),
         Err(HostError::TimedOut)
     );

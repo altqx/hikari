@@ -1,0 +1,51 @@
+[Script Info]
+; note
+Title: One
+
+[V4+ Styles]
+Format: Name, Fontname
+Style: Default,Arial
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First
+; between
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Third
+
+[Fonts]
+fontname: a.ttf
+!!AB
+[Script Info]
+; note
+Title: One
+
+[V4+ Styles]
+Format: Name, Fontname
+Style: Default,Arial
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Mine!
+; between
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Third
+
+[Fonts]
+fontname: a.ttf
+!!AB
+[Script Info]
+; note
+Title: Two
+
+[V4+ Styles]
+Format: Name, Fontname
+Style: Default,Times
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First
+; between
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Other
+
+[Fonts]
+fontname: a.ttf
+!!AB

@@ -67,11 +67,10 @@ impl<K: Clone + Eq + Hash> Weave<'_, K> {
             if self.kept.contains(key) && !placed.contains(key) {
                 let mut at = match previous {
                     None => 0,
-                    Some(before) if woven.get(last_insert) == Some(before) => last_insert + 1,
                     Some(before) => {
-                        woven
-                            .iter()
-                            .position(|k| k == before)
+                        let near = woven[last_insert..].iter().position(|k| k == before);
+                        near.map(|offset| last_insert + offset)
+                            .or_else(|| woven.iter().position(|k| k == before))
                             .expect("a placed key is woven")
                             + 1
                     }

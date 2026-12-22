@@ -14,15 +14,13 @@ fn has_bom(file: &[u8]) -> bool {
         .any(|bom| file.starts_with(bom))
 }
 
-/// Whether every line ends as the first line of `like` does.
-fn ends_lines_like(file: &[u8], like: &[u8]) -> bool {
-    let ends = |file: &[u8]| {
-        let line_feeds = (0..file.len()).filter(|&at| file[at] == b'\n');
-        let has_return = line_feeds.map(|at| file[..at].ends_with(b"\r"));
-        has_return.collect::<Vec<_>>()
+fn share_one_line_end(files: [&[u8]; 2]) -> bool {
+    let count = |end: &[u8]| {
+        let ends = files.map(|file| file.windows(end.len()).filter(|at| *at == end).count());
+        ends.iter().sum::<usize>()
     };
-    let wanted = ends(like).first().copied().unwrap_or(false);
-    ends(file).iter().all(|&has_return| has_return == wanted)
+    let returns = count(b"\r");
+    returns == 0 || (returns == count(b"\r\n") && returns == count(b"\n"))
 }
 
 fuzz_target!(|input: &[u8]| {
@@ -44,7 +42,7 @@ fuzz_target!(|input: &[u8]| {
     }
     if !has_bom(base)
         && !has_bom(theirs)
-        && ends_lines_like(theirs, base)
+        && share_one_line_end([base, theirs])
         && let Some(merged) = merge_ass_three_way(base, base, theirs)
     {
         assert_eq!(rendered(&merged), theirs);

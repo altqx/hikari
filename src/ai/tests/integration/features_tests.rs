@@ -146,7 +146,10 @@ fn fresh_profile_starts_with_ai_off_and_nothing_built() {
     let settings = new_settings();
     let mut ports = base_ports(&dir, Arc::clone(&counts), false);
     ports.local_sidecar = None;
-    AiFeatures::settle_off_default(&mut settings.lock().unwrap(), &ports);
+    assert!(!AiFeatures::settle_off_default(
+        &mut settings.lock().unwrap(),
+        &ports
+    ));
     assert!(settings.lock().unwrap().boolean(setting_ids::AI_OFF));
     let ai = AiFeatures::new(settings, ports);
     assert!(!ai.on());
